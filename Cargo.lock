@@ -22,7 +22,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "kosmeo"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kosmeo-core",
  "kosmeo-energy",
@@ -32,14 +32,14 @@ dependencies = [
 
 [[package]]
 name = "kosmeo-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "kosmeo-energy"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kosmeo-core",
  "kosmeo-test-graphs",
@@ -47,7 +47,7 @@ dependencies = [
 
 [[package]]
 name = "kosmeo-layered"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kosmeo-core",
  "kosmeo-test-graphs",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "kosmeo-multilevel"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kosmeo-core",
  "kosmeo-test-graphs",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "kosmeo-python"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kosmeo",
  "pyo3",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "kosmeo-test-graphs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kosmeo",
  "kosmeo-core",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "kosmeo-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kosmeo",
  "wasm-bindgen",

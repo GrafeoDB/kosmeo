@@ -11,6 +11,8 @@ extend-exclude = [
     ".ruff_cache/",
     # Lab results: node names and generated keys
     "lab/*.json",
+    # Generated docs assets: font licences and the Zensical template's unicode-ranges
+    "docs/stylesheets/",
 ]
 
 [default.extend-words]

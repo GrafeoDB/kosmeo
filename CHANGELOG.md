@@ -2,6 +2,16 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.1.2] - 2026-12-02
+
+Release tooling only; the library is unchanged from 0.1.1.
+
+### Fixed
+
+- **CI:** the `dtolnay/rust-toolchain` action is pinned to `@v1` with the compiler passed as the `toolchain:` input (version tags like `@1.100.1` don't exist on the action), and the workflows no longer declare duplicate `with:` keys.
+- **Release/publish:** `scripts/*.sh` keep their executable bit in git, and the workflows invoke `build-wasm.sh` via `bash` so a lost mode bit can't fail the job.
+- **Docs deploy:** the Pages workflow installs `uv` before running `uvx zensical build`.
+
 ## [0.1.1] - 2026-12-02
 
 Identical to 0.1.0 apart from the items below.

@@ -22,8 +22,8 @@ updates:
     commit-message:
       prefix: "deps(actions)"
     ignore:
-      # The ref is the compiler version, not an action version. Bump it by hand
-      # together with rust-toolchain.toml and the rust-version in Cargo.toml.
+      # The action is pinned to @v1; the compiler comes from the `toolchain:` input. Bump that
+      # by hand together with rust-toolchain.toml and the rust-version in Cargo.toml.
       - dependency-name: "dtolnay/rust-toolchain"
 
   # Python dependencies (pyproject.toml + uv.lock)

@@ -17,6 +17,12 @@ function Invoke-Check([string]$Command) {
 }
 
 function Test-Have([string]$Tool) { return $null -ne (Get-Command $Tool -ErrorAction SilentlyContinue) }
+# The .ts check scripts need Node's native type stripping: 22.18+ or 23+
+function Test-NodeModern {
+    if (-not (Test-Have "node")) { return $false }
+    $v = (node -e 'process.stdout.write(process.versions.node)').Split(".") | ForEach-Object { [int]$_ }
+    return ($v[0] -gt 22) -or (($v[0] -eq 22) -and ($v[1] -ge 18))
+}
 
 Invoke-Check "cargo fmt --all -- --check"
 
@@ -46,7 +52,7 @@ if (Test-Have "cargo-deny") { Invoke-Check "cargo deny check" } else { Write-Hos
 
 if ($Full) {
     Write-Host "`n== wasm package =="
-    if ((Test-Have "node") -and (Test-Have "wasm-bindgen") -and ((rustup target list --installed) -match "wasm32-unknown-unknown")) {
+    if ((Test-NodeModern) -and (Test-Have "wasm-bindgen") -and ((rustup target list --installed) -match "wasm32-unknown-unknown")) {
         Invoke-Check ".\scripts\build-wasm.sh"
         Invoke-Check "node scripts/check-wasm.ts"
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
@@ -57,7 +63,7 @@ if ($Full) {
         Invoke-Check "node scripts/check-identical.ts target/identical"
         Invoke-Check "node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js"
     } else {
-        Write-Host "node, wasm-bindgen or the wasm32 target is missing; skipped"
+        Write-Host "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     }
 
     Write-Host "`n== python package =="

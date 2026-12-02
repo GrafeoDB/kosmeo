@@ -21,6 +21,11 @@ done
 
 have() { command -v "$1" >/dev/null 2>&1; }
 step() { printf '\n== %s ==\n' "$1"; }
+# The .ts check scripts need Node's native type stripping: 22.18+ or 23+
+node_modern() {
+    have node || return 1
+    node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)'
+}
 
 step "check: cargo fmt --check"
 cargo fmt --all -- --check
@@ -50,7 +55,7 @@ if have cargo-deny; then cargo deny check; else echo "cargo-deny not found; skip
 
 if [[ $FULL -eq 1 ]]; then
     step "wasm package"
-    if have node && have wasm-bindgen && rustup target list --installed | grep -q wasm32-unknown-unknown; then
+    if node_modern && have wasm-bindgen && rustup target list --installed | grep -q wasm32-unknown-unknown; then
         ./scripts/build-wasm.sh
         node scripts/check-wasm.ts
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
@@ -61,7 +66,7 @@ if [[ $FULL -eq 1 ]]; then
         node scripts/check-identical.ts target/identical
         node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
     else
-        echo "node, wasm-bindgen or the wasm32 target is missing; skipped"
+        echo "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     fi
 
     step "python package"

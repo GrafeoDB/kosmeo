@@ -1,0 +1,423 @@
+//! Writes the cases of the cross-platform check (design section 11): per case its graph and the FNV-1a 64 hash of the
+//! result's positions (each f32 as its little-endian bytes), for `scripts/check-identical.mjs` to compare against WASM.
+//! Two warm cases follow on a 300-node graph: an expansion (20 new nodes off node 0, the old nodes pinned, anchor 0)
+//! and a slider change (the same graph at edge length 70, nothing pinned). Their files add a `previous` section (each
+//! f32 as its bits in hex, so both sides read the same values) and a `pinned` section; the index line adds
+//! `key=value` options.
+//!
+//! ```text
+//! cargo run --release -p kosmeo-test-graphs --example identical -- DIR
+//! ```
+
+use std::fmt::Write as _;
+
+use kosmeo::{GraphInput, LayoutOptions};
+use kosmeo_test_graphs::{clustered, fnv1a, gnm};
+
+/// Writes a case's file: edges, captions, and for a warm case `previous` (f32 bits in hex) and `pinned`.
+fn write_case(
+    path: &str,
+    edges: &[[u32; 2]],
+    captions: &[[f32; 2]],
+    previous: Option<&[f32]>,
+    pinned: Option<&[bool]>,
+) {
+    let mut text = String::new();
+    for [a, b] in edges {
+        _ = writeln!(text, "{a} {b}");
+    }
+    text.push_str("captions\n");
+    for [w, h] in captions {
+        _ = writeln!(text, "{w} {h}");
+    }
+    if let Some(previous) = previous {
+        text.push_str("previous\n");
+        for x in previous {
+            _ = writeln!(text, "{:08x}", x.to_bits());
+        }
+    }
+    if let Some(pinned) = pinned {
+        text.push_str("pinned\n");
+        for &pin in pinned {
+            _ = writeln!(text, "{}", u8::from(pin));
+        }
+    }
+    std::fs::write(path, text).expect("the directory exists");
+}
+
+fn hash(positions: &[f32]) -> u64 {
+    let bytes: Vec<u8> = positions.iter().flat_map(|x| x.to_le_bytes()).collect();
+    fnv1a(&bytes)
+}
+
+#[allow(clippy::cast_precision_loss, reason = "short names")]
+fn captions_of(nodes: u32) -> Vec<[f32; 2]> {
+    (0..nodes)
+        .map(|i| [6.0 * i.to_string().len() as f32, 12.0])
+        .collect()
+}
+
+fn main() {
+    let dir = std::env::args()
+        .nth(1)
+        .expect("the directory to write the cases into");
+    let cases: [(&str, &str, u32, Vec<[u32; 2]>); 4] = [
+        ("spectral", "gnm", 60, gnm(60, 150)),
+        ("classic", "gnm", 1_000, gnm(1_000, 4_000)),
+        ("classic", "clustered", 1_000, clustered(1_000, 4_000).edges),
+        ("multilevel", "gnm", 1_000, gnm(1_000, 4_000)),
+    ];
+    let mut index = String::new();
+    for (preset, family, nodes, edges) in cases {
+        let captions = captions_of(nodes);
+        let name = format!("{preset}-{family}-{nodes}.txt");
+        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(nodes, edges)
+        };
+        let options = LayoutOptions::named(preset).expect("a known preset");
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        _ = writeln!(
+            index,
+            "{name} {preset} {nodes} {:016x}",
+            hash(&result.positions)
+        );
+    }
+    // The warm cases, from a cold classic layout of a 300-node graph
+    let (nodes, extra) = (300_u32, 20_u32);
+    let edges = gnm(nodes, 900);
+    let cold = kosmeo::layout(
+        &GraphInput {
+            caption: Some(captions_of(nodes)),
+            ..GraphInput::new(nodes, edges.clone())
+        },
+        &LayoutOptions::named("classic").expect("a known preset"),
+    )
+    .expect("the case lays out")
+    .positions;
+    let mut grown = edges.clone();
+    grown.extend((nodes..nodes + extra).map(|v| [0, v]));
+    let mut previous = cold.clone();
+    previous.extend(std::iter::repeat_n(f32::NAN, 2 * extra as usize));
+    let pinned: Vec<bool> = (0..nodes + extra).map(|v| v < nodes).collect();
+    let warm_cases = [
+        (
+            "classic-warm-expand-320.txt",
+            nodes + extra,
+            grown,
+            previous,
+            Some(pinned),
+            Some(0),
+            None,
+        ),
+        (
+            "classic-warm-slider-300.txt",
+            nodes,
+            edges,
+            cold,
+            None,
+            None,
+            Some(70.0_f32),
+        ),
+    ];
+    for (name, count, edges, previous, pinned, anchor, edge_length) in warm_cases {
+        let captions = captions_of(count);
+        write_case(
+            &format!("{dir}/{name}"),
+            &edges,
+            &captions,
+            Some(&previous),
+            pinned.as_deref(),
+        );
+        let defaults = LayoutOptions::named("classic").expect("a known preset");
+        let options = LayoutOptions {
+            previous: Some(previous),
+            pinned,
+            anchor,
+            edge_length: edge_length.unwrap_or(defaults.edge_length),
+            ..defaults
+        };
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(count, edges)
+        };
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        let mut extras = String::new();
+        if let Some(anchor) = anchor {
+            _ = write!(extras, " anchor={anchor}");
+        }
+        if let Some(length) = edge_length {
+            _ = write!(extras, " edgeLength={length}");
+        }
+        _ = writeln!(
+            index,
+            "{name} classic {count} {:016x}{extras}",
+            hash(&result.positions)
+        );
+    }
+    // The layered engine: `tree` both ways, `radial`, `balloon` and `circle` on a random recursive tree, `layered`
+    // and `circle` on a random DAG
+    let mut rng = kosmeo_core::rng::Rng::new(13);
+    let tree: Vec<[u32; 2]> = (1..300_u32)
+        .map(|v| [u32::try_from(rng.below(v as usize)).expect("below v"), v])
+        .collect();
+    let dag: Vec<[u32; 2]> = (0..450)
+        .filter_map(|_| {
+            let (a, b) = (rng.below(300), rng.below(300));
+            (a != b).then(|| {
+                [
+                    u32::try_from(a.min(b)).expect("small"),
+                    u32::try_from(a.max(b)).expect("small"),
+                ]
+            })
+        })
+        .collect();
+    for (name, preset, edges, style) in [
+        (
+            "tree-tidy-300.txt",
+            "tree",
+            &tree,
+            Some(kosmeo::TreeStyle::Tidy),
+        ),
+        ("tree-compact-300.txt", "tree", &tree, None),
+        ("layered-dag-300.txt", "layered", &dag, None),
+        ("radial-300.txt", "radial", &tree, None),
+        ("balloon-300.txt", "balloon", &tree, None),
+        ("circle-tree-300.txt", "circle", &tree, None),
+        ("circle-dag-300.txt", "circle", &dag, None),
+    ] {
+        let captions = captions_of(300);
+        write_case(&format!("{dir}/{name}"), edges, &captions, None, None);
+        let defaults = LayoutOptions::named(preset).expect("a known preset");
+        let options = LayoutOptions {
+            tree_style: style.unwrap_or(defaults.tree_style),
+            ..defaults
+        };
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(300, edges.clone())
+        };
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        let extras = style.map_or(String::new(), |s| format!(" treeStyle={}", s.name()));
+        _ = writeln!(
+            index,
+            "{name} {preset} 300 {:016x}{extras}",
+            hash(&result.positions)
+        );
+    }
+    // `circle` with the lift on (`circleLift`): the nodes an edge skims moved off the ring
+    {
+        let name = "circle-lift-tree-300.txt";
+        let captions = captions_of(300);
+        write_case(&format!("{dir}/{name}"), &tree, &captions, None, None);
+        let options = LayoutOptions {
+            circle_lift: true,
+            ..LayoutOptions::named("circle").expect("a known preset")
+        };
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(300, tree.clone())
+        };
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        _ = writeln!(
+            index,
+            "{name} circle 300 {:016x} circleLift=true",
+            hash(&result.positions)
+        );
+    }
+    // Leaf stacking: `tree` and `radial` on a folder-like tree (a root, 6 folders of 5 to 40 files, one subfolder)
+    {
+        let mut edges: Vec<[u32; 2]> = (1..=6).map(|f| [0, f]).collect();
+        edges.push([1, 7]);
+        let mut next = 8_u32;
+        for (folder, files) in [(1, 40), (2, 5), (3, 12), (4, 25), (5, 8), (6, 30), (7, 18)] {
+            for _ in 0..files {
+                edges.push([folder, next]);
+                next += 1;
+            }
+        }
+        for preset in ["tree", "radial"] {
+            let name = format!("{preset}-stacked-{next}.txt");
+            write_case(
+                &format!("{dir}/{name}"),
+                &edges,
+                &captions_of(next),
+                None,
+                None,
+            );
+            let options = LayoutOptions {
+                leaf_stacking: kosmeo::Switch::Auto,
+                ..LayoutOptions::named(preset).expect("a known preset")
+            };
+            let input = GraphInput {
+                caption: Some(captions_of(next)),
+                ..GraphInput::new(next, edges.clone())
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            _ = writeln!(
+                index,
+                "{name} {preset} {next} {:016x} leafStacking=true",
+                hash(&result.positions)
+            );
+        }
+    }
+    // ---- 2.5D (track C): `hide` on a 300-node graph with node types A, B, C (node v has type v % 3) and edge types
+    // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (scoring layout, then the visible part),
+    // and node type B hidden over the cold classic layout as `previous` (the warm start under the hide cap).
+    {
+        let (nodes, edges) = (300_u32, gnm(300, 900));
+        let node_type: Vec<u32> = (0..nodes).map(|v| v % 3).collect();
+        let edge_type: Vec<u32> = (0..900_u32).map(|e| 3 + e % 2).collect();
+        let list = |values: &[u32]| {
+            values
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let typed = format!(
+            " types=A,B,C,X,Y nodeType={} edgeType={}",
+            list(&node_type),
+            list(&edge_type)
+        );
+        let input = GraphInput {
+            caption: Some(captions_of(nodes)),
+            node_type: Some(node_type),
+            edge_type: Some(edge_type),
+            ..GraphInput::new(nodes, edges.clone())
+        };
+        let classic = LayoutOptions::named("classic").expect("a known preset");
+        let cold = kosmeo::layout(&input, &classic)
+            .expect("the case lays out")
+            .positions;
+        let cases = [
+            (
+                "classic-hide-auto-300.txt",
+                "classic",
+                None,
+                kosmeo::Hide::Auto,
+                " hide=auto",
+            ),
+            (
+                "classic-hide-warm-300.txt",
+                "classic",
+                Some(cold.clone()),
+                kosmeo::Hide::Types {
+                    node: Some(1),
+                    edge: None,
+                },
+                r#" hide={"node":"B"} moveKind=hide"#,
+            ),
+            // An engine without a warm start: visible nodes stay at previous, hidden ones placed
+            (
+                "tree-hide-still-300.txt",
+                "tree",
+                Some(cold),
+                kosmeo::Hide::Types {
+                    node: Some(1),
+                    edge: None,
+                },
+                r#" hide={"node":"B"} moveKind=hide"#,
+            ),
+        ];
+        for (name, preset, previous, hide, extra) in cases {
+            write_case(
+                &format!("{dir}/{name}"),
+                &edges,
+                &captions_of(nodes),
+                previous.as_deref(),
+                None,
+            );
+            let options = LayoutOptions {
+                hide,
+                previous,
+                move_kind: kosmeo::MoveKind::Hide,
+                ..LayoutOptions::named(preset).expect("a known preset")
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            _ = writeln!(
+                index,
+                "{name} {preset} {nodes} {:016x}{extra}{typed}",
+                hash(&result.positions)
+            );
+        }
+    }
+    // ---- end of 2.5D (track C)
+    // ---- planar start (track F): `kosmeo` (the centred planar start) and `compact` (the plain one) on a lab-size
+    // graph with no start passed, so each platform computes the start itself.
+    {
+        let (nodes, edges) = (60_u32, gnm(60, 120));
+        for preset in ["kosmeo", "compact"] {
+            let name = format!("{preset}-planar-gnm-{nodes}.txt");
+            let captions = captions_of(nodes);
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(nodes, edges.clone())
+            };
+            let options = LayoutOptions::named(preset).expect("a known preset");
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            _ = writeln!(
+                index,
+                "{name} {preset} {nodes} {:016x}",
+                hash(&result.positions)
+            );
+        }
+    }
+    // ---- end of planar start (track F)
+    // ---- Track D (3D on the force engine): `classic` with `dimensions: 3` on gnm 1,000 / 4,000, three floats a node;
+    // edge length 20 against the default radius 7, so the room growth and the sphere projection both run ----
+    {
+        let (nodes, edges) = (1_000_u32, gnm(1_000, 4_000));
+        let captions = captions_of(nodes);
+        let name = "classic-3d-gnm-1000.txt";
+        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+        let options = LayoutOptions {
+            dimensions: kosmeo::Dimensions::Three,
+            edge_length: 20.0,
+            ..LayoutOptions::named("classic").expect("a known preset")
+        };
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(nodes, edges)
+        };
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        _ = writeln!(
+            index,
+            "{name} classic {nodes} {:016x} dimensions=3 edgeLength=20",
+            hash(&result.positions)
+        );
+    }
+    // ---- End of track D ----
+    // `tree` in a wide frame turned to grow right (`treeDirection: auto`): a path of 120 with a leaf on each
+    {
+        let mut edges: Vec<[u32; 2]> = (0..119).map(|v| [v, v + 1]).collect();
+        edges.extend((0..120).map(|v| [v, 120 + v]));
+        let name = "tree-right-240.txt";
+        write_case(
+            &format!("{dir}/{name}"),
+            &edges,
+            &captions_of(240),
+            None,
+            None,
+        );
+        let input = GraphInput {
+            caption: Some(captions_of(240)),
+            ..GraphInput::new(240, edges.clone())
+        };
+        let options = LayoutOptions {
+            frame: Some([1280.0, 800.0]),
+            ..LayoutOptions::named("tree").expect("a known preset")
+        };
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        assert_eq!(result.chosen.tree_direction, Some("right"));
+        _ = writeln!(
+            index,
+            "{name} tree 240 {:016x} frameWidth=1280 frameHeight=800",
+            hash(&result.positions)
+        );
+    }
+    std::fs::write(format!("{dir}/expected.txt"), &index).expect("the directory exists");
+    print!("{index}");
+}

@@ -1,0 +1,25 @@
+[package]
+name = "kosmeo-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Python bindings for kosmeo"
+publish = false
+
+[lib]
+# The native module, `kosmeo._kosmeo`; the `kosmeo` package around it (python/kosmeo) adds the networkx and igraph
+# adapters in plain Python
+name = "_kosmeo"
+crate-type = ["cdylib"]
+doc = false
+
+[dependencies]
+# Renamed: the library itself is `kosmeo`, the name Python imports
+layout = { package = "kosmeo", path = "../../kosmeo" }
+pyo3 = { workspace = true, features = ["abi3-py312"] }
+
+[lints]
+workspace = true

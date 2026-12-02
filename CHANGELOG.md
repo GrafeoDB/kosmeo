@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to kosmeo, graph layout for node-link views.
+
+## [0.1.0] - 2026-12-02
+
+Energy engine release: the energy engine runs in Rust, in the browser (WASM) and in Python; the multilevel and layered engines and the planned layouts report that they aren't built yet. The planar-start presets need their start passed in as positions until the planar start is ported.
+
+### Added
+
+- **Eight presets are named**: `classic`, `kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress` and `multilevel`, plus seven planned layouts. Each returns `LayoutError::NotImplemented` until its engine is built.
+- **The force engine runs `classic` and `multilevel`**: coarsening by matching with Barnes-Hut forces; `classic` is ForceAtlas2 with grafeo-ui's settings and seed spiral, `multilevel` is sfdp-like. Natively they finish in 0.2 to 1.8 s on the shared ladder (1,000 to 9,001 nodes).
+- **`classic` takes a warm start**: `previous` (NaN for new nodes), `pinned`, `anchor` and `moveKind` (`"change"`, a mean move of at most 0.5 edge lengths, or `"hide"`, 1.5); the result stays in the caller's coordinates, pinned nodes keep their exact positions and new nodes start in rings around the anchor or beside their placed neighbours. In WASM, 20 to 50 new nodes join a 1,000-node graph in 8 to 12 ms and a 9,001-node graph in about 40 ms.
+- **Layouts fit a frame as drawn**: `frame` (WASM `frameWidth` and `frameHeight`) turns the layout's main axis onto the frame's long side, stretches it at most 1.09 towards the frame's aspect and pulls the outer 1 % of nodes in; `pushCap` optionally separates node circles as drawn. With a frame, `result()` skips the full measures unless `measures` asks for them.
+- **Pages that refuse WebAssembly still lay out**: the `kosmeo` entry falls back to a plain-JavaScript build of the same engine (wasm2js) when instantiating the module fails, with byte-identical positions; `backend()` reports `"wasm"` or `"js"`, and `kosmeo/js` imports the JS build directly. It is 266 KB gzipped and 1.8 to 2.4 times slower than WASM (9,001 nodes: 1.3 s against 0.7 s).
+- **Isolated nodes stay near the graph**: `classic` and `multilevel` pack smaller components and isolated nodes in to one edge length outside the main body, so a few strays no longer shrink the drawing when it is fitted to a view (`multilevel` at 9,001 nodes: median drawn edge 10 px to 111 px).
+- **networkx and igraph graphs lay out directly**: `kosmeo.networkx.layout(G)` returns a networkx `pos` dict and `kosmeo.igraph.layout(g)` an `igraph.Layout`, with node sizes and edge types read from named attributes; install with `kosmeo[networkx]` or `kosmeo[igraph]`.
+- **`init()` is quick**: the inlined module is decoded by `Uint8Array.fromBase64` or a plain loop, which cut `init()` from about 50 ms to 17 to 20 ms in Node.
+- **`result()` is bounded**: the projection and the measures spend at most `result_budget` candidate checks (default 4,000,000), so a caller's time cap holds; `measures.partial` marks counts cut short.
+- **Large graphs on energy presets lay out quickly**: from 1,000 nodes up, `kosmeo`, `tight`, `spectral`, `compact` and `smooth` hand the graph to the force engine instead of running for minutes.
+- **Large graphs start from Pivot MDS**: `Start::Pivot` (Pivot MDS refined by stress SGD), and stress pairs of edges plus 50 pivots above 1,000 nodes (0.9 MB at 9,001 nodes instead of 162 MB).
+- **Layouts are byte-identical on every platform**: native, WASM and Python give the same positions for the same input and seed; `kosmeo_core::math` replaces the platform's math functions, and CI compares native against WASM.
+- **WASM takes an options object**: `new Layout(nodeCount, edges, options)` with `Options` (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, resultBudget); the Python binding takes the same keyword arguments.
+- **Layouts with a 3D form have a 3D name**: `orbit`, `stack`, `cone`, `onion`, `bubble`, `islands` and `ball` are aliases for `focus`, `layered`, `tree`, `radial`, `balloon`, `grouped` and `circle` with `dimensions: 3`; either form works.
+- **The energy engine runs in Rust**: annealing over the weighted terms with the size floor grown until there is room, the spectral start, the hard projection and the measures; `spectral` and `stress` lay out on their own, the planar-start presets take their start as positions. On the lab's test graphs (15 to 36 nodes) a layout takes 0.4 to 2.6 s, 120 to 290 times faster than the Python prototype, with the same results for `kosmeo`.
+- **Input is checked**: an edge naming a missing node or an array of the wrong length is refused with the index and the lengths involved.
+- **Options are checked**: `compactness` outside 0 to 1, `floor_cap` below 1, a non-positive `edge_length` or rectangle aspect, and a non-finite start or weight are refused with `LayoutError::OptionOutOfRange`. Options the energy engine doesn't honour yet (`dimensions: Three`, `previous`, `pinned`, `main_node`, hidden types, `max_iterations`) return `LayoutError::Unsupported`, and graphs over 20,000 nodes return `LayoutError::TooLarge`.
+- **Dials turn the preset's weight**: a dial of 0.5 keeps the preset's own weight, and a term the preset switches off stays off (design section 2.3).
+- **The WASM package builds**: `scripts/build-wasm.sh` produces `kosmeo` with the module inlined as base64, 87 KB gzipped; `new Layout(nodeCount, edges, preset, seed, captions?, compactness?)` steps the energy engine, and `result()` returns the projected positions, crossings, overlaps and missed goals.
+- **Python bindings build**: `kosmeo.layout(node_count, edges, preset, seed, ...)` with captions, edge types, start, dials, weights and compactness, for Python 3.12 and later.
+
+---
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

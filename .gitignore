@@ -1,0 +1,31 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# WASM package
+crates/bindings/wasm/pkg/
+crates/bindings/wasm/pkg.building/
+crates/bindings/wasm/pkg.old/
+crates/bindings/wasm/pkg.new.list
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+crates/bindings/python/dist/
+# The native module and its debug symbols, written by `maturin develop`
+crates/bindings/python/python/kosmeo/_kosmeo.*
+
+# Lab caches
+lab/start-*.pkl
+
+# Editors, tools and local files
+.env
+.playwright-mcp/
+.vscode/
+.idea/
+*.swp
+.DS_Store

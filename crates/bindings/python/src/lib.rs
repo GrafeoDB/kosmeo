@@ -1,0 +1,447 @@
+//! # kosmeo-python
+//!
+//! The Python face of kosmeo, published to PyPI as `kosmeo`: this native module is `kosmeo._kosmeo`, re-exported by
+//! the `kosmeo` package (`python/kosmeo`), which adds the networkx and igraph adapters. The lab calls it to run the
+//! engine on its test set (`lab/iterate.py --engine rust`).
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+
+use layout::{
+    Dimensions, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, Measures, Preset, Start,
+    Switch, Term,
+};
+use pyo3::exceptions::{PyNotImplementedError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+
+fn to_py(error: LayoutError) -> PyErr {
+    match error {
+        LayoutError::NotImplemented { .. }
+        | LayoutError::EngineNotEnabled { .. }
+        | LayoutError::Unsupported { .. } => PyNotImplementedError::new_err(error.to_string()),
+        _ => PyValueError::new_err(error.to_string()),
+    }
+}
+
+/// `{name: value}` as `(term, value)` pairs; an unknown name is a `ValueError`.
+fn terms(by_name: Option<BTreeMap<String, f32>>) -> PyResult<Vec<(Term, f32)>> {
+    by_name
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, value)| Ok((name.parse::<Term>().map_err(to_py)?, value)))
+        .collect()
+}
+
+/// `None` (the preset's), `"spectral"`, `"planar"`, or a list of `(x, y)`.
+fn start(given: Option<&Bound<'_, PyAny>>) -> PyResult<Start> {
+    let Some(given) = given else {
+        return Ok(Start::Preset);
+    };
+    if let Ok(name) = given.extract::<String>() {
+        return match name.as_str() {
+            "preset" => Ok(Start::Preset),
+            "spectral" => Ok(Start::Spectral),
+            "planar" => Ok(Start::Planar),
+            "pivot" => Ok(Start::Pivot),
+            other => Err(PyValueError::new_err(format!(
+                "unknown start {other:?}; use \"spectral\", \"pivot\", \"planar\" or a list of (x, y)"
+            ))),
+        };
+    }
+    let points: Vec<(f32, f32)> = given.extract()?;
+    Ok(Start::Given(
+        points.into_iter().flat_map(|(x, y)| [x, y]).collect(),
+    ))
+}
+
+fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    for (key, value) in [
+        ("crossings", f64::from(m.crossings)),
+        ("min_cross_angle", f64::from(m.min_cross_angle)),
+        ("median_cross_angle", f64::from(m.median_cross_angle)),
+        ("shallowness", f64::from(m.shallowness)),
+        ("clash", f64::from(m.node_overlaps)),
+        ("node_edge", f64::from(m.node_edge)),
+        ("edge_edge", f64::from(m.edge_edge)),
+        ("label", f64::from(m.caption)),
+        ("angle", f64::from(m.angle)),
+        ("stress", f64::from(m.stress)),
+        ("spread", f64::from(m.spread)),
+        ("area", f64::from(m.area)),
+        ("box_area", f64::from(m.box_area)),
+        ("g_max", f64::from(m.g_max)),
+        ("outside", f64::from(m.outside)),
+        ("length_sum", f64::from(m.length_sum)),
+        ("length_mean", f64::from(m.length_mean)),
+        ("length_sq", f64::from(m.length_sq)),
+        ("centre", f64::from(m.centre)),
+        ("sibling", f64::from(m.sibling)),
+        ("steps", f64::from(m.steps)),
+        ("partial", f64::from(u8::from(m.partial))),
+    ] {
+        dict.set_item(key, value)?;
+    }
+    Ok(dict)
+}
+
+/// Lays out `node_count` nodes and `edges` as `(source, target)` pairs. Without `preset`, the layout is
+/// `kosmeo`; `classic` has parameters similar to forceatlas2, and a 3D name (`ball`) is an alias in 3D. Options set here win over the
+/// preset's: `dials` and `weights` by term name, `compactness`, and `start` (`"spectral"`, `"planar"` or a list of
+/// `(x, y)`). Returns a dict: `positions`
+/// (a list of `(x, y)`), `measures`, `target` and `floor` (L² per node) and `missed` (a list of `(goal, count)`).
+/// Also: `size` (each node's radius), `edge_length`, `motion` (`"fast"` or `"smooth"`), `max_iterations` and
+/// `result_budget` (candidate checks for the result's projection and measures). A warm start (`classic`): `previous`
+/// (each node's `(x, y)`, NaN for a new node), `pinned` (per node, `True` keeps its position), `anchor` (the node
+/// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
+/// lengths, or `"hide"`, 1.5). `tree_style` (`tree` only): `"compact"` (the default, as dot packs it) or `"tidy"`.
+/// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
+/// into them), `group` (per node, for `grouped`). `hide` (2.5D): `None`, `"auto"` or `{"node": name, "edge": name}`;
+/// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
+/// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `False` by default for now) with `band_width`, `detail`
+/// (`"auto"` or `"full"`) with `exact_below`, `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
+/// `hide_score_budget`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`. The dict also holds `layer`,
+/// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the chosen type and its candidates, or `None`) and
+/// `group_bounds`, `hide_candidates` and `hidden_types` (lists of the same dicts), and `drawn_as` with `drawn_reason`
+/// (the preset that drew the layout, and why when it isn't the one asked for).
+#[pyfunction(name = "layout")]
+#[pyo3(signature = (
+    node_count, edges, preset = "kosmeo", seed = 7, *, captions = None, edge_types = None, start = None,
+    dials = None, weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
+    edge_length = None, motion = None, max_iterations = None, result_budget = None, frame = None, push_cap = None, measures = None,
+    previous = None, pinned = None, anchor = None, move_kind = None, tree_style = None, dimensions = None,
+    types = None, node_types = None, group = None, hide = None, derived_cap = None, focus_rings = None,
+    leaf_stacking = None, block_width = None, subtree_rows = None, band_width = None, detail = None, exact_below = None, most_hidden_nodes = None,
+    most_hidden_edges = None, hide_relayout = None, hide_score_budget = None, simplex_up_to = None,
+    equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
+    tree_direction = None, circle_lift = None
+))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a Python call with keyword options"
+)]
+fn layout_graph<'py>(
+    py: Python<'py>,
+    node_count: u32,
+    edges: Vec<(u32, u32)>,
+    preset: &str,
+    seed: u64,
+    captions: Option<Vec<(f32, f32)>>,
+    edge_types: Option<Vec<u32>>,
+    start: Option<&Bound<'py, PyAny>>,
+    dials: Option<BTreeMap<String, f32>>,
+    weights: Option<BTreeMap<String, f32>>,
+    compactness: Option<f32>,
+    steps_per_node: u32,
+    project: bool,
+    size: Option<Vec<f32>>,
+    edge_length: Option<f32>,
+    motion: Option<&str>,
+    max_iterations: Option<u32>,
+    result_budget: Option<u64>,
+    frame: Option<(f32, f32)>,
+    push_cap: Option<f32>,
+    measures: Option<bool>,
+    previous: Option<Vec<(f32, f32)>>,
+    pinned: Option<Vec<bool>>,
+    anchor: Option<u32>,
+    move_kind: Option<&str>,
+    tree_style: Option<&str>,
+    dimensions: Option<u32>,
+    types: Option<Vec<String>>,
+    node_types: Option<Vec<u32>>,
+    group: Option<Vec<u32>>,
+    hide: Option<&Bound<'py, PyAny>>,
+    derived_cap: Option<u32>,
+    focus_rings: Option<&str>,
+    leaf_stacking: Option<&Bound<'py, PyAny>>,
+    block_width: Option<u32>,
+    subtree_rows: Option<&Bound<'py, PyAny>>,
+    band_width: Option<u32>,
+    detail: Option<&str>,
+    exact_below: Option<u32>,
+    most_hidden_nodes: Option<f32>,
+    most_hidden_edges: Option<f32>,
+    hide_relayout: Option<&Bound<'py, PyAny>>,
+    hide_score_budget: Option<u64>,
+    simplex_up_to: Option<u32>,
+    equal_swaps_up_to: Option<u32>,
+    x_simplex_up_to: Option<u32>,
+    sift_up_to: Option<u32>,
+    circle_start: Option<&str>,
+    tree_direction: Option<&str>,
+    circle_lift: Option<bool>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let types = types.unwrap_or_default();
+    let hide = hide_of(hide, &types)?;
+    let input = GraphInput {
+        caption: captions.map(|c| c.into_iter().map(|(w, h)| [w, h]).collect()),
+        edge_type: edge_types,
+        node_type: node_types,
+        group,
+        size,
+        ..GraphInput::new(node_count, edges.into_iter().map(|(a, b)| [a, b]).collect())
+    };
+    let defaults = LayoutOptions::named(preset).map_err(to_py)?;
+    let options = LayoutOptions {
+        edge_length: edge_length.unwrap_or(defaults.edge_length),
+        motion: motion
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .or(defaults.motion),
+        max_iterations,
+        result_budget: result_budget.unwrap_or(defaults.result_budget),
+        frame: frame.map(|(width, height)| [width, height]),
+        push_cap,
+        measures,
+        previous: previous.map(|p| p.into_iter().flat_map(|(x, y)| [x, y]).collect()),
+        pinned,
+        anchor,
+        move_kind: move_kind
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.move_kind),
+        tree_style: tree_style
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.tree_style),
+        dimensions: match dimensions {
+            None => defaults.dimensions,
+            Some(2) => Dimensions::Two,
+            Some(3) => Dimensions::Three,
+            Some(_) => return Err(PyValueError::new_err("dimensions is 2 or 3")),
+        },
+        hide,
+        leaf_stacking: switch_of(leaf_stacking, "leaf_stacking")?,
+        block_width: block_width.or(defaults.block_width),
+        subtree_rows: if subtree_rows.is_none_or(|v| v.is_none()) {
+            defaults.subtree_rows
+        } else {
+            switch_of(subtree_rows, "subtree_rows")?
+        },
+        band_width: band_width.or(defaults.band_width),
+        detail: detail
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.detail),
+        exact_below: exact_below.unwrap_or(defaults.exact_below),
+        most_hidden_nodes: most_hidden_nodes.unwrap_or(defaults.most_hidden_nodes),
+        most_hidden_edges: most_hidden_edges.unwrap_or(defaults.most_hidden_edges),
+        hide_relayout: switch_of(hide_relayout, "hide_relayout")?,
+        hide_score_budget: hide_score_budget.unwrap_or(defaults.hide_score_budget),
+        simplex_up_to: simplex_up_to.unwrap_or(defaults.simplex_up_to),
+        equal_swaps_up_to: equal_swaps_up_to.unwrap_or(defaults.equal_swaps_up_to),
+        x_simplex_up_to: x_simplex_up_to.unwrap_or(defaults.x_simplex_up_to),
+        sift_up_to: sift_up_to.unwrap_or(defaults.sift_up_to),
+        circle_start: circle_start
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.circle_start),
+        circle_lift: circle_lift.unwrap_or(defaults.circle_lift),
+        tree_direction: tree_direction
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.tree_direction),
+        derived_cap: derived_cap.unwrap_or(defaults.derived_cap),
+        focus_rings: focus_rings
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.focus_rings),
+        seed,
+        start: self::start(start)?,
+        dials: terms(dials)?,
+        weights: terms(weights)?,
+        compactness,
+        steps_per_node,
+        project,
+        ..defaults
+    };
+    let result = layout::layout(&input, &options).map_err(to_py)?;
+    let out = PyDict::new(py);
+    let dims = options.dimensions.count();
+    let positions: Vec<Vec<f32>> = result.positions.chunks(dims).map(<[f32]>::to_vec).collect();
+    out.set_item("positions", positions)?;
+    out.set_item("layer", result.layer.clone())?;
+    out.set_item("opacity", result.opacity.clone())?;
+    let derived: Vec<(u32, u32, u32)> = result.derived.iter().map(|d| (d[0], d[1], d[2])).collect();
+    out.set_item("derived", derived)?;
+    out.set_item("group_bounds", result.group_bounds.clone())?;
+    let hidden = match result.hidden.first() {
+        None => py.None().into_bound(py),
+        Some(chosen) => {
+            let one = hidden_dict(py, chosen, &types)?;
+            let candidates = result
+                .hide_candidates
+                .iter()
+                .map(|c| hidden_dict(py, c, &types))
+                .collect::<PyResult<Vec<_>>>()?;
+            one.set_item("candidates", candidates)?;
+            one.into_any()
+        }
+    };
+    out.set_item("hidden", hidden)?;
+    let listed = |list: &[HiddenType]| -> PyResult<Vec<Bound<'py, PyDict>>> {
+        list.iter().map(|h| hidden_dict(py, h, &types)).collect()
+    };
+    out.set_item("hide_candidates", listed(&result.hide_candidates)?)?;
+    out.set_item("hidden_types", listed(&result.hidden)?)?;
+    out.set_item("drawn_as", result.drawn_as)?;
+    let chosen = PyDict::new(py);
+    chosen.set_item("engine", result.chosen.engine)?;
+    match result.chosen.block_width {
+        Some(width) => {
+            let leaf = PyDict::new(py);
+            leaf.set_item("block_width", width)?;
+            chosen.set_item("leaf_stacking", leaf)?;
+        }
+        None => chosen.set_item("leaf_stacking", py.None())?,
+    }
+    match result.chosen.band_width {
+        Some(width) => {
+            let bands = PyDict::new(py);
+            bands.set_item("band_width", width)?;
+            chosen.set_item("subtree_rows", bands)?;
+        }
+        None => chosen.set_item("subtree_rows", py.None())?,
+    }
+    match result.chosen.hide_relayout {
+        Some(relayout) => {
+            let hide = PyDict::new(py);
+            hide.set_item("relayout", relayout)?;
+            hide.set_item("reason", result.drawn_reason)?;
+            chosen.set_item("hide", hide)?;
+        }
+        None => chosen.set_item("hide", py.None())?,
+    }
+    match result.chosen.circle_start {
+        Some(start) => {
+            let circle = PyDict::new(py);
+            circle.set_item("start", start)?;
+            circle.set_item("lift", result.chosen.circle_lift.unwrap_or(false))?;
+            chosen.set_item("circle", circle)?;
+        }
+        None => chosen.set_item("circle", py.None())?,
+    }
+    match result.chosen.tree_direction {
+        Some(direction) => {
+            let tree = PyDict::new(py);
+            tree.set_item("direction", direction)?;
+            chosen.set_item("tree", tree)?;
+        }
+        None => chosen.set_item("tree", py.None())?,
+    }
+    out.set_item("chosen", chosen)?;
+    out.set_item("drawn_reason", result.drawn_reason)?;
+    out.set_item("measures", measures_dict(py, &result.measures)?)?;
+    out.set_item("target", result.measures.target)?;
+    out.set_item("floor", result.measures.floor)?;
+    let missed: Vec<(String, u32)> = result
+        .missed
+        .iter()
+        .map(|m| (format!("{:?}", m.goal), m.count))
+        .collect();
+    out.set_item("missed", missed)?;
+    Ok(out)
+}
+
+/// An auto switch from `None` ("auto"), `True`, `False`, `"auto"`, `"on"` or `"off"`.
+fn switch_of(value: Option<&Bound<'_, PyAny>>, option: &'static str) -> PyResult<Switch> {
+    let Some(value) = value.filter(|v| !v.is_none()) else {
+        return Ok(Switch::Auto);
+    };
+    if let Ok(on) = value.extract::<bool>() {
+        return Ok(if on { Switch::On } else { Switch::Off });
+    }
+    let text: String = value.extract().map_err(|_| {
+        PyValueError::new_err(format!(
+            "{option} is True, False, \"auto\", \"on\" or \"off\""
+        ))
+    })?;
+    Switch::parse(option, &text).map_err(to_py)
+}
+
+/// `hide` as the engine takes it: `None`, `"auto"`, or a dict of type names resolved through `types`.
+fn hide_of(value: Option<&Bound<'_, PyAny>>, types: &[String]) -> PyResult<Hide> {
+    let Some(value) = value.filter(|v| !v.is_none()) else {
+        return Ok(Hide::None);
+    };
+    let wrong =
+        || PyValueError::new_err("hide is None, \"auto\" or {\"node\": name, \"edge\": name}");
+    if let Ok(text) = value.extract::<String>() {
+        return if text == "auto" {
+            Ok(Hide::Auto)
+        } else {
+            Err(wrong())
+        };
+    }
+    let named: BTreeMap<String, String> = value.extract().map_err(|_| wrong())?;
+    let index = |key: &str| -> PyResult<Option<u32>> {
+        named
+            .get(key)
+            .map(|name| {
+                types
+                    .iter()
+                    .position(|t| t == name)
+                    .and_then(|at| u32::try_from(at).ok())
+                    .ok_or_else(|| {
+                        PyValueError::new_err(format!(
+                            "hide.{key}: no type named {name:?} in types"
+                        ))
+                    })
+            })
+            .transpose()
+    };
+    if named.keys().any(|k| k != "node" && k != "edge") {
+        return Err(wrong());
+    }
+    match (index("node")?, index("edge")?) {
+        (None, None) => Ok(Hide::None),
+        (node, edge) => Ok(Hide::Types { node, edge }),
+    }
+}
+
+/// One hidden type or candidate: `kind`, `type` (its name, or its index without names), `score`, `hidden_nodes`.
+fn hidden_dict<'py>(
+    py: Python<'py>,
+    h: &HiddenType,
+    types: &[String],
+) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    dict.set_item("kind", if h.node { "node" } else { "edge" })?;
+    match types.get(h.type_index as usize) {
+        Some(name) => dict.set_item("type", name)?,
+        None => dict.set_item("type", h.type_index)?,
+    }
+    dict.set_item("score", h.score)?;
+    dict.set_item("hidden_nodes", h.hidden_nodes)?;
+    dict.set_item("eligible", h.eligible)?;
+    Ok(dict)
+}
+
+/// kosmeo's native module; `import kosmeo` re-exports it.
+#[pymodule]
+#[pyo3(name = "_kosmeo")]
+fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(layout_graph, module)?)?;
+    module.add(
+        "PRESETS",
+        Preset::ALL.iter().map(|p| p.name()).collect::<Vec<_>>(),
+    )?;
+    module.add(
+        "ALIASES_3D",
+        Preset::ALL
+            .iter()
+            .filter_map(|p| p.name_3d().map(|alias| (alias, p.name())))
+            .collect::<BTreeMap<_, _>>(),
+    )?;
+    Ok(())
+}

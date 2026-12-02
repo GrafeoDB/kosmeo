@@ -1,0 +1,18 @@
+[package]
+name = "kosmeo-energy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The energy engine of kosmeo: weighted terms minimised by annealing or SGD and Adam"
+
+[dependencies]
+kosmeo-core.workspace = true
+
+[dev-dependencies]
+kosmeo-test-graphs = { path = "../kosmeo-test-graphs" }
+
+[lints]
+workspace = true

@@ -1,0 +1,41 @@
+[build-system]
+requires = ["maturin>=1.11.5"]
+build-backend = "maturin"
+
+[project]
+name = "kosmeo"
+version = "0.1.0"
+description = "Graph layout for node-link views, from Rust"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12"
+authors = [{ name = "S.T. Grond" }]
+keywords = ["graph", "layout", "graph-drawing", "visualization"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+
+[project.urls]
+Homepage = "https://github.com/GrafeoDB/kosmeo"
+Repository = "https://github.com/GrafeoDB/kosmeo"
+
+[project.optional-dependencies]
+networkx = ["networkx>=3.4"]
+igraph = ["igraph>=0.11"]
+
+[tool.maturin]
+features = ["pyo3/extension-module", "pyo3/abi3-py312"]
+module-name = "kosmeo._kosmeo"
+python-source = "python"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

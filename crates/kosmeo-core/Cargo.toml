@@ -1,0 +1,15 @@
+[package]
+name = "kosmeo-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Shared parts of kosmeo: input, options, output, graph, shapes and the Engine trait"
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

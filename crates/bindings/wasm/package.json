@@ -1,0 +1,46 @@
+{
+  "name": "kosmeo",
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Graph layout for node-link views, compiled to WebAssembly, with a plain-JavaScript build for pages that refuse it",
+  "keywords": ["graph", "layout", "graph-drawing", "wasm", "webassembly"],
+  "author": "S.T. Grond",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GrafeoDB/kosmeo.git",
+    "directory": "crates/bindings/wasm"
+  },
+  "bugs": {
+    "url": "https://github.com/GrafeoDB/kosmeo/issues"
+  },
+  "homepage": "https://github.com/GrafeoDB/kosmeo",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./js": {
+      "types": "./js/index.d.ts",
+      "default": "./js/index.js"
+    },
+    "./wasm": {
+      "types": "./kosmeo.d.ts",
+      "default": "./kosmeo.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "kosmeo.js",
+    "kosmeo.d.ts",
+    "js/",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "sideEffects": [
+    "./js/kosmeo.js"
+  ]
+}

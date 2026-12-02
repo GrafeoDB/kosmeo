@@ -1,0 +1,19 @@
+[package]
+name = "kosmeo-test-graphs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The test graphs kosmeo and grafeo-ui share (test-graphs.md); for tests and benchmarks only"
+publish = false
+
+[dependencies]
+kosmeo-core.workspace = true
+
+[dev-dependencies]
+kosmeo = { workspace = true, features = ["energy", "multilevel", "layered"] }
+
+[lints]
+workspace = true

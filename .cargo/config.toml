@@ -1,0 +1,10 @@
+# Dependency cooldown: resolution skips crate versions published in the last
+# 3 days, so a release that is pulled soon after it ships never reaches the
+# lockfile. Versions already in Cargo.lock stay.
+[registry]
+global-min-publish-age = "3 days"
+
+# simd128 for the WASM build (Chrome 91+, Firefox 89+, Safari 16.4+); the layout's
+# pair loops are where SIMD pays off (design section 13).
+[target.wasm32-unknown-unknown]
+rustflags = ['-C', 'target-feature=+simd128']

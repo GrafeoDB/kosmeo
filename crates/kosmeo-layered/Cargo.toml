@@ -1,0 +1,18 @@
+[package]
+name = "kosmeo-layered"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The layered engine of kosmeo: layers, orderings and trees"
+
+[dependencies]
+kosmeo-core.workspace = true
+
+[dev-dependencies]
+kosmeo-test-graphs = { path = "../kosmeo-test-graphs" }
+
+[lints]
+workspace = true

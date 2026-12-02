@@ -1,0 +1,68 @@
+# Pre-commit hooks for kosmeo
+# Install: cargo install prek && prek install
+# Run manually: prek run --all-files
+# Docs: https://github.com/j178/prek
+
+default_install_hook_types: [pre-commit]
+default_stages: [pre-commit]
+
+repos:
+  # Built-in prek hooks
+  - repo: builtin
+    hooks:
+      - id: trailing-whitespace
+        exclude: '\.md$'
+      - id: end-of-file-fixer
+        exclude: '\.md$'
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ['--maxkb=1000']
+
+  # Typo checker
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.50.3
+    hooks:
+      - id: typos
+
+  # Local Rust hooks
+  - repo: local
+    hooks:
+      # rustfmt on the staged Rust files only; CI checks the whole tree
+      - id: cargo-fmt
+        name: rustfmt
+        entry: rustfmt --edition 2024
+        language: system
+        types: [rust]
+
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --workspace --all-targets -- -D warnings
+        language: system
+        files: '(\.rs|Cargo\.(toml|lock))$'
+        pass_filenames: false
+
+      - id: cargo-deny
+        name: cargo deny
+        entry: cargo deny check
+        language: system
+        files: ^Cargo\.(toml|lock)$
+        pass_filenames: false
+
+  # Python hooks (the Python package; the lab is a prototype in its own compact style)
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check --fix
+        language: system
+        types: [python]
+        exclude: ^lab/
+
+      - id: ruff-format
+        name: ruff format
+        entry: ruff format
+        language: system
+        types: [python]
+        exclude: ^lab/

@@ -1,0 +1,152 @@
+//! What a layout returns (design section 3).
+
+/// The result of a layout.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayoutResult {
+    /// `dimensions` floats per node: x, y (and z).
+    pub positions: Vec<f32>,
+    /// Per node: 0 visible, -1 the first hidden layer, -2 the second.
+    pub layer: Vec<i8>,
+    /// Per node: 1 visible, 0.25 hidden by default.
+    pub opacity: Vec<f32>,
+    /// `[a, b, via]`: a dashed a-b edge through hidden node `via`.
+    pub derived: Vec<[u32; 3]>,
+    /// With `hide`: the types hidden, one per layer below the visible one (one in 0.1.0).
+    pub hidden: Vec<HiddenType>,
+    /// With `hide: Auto`: every type scored, the chosen one among them, best first.
+    pub hide_candidates: Vec<HiddenType>,
+    /// `grouped`: per group (in increasing group number), its box: `dimensions` floats of the low corner, then
+    /// `dimensions` of the high corner.
+    pub group_bounds: Vec<f32>,
+    /// The preset that drew the layout (set by the facade): the one asked for, or the one it was routed to.
+    pub drawn_as: &'static str,
+    /// Why the layout was drawn as another preset than the one asked for; empty when it wasn't.
+    pub drawn_reason: &'static str,
+    /// What the automatic settings chose, to read or to pin for a reproducible run (design section 2).
+    pub chosen: Chosen,
+    /// The measures of section 9.1.
+    pub measures: Measures,
+    /// The goals the layout could not meet.
+    pub missed: Vec<MissedGoal>,
+}
+
+/// The measures reported with every layout (design section 9.1).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Measures {
+    /// Crossing edge pairs.
+    pub crossings: u32,
+    /// The sharpest crossing, in degrees.
+    pub min_cross_angle: f32,
+    /// The median crossing angle, in degrees.
+    pub median_cross_angle: f32,
+    /// The sum over crossings of cos² of their angle.
+    pub shallowness: f32,
+    /// Overlapping node boxes.
+    pub node_overlaps: u32,
+    /// Nodes on an edge they don't touch.
+    pub node_edge: u32,
+    /// Edges through captions.
+    pub caption: u32,
+    /// Stress, normalised to the mean edge length.
+    pub stress: f32,
+    /// The area the nodes fill by their shape, per node, in L².
+    pub area: f32,
+    /// The bounding box per node, in L².
+    pub box_area: f32,
+    /// The farthest node's gauge against the layout's own shape.
+    pub g_max: f32,
+    /// The share of nodes beyond gauge 1.
+    pub outside: f32,
+    /// Total edge length, in L.
+    pub length_sum: f32,
+    /// Edge pairs that neither meet nor cross but come too close.
+    pub edge_edge: u32,
+    /// Edge pairs at a node closer than the minimum angle.
+    pub angle: u32,
+    /// Mean edge length, in L.
+    pub length_mean: f32,
+    /// Sum of squared edge lengths, in L².
+    pub length_sq: f32,
+    /// How uneven edge lengths are: their standard deviation over their mean.
+    pub spread: f32,
+    /// The main node's distance from the centre, in mean edge lengths.
+    pub centre: f32,
+    /// The mean distance between siblings, in mean edge lengths, weighted by how alike they are.
+    pub sibling: f32,
+    /// The target area per node the size was set to, in L².
+    pub target: f32,
+    /// The size floor per node (compactness 1), in L².
+    pub floor: f32,
+    /// Optimiser steps run.
+    pub steps: u32,
+    /// Whether the work budget ran out while measuring: crossings are then an estimate and the other counts lower
+    /// bounds.
+    pub partial: bool,
+    /// 3D: crossings as seen from the default camera (looking down z).
+    pub view_crossings: u32,
+    /// 3D: of those, the ones whose edges are apart in depth by at least a node's diameter.
+    pub depth_separated: u32,
+    /// 3D: the extent along the smallest principal axis over that along the largest.
+    pub thickness: f32,
+}
+
+/// What the automatic settings chose for a layout (design section 2): each field set by the layouts it applies to,
+/// `None` elsewhere. Every choice has an option that pins it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Chosen {
+    /// The engine that drew it: `"energy"`, `"multilevel"` or `"layered"` (pinned by `detail` and the preset).
+    pub engine: &'static str,
+    /// `tree` and `radial` with leaf stacking: the block width kept, `Some(0)` for no blocks (`block_width`).
+    pub block_width: Option<u32>,
+    /// `tree` with subtree rows: the band width kept in L, `Some(0)` for no bands (`band_width`).
+    pub band_width: Option<u32>,
+    /// `hide` in a fresh run: whether the visible part was relaid out rather than kept still (`hide_relayout`).
+    pub hide_relayout: Option<bool>,
+    /// `circle`: the start order kept, `"depth-first"`, `"greedy"` or `"input"` (`circle_start`).
+    pub circle_start: Option<&'static str>,
+    /// `circle`: whether nodes an edge skims were lifted off the ring (`circle_lift`).
+    pub circle_lift: Option<bool>,
+    /// `tree`: the way it grows, `"down"` or `"right"` (`tree_direction`).
+    pub tree_direction: Option<&'static str>,
+}
+
+/// A node or edge type hidden on a lower layer, or a candidate for it (design section 8).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HiddenType {
+    /// A node type (`true`) or an edge type.
+    pub node: bool,
+    /// The type's index into the caller's type names.
+    pub type_index: u32,
+    /// Crossings removed per hidden edge, on the layout with positions fixed.
+    pub score: f32,
+    /// Nodes it hides (0 for an edge type).
+    pub hidden_nodes: u32,
+    /// Whether `auto` may choose it: it leaves at least half the nodes and half the edges visible, and an edge.
+    pub eligible: bool,
+}
+
+/// A goal the layout could not meet, and by how much (design section 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissedGoal {
+    /// The goal.
+    pub goal: Goal,
+    /// Violations left.
+    pub count: u32,
+}
+
+/// The goals a layout reports on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goal {
+    /// Node boxes overlap.
+    NodeOverlap,
+    /// A node sits on an edge it doesn't touch.
+    NodeEdge,
+    /// An edge runs through a caption.
+    Caption,
+    /// More crossings than the preset's target.
+    Crossings,
+    /// Nodes outside the shape.
+    Shape,
+    /// Pinned nodes overlap.
+    Pinned,
+}

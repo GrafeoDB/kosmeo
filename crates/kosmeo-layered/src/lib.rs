@@ -1,0 +1,1118 @@
+//! # kosmeo-layered
+//!
+//! The layered engine (design section 6.4): cycles removed, nodes assigned to layers, the order within each layer
+//! chosen for few crossings, then coordinates. It draws the planned layered layout and the three trees (tidy, radial
+//! and balloon), and gives the circle its order around the rim. You probably want the `kosmeo` crate.
+//!
+//! ## Modules
+//!
+//! - [`cycles`]: cycle removal
+//! - [`layers`]: layer assignment
+//! - [`order`]: crossing reduction within layers, and the cyclic order for the circle
+//! - [`coords`]: coordinate assignment
+//! - [`trees`]: tidy, radial and balloon trees
+
+#![forbid(unsafe_code)]
+
+mod bands;
+pub mod coords;
+pub mod cycles;
+pub mod layers;
+pub mod order;
+pub mod ring;
+pub mod trees;
+
+use kosmeo_core::boxes::Boxes;
+use kosmeo_core::budget::Budget;
+use kosmeo_core::geometry::Point;
+use kosmeo_core::measure::measure;
+use kosmeo_core::output::{LayoutResult, Measures};
+use kosmeo_core::pairs::Pairs;
+use kosmeo_core::project::missed;
+use kosmeo_core::{
+    Dimensions, Engine, Graph, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Result, Shape,
+    Step, Switch, TreeStyle, math,
+};
+
+/// Between two nodes in a row, beyond their boxes, in edge lengths (as dot's `nodesep` is half its `ranksep`).
+pub const NODE_GAP: f64 = 0.5;
+/// Between two trees of a forest, in edge lengths.
+pub const TREE_GAP: f64 = 1.0;
+/// Beside a virtual node (a long edge passing through a layer), in edge lengths.
+pub const EDGE_GAP: f64 = 0.25;
+
+/// Starts a layout of `input` with the layered engine.
+///
+/// # Errors
+///
+/// [`LayoutError::Unsupported`] for an option this engine doesn't honour yet, and [`LayoutError::NotImplemented`]
+/// for the presets of another engine.
+pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
+    let layout = options.preset.name();
+    if let Some(option) = [
+        ("dimensions", options.dimensions != Dimensions::Two),
+        ("previous", options.previous.is_some()),
+        ("pinned", options.pinned.is_some()),
+        ("anchor", options.anchor.is_some()),
+        ("hide", options.hide != Hide::None),
+    ]
+    .into_iter()
+    .find_map(|(option, set)| set.then_some(option))
+    {
+        return Err(LayoutError::Unsupported { option, layout });
+    }
+    match options.preset {
+        Preset::Tree | Preset::Layered | Preset::Radial | Preset::Balloon | Preset::Circle => {
+            Ok(Box::new(Placed::new(input, options)))
+        }
+        _ => Err(LayoutError::NotImplemented { layout }),
+    }
+}
+
+/// A layout placed at once (`tree`, `layered`, `circle`), so the first step is the last.
+struct Placed {
+    graph: Graph,
+    boxes: Boxes,
+    p: Vec<Point>,
+    flat: Vec<f32>,
+    edge_length: f64,
+    result_budget: u64,
+    measures: bool,
+    chosen: kosmeo_core::Chosen,
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "positions are reported in f32; layouts stay far inside its range"
+)]
+fn narrow(value: f64) -> f32 {
+    value as f32
+}
+
+impl Placed {
+    fn new(input: &GraphInput, options: &LayoutOptions) -> Self {
+        let graph = Graph::new(input);
+        let boxes = Boxes::new(input);
+        let n = graph.node_count();
+        let length = f64::from(options.edge_length);
+        let half: Vec<f64> = (0..n)
+            .map(|v| boxes.radius[v].max(boxes.caption[v][0] / 2.0))
+            .collect();
+        let mut chosen = kosmeo_core::Chosen {
+            engine: "layered",
+            ..kosmeo_core::Chosen::default()
+        };
+        let stacking =
+            (options.leaf_stacking != Switch::Off).then_some(trees::stack::Stacking::Fan);
+        let mut p = match options.preset {
+            Preset::Layered => layered(input, &half, length, options),
+            Preset::Circle => {
+                let (p, start) = circle(input, &boxes.radius, &half, length, options);
+                chosen.circle_start = Some(start);
+                chosen.circle_lift = Some(options.circle_lift);
+                p
+            }
+            Preset::Tree => {
+                let (p, width, band) = tree_choose(input, &graph, &half, length, options, stacking);
+                chosen.block_width = stacking.map(|_| width);
+                chosen.band_width = (options.subtree_rows != Switch::Off).then_some(band);
+                let (p, direction) = directed(p, &half, &input.edges, options);
+                chosen.tree_direction = Some(direction);
+                p
+            }
+            Preset::Radial => {
+                let (p, width) = radial_choose(input, &graph, &half, length, options, stacking);
+                chosen.block_width = stacking.map(|_| width);
+                p
+            }
+            _ => tree(input, &graph, &half, length, options),
+        };
+        centre(&mut p);
+        let flat = p
+            .iter()
+            .flat_map(|q| [narrow(q[0]), narrow(q[1])])
+            .collect();
+        Self {
+            graph,
+            boxes,
+            p,
+            flat,
+            edge_length: length,
+            result_budget: options.result_budget,
+            measures: options.measures.unwrap_or(options.frame.is_none()),
+            chosen,
+        }
+    }
+}
+
+/// `tree`: each component's spanning tree from its root, each depth a row L apart, placed tidy or compact
+/// (`tree_style`), the trees left to right, the largest first, each just clear of the one before.
+fn tree(
+    input: &GraphInput,
+    graph: &Graph,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+) -> Vec<Point> {
+    let n = graph.node_count();
+    let forest = trees::forest(input, graph, options.main_node.map(|m| m as usize));
+    let mut p = vec![[0.0; 2]; n];
+    let mut right_edge = f64::NEG_INFINITY;
+    for (part, root) in &forest.parts {
+        let gap = NODE_GAP * length;
+        // Each part on its own: rows for `tree`, rings for `radial`, nested circles for `balloon`
+        let local: Vec<Point> = match options.preset {
+            Preset::Radial => {
+                trees::radial::place(&forest.children, &forest.depth, *root, half, length, gap)
+            }
+            Preset::Balloon => trees::balloon::place(&forest.children, *root, half, length, gap),
+            _ => {
+                let x = match options.tree_style {
+                    TreeStyle::Tidy => trees::tidy::place(&forest.children, *root, half, gap),
+                    TreeStyle::Compact => {
+                        compact(&forest, *root, half, gap, options.x_simplex_up_to as usize)
+                    }
+                };
+                (0..n)
+                    .map(|v| [x[v], -f64::from(forest.depth[v]) * length])
+                    .collect()
+            }
+        };
+        let left = part
+            .iter()
+            .map(|&v| local[v][0] - half[v])
+            .fold(f64::INFINITY, f64::min);
+        let right = part
+            .iter()
+            .map(|&v| local[v][0] + half[v])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let offset = if right_edge.is_finite() {
+            right_edge + TREE_GAP * length - left
+        } else {
+            -left
+        };
+        for &v in part {
+            p[v] = [local[v][0] + offset, local[v][1]];
+        }
+        right_edge = right + offset;
+    }
+    p
+}
+
+/// The aspect (width over height) a stacked tree aims for without a frame.
+const ASPECT: f64 = 4.0 / 3.0;
+/// Leaves to a block's top row the search for the aspect tries; past the widest block, no stacking.
+const ACROSS: [usize; 14] = [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192];
+
+/// `tree` with leaf stacking (`stacking`, none for every leaf in its row): the blocks' width is searched on the tidy
+/// placement for the drawing nearest the frame's aspect (or [`ASPECT`]), or taken from `block_width`; with
+/// `leaf_stacking: Auto` the blocks are kept only when they beat the tree without, in its own style. Public for the
+/// measurements, which compare the styles of stacking.
+#[doc(hidden)]
+pub fn tree_stacked(
+    input: &GraphInput,
+    graph: &Graph,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+    stacking: Option<trees::stack::Stacking>,
+) -> Vec<Point> {
+    tree_choose(input, graph, half, length, options, stacking).0
+}
+
+/// Band widths, in L, the search for subtree rows tries; past the widest drawing, no bands.
+const BANDS: [u32; 14] = [4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384];
+
+/// [`tree_stacked`] with subtree rows (`subtree_rows`): the drawing with the block width kept (0 for none) and the
+/// band width kept in L (0 for none). The band width is searched for the drawing nearest the frame's aspect (or
+/// [`ASPECT`]), or taken from `band_width`; with `subtree_rows: Auto` the bands are kept only when they beat the
+/// drawing without by the same key as leaf blocks.
+fn tree_choose(
+    input: &GraphInput,
+    graph: &Graph,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+    stacking: Option<trees::stack::Stacking>,
+) -> (Vec<Point>, u32, u32) {
+    let (p, width, stack) = tree_blocks(input, graph, half, length, options, stacking);
+    if options.subtree_rows == Switch::Off {
+        return (p, width, 0);
+    }
+    let forest = trees::forest(input, graph, options.main_node.map(|m| m as usize));
+    let target = options
+        .frame
+        .map_or(ASPECT, |[w, h]| f64::from(w) / f64::from(h).max(1.0));
+    let extent = |p: &[Point]| -> [f64; 2] {
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for (q, &h) in p.iter().zip(half) {
+            for k in 0..2 {
+                low[k] = low[k].min(q[k] - h);
+                high[k] = high[k].max(q[k] + h);
+            }
+        }
+        [high[0] - low[0], (high[1] - low[1]).max(1e-9)]
+    };
+    let widest = extent(&p)[0] / length;
+    let candidates: Vec<u32> = match options.band_width {
+        Some(band) => vec![band.max(1)],
+        None => BANDS
+            .into_iter()
+            .filter(|&b| f64::from(b) < widest)
+            .collect(),
+    };
+    let miss = |p: &[Point]| -> f64 {
+        let [w, h] = extent(p);
+        math::ln(w / h / target).abs()
+    };
+    // Narrow bands make a tall drawing, wide ones a wide drawing: the miss falls then rises with the width, so stop
+    // after two widths that don't improve
+    let mut best: Option<(f64, u32, Vec<Point>)> = None;
+    let mut worse = 0;
+    for band in candidates {
+        let banded = rows(
+            &forest,
+            half,
+            length,
+            options,
+            stack,
+            Some(f64::from(band) * length),
+        );
+        let score = miss(&banded);
+        if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
+            best = Some((score, band, banded));
+            worse = 0;
+        } else {
+            worse += 1;
+            if worse == 2 {
+                break;
+            }
+        }
+    }
+    match best {
+        Some((_, band, banded))
+            if options.subtree_rows == Switch::On
+                || quality(&banded, half, &input.edges, options.frame, false)
+                    < quality(&p, half, &input.edges, options.frame, false) =>
+        {
+            (banded, width, band)
+        }
+        _ => (p, width, 0),
+    }
+}
+
+/// The block widths to try: the one given, or the search's.
+fn widths(options: &LayoutOptions, widest: usize) -> Vec<usize> {
+    match options.block_width {
+        Some(width) => vec![width.max(1) as usize],
+        None => ACROSS.into_iter().filter(|&a| a < widest).collect(),
+    }
+}
+
+/// The leaf blocks of [`tree_stacked`]: the drawing, the block width kept (0 for none) and the stacking it was drawn
+/// with.
+#[allow(clippy::type_complexity, reason = "the drawing and how it was drawn")]
+fn tree_blocks(
+    input: &GraphInput,
+    graph: &Graph,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+    stacking: Option<trees::stack::Stacking>,
+) -> (Vec<Point>, u32, Option<(usize, trees::stack::Stacking)>) {
+    let Some(style) = stacking else {
+        return (tree(input, graph, half, length, options), 0, None);
+    };
+    let forest = trees::forest(input, graph, options.main_node.map(|m| m as usize));
+    let widest = forest
+        .children
+        .iter()
+        .map(|kids| {
+            kids.iter()
+                .filter(|&&c| forest.children[c as usize].is_empty())
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    let target = options
+        .frame
+        .map_or(ASPECT, |[w, h]| f64::from(w) / f64::from(h).max(1.0));
+    let miss = |p: &[Point]| -> f64 {
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for (q, &h) in p.iter().zip(half) {
+            for k in 0..2 {
+                low[k] = low[k].min(q[k] - h);
+                high[k] = high[k].max(q[k] + h);
+            }
+        }
+        let aspect = (high[0] - low[0]) / (high[1] - low[1]).max(1e-9);
+        math::ln(aspect / target).abs()
+    };
+    // The block widths, nearest the aspect first; with blocks the rows are always the tidy walk (see `rows_once`),
+    // so the search's placements are the final ones. The miss falls then rises with the width: stop after two
+    // widths that don't improve
+    let mut best: Option<(f64, usize, Vec<Point>)> = None;
+    let mut worse = 0;
+    for across in widths(options, widest) {
+        let p = rows(&forest, half, length, options, Some((across, style)), None);
+        let score = miss(&p);
+        if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
+            best = Some((score, across, p));
+            worse = 0;
+        } else {
+            worse += 1;
+            if worse == 2 {
+                break;
+            }
+        }
+    }
+    let width = |across: usize| u32::try_from(across).unwrap_or(u32::MAX);
+    if options.leaf_stacking == Switch::On
+        && let Some((_, across, stacked)) = best
+    {
+        return (stacked, width(across), Some((across, style)));
+    }
+    // Never worse than no blocks in the tree's own style (Steven, 2026-12-01): kept only when it puts fewer nodes
+    // on edges (with a frame: fewer overlaps plus nodes on edges as drawn), then when it is narrower
+    let plain = rows(&forest, half, length, options, None, None);
+    match best {
+        Some((_, across, stacked))
+            if quality(&stacked, half, &input.edges, options.frame, false)
+                < quality(&plain, half, &input.edges, options.frame, false) =>
+        {
+            (stacked, width(across), Some((across, style)))
+        }
+        _ => (plain, 0, None),
+    }
+}
+
+/// `tree` turned to grow right (depth along x, the first child on top) when `tree_direction` asks, or with `Auto`
+/// when a frame is given and draws the turned tree with fewer overlaps plus nodes on edges; otherwise as placed.
+fn directed(
+    p: Vec<Point>,
+    half: &[f64],
+    edges: &[[u32; 2]],
+    options: &LayoutOptions,
+) -> (Vec<Point>, &'static str) {
+    let turned = |p: &[Point]| -> Vec<Point> { p.iter().map(|q| [-q[1], -q[0]]).collect() };
+    match (options.tree_direction, options.frame) {
+        (kosmeo_core::TreeDirection::Right, _) => (turned(&p), "right"),
+        (kosmeo_core::TreeDirection::Auto, Some(frame)) => {
+            let right = turned(&p);
+            let drawn = |q: &[Point]| quality(q, half, edges, Some(frame), false).1;
+            if drawn(&right) < drawn(&p) {
+                (right, "right")
+            } else {
+                (p, "down")
+            }
+        }
+        _ => (p, "down"),
+    }
+}
+
+/// How a drawing with leaf blocks compares with one without, lower better: crossings, then nodes on edges (with a
+/// frame, overlaps plus nodes on edges as drawn, fitted to it), then its width (`round`: its longer side).
+fn quality(
+    p: &[Point],
+    half: &[f64],
+    edges: &[[u32; 2]],
+    frame: Option<[f32; 2]>,
+    round: bool,
+) -> (u64, u64, u64) {
+    let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for (q, &h) in p.iter().zip(half) {
+        for k in 0..2 {
+            low[k] = low[k].min(q[k] - h);
+            high[k] = high[k].max(q[k] + h);
+        }
+    }
+    let (width, height) = (high[0] - low[0], high[1] - low[1]);
+    let count = match frame {
+        Some([w, h]) => {
+            let scale = (f64::from(w) / width.max(1e-9)).min(f64::from(h) / height.max(1e-9));
+            let drawn: Vec<Point> = p.iter().map(|q| [q[0] * scale, q[1] * scale]).collect();
+            let (overlaps, hits) = kosmeo_core::measure::drawn_overlaps(&drawn, half, edges);
+            u64::from(overlaps) + u64::from(hits)
+        }
+        None => u64::from(kosmeo_core::measure::drawn_overlaps(p, half, edges).1),
+    };
+    let side = if round { width.max(height) } else { width };
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a width in layout units"
+    )]
+    let wide = side.max(0.0) as u64;
+    let crossed = kosmeo_core::measure::crossings(p, edges, &mut Budget::new(QUALITY_CHECKS))
+        .map_or(u64::MAX, u64::from);
+    (crossed, count, wide)
+}
+
+/// Candidate checks the never-worse comparison may spend on crossings; past it a drawing counts as crossing most.
+const QUALITY_CHECKS: u64 = 20_000_000;
+
+/// `radial` with leaf stacking (`stacking`, none for every leaf on its ring): each node's leaves beyond the block
+/// width in a fan block inside its wedge (see [`trees::stack::Stacked::place_radial`]), the width searched for the
+/// smallest drawing or taken from `block_width`; with `leaf_stacking: Auto` kept only when it beats radial without.
+/// Public for the measurements.
+#[doc(hidden)]
+pub fn radial_stacked(
+    input: &GraphInput,
+    graph: &Graph,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+    stacking: Option<trees::stack::Stacking>,
+) -> Vec<Point> {
+    radial_choose(input, graph, half, length, options, stacking).0
+}
+
+/// [`radial_stacked`], with the block width kept (0 for none).
+fn radial_choose(
+    input: &GraphInput,
+    graph: &Graph,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+    stacking: Option<trees::stack::Stacking>,
+) -> (Vec<Point>, u32) {
+    let forest = trees::forest(input, graph, options.main_node.map(|m| m as usize));
+    let Some(style) = stacking else {
+        return (radial_rows(&forest, half, length, None), 0);
+    };
+    let widest = forest
+        .children
+        .iter()
+        .map(|kids| {
+            kids.iter()
+                .filter(|&&c| forest.children[c as usize].is_empty())
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    // The drawing's extent: the longer side of its box
+    let extent = |p: &[Point]| {
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for q in p {
+            for k in 0..2 {
+                low[k] = low[k].min(q[k]);
+                high[k] = high[k].max(q[k]);
+            }
+        }
+        (high[0] - low[0]).max(high[1] - low[1])
+    };
+    let plain = radial_rows(&forest, half, length, None);
+    let always = options.leaf_stacking == Switch::On;
+    let mut best: (f64, Option<usize>) = (
+        if always {
+            f64::INFINITY
+        } else {
+            extent(&plain)
+        },
+        None,
+    );
+    let mut worse = 0;
+    for across in widths(options, widest) {
+        let size = extent(&radial_rows(&forest, half, length, Some((across, style))));
+        if size < best.0 {
+            best = (size, Some(across));
+            worse = 0;
+        } else {
+            worse += 1;
+            if worse == 2 {
+                break;
+            }
+        }
+    }
+    let Some(across) = best.1 else {
+        return (plain, 0);
+    };
+    let stacked = radial_rows(&forest, half, length, Some((across, style)));
+    let width = u32::try_from(across).unwrap_or(u32::MAX);
+    // Never worse than no blocks (as for `tree`), unless stacking is asked for outright
+    if always
+        || quality(&stacked, half, &input.edges, options.frame, true)
+            < quality(&plain, half, &input.edges, options.frame, true)
+    {
+        (stacked, width)
+    } else {
+        (plain, 0)
+    }
+}
+
+/// The rings of `radial` for every part of `forest`, with leaf blocks when `stack` is set, the parts side by side. A
+/// parent whose leaves don't fit its block keeps them on the ring, and the rings are laid out again, up to
+/// [`RESTACK`] times.
+fn radial_rows(
+    forest: &trees::Forest,
+    half: &[f64],
+    length: f64,
+    stack: Option<(usize, trees::stack::Stacking)>,
+) -> Vec<Point> {
+    let mut skip = vec![false; half.len()];
+    for _ in 0..RESTACK {
+        let (p, misfits) = radial_once(forest, half, length, stack, &skip);
+        if misfits.is_empty() {
+            return p;
+        }
+        for v in misfits {
+            skip[v] = true;
+        }
+    }
+    radial_once(forest, half, length, None, &skip).0
+}
+
+/// [`radial_rows`] once, with the parents `skip` marks unstacked: the positions and the parents whose leaves didn't
+/// fit their block.
+fn radial_once(
+    forest: &trees::Forest,
+    half: &[f64],
+    length: f64,
+    stack: Option<(usize, trees::stack::Stacking)>,
+    skip: &[bool],
+) -> (Vec<Point>, Vec<usize>) {
+    let n = half.len();
+    let gap = NODE_GAP * length;
+    let row_gap = EDGE_GAP * length;
+    let plan = stack.map(|(across, style)| {
+        let mut plan = trees::stack::plan(
+            &forest.children,
+            &forest.depth,
+            half,
+            length,
+            gap,
+            row_gap,
+            across,
+            style,
+            skip,
+        );
+        let roots: Vec<usize> = forest.parts.iter().map(|&(_, root)| root).collect();
+        plan.centre_blocks(&roots);
+        plan
+    });
+    let (children, depth, wide) = match &plan {
+        Some(plan) => (&plan.children, &plan.depth, &plan.half),
+        None => (&forest.children, &forest.depth, &half.to_vec()),
+    };
+    let mut p = vec![[0.0; 2]; n];
+    let mut misfits = Vec::new();
+    let mut right_edge = f64::NEG_INFINITY;
+    for (part, root) in &forest.parts {
+        let (mut local, wedge) =
+            trees::radial::place_wedges(children, depth, *root, wide, length, gap);
+        if let Some(plan) = &plan {
+            misfits.extend(plan.place_radial(&mut local, &wedge, half, gap, row_gap));
+        }
+        let left = part
+            .iter()
+            .map(|&v| local[v][0] - half[v])
+            .fold(f64::INFINITY, f64::min);
+        let right = part
+            .iter()
+            .map(|&v| local[v][0] + half[v])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let offset = if right_edge.is_finite() {
+            right_edge + TREE_GAP * length - left
+        } else {
+            -left
+        };
+        for &v in part {
+            p[v] = [local[v][0] + offset, local[v][1]];
+        }
+        right_edge = right + offset;
+    }
+    (p, misfits)
+}
+
+/// Times a stacked tree is laid out again with the parents whose leaves found no room in their block left unstacked.
+const RESTACK: usize = 4;
+
+/// The rows of `tree` for every part of `forest`, with leaf blocks of `across` leaves to a top row when `stack` is
+/// set, and each part's root's subtrees in bands at most `band` wide when set ([`bands::banded`]), the parts side by
+/// side. A parent whose leaves found no room in its block (the layout left it far off the block) keeps its leaves in
+/// the row, and the tree is laid out again, up to [`RESTACK`] times.
+fn rows(
+    forest: &trees::Forest,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+    stack: Option<(usize, trees::stack::Stacking)>,
+    band: Option<f64>,
+) -> Vec<Point> {
+    let mut skip = vec![false; half.len()];
+    for _ in 0..RESTACK {
+        let (p, overflow) = rows_once(forest, half, length, options, stack, band, &skip);
+        if overflow.is_empty() {
+            return p;
+        }
+        for v in overflow {
+            skip[v] = true;
+        }
+    }
+    rows_once(forest, half, length, options, stack, band, &skip).0
+}
+
+/// [`rows`] once, with the parents `skip` marks unstacked: the positions and the parents whose leaves found no room.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the forest, its spacing and how it is stacked"
+)]
+fn rows_once(
+    forest: &trees::Forest,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+    stack: Option<(usize, trees::stack::Stacking)>,
+    band: Option<f64>,
+    skip: &[bool],
+) -> (Vec<Point>, Vec<usize>) {
+    let n = half.len();
+    let gap = NODE_GAP * length;
+    let row_gap = EDGE_GAP * length;
+    let (children, depth, wide, over, plan) = match stack {
+        Some((across, style)) => {
+            let plan = trees::stack::plan(
+                &forest.children,
+                &forest.depth,
+                half,
+                length,
+                gap,
+                row_gap,
+                across,
+                style,
+                skip,
+            );
+            (
+                plan.children.clone(),
+                plan.depth.clone(),
+                plan.half.clone(),
+                plan.over_first.clone(),
+                Some((plan, style)),
+            )
+        }
+        None => (
+            forest.children.clone(),
+            forest.depth.clone(),
+            half.to_vec(),
+            Vec::new(),
+            None,
+        ),
+    };
+    let laid = trees::Forest {
+        parts: Vec::new(),
+        children,
+        depth,
+    };
+    let mut p = vec![[0.0; 2]; n];
+    let mut overflow = Vec::new();
+    let mut right_edge = f64::NEG_INFINITY;
+    for (part, root) in &forest.parts {
+        // With blocks, the tidy walk with each stacking parent over its block (dot-style coordinates can't promise
+        // that, and a parent off its block sends its edges across its neighbours'); without, the tree's own style
+        let walk = |root: usize| match (options.tree_style, &plan) {
+            (_, Some(_)) => trees::tidy::place_over(&laid.children, root, &wide, gap, &over),
+            (TreeStyle::Tidy, None) => trees::tidy::place(&laid.children, root, &wide, gap),
+            (TreeStyle::Compact, None) => {
+                compact(&laid, root, &wide, gap, options.x_simplex_up_to as usize)
+            }
+        };
+        let x = walk(*root);
+        let block_of = |v: usize| plan.as_ref().and_then(|(plan, _)| plan.block_of(v));
+        // The tidy walk places a subtree the same alone or in the whole tree, so its walk of the part serves every
+        // subtree; dot-style coordinates don't, so compact without blocks walks each subtree on its own
+        let separable = plan.is_some() || options.tree_style == TreeStyle::Tidy;
+        let sub = |top: usize| {
+            if separable {
+                std::borrow::Cow::Borrowed(x.as_slice())
+            } else {
+                std::borrow::Cow::Owned(walk(top))
+            }
+        };
+        let bands = band.and_then(|band| {
+            bands::banded(
+                &laid.children,
+                &wide,
+                *root,
+                &sub,
+                &block_of,
+                length,
+                gap,
+                band,
+            )
+        });
+        let mut local: Vec<Point> = if let Some(local) = bands {
+            local
+        } else {
+            (0..laid.children.len())
+                .map(|v| [x[v], -f64::from(laid.depth[v]) * length])
+                .collect()
+        };
+        if let Some((plan, style)) = &plan {
+            let mut mine = vec![false; n];
+            for &v in part {
+                mine[v] = true;
+            }
+            overflow.extend(plan.place(&mut local, &mine, half, length, gap, row_gap, *style));
+        }
+        let left = part
+            .iter()
+            .map(|&v| local[v][0] - half[v])
+            .fold(f64::INFINITY, f64::min);
+        let right = part
+            .iter()
+            .map(|&v| local[v][0] + half[v])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let offset = if right_edge.is_finite() {
+            right_edge + TREE_GAP * length - left
+        } else {
+            -left
+        };
+        for &v in part {
+            p[v] = [local[v][0] + offset, local[v][1]];
+        }
+        right_edge = right + offset;
+    }
+    (p, overflow)
+}
+
+/// The tree under `root` placed as dot would: its depths as layers, each in depth-first order (so no edges cross),
+/// then Brandes and Köpf.
+fn compact(
+    forest: &trees::Forest,
+    root: usize,
+    half: &[f64],
+    gap: f64,
+    x_up_to: usize,
+) -> Vec<f64> {
+    // The tree's own nodes numbered 0.. in depth-first order, so its coordinates cost only its own size
+    let mut local = Vec::new();
+    let mut layers: Vec<Vec<u32>> = Vec::new();
+    let mut edges = Vec::new();
+    let mut stack = vec![(root, None::<u32>)];
+    while let Some((v, parent)) = stack.pop() {
+        let at = u32::try_from(local.len()).expect("nodes fit in u32");
+        local.push(v);
+        let depth = forest.depth[v] as usize;
+        if layers.len() <= depth {
+            layers.resize(depth + 1, Vec::new());
+        }
+        layers[depth].push(at);
+        if let Some(parent) = parent {
+            edges.push([parent, at]);
+        }
+        for &c in forest.children[v].iter().rev() {
+            stack.push((c as usize, Some(at)));
+        }
+    }
+    let widths: Vec<f64> = local.iter().map(|&v| half[v]).collect();
+    let mut x = coordinates(&layers, &edges, local.len(), &widths, gap, gap, x_up_to);
+    centre_parents(&layers, &edges, &widths, gap, &mut x);
+    let mut out = vec![0.0; half.len()];
+    for (i, &v) in local.iter().enumerate() {
+        out[v] = x[i];
+    }
+    out
+}
+
+/// Each parent moved to the median of its children where its row leaves room, from the bottom row up: dot's placement
+/// leaves many anywhere in a range of equal cost, often at one end. The median keeps the edges to the children
+/// shortest and, for two children, is their midpoint. A parent never comes closer to its neighbours in the row than
+/// their separation, and never past the drawing's extent, so the width stays.
+fn centre_parents(layers: &[Vec<u32>], edges: &[[u32; 2]], half: &[f64], gap: f64, x: &mut [f64]) {
+    let n = x.len();
+    let mut children = vec![Vec::new(); n];
+    for &[parent, child] in edges {
+        children[parent as usize].push(child as usize);
+    }
+    let low = (0..n).map(|v| x[v] - half[v]).fold(f64::INFINITY, f64::min);
+    let high = (0..n)
+        .map(|v| x[v] + half[v])
+        .fold(f64::NEG_INFINITY, f64::max);
+    for layer in layers.iter().rev() {
+        for i in 0..layer.len() {
+            let v = layer[i] as usize;
+            if children[v].is_empty() {
+                continue;
+            }
+            let mut below: Vec<f64> = children[v].iter().map(|&c| x[c]).collect();
+            below.sort_by(f64::total_cmp);
+            let m = below.len();
+            let median = if m % 2 == 1 {
+                below[m / 2]
+            } else {
+                f64::midpoint(below[m / 2 - 1], below[m / 2])
+            };
+            let from = i.checked_sub(1).map_or(low + half[v], |l| {
+                x[layer[l] as usize] + half[layer[l] as usize] + gap + half[v]
+            });
+            let to = layer.get(i + 1).map_or(high - half[v], |&r| {
+                x[r as usize] - half[r as usize] - gap - half[v]
+            });
+            if from <= to {
+                x[v] = median.clamp(from, to);
+            }
+        }
+    }
+}
+
+/// The most nodes of the auxiliary graph (nodes, virtual ones included, plus edges) that dot's x-positioning runs on;
+/// above, Brandes and Köpf. Set from measurement (experiment 33): a tree of 2,000 nodes takes 54 ms natively, 3,000
+/// 119 ms, 10,000 1.8 s.
+pub const X_SIMPLEX_UP_TO: usize = 4_000;
+
+/// Coordinates as dot sets them ([`coords::simplex`]) up to [`X_SIMPLEX_UP_TO`], Brandes and Köpf above.
+fn coordinates(
+    layers: &[Vec<u32>],
+    edges: &[[u32; 2]],
+    real: usize,
+    half: &[f64],
+    gap: f64,
+    edge_gap: f64,
+    x_up_to: usize,
+) -> Vec<f64> {
+    if half.len() + edges.len() <= x_up_to {
+        coords::simplex(layers, edges, real, half, gap, edge_gap)
+    } else {
+        coords::place(layers, edges, real, half, gap, edge_gap)
+    }
+}
+
+/// `layered`: edges reversed where a cycle needs it, layers (network simplex or longest path), long edges split into
+/// virtual nodes, the layers ordered for few crossings, then Brandes and Köpf; each layer a row L apart, top down.
+/// `circle`: every node on one circle in the ring order ([`ring::order`]), at equal angles, the circle just large
+/// enough that neighbours hold the largest node circle (`radius`, captions left to the renderer) plus the gap of a
+/// row. With `circle_lift`, nodes an edge skims move out past the circle by their half width (`half`).
+fn circle(
+    input: &GraphInput,
+    node_radius: &[f64],
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+) -> (Vec<Point>, &'static str) {
+    let n = half.len();
+    let main = options.main_node.map(|m| m as usize);
+    let (ring, start) = ring::order_with(
+        n,
+        &input.edges,
+        main,
+        options.sift_up_to as usize,
+        options.circle_start,
+    );
+    let gap = NODE_GAP * length;
+    let mut p = vec![[0.0; 2]; n];
+    if n < 2 {
+        return (p, start);
+    }
+    #[allow(clippy::cast_precision_loss, reason = "positions on a ring")]
+    let step = std::f64::consts::TAU / n as f64;
+    let widest = node_radius.iter().copied().fold(0.0, f64::max);
+    let radius = (2.0 * widest + gap) / (2.0 * math::sin(step / 2.0));
+    let mut angle = vec![0.0; n];
+    for (i, &v) in ring.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss, reason = "positions on a ring")]
+        let at = (i as f64 + 0.5) * step;
+        angle[v as usize] = at;
+    }
+    // A node an edge skims (an edge between two nodes near it on the circle) moves out past the circle, where no
+    // edge reaches: by its own radius plus the clearance, a round at a time while that frees nodes
+    let mut lift = vec![0.0; n];
+    let place = |lift: &[f64], p: &mut [Point]| {
+        for v in 0..n {
+            let r = radius + lift[v];
+            p[v] = [r * math::cos(angle[v]), r * math::sin(angle[v])];
+        }
+    };
+    place(&lift, &mut p);
+    if !options.circle_lift {
+        return (p, start);
+    }
+    let shortest = radius * step;
+    for _ in 0..LIFT_ROUNDS {
+        let skimmed = skimmed(&ring, &p, half, &lift, &input.edges, shortest);
+        if skimmed.is_empty() {
+            break;
+        }
+        for v in skimmed {
+            lift[v] += half[v] + CLEAR;
+        }
+        place(&lift, &mut p);
+    }
+    (p, start)
+}
+
+/// Rounds of lifting nodes off the edges that skim them.
+const LIFT_ROUNDS: usize = 16;
+/// How far past its radius an edge must pass a node, in layout units.
+const CLEAR: f64 = 1.0;
+
+/// The nodes an edge passes closer than their radius plus [`CLEAR`], with the nodes around a circle in `ring` order,
+/// each `lift` past it (`shortest` the least arc between neighbours). An edge can come that close only to nodes
+/// inside its shorter arc near its ends, so only those are checked: per end, as many steps as the edge's angle
+/// leaves room for, more when its ends are lifted (which carries the edge outward over the nodes between).
+fn skimmed(
+    ring: &[u32],
+    placed: &[Point],
+    half: &[f64],
+    lift: &[f64],
+    edges: &[[u32; 2]],
+    shortest: f64,
+) -> Vec<usize> {
+    let size = ring.len();
+    let mut at = vec![0_usize; size];
+    for (i, &v) in ring.iter().enumerate() {
+        at[v as usize] = i;
+    }
+    let widest = half.iter().copied().fold(0.0, f64::max) + CLEAR;
+    let mut hit = vec![false; size];
+    for &[a, b] in edges {
+        let (a, b) = (a as usize, b as usize);
+        if a == b {
+            continue;
+        }
+        // The shorter arc from `from` forward to its other end
+        let ahead = (at[b] + size - at[a]) % size;
+        let (from, span) = if ahead <= size / 2 {
+            (at[a], ahead)
+        } else {
+            (at[b], size - ahead)
+        };
+        #[allow(clippy::cast_precision_loss, reason = "positions on a ring")]
+        let theta = std::f64::consts::TAU * span as f64 / size as f64;
+        let room = shortest * math::sin(theta / 2.0);
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a small step count"
+        )]
+        let steps = if room > 0.0 {
+            ((widest + lift[a].max(lift[b])) / room)
+                .ceil()
+                .min(size as f64) as usize
+        } else {
+            size
+        };
+        let inside = span.saturating_sub(1);
+        let check = |k: usize, hit: &mut [bool]| {
+            let v = ring[(from + k) % size] as usize;
+            if !hit[v] && point_segment(placed[v], placed[a], placed[b]) < half[v] + CLEAR {
+                hit[v] = true;
+            }
+        };
+        for k in 1..=inside.min(steps) {
+            check(k, &mut hit);
+        }
+        for k in (inside.saturating_sub(steps).max(steps) + 1)..=inside {
+            check(k, &mut hit);
+        }
+    }
+    (0..size).filter(|&v| hit[v]).collect()
+}
+
+/// The distance from `q` to the segment `a`-`b`.
+fn point_segment(q: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length = dx * dx + dy * dy;
+    let t = if length > 0.0 {
+        (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    math::hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy)
+}
+
+fn layered(input: &GraphInput, half: &[f64], length: f64, options: &LayoutOptions) -> Vec<Point> {
+    let n = half.len();
+    let flip = cycles::reversed(n, &input.edges);
+    let oriented: Vec<[u32; 2]> = input
+        .edges
+        .iter()
+        .zip(&flip)
+        .filter(|([a, b], _)| a != b)
+        .map(|(&[a, b], &f)| if f { [b, a] } else { [a, b] })
+        .collect();
+    let layer = layers::assign_up_to(n, &oriented, options.simplex_up_to as usize);
+    let split = order::Layered::new(&layer, &oriented);
+    let rows = split.order_with(options.equal_swaps_up_to as usize);
+    let mut widths = half.to_vec();
+    widths.resize(split.layer.len(), 0.0);
+    let x = coordinates(
+        &rows,
+        &split.edges,
+        n,
+        &widths,
+        NODE_GAP * length,
+        EDGE_GAP * length,
+        options.x_simplex_up_to as usize,
+    );
+    (0..n)
+        .map(|v| [x[v], -f64::from(layer[v]) * length])
+        .collect()
+}
+
+/// Centred on the origin, as the other engines' output.
+fn centre(p: &mut [Point]) {
+    if p.is_empty() {
+        return;
+    }
+    let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for q in p.iter() {
+        for k in 0..2 {
+            low[k] = low[k].min(q[k]);
+            high[k] = high[k].max(q[k]);
+        }
+    }
+    let middle = [
+        f64::midpoint(low[0], high[0]),
+        f64::midpoint(low[1], high[1]),
+    ];
+    for q in p.iter_mut() {
+        *q = [q[0] - middle[0], q[1] - middle[1]];
+    }
+}
+
+impl Engine for Placed {
+    fn step(&mut self, _n: u32) -> Step {
+        Step {
+            energy: 0.0,
+            done: true,
+        }
+    }
+
+    fn positions(&self) -> &[f32] {
+        &self.flat
+    }
+
+    fn result(&self) -> LayoutResult {
+        let n = self.graph.node_count();
+        let m = if self.measures && n > 0 {
+            measure(
+                &self.p,
+                &self.graph,
+                &Pairs::of(&self.graph),
+                &self.boxes,
+                Shape::default(),
+                self.edge_length,
+                &mut Budget::new(self.result_budget),
+            )
+        } else {
+            Measures::default()
+        };
+        LayoutResult {
+            positions: self.flat.clone(),
+            layer: vec![0; n],
+            opacity: vec![1.0; n],
+            derived: Vec::new(),
+            hidden: Vec::new(),
+            hide_candidates: Vec::new(),
+            group_bounds: Vec::new(),
+            drawn_as: "",
+            drawn_reason: "",
+            chosen: self.chosen.clone(),
+            missed: missed(&m, 0),
+            measures: m,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

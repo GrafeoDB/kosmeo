@@ -1,0 +1,429 @@
+//! The energy's state for one layout: positions, the resolved weights, the centre, the layout's unit and the area the
+//! shape term measures against; and the local energy, every term node `v`'s place changes, weighted and normalised
+//! (design sections 4.1 and 4.2). Ported from `Scene` in `lab/energy.py`.
+
+use kosmeo_core::geometry::Point;
+use kosmeo_core::grid::{Grid, Rect, segment_rect};
+use kosmeo_core::math;
+use kosmeo_core::{Shape, Term};
+
+use crate::prepared::Prepared;
+use crate::terms;
+use crate::weights::Weights;
+
+/// The state the local energy reads.
+#[derive(Debug, Clone)]
+pub struct Scene {
+    /// The graph.
+    pub prepared: Prepared,
+    /// Positions, one per node.
+    pub p: Vec<Point>,
+    /// The resolved weights.
+    pub weights: Weights,
+    /// The shape the `shape` term measures against.
+    pub shape: Shape,
+    /// The ideal edge length L, the unit of the clearances.
+    pub edge_length: f64,
+    /// The centre the `shape` and `centre` terms measure from.
+    pub centre: Point,
+    /// The layout's own unit (see [`Scene::regress`]).
+    pub unit: f64,
+    /// The area the `shape` term measures against.
+    pub area: f64,
+    /// Positions to stay near, for the `stability` term.
+    pub previous: Option<Vec<Point>>,
+    /// The node boxes, for the clearance terms.
+    pub node_grid: Grid,
+    /// The edges' bounding boxes, for the crossing and clearance terms.
+    pub edge_grid: Grid,
+    /// The largest node radius and the largest half caption height: how far a query must reach for any node.
+    pub reach: [f64; 2],
+}
+
+impl Scene {
+    /// A scene at positions `p`: its centre, its unit and the area it fills by `shape`.
+    pub fn new(
+        prepared: Prepared,
+        p: Vec<Point>,
+        weights: Weights,
+        shape: Shape,
+        edge_length: f64,
+    ) -> Self {
+        let n = p.len().max(1) as f64;
+        let centre = [
+            p.iter().map(|q| q[0]).sum::<f64>() / n,
+            p.iter().map(|q| q[1]).sum::<f64>() / n,
+        ];
+        let area = shape.area(&p).max(1e-9);
+        let boxes = &prepared.boxes;
+        let reach = [
+            boxes.radius.iter().copied().fold(0.0, f64::max),
+            boxes.caption.iter().map(|c| c[1] / 2.0).fold(0.0, f64::max),
+        ];
+        let mut scene = Self {
+            prepared,
+            p,
+            weights,
+            shape,
+            edge_length,
+            centre,
+            unit: edge_length,
+            area,
+            previous: None,
+            node_grid: Grid::new(&[], edge_length),
+            edge_grid: Grid::new(&[], edge_length),
+            reach,
+        };
+        scene.unit = scene.regress();
+        scene.rebuild();
+        scene
+    }
+
+    /// Node `u`'s box where it is now.
+    pub fn node_rect(&self, u: usize) -> Rect {
+        self.prepared.boxes.extent(u, self.p[u])
+    }
+
+    /// Edge `e`'s bounding box where it is now.
+    pub fn edge_rect(&self, e: usize) -> Rect {
+        let [a, b] = self.prepared.edges[e];
+        segment_rect(self.p[a as usize], self.p[b as usize])
+    }
+
+    /// Both grids from the current positions, cells one edge length wide.
+    fn rebuild(&mut self) {
+        let nodes: Vec<Rect> = (0..self.p.len()).map(|u| self.node_rect(u)).collect();
+        let edges: Vec<Rect> = (0..self.prepared.edges.len())
+            .map(|e| self.edge_rect(e))
+            .collect();
+        self.node_grid = Grid::new(&nodes, self.edge_length);
+        self.edge_grid = Grid::new(&edges, self.edge_length);
+    }
+
+    /// Node `v` moved from `old` to where it is now, and the move is kept: its box and its edges move in the grids.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: node indices come from a `u32` node count.
+    pub fn moved(&mut self, v: usize, old: Point) {
+        let new = self.p[v];
+        self.p[v] = old;
+        let before = (
+            self.node_rect(v),
+            self.prepared.incident[v]
+                .iter()
+                .map(|&e| self.edge_rect(e as usize))
+                .collect::<Vec<_>>(),
+        );
+        self.p[v] = new;
+        let id = u32::try_from(v).expect("node indices come from a u32 node count");
+        self.node_grid.remove(id, &before.0);
+        self.node_grid.insert(id, &self.node_rect(v));
+        for (&e, old_rect) in self.prepared.incident[v].iter().zip(&before.1) {
+            self.edge_grid.remove(e, old_rect);
+            self.edge_grid.insert(e, &self.edge_rect(e as usize));
+        }
+    }
+
+    /// Moves the scene to positions `p`: the centre, the unit and the area follow.
+    pub fn reset(&mut self, p: Vec<Point>) {
+        let n = p.len().max(1) as f64;
+        self.centre = [
+            p.iter().map(|q| q[0]).sum::<f64>() / n,
+            p.iter().map(|q| q[1]).sum::<f64>() / n,
+        ];
+        self.area = self.shape.area(&p).max(1e-9);
+        self.p = p;
+        self.unit = self.regress();
+        self.rebuild();
+    }
+
+    /// The scale step: the uniform scale about the centre that brings the area the nodes fill to `target`, held between
+    /// `low` and `high`. A uniform scale adds no crossing and changes no angle. Returns the scale.
+    pub fn rescale(&mut self, target: f64, low: f64, high: f64) -> f64 {
+        let n = self.p.len().max(1) as f64;
+        let centre = [
+            self.p.iter().map(|q| q[0]).sum::<f64>() / n,
+            self.p.iter().map(|q| q[1]).sum::<f64>() / n,
+        ];
+        let scale = (target / self.shape.area(&self.p).max(1e-9))
+            .sqrt()
+            .clamp(low, high);
+        for q in &mut self.p {
+            *q = [
+                centre[0] + (q[0] - centre[0]) * scale,
+                centre[1] + (q[1] - centre[1]) * scale,
+            ];
+        }
+        self.centre = centre;
+        self.area = target;
+        self.unit = self.regress();
+        self.rebuild();
+        scale
+    }
+
+    /// The distance between nodes `a` and `b`.
+    pub fn distance(&self, a: usize, b: usize) -> f64 {
+        math::hypot(self.p[a][0] - self.p[b][0], self.p[a][1] - self.p[b][1])
+    }
+
+    /// The layout's own unit: the slope of drawn distance on hop distance, least squares through the origin, near
+    /// pairs weighing most. Stress judges the shape against it, so stress leaves the size to the other terms. Without
+    /// joined pairs, or with every node on one spot, it is the edge length.
+    pub fn regress(&self) -> f64 {
+        let n = self.prepared.n();
+        let (mut above, mut below) = (0.0, 0.0);
+        for a in 0..n {
+            self.prepared.pairs.each(&self.prepared.graph, a, |b, hop| {
+                if b > a {
+                    let hop = f64::from(hop);
+                    above += self.distance(a, b) * hop / (hop * hop);
+                    below += 1.0;
+                }
+            });
+        }
+        let unit = above / below;
+        if below > 0.0 && unit > 0.0 {
+            unit
+        } else {
+            self.edge_length
+        }
+    }
+
+    /// Every term node `v`'s place changes, weighted and divided by its natural count.
+    pub fn local(&self, v: usize) -> f64 {
+        let (w, norm) = (&self.weights, &self.prepared.norm);
+        let on = |term: Term| w.get(term) != 0.0;
+        let mut energy = 0.0;
+        if on(Term::Stress) {
+            energy += w.get(Term::Stress) * terms::stress::stress(self, v) / norm.pairs;
+        }
+        if on(Term::Repel) {
+            energy += w.get(Term::Repel) * terms::stress::repel(self, v) / norm.all_pairs;
+        }
+        if on(Term::Node) {
+            energy += w.get(Term::Node) * terms::clearance::node(self, v) / norm.nodes;
+        }
+        if on(Term::NodeEdge) {
+            energy += w.get(Term::NodeEdge) * terms::clearance::node_edge(self, v) / norm.nodes;
+        }
+        if on(Term::Label) {
+            energy += w.get(Term::Label) * terms::clearance::label(self, v) / norm.nodes;
+        }
+        if on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge) {
+            let [crossings, shallow, close] = terms::crossing::edges(self, v);
+            energy += (w.get(Term::Cross) * crossings
+                + w.get(Term::CrossAngle) * shallow
+                + w.get(Term::EdgeEdge) * close)
+                / norm.edges;
+        }
+        if on(Term::Length) {
+            energy += w.get(Term::Length) * terms::stress::length(self, v) / norm.edges;
+        }
+        if on(Term::Angle) || on(Term::Fan) {
+            let [angle, fan] = terms::angle::around(self, v);
+            energy += (w.get(Term::Angle) * angle + w.get(Term::Fan) * fan) / norm.nodes;
+        }
+        if on(Term::Shape) {
+            energy += w.get(Term::Shape) * terms::shape::shape(self, v) / norm.nodes;
+        }
+        if on(Term::Centre) {
+            energy += w.get(Term::Centre) * terms::centre::centre(self, v) / norm.importance;
+        }
+        if on(Term::Stability) {
+            energy += w.get(Term::Stability) * terms::stability::stability(self, v) / norm.nodes;
+        }
+        if on(Term::Sibling) {
+            energy += w.get(Term::Sibling) * terms::sibling::sibling(self, v) / norm.sibling;
+        }
+        energy
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kosmeo_core::GraphInput;
+
+    use super::*;
+    use crate::fixture;
+    use crate::prepared::Prepared;
+
+    #[test]
+    fn unit_and_area_match_the_lab_on_the_sample() {
+        let sample = fixture::sample();
+        let prepared = Prepared::new(&sample.input);
+        let scene = Scene::new(
+            prepared.clone(),
+            sample.start.clone(),
+            Weights::default(),
+            Shape::default(),
+            55.0,
+        );
+        assert!((scene.unit - sample.scene[0]).abs() < 1e-9 * sample.scene[0]);
+        assert!((scene.area - sample.scene[1]).abs() < 1e-9 * sample.scene[1]);
+    }
+
+    #[test]
+    fn local_energy_matches_the_lab_on_the_sample() {
+        let sample = fixture::sample();
+        let prepared = Prepared::new(&sample.input);
+        let scene = Scene::new(
+            prepared.clone(),
+            sample.start.clone(),
+            Weights::default(),
+            Shape::default(),
+            55.0,
+        );
+        for (v, want) in sample.local.iter().enumerate() {
+            let got = scene.local(v);
+            assert!(
+                (got - want).abs() <= 1e-6 * want.abs().max(1.0),
+                "node {v}: {got} against {want}"
+            );
+        }
+    }
+
+    /// A random graph with captions on most nodes, crowded into a small square so many pairs are within reach.
+    fn crowded(seed: u64, n: u32, m: usize, side: f64) -> Scene {
+        let mut rng = kosmeo_core::rng::Rng::new(seed);
+        let edges = (0..m)
+            .map(|_| {
+                let a = rng.below(n as usize);
+                let b = rng.below(n as usize);
+                [a, b].map(|x| u32::try_from(x).expect("below n"))
+            })
+            .collect();
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "test captions are small widths"
+        )]
+        let caption = (0..n)
+            .map(|_| {
+                let w = rng.next_f64();
+                [if w < 0.3 { 0.0 } else { (w * 120.0) as f32 }, 12.0]
+            })
+            .collect();
+        let input = GraphInput {
+            caption: Some(caption),
+            ..GraphInput::new(n, edges)
+        };
+        let p = (0..n)
+            .map(|_| [rng.next_f64() * side, rng.next_f64() * side])
+            .collect();
+        Scene::new(
+            Prepared::new(&input),
+            p,
+            Weights::default(),
+            Shape::default(),
+            55.0,
+        )
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+    }
+
+    fn assert_terms_match_the_reference(scene: &Scene) {
+        use crate::terms::{brute, clearance, crossing};
+        for v in 0..scene.p.len() {
+            let pairs = [
+                (clearance::node(scene, v), brute::node(scene, v), "node"),
+                (
+                    clearance::node_edge(scene, v),
+                    brute::node_edge(scene, v),
+                    "node_edge",
+                ),
+                (clearance::label(scene, v), brute::label(scene, v), "label"),
+            ];
+            for (grid, all, term) in pairs {
+                assert!(close(grid, all), "{term} at node {v}: {grid} against {all}");
+            }
+            let (grid, all) = (crossing::edges(scene, v), brute::edges(scene, v));
+            for i in 0..3 {
+                assert!(
+                    close(grid[i], all[i]),
+                    "edges[{i}] at node {v}: {grid:?} against {all:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_local_terms_equal_checking_every_pair() {
+        for (seed, side) in [(1, 300.0), (2, 900.0), (3, 60.0)] {
+            assert_terms_match_the_reference(&crowded(seed, 120, 200, side));
+        }
+    }
+
+    #[test]
+    fn the_local_terms_stay_exact_after_moves_and_a_rescale() {
+        let mut scene = crowded(4, 80, 140, 400.0);
+        let mut rng = kosmeo_core::rng::Rng::new(9);
+        for _ in 0..300 {
+            let v = rng.below(scene.p.len());
+            let old = scene.p[v];
+            scene.p[v] = [
+                old[0] + 80.0 * rng.next_f64() - 40.0,
+                old[1] + 80.0 * rng.next_f64() - 40.0,
+            ];
+            // Kept or put back, as annealing does
+            if rng.next_f64() < 0.5 {
+                scene.moved(v, old);
+            } else {
+                scene.p[v] = old;
+            }
+        }
+        assert_terms_match_the_reference(&scene);
+        scene.rescale(scene.area * 2.0, 0.0, f64::INFINITY);
+        assert_terms_match_the_reference(&scene);
+    }
+
+    #[test]
+    fn a_zero_weight_term_contributes_nothing() {
+        let input = GraphInput::new(3, vec![[0, 1], [1, 2]]);
+        let prepared = Prepared::new(&input);
+        let p = vec![[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]];
+        let off = Weights::default()
+            .with(Term::Node, 0.0)
+            .with(Term::NodeEdge, 0.0);
+        let on = Scene::new(
+            prepared.clone(),
+            p.clone(),
+            Weights::default(),
+            Shape::Circle,
+            55.0,
+        )
+        .local(1);
+        let without = Scene::new(prepared, p, off, Shape::Circle, 55.0).local(1);
+        assert!(without < on);
+    }
+
+    #[test]
+    fn one_isolated_node_has_finite_energy() {
+        let prepared = Prepared::new(&GraphInput::new(1, vec![]));
+        let scene = Scene::new(
+            prepared.clone(),
+            vec![[0.0, 0.0]],
+            Weights::default(),
+            Shape::default(),
+            55.0,
+        );
+        assert!(scene.local(0).is_finite());
+    }
+
+    #[test]
+    fn coincident_nodes_have_finite_energy() {
+        let prepared = Prepared::new(&GraphInput::new(3, vec![[0, 1], [1, 2]]));
+        let weights = Weights::default().with(Term::Repel, 2380.0);
+        let scene = Scene::new(
+            prepared.clone(),
+            vec![[5.0, 5.0]; 3],
+            weights,
+            Shape::default(),
+            55.0,
+        );
+        for v in 0..3 {
+            assert!(scene.local(v).is_finite(), "node {v}");
+        }
+    }
+}

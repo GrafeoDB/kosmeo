@@ -1,0 +1,60 @@
+// Checks that WASM gives byte-identical layouts to native (design section 11): every case written by
+//   cargo run --release -p kosmeo-test-graphs --example identical -- DIR
+// is laid out again through the WASM package, and the FNV-1a 64 hash of its result positions (each f32 as its
+// little-endian bytes) must equal the native one. Warm cases carry `previous` (f32 bits in hex) and `pinned` sections,
+// and `key=value` options on their index line (JSON objects and comma lists included, for `hide`, `types` and the
+// type arrays). Run: node scripts/check-identical.mjs DIR [ENTRY], ENTRY the build
+// to check (the WASM build `crates/bindings/wasm/pkg/kosmeo.js` unless given; `.../pkg/js/index.js` for the
+// plain-JavaScript build).
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [dir, entry = "crates/bindings/wasm/pkg/kosmeo.js"] = process.argv.slice(2);
+const kosmeo = await import(pathToFileURL(resolve(entry)).href);
+await kosmeo.default();
+// Read after init(): the main entry binds its classes then
+const { Layout, Options } = kosmeo;
+const fnv1a = (bytes) => {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  return hash.toString(16).padStart(16, "0");
+};
+const failures = [];
+for (const line of readFileSync(join(dir, "expected.txt"), "utf8").trim().split("\n")) {
+  const [file, preset, nodes, expected, ...extras] = line.split(" ");
+  const [edgeText, rest] = readFileSync(join(dir, file), "utf8").split("captions\n");
+  const [captionText, warmText = ""] = rest.split("previous\n");
+  const [previousText = "", pinnedText = ""] = warmText.split("pinned\n");
+  const options = new Options();
+  options.preset = preset;
+  options.captions = new Float32Array(captionText.trim().split(/\s+/).map(Number));
+  if (previousText.trim()) {
+    const bits = previousText.trim().split(/\s+/).map((hex) => parseInt(hex, 16));
+    options.previous = new Float32Array(new Uint32Array(bits).buffer);
+  }
+  if (pinnedText.trim()) options.pinned = new Uint8Array(pinnedText.trim().split(/\s+/).map(Number));
+  // `key=value` options: a JSON object (`hide={"node":"B"}`), a comma list (numbers as a Uint32Array, else names),
+  // a number, or a string
+  for (const extra of extras) {
+    const at = extra.indexOf("=");
+    const [key, value] = [extra.slice(0, at), extra.slice(at + 1)];
+    const list = value.split(",");
+    if (value.startsWith("{")) options[key] = JSON.parse(value);
+    else if (list.length > 1)
+      options[key] = list.every((x) => x !== "" && !Number.isNaN(Number(x))) ? new Uint32Array(list.map(Number)) : list;
+    else if (value === "true" || value === "false") options[key] = value === "true";
+    else options[key] = Number.isNaN(Number(value)) ? value : Number(value);
+  }
+  const run = new Layout(Number(nodes), new Uint32Array(edgeText.trim().split(/\s+/).map(Number)), options);
+  while (!run.step(1000)) {}
+  const positions = run.result().positions;
+  const got = fnv1a(new Uint8Array(new Float32Array(positions).buffer));
+  console.log(`${got === expected ? "same" : "DIFFERENT"}  ${file}  native ${expected}  ${entry} ${got}`);
+  if (got !== expected) failures.push(file);
+}
+if (failures.length) {
+  console.error(`FAIL: ${failures.length} case(s) differ between native and ${entry}`);
+  process.exit(1);
+}
+console.log(`ok: native and ${entry} give the same bytes`);

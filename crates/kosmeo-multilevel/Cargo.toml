@@ -1,0 +1,18 @@
+[package]
+name = "kosmeo-multilevel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The multilevel force engine of kosmeo: coarsening with Barnes-Hut forces"
+
+[dependencies]
+kosmeo-core.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+kosmeo-test-graphs = { path = "../kosmeo-test-graphs" }

@@ -1,0 +1,74 @@
+# All the CI checks, locally, in the order of .github/workflows/ci.yml: formatting and clippy (all
+# features and each engine alone), tests, the lab's self-checks, typos and cargo-deny. With -Full
+# also the WASM package build and its checks and the Python wheel's tests (slow). A missing tool
+# skips its step with a message instead of failing. Usage:
+#
+#   .\scripts\ci-local.ps1           # quick: everything except the WASM and Python package builds
+#   .\scripts\ci-local.ps1 -Full     # everything CI runs
+
+param([switch]$Full)
+
+$ErrorActionPreference = "Stop"
+
+function Invoke-Check([string]$Command) {
+    Write-Host "`n== $Command =="
+    Invoke-Expression $Command
+    if ($LASTEXITCODE -ne 0) { Write-Host "Failed: $Command"; exit $LASTEXITCODE }
+}
+
+function Test-Have([string]$Tool) { return $null -ne (Get-Command $Tool -ErrorAction SilentlyContinue) }
+
+Invoke-Check "cargo fmt --all -- --check"
+
+Invoke-Check "cargo clippy --workspace --all-targets -- -D warnings"
+foreach ($Features in @("", "energy", "multilevel", "layered")) {
+    Invoke-Check "cargo clippy -p kosmeo --no-default-features --features '$Features' --all-targets -- -D warnings"
+}
+
+Invoke-Check "cargo test --workspace"
+
+Write-Host "`n== lab self-checks =="
+if (Test-Have "uv") {
+    Push-Location lab
+    try {
+        Invoke-Check "uv run --with numpy --with networkx --with scipy python test_energy.py"
+        Invoke-Check "uv run --with numpy --with networkx --with scipy python test_graphs.py"
+    } finally { Pop-Location }
+} else {
+    Write-Host "uv not found; skipped (CI runs the lab tests through uv)"
+}
+
+Write-Host "`n== policy: typos =="
+if (Test-Have "typos") { Invoke-Check "typos" } else { Write-Host "typos not found; skipped" }
+
+Write-Host "`n== policy: cargo deny =="
+if (Test-Have "cargo-deny") { Invoke-Check "cargo deny check" } else { Write-Host "cargo-deny not found; skipped" }
+
+if ($Full) {
+    Write-Host "`n== wasm package =="
+    if ((Test-Have "node") -and (Test-Have "wasm-bindgen") -and ((rustup target list --installed) -match "wasm32-unknown-unknown")) {
+        Invoke-Check ".\scripts\build-wasm.sh"
+        Invoke-Check "node scripts/check-wasm.mjs"
+        # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
+        Invoke-Check "node scripts/check-fallback.mjs"
+        # Native, WASM and the plain-JS build must give the same bytes (design section 11)
+        New-Item -ItemType Directory -Force -Path target/identical | Out-Null
+        Invoke-Check "cargo run --release -p kosmeo-test-graphs --example identical -- target/identical"
+        Invoke-Check "node scripts/check-identical.mjs target/identical"
+        Invoke-Check "node scripts/check-identical.mjs target/identical crates/bindings/wasm/pkg/js/index.js"
+    } else {
+        Write-Host "node, wasm-bindgen or the wasm32 target is missing; skipped"
+    }
+
+    Write-Host "`n== python package =="
+    if ((Test-Have "maturin") -and (Test-Have "uv")) {
+        Push-Location crates/bindings/python
+        try { Invoke-Check "maturin build --release --out dist" } finally { Pop-Location }
+        $Wheel = (Get-ChildItem crates/bindings/python/dist/*.whl | Select-Object -First 1).Name
+        Invoke-Check "uv run --no-project --python 3.12 --with crates/bindings/python/dist/$Wheel --with networkx --with igraph --with pytest pytest crates/bindings/python/tests"
+    } else {
+        Write-Host "maturin or uv missing; skipped"
+    }
+}
+
+Write-Host "All checks passed"

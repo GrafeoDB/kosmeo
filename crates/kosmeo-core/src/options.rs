@@ -1,0 +1,916 @@
+//! Every option of a layout (design section 2.2): the preset, the mode settings, size, dials and the warm start.
+
+use std::str::FromStr;
+
+use crate::error::{LayoutError, Result};
+use crate::math;
+use crate::shape::Shape;
+
+/// The engine that draws a preset (design section 6.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineKind {
+    /// Weighted terms, annealing or SGD and Adam.
+    Energy,
+    /// Coarsening with Barnes-Hut forces.
+    Multilevel,
+    /// Layers and orderings.
+    Layered,
+    /// Two engines together: the layered ordering and the energy spread.
+    Composite,
+}
+
+macro_rules! named_enum {
+    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum $name {
+            $($(#[$vmeta])* $variant),+
+        }
+
+        impl $name {
+            /// Every value, in declaration order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            /// The name used in options, presets and the bindings.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text),+
+                }
+            }
+
+            /// The value with this name, if any.
+            fn from_name(text: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|value| value.name() == text)
+            }
+        }
+    };
+}
+
+named_enum! {
+    /// A named layout: the presets chosen on the lab page and the layouts planned after them (design section 10).
+    Preset {
+        /// Parameters similar to forceatlas2. Not the default preset: that is [`Preset::Kosmeo`].
+        Classic = "classic",
+        /// The two-phase energy at the default weights, compactness 0.5. The default preset.
+        Kosmeo = "kosmeo",
+        /// The two-phase energy at compactness 1.
+        Tight = "tight",
+        /// The two-phase energy from the spectral start: short edges, length dial 1, crossing dial 0.35.
+        Spectral = "spectral",
+        /// Two-phase with lighter crossings and no centre term, compactness 0.67.
+        Compact = "compact",
+        /// As compact, with stronger angle and sibling terms, compactness 0.41.
+        Smooth = "smooth",
+        /// Stress only, like Graphviz neato.
+        Stress = "stress",
+        /// Spring-electrical forces with coarsening, like Graphviz sfdp.
+        Multilevel = "multilevel",
+        /// Planned: spring forces from the spectral start (Pivot MDS on large graphs), the lab's spectral+springs.
+        Springs = "springs",
+        /// Planned: a focus node in the middle, each hop on the next ring.
+        Focus = "focus",
+        /// Planned: edges flowing one way in layers.
+        Layered = "layered",
+        /// Planned: a tree from a root, each depth a row.
+        Tree = "tree",
+        /// Planned: the same depths as rings around the root.
+        Radial = "radial",
+        /// Planned: each subtree on a small circle around its parent.
+        Balloon = "balloon",
+        /// Planned: nodes of one type or community in their own region.
+        Grouped = "grouped",
+        /// Planned: every node on the rim; `ball` in 3D, every node on a sphere.
+        Circle = "circle",
+    }
+}
+
+impl Preset {
+    /// The engine that draws this preset.
+    pub fn engine(self) -> EngineKind {
+        match self {
+            Self::Kosmeo
+            | Self::Tight
+            | Self::Spectral
+            | Self::Compact
+            | Self::Smooth
+            | Self::Stress
+            | Self::Focus
+            | Self::Grouped => EngineKind::Energy,
+            Self::Classic | Self::Multilevel | Self::Springs => EngineKind::Multilevel,
+            Self::Layered | Self::Tree | Self::Radial | Self::Balloon => EngineKind::Layered,
+            Self::Circle => EngineKind::Composite,
+        }
+    }
+
+    /// The name this layout also answers to in 3D, for layouts with a 3D form of their own: an alias for the preset
+    /// with `dimensions: 3` (`ball` is `circle` in 3D). The other presets keep their name in 3D.
+    pub fn name_3d(self) -> Option<&'static str> {
+        match self {
+            Self::Focus => Some("orbit"),
+            Self::Layered => Some("stack"),
+            Self::Tree => Some("cone"),
+            Self::Radial => Some("onion"),
+            Self::Balloon => Some("bubble"),
+            Self::Grouped => Some("islands"),
+            Self::Circle => Some("ball"),
+            _ => None,
+        }
+    }
+
+    /// The name that fits these dimensions: the 3D name in 3D where there is one.
+    pub fn name_in(self, dimensions: Dimensions) -> &'static str {
+        match (dimensions, self.name_3d()) {
+            (Dimensions::Three, Some(name)) => name,
+            _ => self.name(),
+        }
+    }
+
+    /// A preset by its name or its 3D name; a 3D name also gives `Some(Dimensions::Three)`.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::UnknownPreset`] for a name that is neither.
+    pub fn parse(text: &str) -> Result<(Self, Option<Dimensions>)> {
+        Self::from_name(text)
+            .map(|preset| (preset, None))
+            .or_else(|| {
+                Self::ALL
+                    .iter()
+                    .find(|preset| preset.name_3d() == Some(text))
+                    .map(|&preset| (preset, Some(Dimensions::Three)))
+            })
+            .ok_or_else(|| LayoutError::UnknownPreset(text.to_owned()))
+    }
+}
+
+/// By name or 3D name; the 3D name's dimensions are dropped here (see [`Preset::parse`] and [`LayoutOptions::named`]).
+impl FromStr for Preset {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::parse(text).map(|(preset, _)| preset)
+    }
+}
+
+named_enum! {
+    /// A term of the energy (design section 4.1); each has a dial and a raw weight.
+    Term {
+        /// Drawn distance against hop distance.
+        Stress = "stress",
+        /// Node boxes (node and caption) apart.
+        Node = "node",
+        /// Edges clear of the nodes they don't touch.
+        NodeEdge = "node_edge",
+        /// Edges that neither meet nor cross kept apart.
+        EdgeEdge = "edge_edge",
+        /// Edges clear of captions.
+        Label = "label",
+        /// Edge crossings.
+        Cross = "cross",
+        /// How shallow each crossing is.
+        CrossAngle = "cross_angle",
+        /// Edges at a node at least the minimum angle apart.
+        Angle = "angle",
+        /// Edges at a node spread evenly.
+        Fan = "fan",
+        /// Edge length.
+        Length = "length",
+        /// Nodes with the same neighbours by the same edge type kept near each other.
+        Sibling = "sibling",
+        /// Important nodes near the middle.
+        Centre = "centre",
+        /// Nodes inside the shape.
+        Shape = "shape",
+        /// Nodes near where they were.
+        Stability = "stability",
+        /// 3D: edges that cross from the default camera kept apart in depth.
+        Depth = "depth",
+        /// 3D: x and y near the 2D layout.
+        Anchor = "anchor",
+        /// All node pairs pushed apart, the electrical half of the spring-electrical model (off by default).
+        Repel = "repel",
+    }
+}
+
+impl FromStr for Term {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownTerm(text.to_owned()))
+    }
+}
+
+named_enum! {
+    /// How a force layout sets its steps (design section 18.1).
+    Motion {
+        /// Gephi's global speed: settles in fewer iterations, with fewer crossings on the ladder. The default.
+        Fast = "fast",
+        /// graphology's per-node speed: steadier frames for animated settling.
+        Smooth = "smooth",
+    }
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self::Fast
+    }
+}
+
+impl FromStr for Motion {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "motion",
+            name: text.to_owned(),
+        })
+    }
+}
+
+named_enum! {
+    /// How `tree` places nodes in a row (design section 10, Steven 2026-12-02).
+    TreeStyle {
+        /// Parents centred over their children, mirrored subtrees mirrored (Buchheim, Jünger and Leipert).
+        Tidy = "tidy",
+        /// As dot: each node aligned with a median neighbour and the rows packed (Brandes and Köpf); narrower on
+        /// irregular trees.
+        Compact = "compact",
+    }
+}
+
+named_enum! {
+    /// An automatic choice that can be made by hand (design section 2: automatic choices sit behind an auto setting).
+    Switch {
+        /// The library decides, and the result reports what it chose (`chosen`).
+        Auto = "auto",
+        /// Always.
+        On = "on",
+        /// Never.
+        Off = "off",
+    }
+}
+
+impl Switch {
+    /// The switch named `text`, `true`/`false` read as on/off, for `option`.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::UnknownName`] for anything else.
+    pub fn parse(option: &'static str, text: &str) -> Result<Self> {
+        match text {
+            "true" => Ok(Self::On),
+            "false" => Ok(Self::Off),
+            _ => Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+                option,
+                name: text.to_owned(),
+            }),
+        }
+    }
+}
+
+named_enum! {
+    /// How much of the energy engine a large graph gets.
+    Detail {
+        /// The energy presets are drawn as `classic` from `exact_below` nodes.
+        Auto = "auto",
+        /// The energy engine at any size.
+        Full = "full",
+    }
+}
+
+impl FromStr for Detail {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "detail",
+            name: text.to_owned(),
+        })
+    }
+}
+
+named_enum! {
+    /// Which way `tree` grows.
+    TreeDirection {
+        /// Down, or to the right when the frame draws that with fewer overlaps and nodes on edges.
+        Auto = "auto",
+        /// The root at the top, each depth a row.
+        Down = "down",
+        /// The root at the left, each depth a column.
+        Right = "right",
+    }
+}
+
+impl FromStr for TreeDirection {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "tree_direction",
+            name: text.to_owned(),
+        })
+    }
+}
+
+named_enum! {
+    /// The order `circle` sifts from.
+    CircleStart {
+        /// The depth-first, greedy or input order, whichever crosses least.
+        Auto = "auto",
+        /// Depth first from the main node: a tree on the circle without crossings.
+        DepthFirst = "depth-first",
+        /// The most-placed-neighbours greedy order (Baur and Brandes).
+        Greedy = "greedy",
+        /// The nodes in index order: often already good when the caller's order follows the graph.
+        Input = "input",
+    }
+}
+
+impl FromStr for CircleStart {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "circle_start",
+            name: text.to_owned(),
+        })
+    }
+}
+
+impl Default for TreeStyle {
+    fn default() -> Self {
+        Self::Compact
+    }
+}
+
+impl FromStr for TreeStyle {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "tree_style",
+            name: text.to_owned(),
+        })
+    }
+}
+
+named_enum! {
+    /// Which move cap a warm start keeps to (design section 11).
+    MoveKind {
+        /// Sliders, edits, expanded nodes and mode switches: [`MoveCap::change`]. The default.
+        Change = "change",
+        /// A type hidden or shown: [`MoveCap::hide`].
+        Hide = "hide",
+    }
+}
+
+impl Default for MoveKind {
+    fn default() -> Self {
+        Self::Change
+    }
+}
+
+impl FromStr for MoveKind {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "move_kind",
+            name: text.to_owned(),
+        })
+    }
+}
+
+/// 2D or 3D positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dimensions {
+    /// x, y.
+    #[default]
+    Two,
+    /// x, y, z.
+    Three,
+}
+
+impl Dimensions {
+    /// The number of floats per node in the positions.
+    pub fn count(self) -> usize {
+        match self {
+            Self::Two => 2,
+            Self::Three => 3,
+        }
+    }
+}
+
+/// Which type to hide on a lower layer, the 2.5D mode (design section 8): one option for node and edge types, so
+/// `Auto` chooses across both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hide {
+    /// Nothing hidden.
+    #[default]
+    None,
+    /// The node or edge type that removes the most crossings per hidden edge.
+    Auto,
+    /// These types, by index into the caller's type names: a node type, an edge type, or both.
+    Types {
+        /// The node type to hide.
+        node: Option<u32>,
+        /// The edge type to hide.
+        edge: Option<u32>,
+    },
+}
+
+named_enum! {
+    /// What sets the ring of each node in `focus` (design section 10): hops from the focus node, or a score, the
+    /// highest nearest the middle.
+    FocusRings {
+        /// Hops from the focus node.
+        Hops = "hops",
+        /// Degree.
+        Degree = "degree",
+        /// PageRank.
+        PageRank = "pagerank",
+    }
+}
+
+impl Default for FocusRings {
+    fn default() -> Self {
+        Self::Hops
+    }
+}
+
+impl FromStr for FocusRings {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "focus_rings",
+            name: text.to_owned(),
+        })
+    }
+}
+
+/// Where a layout starts (design section 5).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Start {
+    /// The preset's own start.
+    #[default]
+    Preset,
+    /// These positions, `dimensions` floats per node.
+    Given(Vec<f32>),
+    /// The spectral start (Hall's quadratic placement).
+    Spectral,
+    /// The planar start (design section 5): a maximal planar subgraph drawn without crossings.
+    Planar,
+    /// The pivot start: Pivot MDS refined by stress SGD, O(k (n + m)); what a preset's start becomes from
+    /// [`crate::pairs::EXACT_BELOW`] nodes up.
+    Pivot,
+}
+
+/// The largest mean move of a warm start, in edge lengths (design section 11).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveCap {
+    /// Sliders, edits, expanded nodes and mode switches.
+    pub change: f32,
+    /// A type hidden or shown.
+    pub hide: f32,
+}
+
+impl Default for MoveCap {
+    fn default() -> Self {
+        Self {
+            change: 0.5,
+            hide: 1.5,
+        }
+    }
+}
+
+/// The options of one layout. Options set here win over the preset's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutOptions {
+    /// The named layout; [`Preset::Kosmeo`] unless set.
+    pub preset: Preset,
+    /// 2D or 3D.
+    pub dimensions: Dimensions,
+    /// The type to hide on a lower layer (2.5D).
+    pub hide: Hide,
+    /// With `hide`: the most derived edges (A-X-B through a hidden X) per hidden node; the rest are dropped.
+    pub derived_cap: u32,
+    /// `focus` only: what sets each node's ring.
+    pub focus_rings: FocusRings,
+    /// The outline to fill.
+    pub shape: Shape,
+    /// 0 to 1: 1 is the tightest area the node boxes fit into, 0 nine times it; `None` takes the preset's.
+    pub compactness: Option<f32>,
+    /// Dials from 0 to 1 per term (0 switches it off, 0.5 keeps the default, 1 is ten times it).
+    pub dials: Vec<(Term, f32)>,
+    /// Raw weights per term; they win over the dials.
+    pub weights: Vec<(Term, f32)>,
+    /// The node to put in the middle; `None` takes the top node by PageRank.
+    pub main_node: Option<u32>,
+    /// Warm start: `dimensions` floats per node, NaN for nodes without one.
+    pub previous: Option<Vec<f32>>,
+    /// Per node, `true` keeps its `previous` position exactly.
+    pub pinned: Option<Vec<bool>>,
+    /// The cap on the mean move of a warm start.
+    pub move_cap: MoveCap,
+    /// Which of the two caps applies.
+    pub move_kind: MoveKind,
+    /// How `tree` places nodes in a row: compact (as dot) unless tidy is asked for (design section 10).
+    pub tree_style: TreeStyle,
+    /// `tree` and `radial`: a node's leaf children in a block of short rows under it (fan rows, no nodes on edges).
+    /// `Auto` (the default) searches the block width for the frame's aspect (4:3 without a frame; `radial`: the
+    /// smallest drawing) and keeps the blocks only when they beat the drawing without; `On` always stacks; `Off`
+    /// keeps every leaf in its row or on its ring.
+    pub leaf_stacking: Switch,
+    /// With leaf stacking: leaves to a block's top row; `None` searches it.
+    pub block_width: Option<u32>,
+    /// `tree`: subtree rows, a component root's child subtrees wrapped into bands under it, each band's edges passing
+    /// clear of the bands above. `Auto` searches the band width for the frame's aspect (4:3 without a frame) and keeps
+    /// the bands only when they beat the drawing without; `On` always bands; `Off` (the default for now) keeps one row.
+    pub subtree_rows: Switch,
+    /// With subtree rows: the widest a band may be, in L; `None` searches it.
+    pub band_width: Option<u32>,
+    /// `Auto` (the default): the energy presets are drawn by the force engine with `classic`'s forces from
+    /// `exact_below` nodes; `Full` runs the energy engine at any size (up to the node limit).
+    pub detail: Detail,
+    /// With `detail: Auto`: the node count from which the energy presets are drawn as `classic`.
+    pub exact_below: u32,
+    /// `hide: Auto`: the largest share of the nodes a type may hide and still be chosen.
+    pub most_hidden_nodes: f32,
+    /// `hide: Auto`: the largest share of the edges a type may hide and still be chosen.
+    pub most_hidden_edges: f32,
+    /// `hide` in a fresh run: `Auto` (the default) also tries a relayout of the visible part up to 1,000 nodes and
+    /// keeps it only when it is better; `On` tries it at any size; `Off` keeps the visible nodes still.
+    pub hide_relayout: Switch,
+    /// `hide: Auto`: the candidate checks the score may spend; past them it is estimated.
+    pub hide_score_budget: u64,
+    /// `layered`: the most nodes network simplex assigns layers for; longest path above.
+    pub simplex_up_to: u32,
+    /// `layered`: the most nodes the ordering swaps neighbours with equal crossings for.
+    pub equal_swaps_up_to: u32,
+    /// `tree` compact and `layered`: the most nodes plus edges dot-style coordinates run on; Brandes and Kopf above.
+    pub x_simplex_up_to: u32,
+    /// `circle`: the most nodes the ring order is sifted for; the start order alone above.
+    pub sift_up_to: u32,
+    /// `tree`: which way it grows; `Auto` (the default) turns it to the right only with a frame it fits better.
+    pub tree_direction: TreeDirection,
+    /// `circle`: the start order: `Auto` (the default) keeps the depth-first, greedy or input order with the fewest
+    /// crossings.
+    pub circle_start: CircleStart,
+    /// `circle`: lift the nodes an edge skims off the ring, out past the circle. Off by default: every node on the
+    /// ring at equal angles.
+    pub circle_lift: bool,
+    /// With `previous`: the node whose new neighbours are being shown (an expansion). The nodes without a previous
+    /// position start in rings around it, as grafeo-ui seeds them; without it, each starts next to its placed
+    /// neighbours.
+    pub anchor: Option<u32>,
+    /// The ideal edge length L, the unit of every distance-like option.
+    pub edge_length: f32,
+    /// The seed of the generator.
+    pub seed: u64,
+    /// A cap on the optimiser's iterations; the caller enforces any time cap.
+    pub max_iterations: Option<u32>,
+    /// Where the layout starts.
+    pub start: Start,
+    /// Annealing moves per node.
+    pub steps_per_node: u32,
+    /// How far the size floor may grow, in multiples of the node boxes' area (design section 4.4).
+    pub floor_cap: f32,
+    /// Whether the hard projection (design section 7) runs on the result.
+    pub project: bool,
+    /// How a force layout sets its steps; `None` is `fast`.
+    pub motion: Option<Motion>,
+    /// The stage the layout will be fitted to, `[width, height]` in drawn units (pixels), when the renderer fits it:
+    /// node sizes and captions are then in those units, and the result is projected and measured as drawn.
+    pub frame: Option<[f32; 2]>,
+    /// With a frame, how far the push that separates node circles as drawn may move a node, in multiples of its
+    /// radius: `None` (the default) is no push, the layout only shaped to fill the frame; `f32::INFINITY` an
+    /// uncapped push.
+    pub push_cap: Option<f32>,
+    /// Whether `result()` takes the full measures (crossings, overlaps, stress and the rest); `None` takes them
+    /// without a frame and skips them with one, where `result()` has to be quick (design section 2.4).
+    pub measures: Option<bool>,
+    /// The most candidate checks `result()` spends on the projection and the measures, so it returns quickly after
+    /// any `step(n)` (no clock; the same work every run). When it runs out, the projection stops where it is and the
+    /// measures are marked partial.
+    pub result_budget: u64,
+}
+
+impl Default for LayoutOptions {
+    fn default() -> Self {
+        Self {
+            preset: Preset::Kosmeo,
+            dimensions: Dimensions::Two,
+            hide: Hide::None,
+            derived_cap: 10,
+            focus_rings: FocusRings::Hops,
+            shape: Shape::default(),
+            compactness: None,
+            dials: Vec::new(),
+            weights: Vec::new(),
+            main_node: None,
+            previous: None,
+            pinned: None,
+            move_cap: MoveCap::default(),
+            move_kind: MoveKind::Change,
+            tree_style: TreeStyle::Compact,
+            leaf_stacking: Switch::Auto,
+            block_width: None,
+            subtree_rows: Switch::Off,
+            band_width: None,
+            detail: Detail::Auto,
+            exact_below: 1_000,
+            most_hidden_nodes: 0.5,
+            most_hidden_edges: 0.5,
+            hide_relayout: Switch::Auto,
+            hide_score_budget: 3_000_000,
+            simplex_up_to: 1_000,
+            equal_swaps_up_to: 1_000,
+            x_simplex_up_to: 4_000,
+            sift_up_to: 2_000,
+            circle_start: CircleStart::Auto,
+            circle_lift: false,
+            tree_direction: TreeDirection::Auto,
+            anchor: None,
+            edge_length: 55.0,
+            seed: 7,
+            max_iterations: None,
+            start: Start::Preset,
+            steps_per_node: 1000,
+            floor_cap: 8.0,
+            project: true,
+            motion: None,
+            frame: None,
+            push_cap: None,
+            measures: None,
+            result_budget: crate::budget::RESULT_BUDGET,
+        }
+    }
+}
+
+impl LayoutOptions {
+    /// The default options with this preset.
+    pub fn preset(preset: Preset) -> Self {
+        Self {
+            preset,
+            ..Self::default()
+        }
+    }
+
+    /// The default options for a preset named by its name or its 3D name; a 3D name also sets `dimensions` to 3.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::UnknownPreset`] for a name that is neither.
+    pub fn named(name: &str) -> Result<Self> {
+        let (preset, dimensions) = Preset::parse(name)?;
+        Ok(Self {
+            dimensions: dimensions.unwrap_or_default(),
+            ..Self::preset(preset)
+        })
+    }
+
+    /// Checks the dials and the numeric options.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::DialOutOfRange`] for the first dial outside 0..=1, and [`LayoutError::OptionOutOfRange`] for
+    /// the first numeric option outside its range or not finite.
+    pub fn check(&self) -> Result<()> {
+        if let Some(&(term, value)) = self
+            .dials
+            .iter()
+            .find(|(_, value)| !(0.0..=1.0).contains(value))
+        {
+            return Err(LayoutError::DialOutOfRange {
+                term: term.name(),
+                value,
+            });
+        }
+        let refuse = |option, value: f64, range| {
+            Err(LayoutError::OptionOutOfRange {
+                option,
+                value,
+                range,
+            })
+        };
+        if let Some(c) = self.compactness.filter(|c| !(0.0..=1.0).contains(c)) {
+            return refuse("compactness", f64::from(c), "from 0 to 1");
+        }
+        if !(self.floor_cap >= 1.0 && self.floor_cap.is_finite()) {
+            return refuse("floor_cap", f64::from(self.floor_cap), "finite, at least 1");
+        }
+        if !(self.edge_length > 0.0 && self.edge_length.is_finite()) {
+            return refuse(
+                "edge_length",
+                f64::from(self.edge_length),
+                "finite, above 0",
+            );
+        }
+        if let Shape::Rectangle { aspect } = self.shape
+            && !(aspect > 0.0 && aspect.is_finite())
+        {
+            return refuse("aspect", aspect, "finite, above 0");
+        }
+        if let Start::Given(flat) = &self.start
+            && let Some(&x) = flat.iter().find(|x| !x.is_finite())
+        {
+            return refuse("start", f64::from(x), "finite");
+        }
+        if let Some([w, h]) = self.frame
+            && !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite())
+        {
+            return refuse("frame", f64::from(w.min(h)), "finite, above 0, both sides");
+        }
+        if let Some(cap) = self.push_cap.filter(|c| c.is_nan() || *c < 0.0) {
+            return refuse("push_cap", f64::from(cap), "at least 0");
+        }
+        for cap in [self.move_cap.change, self.move_cap.hide] {
+            if !(cap >= 0.0 && cap.is_finite()) {
+                return refuse("move_cap", f64::from(cap), "finite, at least 0");
+            }
+        }
+        if let Some(&(_, w)) = self
+            .weights
+            .iter()
+            .find(|(_, w)| !(*w >= 0.0 && w.is_finite()))
+        {
+            return refuse("weights", f64::from(w), "finite, at least 0");
+        }
+        Ok(())
+    }
+}
+
+/// The weight a dial gives a term whose default weight is `default`: off at 0, a tenth of it near 0, the default at
+/// 0.5 and ten times it at 1 (design section 2.3).
+pub fn dialled(default: f64, dial: f64) -> f64 {
+    if dial == 0.0 {
+        0.0
+    } else {
+        default * math::powf(10_f64, 2.0 * dial - 1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_3d_name_is_an_alias_for_the_2d_preset_in_3d() {
+        assert_eq!(
+            Preset::parse("ball"),
+            Ok((Preset::Circle, Some(Dimensions::Three)))
+        );
+        assert_eq!(Preset::parse("circle"), Ok((Preset::Circle, None)));
+        assert_eq!("ball".parse::<Preset>(), Ok(Preset::Circle));
+        assert_eq!(Preset::Circle.name_3d(), Some("ball"));
+        assert_eq!(Preset::Kosmeo.name_3d(), None);
+        assert_eq!(Preset::Tree.name_in(Dimensions::Three), "cone");
+        assert_eq!(Preset::Kosmeo.name_in(Dimensions::Three), "kosmeo");
+        let options = LayoutOptions::named("onion").unwrap();
+        assert_eq!(
+            (options.preset, options.dimensions),
+            (Preset::Radial, Dimensions::Three)
+        );
+        // Either way to ask for it gives the same options
+        let plain = LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..LayoutOptions::preset(Preset::Radial)
+        };
+        assert_eq!(options, plain);
+        assert_eq!(
+            LayoutOptions::named("bloom"),
+            Err(LayoutError::UnknownPreset("bloom".into()))
+        );
+    }
+
+    #[test]
+    fn no_3d_name_is_also_a_2d_name() {
+        let aliases: Vec<&str> = Preset::ALL.iter().filter_map(|p| p.name_3d()).collect();
+        assert_eq!(
+            aliases,
+            [
+                "orbit", "stack", "cone", "onion", "bubble", "islands", "ball"
+            ]
+        );
+        for alias in aliases {
+            assert!(Preset::ALL.iter().all(|p| p.name() != alias), "{alias}");
+        }
+    }
+
+    #[test]
+    fn names_round_trip() {
+        for &preset in Preset::ALL {
+            assert_eq!(preset.name().parse::<Preset>(), Ok(preset));
+        }
+        for &term in Term::ALL {
+            assert_eq!(term.name().parse::<Term>(), Ok(term));
+        }
+        assert_eq!(Term::ALL.len(), 17);
+        assert_eq!(
+            "bloom".parse::<Preset>(),
+            Err(LayoutError::UnknownPreset("bloom".into()))
+        );
+    }
+
+    #[test]
+    fn kosmeo_is_the_default_preset() {
+        assert_eq!(LayoutOptions::default().preset, Preset::Kosmeo);
+    }
+
+    #[test]
+    fn dials_map_onto_a_log_scale() {
+        assert_eq!(dialled(100.0, 0.0), 0.0);
+        assert!((dialled(100.0, 0.5) - 100.0).abs() < 1e-3);
+        assert!((dialled(100.0, 1.0) - 1000.0).abs() < 1e-2);
+    }
+
+    fn refused_option(options: &LayoutOptions) -> Option<&'static str> {
+        match options.check() {
+            Err(LayoutError::OptionOutOfRange { option, .. }) => Some(option),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn numeric_options_out_of_range_are_refused() {
+        let base = LayoutOptions::default;
+        let cases = [
+            (
+                LayoutOptions {
+                    compactness: Some(f32::NAN),
+                    ..base()
+                },
+                "compactness",
+            ),
+            (
+                LayoutOptions {
+                    compactness: Some(5.0),
+                    ..base()
+                },
+                "compactness",
+            ),
+            (
+                LayoutOptions {
+                    floor_cap: 0.5,
+                    ..base()
+                },
+                "floor_cap",
+            ),
+            (
+                LayoutOptions {
+                    edge_length: 0.0,
+                    ..base()
+                },
+                "edge_length",
+            ),
+            (
+                LayoutOptions {
+                    shape: Shape::Rectangle { aspect: 0.0 },
+                    ..base()
+                },
+                "aspect",
+            ),
+            (
+                LayoutOptions {
+                    start: Start::Given(vec![0.0, f32::NAN]),
+                    ..base()
+                },
+                "start",
+            ),
+            (
+                LayoutOptions {
+                    weights: vec![(Term::Cross, f32::INFINITY)],
+                    ..base()
+                },
+                "weights",
+            ),
+            (
+                LayoutOptions {
+                    weights: vec![(Term::Cross, -1.0)],
+                    ..base()
+                },
+                "weights",
+            ),
+        ];
+        for (options, option) in &cases {
+            assert_eq!(refused_option(options), Some(*option), "{option}");
+        }
+        assert_eq!(base().check(), Ok(()));
+    }
+
+    #[test]
+    fn a_dial_out_of_range_is_refused() {
+        let options = LayoutOptions {
+            dials: vec![(Term::Cross, 1.5)],
+            ..LayoutOptions::default()
+        };
+        assert_eq!(
+            options.check(),
+            Err(LayoutError::DialOutOfRange {
+                term: "cross",
+                value: 1.5
+            })
+        );
+    }
+}

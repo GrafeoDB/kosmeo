@@ -1,0 +1,52 @@
+//! # kosmeo-core
+//!
+//! The parts every kosmeo engine shares: the input graph and its checks, the options, the output, the
+//! [`Engine`] trait the engines implement, and the building blocks they have in common. You probably want the
+//! `kosmeo` crate instead, which picks the engine for a preset.
+//!
+//! ## Modules
+//!
+//! - [`input`]: the graph as given, as flat arrays, and its checks
+//! - [`options`]: presets, terms, dials and every other option
+//! - [`output`]: positions, layers, derived edges, measures and missed goals
+//! - [`engine`]: the [`Engine`] trait: step, positions, result
+//! - [`graph`]: the input as a compressed sparse row adjacency
+//! - [`rng`]: the seeded generator every engine draws from
+//! - [`shape`]: the shape gauges and the target area
+//! - [`grid`], [`project`], [`measure`], [`warm`]: the spatial grid, the hard projection, the measures and the warm
+//!   start (planned)
+//! - [`error`]: [`LayoutError`] and [`Result`]
+
+#![forbid(unsafe_code)]
+
+pub mod boxes;
+pub mod budget;
+pub mod engine;
+pub mod error;
+pub mod geometry;
+pub mod graph;
+pub mod grid;
+pub mod hide;
+pub mod input;
+pub mod math;
+pub mod measure;
+pub mod measure3;
+pub mod options;
+pub mod output;
+pub mod pairs;
+pub mod planar;
+pub mod project;
+pub mod rng;
+pub mod shape;
+pub mod warm;
+
+pub use engine::{Engine, Step};
+pub use error::{LayoutError, Result};
+pub use graph::Graph;
+pub use input::GraphInput;
+pub use options::{
+    CircleStart, Detail, Dimensions, EngineKind, FocusRings, Hide, LayoutOptions, Motion, MoveCap,
+    MoveKind, Preset, Start, Switch, Term, TreeDirection, TreeStyle,
+};
+pub use output::{Chosen, Goal, HiddenType, LayoutResult, Measures, MissedGoal};
+pub use shape::Shape;

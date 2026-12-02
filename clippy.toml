@@ -1,0 +1,23 @@
+# The platform's math functions may differ in the last bit between native, WASM and Python; kosmeo_core::math gives
+# the same bits everywhere (design section 11).
+disallowed-methods = [
+    { path = "f64::exp", reason = "use kosmeo_core::math::exp: the same bits on every platform" },
+    { path = "f64::ln", reason = "use kosmeo_core::math::ln: the same bits on every platform" },
+    { path = "f64::ln_1p", reason = "use kosmeo_core::math::ln_1p: the same bits on every platform" },
+    { path = "f64::powf", reason = "use kosmeo_core::math::powf: the same bits on every platform" },
+    { path = "f64::powi", reason = "use kosmeo_core::math::powi: the same bits on every platform" },
+    { path = "f64::sin", reason = "use kosmeo_core::math::sin: the same bits on every platform" },
+    { path = "f64::cos", reason = "use kosmeo_core::math::cos: the same bits on every platform" },
+    { path = "f64::sin_cos", reason = "use kosmeo_core::math::sin and cos: the same bits on every platform" },
+    { path = "f64::tan", reason = "not in kosmeo_core::math yet: add it there first" },
+    { path = "f64::atan", reason = "use kosmeo_core::math::atan: the same bits on every platform" },
+    { path = "f64::atan2", reason = "use kosmeo_core::math::atan2: the same bits on every platform" },
+    { path = "f64::acos", reason = "use kosmeo_core::math::acos: the same bits on every platform" },
+    { path = "f64::asin", reason = "not in kosmeo_core::math yet: add it there first" },
+    { path = "f64::hypot", reason = "use kosmeo_core::math::hypot: the same bits on every platform" },
+    { path = "f64::cbrt", reason = "not in kosmeo_core::math yet: add it there first" },
+    { path = "f64::exp2", reason = "not in kosmeo_core::math yet: add it there first" },
+    { path = "f64::log2", reason = "not in kosmeo_core::math yet: add it there first" },
+    { path = "f64::log10", reason = "not in kosmeo_core::math yet: add it there first" },
+    { path = "f64::mul_add", reason = "fused on some targets only: the bits differ" },
+]

@@ -1,0 +1,23 @@
+# typos configuration
+# https://github.com/crate-ci/typos
+
+[files]
+extend-exclude = [
+    ".venv/",
+    "target/",
+    "*.lock",
+    ".mypy_cache/",
+    ".pytest_cache/",
+    ".ruff_cache/",
+    # Lab results: node names and generated keys
+    "lab/*.json",
+]
+
+[default.extend-words]
+# "anneal" and its forms are the optimiser's name, not a typo
+anneal = "anneal"
+# Author surnames in citations (de Fraysseix, Pach and Pollack; Brandes and Pich)
+Pach = "Pach"
+Pich = "Pich"
+# Walker's tidy-tree variable names in trees/tidy.rs
+vor = "vor"

@@ -1,0 +1,134 @@
+//! The graph as the caller gives it: a node count and flat arrays (design section 2.1).
+
+use crate::error::{LayoutError, Result};
+
+/// A directed multigraph to lay out. Nodes are indices `0..node_count`; the caller maps its own ids to them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GraphInput {
+    /// The number of nodes.
+    pub node_count: u32,
+    /// `[source, target]` pairs. Parallel edges and self-loops are allowed.
+    pub edges: Vec<[u32; 2]>,
+    /// Per node, an index into the caller's type names (for hiding a node type).
+    pub node_type: Option<Vec<u32>>,
+    /// Per edge, an index into the caller's type names (for hiding an edge type).
+    pub edge_type: Option<Vec<u32>>,
+    /// Per node, its radius in layout units (default 7).
+    pub size: Option<Vec<f32>>,
+    /// Per node, the `[width, height]` of its caption box in layout units; `[0, 0]` for none.
+    pub caption: Option<Vec<[f32; 2]>>,
+    /// Per node, its group for `grouped` (any numbering); without it `grouped` groups by `node_type`, and without
+    /// that by communities it finds itself.
+    pub group: Option<Vec<u32>>,
+}
+
+impl GraphInput {
+    /// A graph of `node_count` nodes and these edges, with no types, sizes or captions.
+    pub fn new(node_count: u32, edges: Vec<[u32; 2]>) -> Self {
+        Self {
+            node_count,
+            edges,
+            ..Self::default()
+        }
+    }
+
+    /// Checks that every edge names an existing node and every optional array has one entry per node or edge.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::EdgeOutOfRange`] for the first edge that names a missing node, and
+    /// [`LayoutError::LengthMismatch`] for the first array of the wrong length.
+    pub fn check(&self) -> Result<()> {
+        for (edge, pair) in self.edges.iter().enumerate() {
+            if let Some(&node) = pair.iter().find(|&&node| node >= self.node_count) {
+                return Err(LayoutError::EdgeOutOfRange {
+                    edge,
+                    node,
+                    node_count: self.node_count,
+                });
+            }
+        }
+        let nodes = self.node_count as usize;
+        let edges = self.edges.len();
+        check_len(
+            "node_type",
+            "node",
+            nodes,
+            self.node_type.as_ref().map(Vec::len),
+        )?;
+        check_len(
+            "edge_type",
+            "edge",
+            edges,
+            self.edge_type.as_ref().map(Vec::len),
+        )?;
+        check_len("size", "node", nodes, self.size.as_ref().map(Vec::len))?;
+        check_len("group", "node", nodes, self.group.as_ref().map(Vec::len))?;
+        check_len(
+            "caption",
+            "node",
+            nodes,
+            self.caption.as_ref().map(Vec::len),
+        )
+    }
+}
+
+fn check_len(
+    what: &'static str,
+    per: &'static str,
+    expected: usize,
+    got: Option<usize>,
+) -> Result<()> {
+    match got {
+        Some(got) if got != expected => Err(LayoutError::LengthMismatch {
+            what,
+            per,
+            expected,
+            got,
+        }),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edge_past_the_last_node_is_refused() {
+        let graph = GraphInput::new(3, vec![[0, 1], [1, 3]]);
+        assert_eq!(
+            graph.check(),
+            Err(LayoutError::EdgeOutOfRange {
+                edge: 1,
+                node: 3,
+                node_count: 3
+            })
+        );
+    }
+
+    #[test]
+    fn an_array_of_the_wrong_length_is_refused() {
+        let graph = GraphInput {
+            size: Some(vec![7.0; 2]),
+            ..GraphInput::new(3, vec![])
+        };
+        assert_eq!(
+            graph.check(),
+            Err(LayoutError::LengthMismatch {
+                what: "size",
+                per: "node",
+                expected: 3,
+                got: 2
+            })
+        );
+    }
+
+    #[test]
+    fn loops_and_parallel_edges_are_valid_input() {
+        assert_eq!(
+            GraphInput::new(2, vec![[0, 0], [0, 1], [1, 0]]).check(),
+            Ok(())
+        );
+    }
+}

@@ -1,0 +1,355 @@
+//! # kosmeo-test-graphs
+//!
+//! The test graphs kosmeo and grafeo-ui measure on, defined in `test-graphs.md`: two families on one
+//! ladder of sizes. `gnm` is a uniform random graph on SplitMix64; `clustered` is grafeo-ui's `largeResult` demo
+//! graph, generated exactly as grafeo-ui does it. For tests and benchmarks only; not published.
+
+#![forbid(unsafe_code)]
+
+use kosmeo_core::math;
+use std::fmt::Write;
+
+use kosmeo_core::rng::Rng;
+
+/// The shared ladder: `(nodes, edges)`, about 4 edges per node, plus the dense case.
+pub const LADDER: [(u32, u32); 6] = [
+    (1_000, 4_000),
+    (3_000, 12_000),
+    (5_000, 20_000),
+    (9_001, 36_004),
+    (20_000, 80_000),
+    (1_000, 25_000),
+];
+
+/// The seed both families derive from the size: `nodes * 31 + edges`.
+pub fn seed(nodes: u32, edges: u32) -> u32 {
+    nodes.wrapping_mul(31).wrapping_add(edges)
+}
+
+/// A uniform random graph with `edges` distinct edges and no loops: pairs drawn from SplitMix64 seeded with
+/// [`seed`], `a = below(nodes)` then `b = below(nodes)`, skipping loops and pairs already drawn in either direction,
+/// kept in drawing order and orientation.
+///
+/// # Panics
+///
+/// If `edges` is more than `nodes * (nodes - 1) / 2`, which no graph without loops or repeats can hold.
+pub fn gnm(nodes: u32, edges: u32) -> Vec<[u32; 2]> {
+    let n = u64::from(nodes);
+    assert!(
+        u64::from(edges) <= n * n.saturating_sub(1) / 2,
+        "{nodes} nodes hold at most {} distinct edges",
+        n * n.saturating_sub(1) / 2
+    );
+    let mut rng = Rng::new(u64::from(seed(nodes, edges)));
+    let mut seen = std::collections::HashSet::with_capacity(edges as usize);
+    let mut out = Vec::with_capacity(edges as usize);
+    let mut draw = || u32::try_from(rng.below(nodes as usize)).expect("below a u32 node count");
+    while out.len() < edges as usize {
+        let (a, b) = (draw(), draw());
+        if a != b && seen.insert((a.min(b), a.max(b))) {
+            out.push([a, b]);
+        }
+    }
+    out
+}
+
+/// grafeo-ui's node labels, in the order its generator indexes them.
+pub const LABELS: [&str; 10] = [
+    "Person", "Company", "City", "Product", "Event", "Topic", "Team", "Paper", "Venue", "Tag",
+];
+
+/// An edge type of the clustered family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// To one of the 20 nodes after the source (wrapping): 80 % of edges.
+    Links,
+    /// To any node.
+    Sees,
+}
+
+impl Kind {
+    /// The type's name in grafeo-ui.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Links => "LINKS",
+            Self::Sees => "SEES",
+        }
+    }
+}
+
+/// A clustered graph: each node's label (an index into [`LABELS`]) and the directed, typed edges, duplicates and
+/// loops kept, in generation order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clustered {
+    /// Per node, an index into [`LABELS`].
+    pub labels: Vec<u8>,
+    /// `[source, target]` per edge.
+    pub edges: Vec<[u32; 2]>,
+    /// Per edge, its type.
+    pub kinds: Vec<Kind>,
+}
+
+/// grafeo-ui's mulberry32 generator, all arithmetic mod 2^32.
+struct Mulberry32(u32);
+
+impl Mulberry32 {
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x6D2B_79F5);
+        let mut t = self.0;
+        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 0x3D));
+        f64::from(t ^ (t >> 14)) / 4_294_967_296.0
+    }
+
+    /// `floor(next() * n)`, exact in f64 for `n` below 2^21.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "next() is in [0, 1), so the floor is in 0..n"
+    )]
+    fn below(&mut self, n: u32) -> u32 {
+        (self.next() * f64::from(n)).floor() as u32
+    }
+}
+
+/// grafeo-ui's `largeResult` graph (its `demo/sample.ts`), drawn in its order from mulberry32 seeded with [`seed`]:
+/// one draw per node for its label, then three per edge (source; near or not; the target, within the 20 nodes after
+/// the source for `LINKS`, anywhere for `SEES`).
+pub fn clustered(nodes: u32, edges: u32) -> Clustered {
+    let mut rng = Mulberry32(seed(nodes, edges));
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the label index is clamped to 0..=9 first"
+    )]
+    let labels = (0..nodes)
+        .map(|_| (-math::ln(1.0 - rng.next()) * 2.2).floor().min(9.0) as u8)
+        .collect();
+    let mut out = Clustered {
+        labels,
+        edges: Vec::with_capacity(edges as usize),
+        kinds: Vec::with_capacity(edges as usize),
+    };
+    if nodes == 0 {
+        return out;
+    }
+    for _ in 0..edges {
+        let source = rng.below(nodes);
+        let (target, kind) = if rng.next() < 0.8 {
+            ((source + 1 + rng.below(20)) % nodes, Kind::Links)
+        } else {
+            (rng.below(nodes), Kind::Sees)
+        };
+        out.edges.push([source, target]);
+        out.kinds.push(kind);
+    }
+    out
+}
+
+/// FNV-1a, 64 bits, over `bytes`.
+pub fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3)
+    })
+}
+
+/// The hash of a gnm edge list: FNV-1a 64 over one `source,target\n` line per edge.
+pub fn gnm_hash(edges: &[[u32; 2]]) -> u64 {
+    let mut text = String::new();
+    for [a, b] in edges {
+        _ = writeln!(text, "{a},{b}");
+    }
+    fnv1a(text.as_bytes())
+}
+
+/// The hash of a clustered edge list: FNV-1a 64 over one `source,target,TYPE\n` line per edge.
+pub fn clustered_hash(graph: &Clustered) -> u64 {
+    let mut text = String::new();
+    for ([a, b], kind) in graph.edges.iter().zip(&graph.kinds) {
+        _ = writeln!(text, "{a},{b},{}", kind.name());
+    }
+    fnv1a(text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `source>target L|S` lines, as grafeo-ui's vectors write them.
+    fn first_ten(graph: &Clustered) -> String {
+        graph.edges[..10]
+            .iter()
+            .zip(&graph.kinds)
+            .map(|([a, b], kind)| format!("{a}>{b} {}", &kind.name()[..1]))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    fn label_counts(graph: &Clustered) -> [u32; 10] {
+        let mut counts = [0; 10];
+        for &label in &graph.labels {
+            counts[usize::from(label)] += 1;
+        }
+        counts
+    }
+
+    fn loops_and_repeats(edges: &[[u32; 2]]) -> (usize, usize) {
+        let loops = edges.iter().filter(|[a, b]| a == b).count();
+        let distinct: std::collections::HashSet<_> = edges.iter().collect();
+        (loops, edges.len() - distinct.len())
+    }
+
+    /// grafeo-ui's reference vectors (its node 22.20 run of `largeResult`, 2026-11-30).
+    #[test]
+    fn clustered_matches_grafeo_uis_vectors() {
+        let vectors: [(u32, u32, &str, [u8; 10], [u32; 10], (usize, usize)); 5] = [
+            (
+                1_000,
+                4_000,
+                "848>799 S | 860>863 L | 624>636 L | 105>440 S | 450>452 L | 286>292 L | 752>754 L | 371>264 S | 216>701 S | 88>107 L",
+                [0, 1, 0, 1, 1, 0, 2, 3, 2, 1],
+                [346, 237, 165, 87, 60, 35, 25, 13, 9, 23],
+                (1, 248),
+            ),
+            (
+                3_000,
+                12_000,
+                "2245>2264 L | 2558>2560 L | 1984>1990 L | 410>430 L | 2856>2865 L | 2446>2450 L | 2056>2071 L | 2852>2860 L | 439>2146 S | 2349>2621 S",
+                [4, 4, 8, 0, 2, 2, 1, 0, 1, 4],
+                [1106, 710, 405, 311, 169, 106, 58, 48, 27, 60],
+                (1, 732),
+            ),
+            (
+                5_000,
+                20_000,
+                "1365>2864 S | 864>872 L | 2569>2574 L | 1075>1088 L | 3475>3476 L | 3036>3053 L | 3995>2503 S | 70>2917 S | 1890>1906 L | 3355>3363 L",
+                [2, 3, 0, 4, 0, 2, 1, 1, 6, 1],
+                [1785, 1136, 767, 479, 290, 190, 123, 68, 59, 103],
+                (0, 1190),
+            ),
+            (
+                9_001,
+                36_004,
+                "2454>7701 S | 943>948 L | 3589>3605 L | 4140>4145 L | 7728>7748 L | 4523>4525 L | 5964>1297 S | 5424>3707 S | 5683>5701 L | 2530>474 S",
+                [1, 0, 1, 0, 3, 2, 2, 1, 0, 2],
+                [3239, 2112, 1308, 827, 517, 372, 233, 135, 93, 165],
+                (1, 2206),
+            ),
+            (
+                1_000,
+                25_000,
+                "278>295 L | 593>600 L | 729>748 L | 54>74 L | 371>384 L | 224>241 L | 165>222 S | 590>602 L | 467>486 L | 356>358 L",
+                [1, 0, 0, 0, 2, 2, 0, 0, 0, 0],
+                [386, 184, 166, 94, 55, 41, 17, 20, 17, 20],
+                (6, 7398),
+            ),
+        ];
+        for (nodes, edges, ten, labels, counts, extra) in vectors {
+            let graph = clustered(nodes, edges);
+            assert_eq!(first_ten(&graph), ten, "{nodes}/{edges}");
+            assert_eq!(graph.labels[..10], labels, "{nodes}/{edges}");
+            assert_eq!(label_counts(&graph), counts, "{nodes}/{edges}");
+            assert_eq!(loops_and_repeats(&graph.edges), extra, "{nodes}/{edges}");
+        }
+    }
+
+    /// The 20,000-node clustered vectors (computed here and by the lab's Python, 2026-12-01; grafeo-ui's to confirm):
+    /// the first ten edges, labels and label counts, loops and repeated pairs.
+    #[test]
+    fn clustered_20k_matches_its_published_vectors() {
+        let graph = clustered(20_000, 80_000);
+        assert_eq!(
+            first_ten(&graph),
+            "12737>12741 L | 239>9173 S | 16211>3694 S | 15774>15780 L | 7168>559 S | 8464>8483 L | 16356>14880 S | 15907>8873 S | 13309>13326 L | 16396>16399 L"
+        );
+        assert_eq!(graph.labels[..10], [0, 0, 0, 1, 9, 7, 2, 2, 4, 6]);
+        assert_eq!(
+            label_counts(&graph),
+            [7387, 4619, 2937, 1830, 1181, 732, 489, 266, 220, 339]
+        );
+        assert_eq!(loops_and_repeats(&graph.edges), (0, 4811));
+    }
+
+    /// The published vectors of test-graphs.md: the first ten gnm edges and both families' hashes, as the lab's
+    /// independent Python implementation computes them.
+    #[test]
+    fn both_families_match_the_published_vectors() {
+        let vectors: [(u32, u32, &str, u64, u64); 6] = [
+            (
+                1_000,
+                4_000,
+                "435-668 | 552-276 | 107-639 | 376-985 | 445-703 | 315-671 | 170-39 | 875-154 | 609-633 | 672-38",
+                0x7a7f_965f_bf68_d05b,
+                0xf88a_d827_966d_51da,
+            ),
+            (
+                3_000,
+                12_000,
+                "780-19 | 2756-2187 | 631-509 | 1181-751 | 148-506 | 1255-2991 | 1526-2002 | 59-2148 | 9-2225 | 1254-1172",
+                0x4ec6_cd0e_7751_0208,
+                0x7d69_5617_992c_fba8,
+            ),
+            (
+                5_000,
+                20_000,
+                "708-4695 | 2325-2083 | 4844-1807 | 1314-1059 | 116-1903 | 3193-2142 | 3157-2119 | 198-1598 | 3705-1267 | 1392-1912",
+                0x9740_dea2_2845_15a7,
+                0x705f_d575_8b97_af51,
+            ),
+            (
+                9_001,
+                36_004,
+                "5793-3699 | 3546-7891 | 8599-2725 | 3727-5768 | 7329-4927 | 6743-1612 | 8895-3263 | 1864-1953 | 1343-7249 | 1623-1251",
+                0x8925_3b3d_f025_b685,
+                0xdb46_c7ee_0fc8_45d5,
+            ),
+            (
+                20_000,
+                80_000,
+                "14835-15867 | 7884-16094 | 12895-19351 | 13662-412 | 19402-4037 | 6426-12045 | 10686-449 | 16709-5987 | 344-18855 | 3748-18601",
+                0xc6e1_d521_741b_df01,
+                0x0213_0cec_8026_be49,
+            ),
+            (
+                1_000,
+                25_000,
+                "471-30 | 750-949 | 334-323 | 908-950 | 372-379 | 452-903 | 0-922 | 191-413 | 8-53 | 459-654",
+                0x1a01_77b0_6faa_e555,
+                0x8f1f_6247_1975_379d,
+            ),
+        ];
+        for (nodes, edges, ten, gnm_want, clustered_want) in vectors {
+            let graph = gnm(nodes, edges);
+            let first: Vec<String> = graph[..10]
+                .iter()
+                .map(|[a, b]| format!("{a}-{b}"))
+                .collect();
+            assert_eq!(first.join(" | "), ten, "{nodes}/{edges}");
+            assert_eq!(gnm_hash(&graph), gnm_want, "gnm {nodes}/{edges}");
+            assert_eq!(
+                clustered_hash(&clustered(nodes, edges)),
+                clustered_want,
+                "clustered {nodes}/{edges}"
+            );
+        }
+    }
+
+    #[test]
+    fn gnm_has_distinct_edges_and_no_loops() {
+        for (nodes, edges) in LADDER {
+            let graph = gnm(nodes, edges);
+            assert_eq!(graph.len(), edges as usize);
+            assert!(graph.iter().all(|&[a, b]| a != b && a < nodes && b < nodes));
+            let pairs: std::collections::HashSet<_> =
+                graph.iter().map(|&[a, b]| (a.min(b), a.max(b))).collect();
+            assert_eq!(pairs.len(), graph.len(), "{nodes}/{edges}");
+        }
+    }
+
+    #[test]
+    fn fnv1a_matches_its_published_vectors() {
+        assert_eq!(fnv1a(b""), 0xCBF2_9CE4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xAF63_DC4C_8601_EC8C);
+        assert_eq!(fnv1a(b"foobar"), 0x8594_4171_F739_67E8);
+    }
+}

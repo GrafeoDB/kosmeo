@@ -1,0 +1,25 @@
+[package]
+name = "kosmeo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Graph layout for node-link views: one call, named presets, 2D and 3D"
+
+[dependencies]
+kosmeo-core.workspace = true
+kosmeo-energy = { workspace = true, optional = true }
+kosmeo-multilevel = { workspace = true, optional = true }
+kosmeo-layered = { workspace = true, optional = true }
+
+[features]
+default = ["energy", "multilevel", "layered"]
+# One feature per engine, so a consumer that needs one gets a smaller build (the WASM package in particular)
+energy = ["dep:kosmeo-energy"]
+multilevel = ["dep:kosmeo-multilevel"]
+layered = ["dep:kosmeo-layered"]
+
+[lints]
+workspace = true

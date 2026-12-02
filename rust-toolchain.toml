@@ -1,0 +1,6 @@
+# Pinned so local builds and CI use the same compiler and clippy lint set, as in grafeo.
+# Keep this identical to the `dtolnay/rust-toolchain@<version>` refs in .github/workflows.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

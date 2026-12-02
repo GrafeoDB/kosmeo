@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Rust check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: rustfmt, clippy
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ hashFiles('Cargo.lock') }}
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Every engine on its own, and none, so a feature-gated path can't rot
+      - run: |
+          for features in "" "energy" "multilevel" "layered"; do
+            cargo clippy -p kosmeo --no-default-features --features "$features" --all-targets -- -D warnings
+          done
+
+  test:
+    name: Rust test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: cargo test --workspace
+
+  wasm:
+    name: WASM package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: ./scripts/build-wasm.sh
+      - run: node scripts/check-wasm.mjs
+      # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
+      - run: node scripts/check-fallback.mjs
+      # Native, WASM and the plain-JS build must give the same bytes (design section 11)
+      - run: |
+          mkdir -p target/identical
+          cargo run --release -p kosmeo-test-graphs --example identical -- target/identical
+          node scripts/check-identical.mjs target/identical
+          node scripts/check-identical.mjs target/identical crates/bindings/wasm/pkg/js/index.js
+
+  python:
+    name: Python package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/bindings/python
+          args: --release --out dist
+      - uses: astral-sh/setup-uv@v7
+      # The networkx and igraph adapters against the built wheel
+      - run: |
+          uv run --no-project --python 3.12 --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with pytest pytest crates/bindings/python/tests
+
+  lab:
+    name: Lab self-checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run --with numpy --with networkx --with scipy python lab/test_energy.py
+      - run: uv run --with numpy --with networkx --with scipy python lab/test_graphs.py
+
+  policy:
+    name: Policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crate-ci/typos@v1.50.3
+      - uses: EmbarkStudios/cargo-deny-action@v2

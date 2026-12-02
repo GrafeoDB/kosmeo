@@ -12,12 +12,12 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.100.0"
+rust-version = "1.100.1"
 license = "Apache-2.0"
 repository = "https://github.com/GrafeoDB/kosmeo"
-# homepage: kosmeo.dev once the site exists (the repository stands in until then)
+homepage = "https://kosmeo.dev"
 authors = ["S.T. Grond"]
 
 [workspace.dependencies]

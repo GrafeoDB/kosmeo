@@ -48,14 +48,14 @@ if ($Full) {
     Write-Host "`n== wasm package =="
     if ((Test-Have "node") -and (Test-Have "wasm-bindgen") -and ((rustup target list --installed) -match "wasm32-unknown-unknown")) {
         Invoke-Check ".\scripts\build-wasm.sh"
-        Invoke-Check "node scripts/check-wasm.mjs"
+        Invoke-Check "node scripts/check-wasm.ts"
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
-        Invoke-Check "node scripts/check-fallback.mjs"
+        Invoke-Check "node scripts/check-fallback.ts"
         # Native, WASM and the plain-JS build must give the same bytes (design section 11)
         New-Item -ItemType Directory -Force -Path target/identical | Out-Null
         Invoke-Check "cargo run --release -p kosmeo-test-graphs --example identical -- target/identical"
-        Invoke-Check "node scripts/check-identical.mjs target/identical"
-        Invoke-Check "node scripts/check-identical.mjs target/identical crates/bindings/wasm/pkg/js/index.js"
+        Invoke-Check "node scripts/check-identical.ts target/identical"
+        Invoke-Check "node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js"
     } else {
         Write-Host "node, wasm-bindgen or the wasm32 target is missing; skipped"
     }
@@ -65,7 +65,7 @@ if ($Full) {
         Push-Location crates/bindings/python
         try { Invoke-Check "maturin build --release --out dist" } finally { Pop-Location }
         $Wheel = (Get-ChildItem crates/bindings/python/dist/*.whl | Select-Object -First 1).Name
-        Invoke-Check "uv run --no-project --python 3.12 --with crates/bindings/python/dist/$Wheel --with networkx --with igraph --with pytest pytest crates/bindings/python/tests"
+        Invoke-Check "uv run --no-project --python 3.13 --with crates/bindings/python/dist/$Wheel --with networkx --with igraph --with pytest pytest crates/bindings/python/tests"
     } else {
         Write-Host "maturin or uv missing; skipped"
     }

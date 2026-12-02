@@ -19,7 +19,7 @@ doc = false
 [dependencies]
 # Renamed: the library itself is `kosmeo`, the name Python imports
 layout = { package = "kosmeo", path = "../../kosmeo" }
-pyo3 = { workspace = true, features = ["abi3-py312"] }
+pyo3 = { workspace = true, features = ["abi3-py313"] }
 
 [lints]
 workspace = true

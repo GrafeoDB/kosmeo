@@ -1,0 +1,55 @@
+site_name: kosmeo
+site_description: Graph layout for node-link views — one call lays out your graph in 2D or 3D, in Rust, the browser (WebAssembly) and Python.
+site_url: https://kosmeo.dev/
+repo_url: https://github.com/GrafeoDB/kosmeo
+repo_name: GrafeoDB/kosmeo
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  generator: false
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
+  font: false
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - content.code.copy
+  # Sites open in dark; the toggle switches to light and the choice is remembered.
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: lucide/moon
+        name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: lucide/sun
+        name: Switch to dark mode
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Presets & engines: presets.md
+  - API: api.md
+  - Changelog: changelog.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+
+plugins:
+  - include-markdown

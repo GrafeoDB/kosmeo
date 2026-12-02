@@ -2,7 +2,13 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
-## [0.2.0] - 2026-12-04
+## [0.1.1] - 2026-12-02
+
+Identical to 0.1.0; the release adds the website.
+
+### Added
+
+- **Website:** documentation on GitHub Pages at [kosmeo.dev](https://kosmeo.dev), built with Zensical from the shared design tokens (blue and orange, dark first).
 
 ## [0.1.0] - 2026-12-02
 

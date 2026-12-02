@@ -4,11 +4,19 @@ All notable changes to kosmeo, graph layout for node-link views.
 
 ## [0.1.1] - 2026-12-02
 
-Identical to 0.1.0; the release adds the website.
+Identical to 0.1.0 apart from the items below.
 
 ### Added
 
 - **Website:** documentation on GitHub Pages at [kosmeo.dev](https://kosmeo.dev), built with Zensical from the shared design tokens (blue and orange, dark first).
+
+### Changed
+
+- **Python support is 3.13 to 3.15** (was 3.12 and later): `requires-python = ">=3.13,<3.16"`, abi3 wheels build with `abi3-py313`, CI tests 3.13, 3.14 and 3.15.
+
+### Fixed
+
+Verifies releases on npm, pypi and crates again after the repository got reinitialised with SHA256.
 
 ## [0.1.0] - 2026-12-02
 

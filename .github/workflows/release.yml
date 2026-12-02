@@ -139,6 +139,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # abi3-py313 implies a 3.13 minimum; the runner's default 3.12 is too old for it
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist

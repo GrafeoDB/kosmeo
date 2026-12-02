@@ -46,7 +46,8 @@ jobs:
           toolchain: "1.100.0"
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          # abi3-py313 implies a 3.13 minimum; the runner's default 3.12 is too old for it
+          python-version: "3.13"
       - run: cargo test --workspace
 
   wasm:
@@ -110,7 +111,7 @@ jobs:
         run: |
           uvx ruff@0.17.6 check
           uvx ruff@0.17.6 format --check
-          uv run --no-project --with "$(ls dist/*.whl)" --with ty ty check python tests
+          uvx --with pytest --with networkx --with igraph "ty==1.0.0" check python tests
 
   lab:
     name: Lab self-checks

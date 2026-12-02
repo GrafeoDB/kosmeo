@@ -1,6 +1,6 @@
 version = 1
 revision = 5
-requires-python = ">=3.12"
+requires-python = ">=3.13, <3.16"
 
 [[package]]
 name = "igraph"
@@ -24,7 +24,7 @@ wheels = [
 
 [[package]]
 name = "kosmeo"
-version = "0.1.0"
+version = "0.1.3"
 source = { editable = "." }
 
 [package.optional-dependencies]

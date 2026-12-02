@@ -1,5 +1,5 @@
 // Checks the WASM package's 0.1.0 option surface: `hide` parsing (names through `types`), and the result's 2.5D
-// and group fields. Run: node scripts/check-options.mjs [ENTRY], ENTRY the build to check (the WASM build
+// and group fields. Run: node scripts/check-options.ts [ENTRY], ENTRY the build to check (the WASM build
 // `crates/bindings/wasm/pkg/kosmeo.js` unless given).
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,12 +9,12 @@ const kosmeo = await import(pathToFileURL(resolve(entry)).href);
 await kosmeo.default();
 const { Layout, Options } = kosmeo;
 const edges = new Uint32Array([0, 1, 1, 2, 2, 0, 2, 3]);
-const failures = [];
-const expect = (what, ok) => {
+const failures: string[] = [];
+const expect = (what: string, ok: boolean): void => {
   console.log(`${ok ? "ok  " : "FAIL"}  ${what}`);
   if (!ok) failures.push(what);
 };
-const throws = (build, pattern) => {
+const throws = (build: () => unknown, pattern: RegExp): boolean => {
   try {
     build();
     return false;
@@ -44,7 +44,7 @@ const typed = () => {
 // K5 crosses in every straight-line drawing, so auto always finds a type to hide: node type Person is on every node
 // (never chosen), each edge is Knows or Likes
 const k5 = new Uint32Array([0, 1, 0, 2, 0, 3, 0, 4, 1, 2, 1, 3, 1, 4, 2, 3, 2, 4, 3, 4]);
-const hiddenOf = (hide) => {
+const hiddenOf = (hide: unknown) => {
   const options = typed();
   options.types = ["Person", "Knows", "Likes"];
   options.nodeType = new Uint32Array([0, 0, 0, 0, 0]);
@@ -54,7 +54,7 @@ const hiddenOf = (hide) => {
   while (!run.step(100)) {}
   return run.result();
 };
-const shaped = (h) =>
+const shaped = (h: any): boolean =>
   h !== null &&
   ["node", "edge"].includes(h.kind) &&
   typeof h.type === "string" &&

@@ -3,24 +3,24 @@
 // is laid out again through the WASM package, and the FNV-1a 64 hash of its result positions (each f32 as its
 // little-endian bytes) must equal the native one. Warm cases carry `previous` (f32 bits in hex) and `pinned` sections,
 // and `key=value` options on their index line (JSON objects and comma lists included, for `hide`, `types` and the
-// type arrays). Run: node scripts/check-identical.mjs DIR [ENTRY], ENTRY the build
+// type arrays). Run: node scripts/check-identical.ts DIR [ENTRY], ENTRY the build
 // to check (the WASM build `crates/bindings/wasm/pkg/kosmeo.js` unless given; `.../pkg/js/index.js` for the
 // plain-JavaScript build).
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [dir, entry = "crates/bindings/wasm/pkg/kosmeo.js"] = process.argv.slice(2);
+const [dir, entry = "crates/bindings/wasm/pkg/kosmeo.js"]: [string, string] = process.argv.slice(2);
 const kosmeo = await import(pathToFileURL(resolve(entry)).href);
 await kosmeo.default();
 // Read after init(): the main entry binds its classes then
 const { Layout, Options } = kosmeo;
-const fnv1a = (bytes) => {
+const fnv1a = (bytes: Uint8Array): string => {
   let hash = 0xcbf29ce484222325n;
   for (const byte of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
   return hash.toString(16).padStart(16, "0");
 };
-const failures = [];
+const failures: string[] = [];
 for (const line of readFileSync(join(dir, "expected.txt"), "utf8").trim().split("\n")) {
   const [file, preset, nodes, expected, ...extras] = line.split(" ");
   const [edgeText, rest] = readFileSync(join(dir, file), "utf8").split("captions\n");

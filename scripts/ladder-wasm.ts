@@ -1,15 +1,15 @@
 // The shared ladder (the test-graphs note) in WASM: per graph, the time to build the layout, to step it to done and
 // to get its result, with the graphs written by the native run:
 //   cargo run --release -p kosmeo-test-graphs --example ladder -- --write DIR
-//   ./scripts/build-wasm.sh && node scripts/ladder-wasm.mjs DIR [preset]
+//   ./scripts/build-wasm.sh && node scripts/ladder-wasm.ts DIR [preset]
 // The preset defaults to classic.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import init, { Layout, Options } from "../crates/bindings/wasm/pkg/kosmeo.js";
 
 await init();
-const [dir, preset = "classic"] = process.argv.slice(2);
-const files = readdirSync(dir).filter((f) => f.endsWith(".txt"))
+const [dir, preset = "classic"]: [string, string] = process.argv.slice(2);
+const files: string[] = readdirSync(dir).filter((f) => f.endsWith(".txt"))
   .sort((a, b) => Number(a.split("-")[1]) - Number(b.split("-")[1]) || a.localeCompare(b));
 console.log("| preset | family | nodes / edges | setup s | to done s | result s | crossings | overlaps |");
 console.log("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");

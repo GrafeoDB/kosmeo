@@ -35,7 +35,7 @@ while (!run.step(100)) postMessage(run.positions());
 
 The lab's home sample graph (34 nodes, 67 edges) as three presets draw it, nodes coloured by type:
 
-**`kosmeo`** (the default)
+**`kosmeo`**
 
 ![kosmeo layout](assets/layout-kosmeo.png)
 
@@ -49,7 +49,7 @@ The lab's home sample graph (34 nodes, 67 edges) as three presets draw it, nodes
 
 ## Features
 
-- **Presets:** `kosmeo` (the default, used when no preset is named), `classic` (parameters similar to forceatlas2), `tight`, `spectral` (short edges), `compact`, `smooth`, `stress` (like neato) and `multilevel` (like sfdp).
+- **Presets:** `kosmeo`, `classic` (parameters similar to forceatlas2), `tight`, `spectral` (short edges), `compact`, `smooth`, `stress` (similar to something like neato) and `multilevel`.
 - **Sizes:** the energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one.
 - **Planned layouts:** `focus`, `layered`, `tree`, `radial`, `balloon`, `grouped` and `circle`; in 3D they answer to `orbit`, `stack`, `cone`, `onion`, `bubble`, `islands` and `ball`.
 - **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered; each a Cargo feature.

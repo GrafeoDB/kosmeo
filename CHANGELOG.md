@@ -2,6 +2,8 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.2.0] - 2026-12-04
+
 ## [0.1.0] - 2026-12-02
 
 Energy engine release: the energy engine runs in Rust, in the browser (WASM) and in Python; the multilevel and layered engines and the planned layouts report that they aren't built yet. The planar-start presets need their start passed in as positions until the planar start is ported.

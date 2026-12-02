@@ -63,7 +63,7 @@ jobs:
         with:
           node-version: '24'
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-      - run: ./scripts/build-wasm.sh
+      - run: bash scripts/build-wasm.sh
       - run: node scripts/check-wasm.ts
       # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
       - run: node scripts/check-fallback.ts
@@ -126,5 +126,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: crate-ci/typos@v1.50.3
+      - uses: crate-ci/typos@v1.52.2
       - uses: EmbarkStudios/cargo-deny-action@v2

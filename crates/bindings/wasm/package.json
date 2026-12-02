@@ -1,7 +1,7 @@
 {
   "name": "kosmeo",
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.1.5",
   "description": "Graph layout for node-link views, compiled to WebAssembly, with a plain-JavaScript build for pages that refuse it",
   "keywords": ["graph", "layout", "graph-drawing", "wasm", "webassembly"],
   "author": "S.T. Grond",

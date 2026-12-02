@@ -192,7 +192,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Build the package
-        run: ./scripts/build-wasm.sh
+        run: bash scripts/build-wasm.sh
 
       - name: Check it on the real engine
         run: node scripts/check-wasm.ts

@@ -2,6 +2,15 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.1.3] - 2026-12-02
+
+Release tooling only; the library is unchanged from 0.1.2.
+
+### Fixed
+
+- **Docs deploy:** the Pages workflow installs `uv` before `uvx zensical build`, and calls `zensical build` without `--site-dir` (the option doesn't exist in zensical 0.1.x; the default `site/` output is what the upload step expects).
+- **CI:** the generated docs assets (`docs/stylesheets/`) are excluded from the typos check, and the Python lint job pins `ruff@0.17.6` so CI doesn't drift with upstream releases.
+
 ## [0.1.2] - 2026-12-02
 
 Release tooling only; the library is unchanged from 0.1.1.

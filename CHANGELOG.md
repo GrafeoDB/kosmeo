@@ -2,6 +2,10 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.2.0] - Unreleased (aiming for 2026-12-04)
+
+Feature complete (for now) and initial polish
+
 ## [0.1.4] - 2026-12-02
 
 Release tooling only; the library is unchanged from 0.1.3.

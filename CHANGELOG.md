@@ -2,6 +2,14 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.1.4] - 2026-12-02
+
+Release tooling only; the library is unchanged from 0.1.3.
+
+### Fixed
+
+- **CI/release:** the `cargo test` job and the sdist build run on Python 3.13 (abi3-py313 implies a 3.13 minimum; the runner default 3.12 failed the build), and the `ty` check runs pinned (`ty==1.0.0`) with the test and adapter dependencies present.
+
 ## [0.1.3] - 2026-12-02
 
 Release tooling only; the library is unchanged from 0.1.2.

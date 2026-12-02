@@ -72,7 +72,7 @@ repos:
       # build; the two imports carry a ty: ignore.
       - id: ty-check
         name: ty check
-        entry: bash -c 'cd crates/bindings/python && uvx --with ty --with pytest --with networkx --with igraph ty check python tests'
+        entry: bash -c 'cd crates/bindings/python && uvx --with pytest --with networkx --with igraph "ty==1.0.0" check python tests'
         language: system
         pass_filenames: false
         files: ^crates/bindings/python/

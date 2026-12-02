@@ -126,5 +126,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: crate-ci/typos@v1.50.3
+      - uses: crate-ci/typos@v1.52.2
       - uses: EmbarkStudios/cargo-deny-action@v2

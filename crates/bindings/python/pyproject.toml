@@ -8,7 +8,7 @@ version = "0.1.1"
 description = "Graph layout for node-link views, from Rust"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-requires-python = ">=3.12"
+requires-python = ">=3.13,<3.16"
 authors = [{ name = "S.T. Grond" }]
 keywords = ["graph", "layout", "graph-drawing", "visualization"]
 classifiers = [
@@ -16,9 +16,9 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Visualization",
 ]
@@ -32,10 +32,10 @@ networkx = ["networkx>=3.4"]
 igraph = ["igraph>=0.11"]
 
 [tool.maturin]
-features = ["pyo3/extension-module", "pyo3/abi3-py312"]
+features = ["pyo3/extension-module", "pyo3/abi3-py313"]
 module-name = "kosmeo._kosmeo"
 python-source = "python"
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py313"

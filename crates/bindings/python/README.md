@@ -27,7 +27,7 @@ import networkx as nx
 import kosmeo
 
 G = nx.karate_club_graph()
-pos = kosmeo.networkx.layout(G, preset="classic")   # {node: (x, y)}, as nx.spring_layout returns
+pos = kosmeo.networkx.layout(G, preset="classic")  # {node: (x, y)}, as nx.spring_layout returns
 nx.draw(G, pos)
 ```
 

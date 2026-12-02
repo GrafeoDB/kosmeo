@@ -42,4 +42,4 @@ Starts a layout and hands back the engine, so the caller drives `step(n)` itself
 
 ## Python package
 
-`kosmeo.layout(node_count, edges, preset=..., seed=..., ...)` takes the same keyword arguments as the WASM options, for Python 3.12 and later. Adapters: `kosmeo.networkx.layout(G)` and `kosmeo.igraph.layout(g)`.
+`kosmeo.layout(node_count, edges, preset=..., seed=..., ...)` takes the same keyword arguments as the WASM options, for Python 3.13 to 3.15 (one abi3 wheel serves the whole range). Adapters: `kosmeo.networkx.layout(G)` and `kosmeo.igraph.layout(g)`.

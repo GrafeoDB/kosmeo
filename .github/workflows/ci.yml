@@ -14,8 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: dtolnay/rust-toolchain@v1
         with:
+          toolchain: "1.100.0"
           components: rustfmt, clippy
       - uses: actions/cache@v6
         with:
@@ -40,7 +41,9 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100.0"
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -51,26 +54,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: dtolnay/rust-toolchain@v1
         with:
+          toolchain: "1.100.0"
           targets: wasm32-unknown-unknown
+      # Node 24 runs the TypeScript check scripts natively (type stripping)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: ./scripts/build-wasm.sh
-      - run: node scripts/check-wasm.mjs
+      - run: node scripts/check-wasm.ts
       # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
-      - run: node scripts/check-fallback.mjs
+      - run: node scripts/check-fallback.ts
       # Native, WASM and the plain-JS build must give the same bytes (design section 11)
       - run: |
           mkdir -p target/identical
           cargo run --release -p kosmeo-test-graphs --example identical -- target/identical
-          node scripts/check-identical.mjs target/identical
-          node scripts/check-identical.mjs target/identical crates/bindings/wasm/pkg/js/index.js
+          node scripts/check-identical.ts target/identical
+          node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
 
   python:
-    name: Python package
+    name: Python package (${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
       - uses: PyO3/maturin-action@v1
         with:
           working-directory: crates/bindings/python
@@ -78,7 +93,24 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       # The networkx and igraph adapters against the built wheel
       - run: |
-          uv run --no-project --python 3.12 --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with pytest pytest crates/bindings/python/tests
+          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with pytest pytest crates/bindings/python/tests
+
+  python-lint:
+    name: Python lint and types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/bindings/python
+          args: --release --out dist
+      # ruff and ty run against the built wheel so the native _kosmeo import resolves
+      - working-directory: crates/bindings/python
+        run: |
+          uvx ruff check
+          uvx ruff format --check
+          uv run --no-project --with "$(ls dist/*.whl)" --with ty ty check python tests
 
   lab:
     name: Lab self-checks

@@ -66,7 +66,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100.0"
 
       - name: Authenticate with crates.io (trusted publishing)
         id: auth
@@ -116,9 +118,9 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.13'
 
-      # One abi3 wheel per platform serves Python 3.12 and later
+      # One abi3 wheel per platform serves Python 3.13 to 3.15
       - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
@@ -177,8 +179,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: dtolnay/rust-toolchain@v1
         with:
+          toolchain: "1.100.0"
           targets: wasm32-unknown-unknown
 
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
@@ -192,7 +195,7 @@ jobs:
         run: ./scripts/build-wasm.sh
 
       - name: Check it on the real engine
-        run: node scripts/check-wasm.mjs
+        run: node scripts/check-wasm.ts
 
       - name: Update npm (trusted publishing needs 11.5.1 or later)
         run: npm install -g npm@^11.5.1

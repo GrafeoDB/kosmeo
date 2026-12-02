@@ -1,8 +1,7 @@
 """The 0.1.0 option surface: hide, types, groups, dimensions and the extra result fields."""
 
-import pytest
-
 import kosmeo
+import pytest
 
 EDGES = [(0, 1), (1, 2), (2, 0), (2, 3)]
 
@@ -22,13 +21,21 @@ K5 = [(a, b) for a in range(5) for b in range(a + 1, 5)]
 
 def test_hide_auto_and_by_name_return_the_hidden_type_and_its_candidates():
     # K5 crosses in every straight-line drawing, so auto finds an edge type to hide
-    typed = dict(types=["Person", "Knows", "Likes"], node_types=[0] * 5, edge_types=[1 + e % 2 for e in range(10)])
+    typed = {
+        "types": ["Person", "Knows", "Likes"],
+        "node_types": [0] * 5,
+        "edge_types": [1 + e % 2 for e in range(10)],
+    }
     auto = kosmeo.layout(5, K5, "classic", hide="auto", **typed)["hidden"]
     assert auto["kind"] in ("node", "edge") and isinstance(auto["type"], str)
     keys = {"kind", "type", "score", "hidden_nodes", "eligible"}
     assert auto["candidates"] and all(set(c) == keys for c in auto["candidates"])
     named = kosmeo.layout(5, K5, "classic", hide={"edge": "Knows"}, **typed)
-    assert (named["hidden"]["kind"], named["hidden"]["type"], named["hidden"]["hidden_nodes"]) == ("edge", "Knows", 0)
+    assert (named["hidden"]["kind"], named["hidden"]["type"], named["hidden"]["hidden_nodes"]) == (
+        "edge",
+        "Knows",
+        0,
+    )
     assert named["layer"] == [0] * 5
 
 

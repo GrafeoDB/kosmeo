@@ -1,12 +1,12 @@
 // Checks the built WASM package (crates/bindings/wasm/pkg) on the real engine: a 30-node grid laid out to the end
 // with spectral gives finite positions that moved, long captions and big nodes make the layout wider, and the finished
 // result is projected: no node boxes overlap, and the goals it missed come back as a list.
-// Run after ./scripts/build-wasm.sh: node scripts/check-wasm.mjs
+// Run after ./scripts/build-wasm.sh: node scripts/check-wasm.ts
 import init, { Layout, Options } from "../crates/bindings/wasm/pkg/kosmeo.js";
 
 await init();
 
-const edges = [];
+const edges: number[] = [];
 for (let y = 0; y < 6; y++) {
   for (let x = 0; x < 5; x++) {
     const v = y * 5 + x;
@@ -15,7 +15,7 @@ for (let y = 0; y < 6; y++) {
   }
 }
 
-function run(captions, size) {
+function run(captions: Float32Array | undefined, size: Float32Array | undefined) {
   const options = new Options();
   options.preset = "spectral";
   options.compactness = 0.3;
@@ -28,7 +28,7 @@ function run(captions, size) {
   return { first, last: layout.positions(), result: layout.result() };
 }
 
-const width = (p) => {
+const width = (p: ArrayLike<number>): number => {
   let lo = Infinity, hi = -Infinity;
   for (let i = 0; i < p.length; i += 2) { lo = Math.min(lo, p[i]); hi = Math.max(hi, p[i]); }
   return hi - lo;
@@ -37,7 +37,7 @@ const width = (p) => {
 const plain = run(undefined);
 const long = run(new Float32Array(Array.from({ length: 30 }, () => [120, 12]).flat()));
 const big = run(undefined, new Float32Array(30).fill(30));
-const failures = [];
+const failures: string[] = [];
 if (!plain.last.every(Number.isFinite)) failures.push("positions are not all finite");
 if (plain.last.every((x, i) => x === plain.first[i])) failures.push("positions never moved");
 if (!(width(long.last) > width(plain.last))) failures.push(`long captions are not wider: ${width(long.last)} against ${width(plain.last)}`);

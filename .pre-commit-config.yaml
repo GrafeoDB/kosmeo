@@ -66,3 +66,13 @@ repos:
         language: system
         types: [python]
         exclude: ^lab/
+
+      # ty, provisioned through uv so a clean environment needs no preinstalled tools; run from the
+      # package dir so `import kosmeo` resolves. The native _kosmeo module exists only after a maturin
+      # build; the two imports carry a ty: ignore.
+      - id: ty-check
+        name: ty check
+        entry: bash -c 'cd crates/bindings/python && uvx --with ty --with pytest --with networkx --with igraph ty check python tests'
+        language: system
+        pass_filenames: false
+        files: ^crates/bindings/python/

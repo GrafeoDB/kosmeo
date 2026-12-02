@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 32">
+  <g>
+    <line x1="9" y1="24" x2="16" y2="8" stroke="#e0702a" stroke-width="2"/>
+    <line x1="16" y1="8" x2="26" y2="19" stroke="#e0702a" stroke-width="2"/>
+    <line x1="9" y1="24" x2="26" y2="19" stroke="#e0702a" stroke-width="2"/>
+    <circle cx="16" cy="8" r="4.5" fill="#e0702a"/>
+    <circle cx="9" cy="24" r="3.4" fill="#93abeb"/>
+    <circle cx="26" cy="19" r="3.4" fill="#93abeb"/>
+  </g>
+  <text x="38" y="22" font-family="'Instrument Sans', sans-serif" font-size="18" font-weight="700" fill="#e4e8f1">kosmeo</text>
+</svg>

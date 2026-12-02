@@ -22,6 +22,9 @@ crates/bindings/python/python/kosmeo/_kosmeo.*
 # Lab caches
 lab/start-*.pkl
 
+# MkDocs build output
+/site/
+
 # Editors, tools and local files
 .env
 .playwright-mcp/

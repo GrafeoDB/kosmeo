@@ -1,6 +1,6 @@
 """What both adapters share: node sizes and edge types read from named attributes, then one call to the engine."""
 
-from ._kosmeo import layout as _layout
+from ._kosmeo import layout as _layout  # ty: ignore[import-not-found]
 
 
 def sizes(nodes, attribute, read):

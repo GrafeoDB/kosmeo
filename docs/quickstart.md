@@ -48,7 +48,54 @@ while (!run.step(100)) {
 }
 ```
 
+`runLayout` runs the same loop for you without blocking the page: it steps in small chunks, yields to the event loop every `sliceMs`, calls `onFrame` at most every `frameMs` and resolves to the result. An `AbortSignal` cancels it:
+
+```js
+import init, { Options, runLayout } from "kosmeo";
+
+await init();
+const options = new Options();
+options.preset = "classic";
+const cancel = new AbortController();
+const result = await runLayout(nodeCount, edges, options, {
+  onFrame: ({ positions, progress }) => draw(positions, progress.fraction),
+  signal: cancel.signal,
+});
+draw(result.positions);
+result.free();
+```
+
+In a worker it is the same call, with frames posted to the page; `frames: false` skips them (reduced motion), and a run started again with `resumeFrom` set to the last frame's positions continues `classic` from where the page shows it:
+
+```js
+// worker.js
+import init, { Options, runLayout } from "kosmeo";
+
+const ready = init();
+let cancel;
+onmessage = async ({ data: { nodeCount, edges, last } }) => {
+  await ready;
+  cancel?.abort();
+  cancel = new AbortController();
+  const options = new Options();
+  options.preset = "classic";
+  try {
+    const result = await runLayout(nodeCount, edges, options, {
+      onFrame: ({ positions }) => postMessage({ positions }, [positions.buffer]),
+      signal: cancel.signal,
+      resumeFrom: last,
+    });
+    postMessage({ done: result.positions });
+    result.free();
+  } catch (e) {
+    if (e.name !== "AbortError") throw e;
+  }
+};
+```
+
 Pages that refuse WebAssembly still lay out: the `kosmeo` entry falls back to a plain-JavaScript build of the same engine when instantiating the module fails, with byte-identical positions. `backend()` reports `"wasm"` or `"js"`, and `kosmeo/js` imports the JS build directly.
+
+The `kosmeo` and `kosmeo/wasm` entries carry the module inlined as base64, so a bundler has no file to resolve. `kosmeo/asset` is the same WASM build with the module as a separate file, `kosmeo_bg.wasm`, which `init()` fetches and compiles while it downloads (`WebAssembly.instantiateStreaming`); this skips decoding about 1 MB of base64 before the first step, which matters most in a Worker. Bundlers that handle `new URL("...", import.meta.url)` (Vite, webpack 5, Rollup with a URL plugin) copy the file. A server that sends it without the `application/wasm` MIME type still works, through a slower fallback. In Node, pass the bytes: `await init({ module_or_path: readFileSync(...) })`.
 
 ## Python
 
@@ -66,4 +113,44 @@ networkx and igraph graphs lay out directly: `kosmeo.networkx.layout(G)` returns
 
 ## Errors
 
-Bad input is refused with the index and lengths involved: an edge naming a missing node (`LayoutError::EdgeOutOfRange`), an array of the wrong length (`LayoutError::LengthMismatch`), an option outside its range (`LayoutError::OptionOutOfRange`), a preset whose engine is compiled out (`LayoutError::EngineNotEnabled`), a layout not built yet (`LayoutError::NotImplemented`) and graphs over 20,000 nodes (`LayoutError::TooLarge`).
+Bad input is refused when the layout starts, with the index and lengths involved: an edge naming a missing node (`LayoutError::EdgeOutOfRange`), an array of the wrong length (`LayoutError::LengthMismatch`), an option outside its range (`LayoutError::OptionOutOfRange`), a preset whose engine is compiled out (`LayoutError::EngineNotEnabled`), a layout not built yet (`LayoutError::NotImplemented`) and graphs over 20,000 nodes (`LayoutError::TooLarge`). Once a layout starts, stepping it and reading its result don't fail.
+
+Each error has a stable code, the variant's name (`error.code()` in Rust). In JavaScript the `Layout` constructor throws a `KosmeoError` with `code` and `detail`:
+
+```js
+import { isKosmeoError } from "kosmeo";
+
+try {
+  new Layout(nodeCount, edges, options);
+} catch (e) {
+  if (isKosmeoError(e) && e.code === "TooLarge") console.log(e.detail.limit, e.detail.nodeCount);
+}
+```
+
+In Python the exception keeps its type (`ValueError` or `NotImplementedError`) and carries `code` and `detail` (a dict with snake_case keys). An option of the wrong shape or type has the code `InvalidOption`.
+
+## Progress
+
+`run.progress().fraction` in JavaScript climbs from 0 to exactly 1 when `step` returns `true`; in Python, pass `on_progress=fn` and `fn(fraction)` is called after every batch of steps:
+
+```python
+result = kosmeo.layout(3, [[0, 1], [1, 2]], on_progress=lambda f: print(f"{f:.0%}"))
+```
+
+## Work budget
+
+`budget` caps a layout's work in units that are the same on every machine, so a run takes the same steps everywhere and never reads a clock. `"auto"` (the default) lets a force layout of 9,001 nodes at 4 edges per node run as it did without a budget and stops larger graphs at that work; a number caps it lower or higher. The result says what was spent:
+
+```js
+options.budget = 20_000_000; // or "auto"
+const run = new Layout(nodeCount, edges, options);
+while (!run.step(1000)) {}
+const { units, planned, auto, cut } = run.result().chosen.budget;
+```
+
+```python
+out = kosmeo.layout(node_count, edges, "classic", budget=20_000_000)
+out["chosen"]["budget"]  # {"units": ..., "planned": ..., "auto": False, "cut": True}
+```
+
+A unit is one force evaluation on `classic` and `multilevel`, one annealing move on the energy presets. The layouts placed at once (`tree`, `layered`, `radial`, `balloon`, `circle`) take `"auto"` and refuse a number. See [the API](api.md#work-budget) for how the work is planned.

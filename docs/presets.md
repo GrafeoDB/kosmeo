@@ -24,14 +24,18 @@ A layout with no preset named uses `kosmeo`. Every preset is a name you pass in 
 | `radial` | The same depths as rings around the root |
 | `balloon` | Each subtree on a small circle around its parent |
 | `circle` | Every node on one circle, ordered for few crossings |
+| `focus` | A focus node in the middle (`main_node`, Rust only for now, else the top node by PageRank), every other node on a ring by its hops (`focusRings: "hops"`, the default) or its rank by `"degree"` or `"pagerank"` |
+| `grouped` | The nodes of one group in a region of their own: groups from `group`, else `nodeType`, else communities found by Louvain; `groupBounds` in the result holds a box per group |
 
 `tree`, `radial` and `balloon` lay out a spanning tree of each component, so any graph works.
 
-`springs`, `focus` and `grouped` are named but not built yet: they return `LayoutError::NotImplemented`.
+`focus` and `grouped` run on the energy engine, in 2D, below 1,000 nodes. They count every crossing exactly, so they're slow from a few hundred nodes (a 300-node graph takes one to five minutes natively); from 1,000 nodes up they return `LayoutError::TooLarge` instead of handing the graph to `classic`, which would draw neither rings nor groups. The result's `chosen` reports the focus node and the number of rings, or the group source and the number of groups.
+
+`springs` is named but not built yet: it returns `LayoutError::NotImplemented`.
 
 ## 3D
 
-`classic` and `multilevel` lay out in 3D with `dimensions: 3`. The other built presets and layouts return `LayoutError::Unsupported` for 3D for now, and the planned ones `LayoutError::NotImplemented` in any dimension. Layouts with a 3D form of their own also answer to a 3D name, an alias for the preset with `dimensions: 3`: `orbit` (`focus`), `stack` (`layered`), `cone` (`tree`), `onion` (`radial`), `bubble` (`balloon`), `islands` (`grouped`) and `ball` (`circle`). The names are accepted today; the 3D layouts behind them aren't built yet.
+`classic` and `multilevel` lay out in 3D with `dimensions: 3`. The other built presets and layouts (`focus` and `grouped` among them) return `LayoutError::Unsupported` for 3D for now, and `springs` `LayoutError::NotImplemented` in any dimension. Layouts with a 3D form of their own also answer to a 3D name, an alias for the preset with `dimensions: 3`: `orbit` (`focus`), `stack` (`layered`), `cone` (`tree`), `onion` (`radial`), `bubble` (`balloon`), `islands` (`grouped`) and `ball` (`circle`). The names are accepted today; the 3D layouts behind them aren't built yet.
 
 ## Sizes
 

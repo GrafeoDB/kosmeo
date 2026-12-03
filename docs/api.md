@@ -14,7 +14,52 @@ Checks the input and options, runs the layout to completion in steps of 1,000 an
 pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>>
 ```
 
-Starts a layout and hands back the engine, so the caller drives `step(n)` itself, for animated layouts and caller-side time caps. No engine reads a clock.
+Starts a layout and hands back the engine, so the caller drives `step(n)` itself, for animated layouts and caller-side time caps. No engine reads a clock. Every refusal comes from `create_layout`: once a layout starts, `step` and `result` don't fail. A graph of 0 or 1 node, or without edges on the energy and force engines, is placed here, done before its first step (a single node at the origin).
+
+## Progress
+
+`step(n)` returns a `Step` with `done` and `fraction`; `progress()` gives a `Progress` at any time:
+
+| Field | Meaning |
+| --- | --- |
+| `fraction` | From 0 to 1, never falling, exactly 1 once done: work units done over units planned (see the budget below), so it moves evenly with the work, never with time. A run that converges before its plan jumps to 1 |
+| `iterations` | Iterations run so far |
+| `expected_iterations` | The iterations of the plan, when the engine knows it (`None` in the 2.5D mode, whose later runs depend on its choice) |
+| `level`, `levels` | The force engine's current level, counted from the coarsest (0), and its level count; 0 and 1 elsewhere |
+
+## Work budget
+
+`LayoutOptions::budget` caps the work of a run in units that are the same on every machine, never a time: `WorkBudget::Auto` (the default) or `WorkBudget::Units(n)`, n above 0 (0 is `OptionOutOfRange`). WASM takes `budget: "auto" | number` and Python `budget="auto" | int`; a number that isn't a positive whole number is `OptionOutOfRange`, another type `InvalidOption`.
+
+| Engine | A unit | `auto` | A number |
+| --- | --- | --- | --- |
+| Force (`classic`, `multilevel`, 2D and 3D) | One force evaluation: each Barnes-Hut node-body pair, plus one per node and one per edge, each iteration | `AUTO_UNITS`, 92,000,000: what 9,001 nodes at 4 edges per node spend, so a run that fits keeps the layout it had without a budget and larger graphs stop at it | Checked between iterations: a run may pass it by the one iteration that crossed it |
+| Energy (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`, `focus`, `grouped`) | One annealing move | The schedule as set (`steps_per_node`) | The schedule shortened to the most moves per node that fit; below one move per node, the run stops at it |
+| Layered (`tree`, `layered`, `radial`, `balloon`, `circle`) | None: placed at create | Accepted | `Unsupported` |
+
+The force engine plans the budget across its levels, coarse levels first and few iterations on the finest, again at each level's start from the units actually spent, so a cut run is the best layout for that work rather than a converged run stopped halfway. Graphs that converge sooner stop sooner. Small graphs run 4 candidates; each gets an equal share of what is left when it starts. In the 2.5D mode the budget is the whole call's: the whole graph's layout and the relayouts of the visible part share what is left the same way. `max_iterations` stays a hard cap per level; whichever limit comes first applies. For the behaviour before the budget, pass a large number.
+
+`result().chosen.budget` reports `BudgetUse { units, planned, auto, cut }`: the units spent (exact), the units planned, whether the budget was `auto`, and whether the budget, not convergence, ended the run; `None` on the layered presets. The 2.5D mode sums its runs. `Engine::budget()` gives the same at any time. The WASM result has `chosen.budget` as `{ units, planned, auto, cut } | null`, Python `chosen["budget"]` as a dict or `None`.
+
+The layered presets and `circle` are placed at create, so their fraction is 1 from the start. The chunks you step in never change the final result, on every preset. The positions in between may differ: on the energy engine `step(1)` n times is `step(n)`, but on `classic` and `multilevel` a call runs whole iterations (at least one), and with `hide` a call ends where one of its runs finishes. Pin hashes on the final result, not on a frame mid-run.
+
+## Errors
+
+`LayoutError::code()` gives the variant's name as a stable code, and `fields()` its values by name. The bindings hand both over: WASM throws an `Error` named `"KosmeoError"` with `code` and `detail` (camelCase keys, such as `{ layout, limit, nodeCount }` for `TooLarge`), and `isKosmeoError(e)` tells it from other errors; Python raises `ValueError` or `NotImplementedError` with `code` and `detail` attributes (snake_case keys). An option of the wrong shape or type has the code `InvalidOption` and `{ option }`.
+
+| Code | When |
+| --- | --- |
+| `EdgeOutOfRange` | An edge names a node past the node count |
+| `LengthMismatch` | A per-node or per-edge array has the wrong length |
+| `DialOutOfRange` | A dial is outside 0 to 1 |
+| `OptionOutOfRange` | A numeric option is outside its range, including a `main_node` past the last node |
+| `Unsupported` | An option the preset's engine doesn't honour yet |
+| `TooLarge` | More nodes than the preset's engine takes |
+| `NotImplemented` | A layout not built yet (`springs`) |
+| `EngineNotEnabled` | The preset's engine is compiled out |
+| `NoPrevious` | A pinned or anchor node without a `previous` position |
+| `UnknownName`, `UnknownPreset`, `UnknownTerm` | A name nobody knows |
+| `InvalidOption` | Bindings only: an option of the wrong shape or type |
 
 ## Core types
 
@@ -22,10 +67,10 @@ Starts a layout and hands back the engine, so the caller drives `step(n)` itself
 | --- | --- |
 | `GraphInput` | The graph: `GraphInput::new(node_count, edges)` with edges as `[[from, to], ...]` index pairs |
 | `LayoutOptions` | `LayoutOptions::preset(Preset)` or `LayoutOptions::default()`; fields for seed, dimensions, compactness, frame, start, dials and more |
-| `Preset` | The named presets: `Kosmeo`, `Classic`, `Tight`, `Spectral`, `Compact`, `Smooth`, `Stress`, `Multilevel`, `Layered`, `Tree`, `Radial`, `Balloon`, `Circle` (plus the planned `Springs`, `Focus` and `Grouped`) |
-| `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult` |
-| `LayoutResult` | `positions` (a pair per node in 2D), `drawn_as`, `drawn_reason`, `chosen` (engine and routing), and the `measures` |
-| `LayoutError` | `EdgeOutOfRange`, `LengthMismatch`, `DialOutOfRange`, `OptionOutOfRange`, `EngineNotEnabled`, `NotImplemented`, `Unsupported`, `TooLarge` |
+| `Preset` | The named presets: `Kosmeo`, `Classic`, `Tight`, `Spectral`, `Compact`, `Smooth`, `Stress`, `Multilevel`, `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`, `Focus`, `Grouped` (2D, below 1,000 nodes) (plus the planned `Springs`) |
+| `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>` |
+| `LayoutResult` | `positions` (a pair per node in 2D), `drawn_as`, `drawn_reason`, `chosen` (engine and routing, `place`, and what the layout chose on its own: the focus node and rings of `focus`, the group source and count of `grouped`, the work against the `budget`), `group_bounds` (`grouped`: a box per group), `group` (`grouped`: each node's group, the index of its box), and the `measures` |
+| `LayoutError` | See [Errors](#errors) |
 
 ## Options worth knowing
 
@@ -35,11 +80,35 @@ Starts a layout and hands back the engine, so the caller drives `step(n)` itself
 - **`frame`** (WASM `frameWidth` and `frameHeight`): turns the layout's main axis onto the frame's long side and stretches it at most 1.09 towards the frame's aspect, so layouts fit the view as drawn.
 - **`start`**: `Start::Pivot` starts large graphs from Pivot MDS refined by stress SGD; the planar-start presets take their start passed in as positions.
 - **`previous`, `pinned`, `anchor`, `moveKind`**: a warm start for `classic`: pinned nodes keep their exact positions, new nodes start in rings around the anchor or beside their placed neighbours.
+- **`place`**: `"all"` (the default) or `"new"`, incremental placement with `previous`: every node that has a previous position stays exactly where it was (bit for bit, in every frame and in `result()`, with `frame` and `pushCap` too), and only the new nodes are placed. They are seeded around the anchor or beside their placed neighbours and relax with `classic`'s forces on the whole graph without coarsening, at most 100 iterations (fewer when they settle, and fewer under a numeric `budget`). Until the relax is done, `positions()` shows each new node at its origin (the anchor, else its first kept neighbour, else its seed); the last frame and `result()` show the relaxed places, so a caller tweens the new nodes out from the origin while nothing else moves. Each new node is placed within 2 L of its origin (L the edge length), then moved apart from overlapping nodes, which can carry it further. Overlaps are cleared as far as the separation can within its pass limit, and the remaining count is reported in `measures` (`clash`, Rust `node_overlaps`). It works whatever layout drew the kept positions: a caller such as grafeo-ui calls `classic` with `place: "new"` after a `tree`, `circle` or any other layout, since the previous positions are only coordinates. `pinned` and `moveKind` change nothing with it. Refused with `Unsupported` on a preset not drawn as `classic` in 2D (in 3D, on `multilevel`, the layered presets, and the energy presets below `exactBelow`); with `OptionOutOfRange` (option `place`) without a `previous` position for any node; an unknown value is `UnknownName`. `chosen.place` (Python `chosen["place"]`) reports it. With `hide`, hidden nodes that have a previous position stay exactly there too, and new hidden nodes are placed at their visible neighbours' centre when the relax is done; `drawnReason` is `"hide: new nodes placed, the others kept (place: new)"` and `chosen.hide.relayout` is `null` (Python `None`), as no relayout contest runs. `hide: { node, edge }` keeps the caller's hidden types, unscored (`score` 0, as on a cold run); with hide `"auto"` and no types, an expansion may change the hidden type; pass the previous `hiddenTypes` to keep it.
+- **`main_node`** (WASM `mainNode`): the middle of `focus`, the root of the tree layouts; the top node by PageRank when unset.
+- **`ring_weight`, `group_weight`** (WASM `ringWeight`, `groupWeight`): the weights of the terms that hold `focus`'s nodes on their ring (50,000) and `grouped`'s groups in their region (10,000,000), per node.
 
 ## WASM package
 
-`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, resultBudget). `run.step(n)` returns done-ness, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps and missed goals. `backend()` reports `"wasm"` or `"js"`.
+`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"multilevel"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`.
+
+### Runner
+
+```ts
+runLayout(nodeCount, edges, options, run?): Promise<LayoutResult>
+```
+
+Runs a layout without blocking the thread it is on: the main thread, a Worker or Node, one loop with no DOM use. The first three arguments are the `Layout` constructor's, with the same checks; `run` is `{ sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, resumeFrom }`. It resolves to what `result()` gives after a direct create, step to done; the caller owns that result and frees it, as with the direct API. `kosmeo`, `kosmeo/wasm`, `kosmeo/asset` and `kosmeo/js` export it, each bound to its own classes. The main entry's rejects until `init()` has resolved (there is no `Options` to pass before), and `kosmeo/wasm`'s and `kosmeo/asset`'s need `init()` like their classes.
+
+| Option | Meaning |
+| --- | --- |
+| `sliceMs` | Milliseconds of work before yielding to the event loop, through `scheduler.yield`, else a `MessageChannel` message, else `setTimeout(0)`. The clock is read only between chunks, so the longest slice is `sliceMs` plus one chunk: one iteration on `classic` and `multilevel`, one to 16 annealing moves on the energy presets (sized from the clock, one move once a chunk runs over `sliceMs`). Natively the longest iteration is 3.6 ms on `classic` at 9,001 nodes (7.4 at 20,000) and 9.2 ms on `multilevel` (22.3 at 20,000); one `kosmeo` move near 1,000 nodes takes 10.6 ms in WASM |
+| `onFrame` | Called with `{ positions, progress }`: `positions()` and `progress()` as the direct API gives them |
+| `frameMs` | Frames come at least this many milliseconds apart, and always at a level change of the force engine |
+| `frames` | `false`: no `onFrame` calls, the same slicing (for reduced motion) |
+| `signal` | An `AbortSignal`: an abort stops the run at the next chunk and rejects with a `DOMException` named `"AbortError"`; an aborted signal rejects at once, creating no run |
+| `resumeFrom` | Positions, such as the last frame's, passed as `previous` with no pins (and the caller's `Options` left as it came): `classic` starts from them in the caller's coordinates, its mean move held to `moveKind`'s cap. The presets that take no `previous` refuse it with `Unsupported` |
+
+A chunk is the engine's own unit: `step(1)`, one iteration, on `classic` and `multilevel`; 16 annealing moves on the energy presets (about one force iteration at 5,000 nodes); the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.
+
+The slicing never changes the final result: it is byte-identical to the direct run at every `sliceMs`. The frames in between differ with the chunking and the clock, as the positions between `step` calls do (see the budget above); pin hashes on the result, not on a frame.
 
 ## Python package
 
-`kosmeo.layout(node_count, edges, preset=..., seed=..., ...)` takes the same keyword arguments as the WASM options, for Python 3.13 to 3.15 (one abi3 wheel serves the whole range). Adapters: `kosmeo.networkx.layout(G)` and `kosmeo.igraph.layout(g)`.
+`kosmeo.layout(node_count, edges, preset=..., seed=..., ...)` takes the same keyword arguments as the WASM options, for Python 3.13 to 3.15 (one abi3 wheel serves the whole range). `on_progress=fn` calls `fn(fraction)` after every batch of steps. Adapters: `kosmeo.networkx.layout(G)` and `kosmeo.igraph.layout(g)`.

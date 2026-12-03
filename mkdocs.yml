@@ -1,5 +1,5 @@
 site_name: kosmeo
-site_description: Graph layout for node-link views: one call lays out your graph in 2D or 3D, in Rust, the browser (WebAssembly) and Python.
+site_description: "Graph layout for node-link views: one call lays out your graph in 2D or 3D, in Rust, the browser (WebAssembly) and Python."
 site_url: https://kosmeo.dev/
 repo_url: https://github.com/GrafeoDB/kosmeo
 repo_name: GrafeoDB/kosmeo

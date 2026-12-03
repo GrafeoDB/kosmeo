@@ -19,7 +19,7 @@ def test_clustered_matches_grafeo_ui():
         assert (sum(a == b for a, b in pairs), len(pairs) - len(set(pairs))) == (loops, repeats), size
 
 
-# Computed here and by the Rust crate (2026-12-01), not yet by grafeo-ui: first ten edges and hash per family
+# Computed here and by the Rust crate (2026-12-01), confirmed by grafeo-ui (2026-12-03): first ten edges and hash per family
 PUBLISHED = {
     (20000, 80000): (
         '14835-15867 | 7884-16094 | 12895-19351 | 13662-412 | 19402-4037 | 6426-12045 | 10686-449 | 16709-5987 | 344-18855 | 3748-18601',

@@ -1,12 +1,16 @@
-// Checks the WASM package's 0.1.0 option surface: `hide` parsing (names through `types`), and the result's 2.5D
-// and group fields. Run: node scripts/check-options.ts [ENTRY], ENTRY the build to check (the WASM build
-// `crates/bindings/wasm/pkg/kosmeo.js` unless given).
-import { resolve } from "node:path";
+// Checks the WASM package's option surface: `hide` parsing (names through `types`), the result's 2.5D and group
+// fields, the KosmeoError every throw is, progress(), and a sweep of accepted option sets on every preset that must
+// never throw after create. Run: node scripts/check-options.ts [ENTRY], ENTRY the build to check (the WASM entry
+// `crates/bindings/wasm/pkg/wasm.js` unless given; `index.js`, `js/index.js` and `asset/index.js` are the others).
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [entry = "crates/bindings/wasm/pkg/kosmeo.js"] = process.argv.slice(2);
+const [entry = "crates/bindings/wasm/pkg/wasm.js"] = process.argv.slice(2);
 const kosmeo = await import(pathToFileURL(resolve(entry)).href);
-await kosmeo.default();
+// kosmeo/asset fetches the .wasm beside it, which Node's fetch can't do from a file: URL: hand it the bytes
+const wasmFile = join(dirname(resolve(entry)), "kosmeo_bg.wasm");
+await kosmeo.default(existsSync(wasmFile) ? { module_or_path: readFileSync(wasmFile) } : undefined);
 const { Layout, Options } = kosmeo;
 const edges = new Uint32Array([0, 1, 1, 2, 2, 0, 2, 3]);
 const failures: string[] = [];
@@ -178,8 +182,349 @@ expect(
   );
 }
 
+{
+  // focus and grouped: drawn on the energy engine below 1,000 nodes whatever exactBelow says, refused from there
+  const draw = (preset: string, more: (o: any) => void = () => {}) => {
+    const options = new Options();
+    options.preset = preset;
+    more(options);
+    const run = new Layout(4, edges, options);
+    while (!run.step(1000)) {}
+    return run.result();
+  };
+  const focus = draw("focus", (o) => (o.exactBelow = 3));
+  expect(
+    "focus reports its focus node and rings, and stays on the energy engine",
+    focus.drawnAs === "focus" &&
+      focus.chosen.engine === "energy" &&
+      focus.chosen.focus?.node === 2 &&
+      focus.chosen.focus?.rings === 1 &&
+      focus.chosen.grouped === null,
+  );
+  const grouped = draw("grouped", (o) => (o.group = new Uint32Array([19, 19, 3, 3])));
+  expect(
+    "grouped reports its group source and count, and a box per group",
+    grouped.chosen.grouped?.source === "group" &&
+      grouped.chosen.grouped?.groups === 2 &&
+      grouped.chosen.focus === null &&
+      grouped.groupBounds.length === 8,
+  );
+  const typedGroups = draw("grouped", (o) => (o.nodeType = new Uint32Array([0, 1, 0, 1])));
+  expect("grouped by nodeType says so", typedGroups.chosen.grouped?.source === "nodeType");
+  const n = 1000;
+  const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
+  for (const preset of ["focus", "grouped"]) {
+    expect(
+      `${preset} is refused from 1,000 nodes, not drawn as classic`,
+      throws(() => {
+        const options = new Options();
+        options.preset = preset;
+        new Layout(n, ring, options);
+      }, /at most 999 nodes/),
+    );
+  }
+}
+
+{
+  // Every throw is a KosmeoError: the message as before, a code and the error's values
+  const caught = (build: () => unknown): any => {
+    try {
+      build();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  const make = (preset: string, more: (o: any) => void = () => {}, n = 4, e = edges) => () => {
+    const options = new Options();
+    options.preset = preset;
+    more(options);
+    return new Layout(n, e, options);
+  };
+  const kosmeoError = (e: any, code: string): boolean =>
+    e instanceof Error && e.name === "KosmeoError" && e.code === code && typeof e.detail === "object";
+  const unknown = caught(make("tree", (o) => (o.treeDirection = "up")));
+  expect(
+    "an unknown name throws a KosmeoError with its code, message and values",
+    kosmeoError(unknown, "UnknownName") &&
+      /unknown tree_direction "up"/.test(unknown.message) &&
+      unknown.detail.option === "tree_direction" &&
+      unknown.detail.name === "up",
+  );
+  const n = 1000;
+  const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
+  const large = caught(make("focus", () => {}, n, ring));
+  expect(
+    "TooLarge carries { layout, limit, nodeCount }",
+    kosmeoError(large, "TooLarge") && JSON.stringify(large.detail) === '{"layout":"focus","limit":999,"nodeCount":1000}',
+  );
+  const wrong = caught(make("classic", (o) => (o.hideRelayout = 3)));
+  expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "hideRelayout");
+  expect("an unknown preset says its name", caught(make("bloom")).detail?.name === "bloom");
+  const main = caught(make("focus", (o) => (o.mainNode = 19)));
+  expect("mainNode past the last node is refused", kosmeoError(main, "OptionOutOfRange") && main.detail.option === "main_node");
+  const weight = caught(make("focus", (o) => (o.ringWeight = -3)));
+  expect("a negative ringWeight is refused", kosmeoError(weight, "OptionOutOfRange") && weight.detail.option === "ring_weight");
+  // One wrong type per field kind: the entry refuses it at the setter instead of letting the glue coerce it
+  for (const [option, value, expected] of [
+    ["edgeLength", "3", "number"],
+    ["seed", "3", "integer 0..4294967295"],
+    ["size", "x", "Float32Array | number[]"],
+    ["nodeType", [0, "a"], "Uint32Array | number[]"],
+    ["treeDirection", 2, "string"],
+    ["measures", "no", "boolean"],
+    ["types", [1, 2], "string[]"],
+    ["seed", -1, "integer 0..4294967295"],
+    ["seed", 1.5, "integer 0..4294967295"],
+    ["mainNode", 2 ** 32, "integer 0..4294967295"],
+  ] as const) {
+    const refused = caught(make("tree", (o) => (o[option] = value)));
+    expect(
+      `${option} = ${JSON.stringify(value)} is InvalidOption expecting ${expected}`,
+      kosmeoError(refused, "InvalidOption") && refused.detail.option === option && refused.detail.expected === expected,
+    );
+  }
+  const nan = caught(make("tree", (o) => (o.edgeLength = Number.NaN)));
+  expect("a NaN float is refused as out of range", kosmeoError(nan, "OptionOutOfRange") && nan.detail.option === "edge_length");
+  expect("null and undefined still clear a field", caught(make("tree", (o) => ((o.seed = null), (o.size = undefined)))) === null);
+  expect("an array from plain numbers still fits a typed field", caught(make("tree", (o) => (o.size = [1, 2, 3, 4]))) === null);
+  if (typeof kosmeo.isKosmeoError === "function") {
+    expect("isKosmeoError tells kosmeo's errors from others", kosmeo.isKosmeoError(unknown) && !kosmeo.isKosmeoError(new Error("x")));
+  }
+}
+
+{
+  // The work budget: "auto" or a positive whole number of units, reported in chosen.budget
+  const caught = (build: () => unknown): any => {
+    try {
+      build();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  const n = 400;
+  const graph = new Uint32Array(4 * n).map((_, i) => {
+    const v = Math.floor(i / 4);
+    return [v, (v + 1) % n, v, (v * 7 + 3) % n][i % 4];
+  });
+  const draw = (preset: string, budget: unknown) => {
+    const options = new Options();
+    options.preset = preset;
+    options.measures = false;
+    options.budget = budget;
+    const run = new Layout(n, graph, options);
+    let last = 0;
+    let rising = true;
+    while (!run.step(500)) {
+      const now = run.progress().fraction;
+      rising &&= now >= last;
+      last = now;
+    }
+    return { chosen: run.result().chosen, rising };
+  };
+  const auto = draw("classic", "auto").chosen.budget;
+  expect(
+    'budget "auto" reports { units, planned, auto: true, cut: false }',
+    auto !== null && Object.keys(auto).join() === "units,planned,auto,cut" && auto.auto === true && auto.cut === false && auto.units > 0,
+  );
+  const cut = draw("classic", 50000);
+  expect(
+    "a numeric budget that cuts reports cut true, fewer units and a rising fraction",
+    cut.chosen.budget.cut === true && cut.chosen.budget.auto === false && cut.chosen.budget.units < auto.units && cut.rising,
+  );
+  expect("unset is auto", draw("classic", undefined).chosen.budget.auto === true);
+  expect("a tree reports no budget", draw("tree", "auto").chosen.budget === null);
+  const make = (preset: string, budget: unknown) => () => {
+    const options = new Options();
+    options.preset = preset;
+    options.budget = budget;
+    return new Layout(4, edges, options);
+  };
+  for (const value of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const refused = caught(make("classic", value));
+    expect(`budget ${value} is OptionOutOfRange`, refused?.code === "OptionOutOfRange" && refused.detail.option === "budget");
+  }
+  for (const value of ["soon", true, { units: 3 }]) {
+    const refused = caught(make("classic", value));
+    expect(`budget ${JSON.stringify(value)} is InvalidOption`, refused?.code === "InvalidOption" && refused.detail.option === "budget");
+  }
+  const tree = caught(make("tree", 100));
+  expect("a numeric budget on tree is Unsupported", tree?.code === "Unsupported" && tree.detail.option === "budget" && tree.detail.layout === "tree");
+}
+
+{
+  // place: "new" keeps every node with a previous position still; classic in 2D only, and only with previous
+  const caught = (build: () => unknown): any => {
+    try {
+      build();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
+  const first = new Layout(30, ring, Object.assign(new Options(), { preset: "classic" }));
+  while (!first.step(1000)) {}
+  const kept = first.result().positions;
+  const grown = new Uint32Array([...ring, ...[30, 31, 32, 33].flatMap((v) => [0, v])]);
+  const previous = new Float32Array(68).fill(Number.NaN);
+  previous.set(kept);
+  const make = (preset: string, more: (o: any) => void = () => {}) => () => {
+    const options = new Options();
+    options.preset = preset;
+    options.previous = previous;
+    options.anchor = 0;
+    options.place = "new";
+    more(options);
+    return new Layout(34, grown, options);
+  };
+  const run = make("classic")();
+  while (!run.step(1000)) {}
+  const result = run.result();
+  const still = result.positions.slice(0, 60).every((x: number, i: number) => Object.is(x, kept[i]));
+  expect('place "new" with previous keeps every placed node bit for bit', still);
+  expect('chosen.place reports "new"', result.chosen.place === "new");
+  expect('chosen.place reports "all" by default', first.result().chosen.place === "all");
+  const without = caught(make("classic", (o) => ((o.previous = undefined), (o.anchor = undefined))));
+  expect('place "new" without previous is OptionOutOfRange', without?.code === "OptionOutOfRange" && without.detail.option === "place");
+  const tree = caught(make("tree"));
+  expect('place "new" on tree is Unsupported', tree?.code === "Unsupported" && tree.detail.option === "place" && tree.detail.layout === "tree");
+  // With hide: kept nodes, visible and hidden, stay bit for bit; no relayout contest ran, so relayout is null
+  const hidden = make("classic", (o) => {
+    o.types = ["A", "B"];
+    o.nodeType = new Uint32Array(34).map((_, v) => v % 3 === 0 ? 1 : 0);
+    o.hide = { node: "B" };
+  })();
+  while (!hidden.step(1000)) {}
+  const shown = hidden.result();
+  expect(
+    'place "new" with hide keeps every placed node, visible and hidden, bit for bit',
+    shown.positions.slice(0, 60).every((x: number, i: number) => Object.is(x, kept[i])),
+  );
+  expect(
+    'place "new" with hide reports chosen.hide.relayout null and the hidden type',
+    shown.chosen.hide?.relayout === null && shown.chosen.place === "new" && shown.hidden?.type === "B",
+  );
+  const unknown = caught(make("classic", (o) => (o.place = "every")));
+  expect("an unknown place is UnknownName", unknown?.code === "UnknownName" && unknown.detail.option === "place" && unknown.detail.name === "every");
+}
+
+{
+  // Progress: from 0 to exactly 1 once step says done, never falling
+  const options = new Options();
+  options.preset = "kosmeo";
+  const run = new Layout(4, edges, options);
+  let last = run.progress();
+  let ok =
+    typeof last.fraction === "number" &&
+    last.fraction < 1 &&
+    typeof last.iterations === "number" &&
+    (last.expectedIterations === null || typeof last.expectedIterations === "number") &&
+    last.level === 0 &&
+    last.levels === 1;
+  for (let done = false; !done; ) {
+    done = run.step(300);
+    const now = run.progress();
+    ok &&= now.fraction >= last.fraction && done === (now.fraction === 1);
+    last = now;
+  }
+  expect("progress() climbs to exactly 1 when step says done", ok && last.iterations === last.expectedIterations);
+}
+
+{
+  const draw = (preset: string, more: (o: any) => void = () => {}) => {
+    const options = new Options();
+    options.preset = preset;
+    more(options);
+    const run = new Layout(4, edges, options);
+    while (!run.step(1000)) {}
+    return run.result();
+  };
+  const grouped = draw("grouped", (o) => (o.group = new Uint32Array([19, 19, 3, 3])));
+  expect(
+    "grouped gives each node's group, the index of its box",
+    grouped.group instanceof Uint32Array && grouped.group.join() === "1,1,0,0",
+  );
+  expect("group is null for the other presets", draw("tree").group === null);
+  expect("mainNode sets the focus node", draw("focus", (o) => (o.mainNode = 3)).chosen.focus.node === 3);
+  expect("mainNode sets the tree's root", draw("tree", (o) => (o.mainNode = 3)).positions.length === 8);
+}
+
+{
+  // A sweep: accepted option sets on every preset, to the end and result(), never throw; a refusal comes at create
+  const presets = [
+    "classic", "kosmeo", "tight", "spectral", "compact", "smooth", "stress", "multilevel", "springs", "focus", "layered",
+    "tree", "radial", "balloon", "grouped", "circle", "orbit", "stack", "cone", "onion", "bubble", "islands", "ball",
+  ];
+  const sets: Record<string, unknown>[] = [
+    {},
+    { frameWidth: 319, frameHeight: 188, pushCap: 0.5 },
+    { project: false, measures: false },
+    { resultBudget: 3 },
+    { compactness: 1, edgeLength: 19 },
+    { types: ["A", "B"], nodeType: "nodes", edgeType: "edges", hide: "auto", hideRelayout: true },
+    { types: ["A", "B"], edgeType: "edges", hide: { edge: "B" } },
+    { mainNode: 0, focusRings: "pagerank", ringWeight: 0, groupWeight: 88 },
+    { dimensions: 3 },
+    { previous: "previous", pinned: "pinned", anchor: 0 },
+    { leafStacking: true, subtreeRows: true, circleLift: true, treeStyle: "tidy" },
+    { maxIterations: 1, motion: "smooth" },
+    { detail: "full", exactBelow: 3 },
+    { budget: 300 },
+  ];
+  const graphs: [string, number, Uint32Array][] = [
+    ["four nodes", 4, edges],
+    ["one node", 1, new Uint32Array()],
+    ["no edges", 19, new Uint32Array()],
+  ];
+  let ran = 0;
+  let refused = 0;
+  const problems: string[] = [];
+  for (const preset of presets) {
+    for (const set of sets) {
+      for (const [name, count, pairs] of graphs) {
+        const options = new Options();
+        options.preset = preset;
+        const fill: Record<string, unknown> = {
+          nodes: new Uint32Array(count).map((_, v) => v % 2),
+          edges: new Uint32Array(pairs.length / 2).map((_, e) => e % 2),
+          previous: new Float32Array(2 * count).map((_, i) => (i * 19) % 88),
+          pinned: new Uint8Array(count).map((_, v) => (v === 0 ? 1 : 0)),
+        };
+        for (const [key, value] of Object.entries(set)) options[key] = typeof value === "string" && value in fill ? fill[value] : value;
+        let run;
+        try {
+          run = new Layout(count, pairs, options);
+        } catch (error) {
+          if (!(error instanceof Error && error.name === "KosmeoError")) problems.push(`${preset} ${JSON.stringify(set)} ${name}: ${error}`);
+          refused++;
+          continue;
+        }
+        try {
+          let last = run.progress().fraction;
+          let done = false;
+          for (let calls = 0; !done && calls < 100000; calls++) {
+            done = run.step(88);
+            const now = run.progress().fraction;
+            if (now < last || done !== (now === 1)) problems.push(`${preset} ${JSON.stringify(set)} ${name}: progress ${last} then ${now}`);
+            last = now;
+          }
+          const result = run.result();
+          if (!done || !Array.from(result.positions).every(Number.isFinite)) problems.push(`${preset} ${JSON.stringify(set)} ${name}: not done or not finite`);
+          ran++;
+        } catch (error) {
+          problems.push(`${preset} ${JSON.stringify(set)} ${name}: threw after create: ${error}`);
+        }
+      }
+    }
+  }
+  if (problems.length) console.error(problems.slice(0, 10).join("\n"));
+  expect(`the sweep runs ${ran} accepted option sets to the end without a throw (${refused} refused at create)`, problems.length === 0 && ran > 300);
+}
+
 if (failures.length) {
   console.error(`FAIL: ${failures.length} check(s)`);
   process.exit(1);
 }
-console.log(`ok: ${entry} has the 0.1.0 option surface`);
+console.log(`ok: ${entry} has the 0.2.0 option surface`);

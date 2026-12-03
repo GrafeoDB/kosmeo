@@ -1,0 +1,283 @@
+// Checks runLayout, the package's runner, on one entry: the final result is the bytes of a direct run (create, step to
+// done, result()) for classic, multilevel, stress, tree and circle at sliceMs 0.1, 6 and 100; an abort mid-run, an
+// abort before start, a refusal at create and an error in onFrame reject and leave no run alive; resumeFrom on classic
+// keeps the first resumed frame within moveKind "change"'s cap; frames come at least frameMs apart except at a level
+// change, and frames: false gives none; place "new" frames keep the kept nodes still and the new ones at the anchor.
+// Runs are counted by spying on Layout.prototype's step and free: every run that stepped must have been freed, its
+// pointer cleared. Run after build-wasm: node scripts/check-runner.ts [ENTRY], ENTRY `crates/bindings/wasm/pkg/index.js`
+// unless given (`wasm.js`, `js/index.js` and `asset/index.js` are the others).
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [entry = "crates/bindings/wasm/pkg/index.js"] = process.argv.slice(2);
+const kosmeo = await import(pathToFileURL(resolve(entry)).href);
+const failures: string[] = [];
+const expect = (what: string, ok: boolean): void => {
+  console.log(`${ok ? "ok  " : "FAIL"}  ${what}`);
+  if (!ok) failures.push(what);
+};
+const settle = (promise: Promise<unknown>): Promise<{ value?: any; error?: any }> =>
+  promise.then((value) => ({ value }), (error) => ({ error }));
+
+// The main entry binds its classes in init(): before, runLayout rejects and says so
+if ("backend" in kosmeo) {
+  const early = await settle(kosmeo.runLayout(2, new Uint32Array([0, 1]), undefined));
+  expect("before init() the main entry's runLayout rejects, naming init()", /init\(\)/.test(String(early.error?.message)));
+}
+// kosmeo/asset fetches the .wasm beside it, which Node's fetch can't do from a file: URL: hand it a Response with
+// the wrong MIME type, as a misconfigured server sends, so init() must take the arrayBuffer() fallback
+const wasmFile = join(dirname(resolve(entry)), "kosmeo_bg.wasm");
+if (existsSync(wasmFile)) {
+  const warn = console.warn;
+  let fellBack = false;
+  console.warn = (message: unknown) => {
+    fellBack ||= /application\/wasm/.test(String(message));
+  };
+  try {
+    await kosmeo.default({ module_or_path: new Response(readFileSync(wasmFile), { headers: { "content-type": "application/octet-stream" } }) });
+  } finally {
+    console.warn = warn;
+  }
+  expect("asset: a .wasm served as application/octet-stream loads through the arrayBuffer() fallback", fellBack);
+} else {
+  await kosmeo.default();
+}
+const { Layout, Options, runLayout, isKosmeoError } = kosmeo;
+
+const stepped = new Set<any>();
+const freed = new Set<any>();
+const { step, free } = Layout.prototype;
+Layout.prototype.step = function (n: number): boolean {
+  stepped.add(this);
+  return step.call(this, n);
+};
+Layout.prototype.free = function (): void {
+  freed.add(this);
+  free.call(this);
+};
+// Runs that stepped and were not freed, or whose Rust object is still there (wasm-bindgen clears the pointer on free)
+const live = (): number => [...stepped].filter((run) => !freed.has(run) || run.__wbg_ptr !== 0).length;
+
+// A ring with chords: connected, crossings to remove
+const graph = (n: number): Uint32Array =>
+  new Uint32Array(Array.from({ length: n }, (_, v) => [v, (v + 1) % n, v, (v * 7 + 3) % n]).flat());
+const options = (preset: string): any => {
+  const o = new Options();
+  o.preset = preset;
+  return o;
+};
+const hex = (a: ArrayLike<number> & { buffer: ArrayBuffer; byteOffset: number; byteLength: number }): string =>
+  Buffer.from(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)).toString("hex");
+// Everything the result carries, the typed arrays as their bytes
+const print = (r: any): string =>
+  JSON.stringify({
+    positions: hex(r.positions),
+    crossings: r.crossings,
+    clash: r.clash,
+    missed: r.missed,
+    layer: hex(r.layer),
+    opacity: hex(r.opacity),
+    derived: hex(r.derived),
+    groupBounds: hex(r.groupBounds),
+    group: r.group && hex(r.group),
+    drawnAs: r.drawnAs,
+    drawnReason: r.drawnReason,
+    chosen: r.chosen,
+    hidden: r.hidden,
+    hideCandidates: r.hideCandidates,
+    hiddenTypes: r.hiddenTypes,
+  });
+const direct = (n: number, edges: Uint32Array, o: any): string => {
+  const run = new Layout(n, edges, o);
+  while (!run.step(1000)) {}
+  const result = run.result();
+  run.free();
+  const text = print(result);
+  result.free();
+  return text;
+};
+
+// a. The final bytes of a direct run, at every slice length; the done run is freed
+for (const [preset, n] of [["classic", 300], ["multilevel", 300], ["stress", 60], ["tree", 60], ["circle", 60]] as const) {
+  const edges = graph(n);
+  const o = options(preset);
+  const want = direct(n, edges, o);
+  for (const sliceMs of [0.1, 6, 100]) {
+    const before = stepped.size;
+    let frames = 0;
+    const result = await runLayout(n, edges, o, { sliceMs, frameMs: 10, onFrame: () => frames++ });
+    const same = print(result) === want;
+    result.free();
+    expect(`a. ${preset} at sliceMs ${sliceMs}: the direct run's bytes (${frames} frames)`, same);
+    expect(`b. ${preset} at sliceMs ${sliceMs}: the done run is freed`, stepped.size === before + 1 && live() === 0);
+  }
+}
+
+// b. Abort mid-run: at the frame after 40 iterations
+{
+  const controller = new AbortController();
+  let at: any;
+  let after = 0;
+  const outcome = await settle(
+    runLayout(3000, graph(3000), options("classic"), {
+      frameMs: 0,
+      signal: controller.signal,
+      onFrame: ({ progress }: any) => {
+        if (at) after++;
+        else if (progress.iterations >= 40) {
+          at = progress;
+          controller.abort();
+        }
+      },
+    }),
+  );
+  const e = outcome.error;
+  expect(
+    `b. an abort mid-run (iteration ${at?.iterations} of about ${at?.expectedIterations}) rejects with a DOMException named AbortError`,
+    e instanceof DOMException && e.name === "AbortError" && at.fraction < 1 && after === 0,
+  );
+  expect("b. the aborted run is freed", live() === 0);
+}
+// An abort from a timer, between slices
+{
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 15);
+  const outcome = await settle(runLayout(5000, graph(5000), options("classic"), { sliceMs: 2, signal: controller.signal }));
+  expect("b. an abort from a timer rejects with AbortError, the run freed", outcome.error?.name === "AbortError" && live() === 0);
+}
+// An abort before start: rejects before a timer turn, and no run is created
+{
+  const before = stepped.size;
+  const late = new Promise((done) => setTimeout(() => done("late"), 0));
+  const first = await Promise.race([settle(runLayout(30, graph(30), options("classic"), { signal: AbortSignal.abort() })), late]);
+  expect(
+    "b. an abort before start rejects at once with AbortError, creating no run",
+    first !== "late" && (first as any).error?.name === "AbortError" && stepped.size === before,
+  );
+}
+// Refusals at create: the KosmeoError, before any frame, no run left
+for (const [what, n, edges, preset, resumeFrom, code] of [
+  ["an edge past the node count", 3, new Uint32Array([0, 5]), "classic", undefined, "EdgeOutOfRange"],
+  ["resumeFrom on multilevel", 30, graph(30), "multilevel", new Float32Array(60), "Unsupported"],
+  ["resumeFrom on stress", 30, graph(30), "stress", new Float32Array(60), "Unsupported"],
+  ["resumeFrom on tree", 30, graph(30), "tree", new Float32Array(60), "Unsupported"],
+] as const) {
+  const before = stepped.size;
+  let frames = 0;
+  const o = options(preset);
+  const outcome = await settle(runLayout(n, edges, o, { resumeFrom, onFrame: () => frames++ }));
+  expect(
+    `b. ${what} rejects with the ${code} KosmeoError before any frame, no run left`,
+    isKosmeoError(outcome.error) && outcome.error.code === code && frames === 0 && stepped.size === before && live() === 0,
+  );
+  expect(`b. ${what}: the caller's options keep no previous`, o.previous === undefined);
+}
+// An error thrown by onFrame rejects with it, the run freed
+{
+  const boom = new Error("boom");
+  const outcome = await settle(runLayout(300, graph(300), options("classic"), { onFrame: () => { throw boom; } }));
+  expect("b. an error in onFrame rejects with it, the run freed", outcome.error === boom && live() === 0);
+}
+
+// c. Resume on classic: the first resumed frame moves at most 0.5 edge lengths on average from resumeFrom, the edge
+// length measured on resumeFrom as the warm start measures it
+{
+  const n = 500;
+  const edges = graph(n);
+  const o = options("classic");
+  // A frame halfway through the cold run's frames, one per iteration
+  const cold: Float32Array[] = [];
+  (await runLayout(n, edges, o, { frameMs: 0, onFrame: ({ positions }: any) => cold.push(positions) })).free();
+  const mid = cold[cold.length >> 1];
+  const resumed = new AbortController();
+  let first: Float32Array | undefined;
+  await settle(
+    runLayout(n, edges, o, {
+      frameMs: 0,
+      resumeFrom: mid,
+      signal: resumed.signal,
+      onFrame: ({ positions }: any) => {
+        first ??= positions;
+        resumed.abort();
+      },
+    }),
+  );
+  const at = (p: Float32Array, v: number): [number, number] => [p[2 * v], p[2 * v + 1]];
+  let length = 0;
+  for (let e = 0; e < edges.length; e += 2) {
+    const [a, b] = [at(mid, edges[e]), at(mid, edges[e + 1])];
+    length += Math.hypot(a[0] - b[0], a[1] - b[1]);
+  }
+  length /= edges.length / 2;
+  let move = 0;
+  for (let v = 0; v < n; v++) {
+    const [a, b] = [at(mid, v), at(first!, v)];
+    move += Math.hypot(a[0] - b[0], a[1] - b[1]);
+  }
+  const ratio = move / n / length;
+  expect(
+    `c. from frame ${cold.length >> 1} of ${cold.length}, the first resumed frame moved ${ratio.toFixed(4)} edge lengths on average (cap 0.5)`,
+    first !== undefined && ratio <= 0.5 + 1e-4,
+  );
+  expect("c. the caller's options are as they came", o.previous === undefined && o.pinned === undefined && o.preset === "classic");
+  expect("c. both runs freed", live() === 0);
+}
+
+// d. Cadence: frames at least frameMs apart except at a level change; frames: false gives no calls and the same bytes
+{
+  const n = 5000;
+  const edges = graph(n);
+  const frameMs = 25;
+  const seen: [number, number][] = [];
+  const shown = await runLayout(n, edges, options("classic"), {
+    frameMs,
+    onFrame: ({ progress }: any) => seen.push([performance.now(), progress.level]),
+  });
+  const gaps = seen.slice(1).map(([t, level], i) => ({ gap: t - seen[i][0], change: level !== seen[i][1] }));
+  const plain = gaps.filter((g) => !g.change).map((g) => g.gap);
+  const changes = gaps.length - plain.length;
+  expect(
+    `d. ${seen.length} frames, ${changes} at a level change, the others at least ${frameMs} ms apart (least ${Math.min(...plain).toFixed(1)} ms)`,
+    seen.length > 2 && changes > 0 && plain.every((gap) => gap >= frameMs),
+  );
+  let calls = 0;
+  const quiet = await runLayout(n, edges, options("classic"), { frames: false, frameMs: 0, onFrame: () => calls++ });
+  expect("d. frames: false makes no onFrame call, and gives the same bytes", calls === 0 && print(quiet) === print(shown));
+  shown.free();
+  quiet.free();
+  expect("d. both runs freed", live() === 0);
+}
+
+// e. place "new": every frame shows the kept nodes bit for bit and the new ones at the anchor; the result places them
+{
+  const n = 300;
+  const edges = graph(n);
+  const kept = await runLayout(n, edges, options("classic"), {});
+  const previous = new Float32Array(2 * (n + 30)).fill(Number.NaN);
+  previous.set(kept.positions);
+  kept.free();
+  const grown = new Uint32Array([...edges, ...Array.from({ length: 30 }, (_, i) => [0, n + i]).flat()]);
+  const o = options("classic");
+  o.previous = previous;
+  o.anchor = 0;
+  o.place = "new";
+  const shown: Float32Array[] = [];
+  const result = await runLayout(n + 30, grown, o, { frameMs: 0, onFrame: ({ positions }: any) => shown.push(positions) });
+  const still = (p: Float32Array): boolean => p.slice(0, 2 * n).every((x, i) => Object.is(x, previous[i]));
+  const atAnchor = (p: Float32Array): boolean =>
+    Array.from({ length: 30 }, (_, i) => n + i).every((v) => p[2 * v] === previous[0] && p[2 * v + 1] === previous[1]);
+  expect(
+    `e. place "new": ${shown.length} frames keep every kept node still and show the new ones at the anchor`,
+    shown.length > 0 && shown.every((p) => still(p) && atAnchor(p)),
+  );
+  expect('e. the result keeps the kept nodes and places the new ones', still(result.positions) && !atAnchor(result.positions));
+  result.free();
+  expect("e. both runs freed", live() === 0);
+}
+
+if (failures.length) {
+  console.error(`FAIL: ${failures.length} check(s) on ${entry}`);
+  process.exit(1);
+}
+console.log(`ok: runLayout on ${entry}`);

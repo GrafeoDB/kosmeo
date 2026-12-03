@@ -1,7 +1,7 @@
 {
   "name": "kosmeo",
   "type": "module",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "Graph layout for node-link views, compiled to WebAssembly, with a plain-JavaScript build for pages that refuse it",
   "keywords": ["graph", "layout", "graph-drawing", "wasm", "webassembly"],
   "author": "S.T. Grond",
@@ -27,8 +27,12 @@
       "default": "./js/index.js"
     },
     "./wasm": {
-      "types": "./kosmeo.d.ts",
-      "default": "./kosmeo.js"
+      "types": "./wasm.d.ts",
+      "default": "./wasm.js"
+    },
+    "./asset": {
+      "types": "./asset/index.d.ts",
+      "default": "./asset/index.js"
     }
   },
   "files": [
@@ -36,7 +40,11 @@
     "index.d.ts",
     "kosmeo.js",
     "kosmeo.d.ts",
+    "wasm.js",
+    "wasm.d.ts",
+    "runner.js",
     "js/",
+    "asset/",
     "LICENSE",
     "NOTICE"
   ],

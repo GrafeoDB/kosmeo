@@ -59,11 +59,17 @@ if ($Full) {
         Invoke-Check "node scripts/check-wasm.ts"
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
         Invoke-Check "node scripts/check-fallback.ts"
+        # The option surface and runLayout, on each of the four entries
+        foreach ($Entry in @("crates/bindings/wasm/pkg/wasm.js", "crates/bindings/wasm/pkg/index.js", "crates/bindings/wasm/pkg/js/index.js", "crates/bindings/wasm/pkg/asset/index.js")) {
+            Invoke-Check "node scripts/check-options.ts $Entry"
+            Invoke-Check "node scripts/check-runner.ts $Entry"
+        }
         # Native, WASM and the plain-JS build must give the same bytes (design section 11)
         New-Item -ItemType Directory -Force -Path target/identical | Out-Null
         Invoke-Check "cargo run --release -p kosmeo-test-graphs --example identical -- target/identical"
         Invoke-Check "node scripts/check-identical.ts target/identical"
         Invoke-Check "node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js"
+        Invoke-Check "node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js"
     } else {
         Write-Host "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     }

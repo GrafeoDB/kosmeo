@@ -48,6 +48,10 @@ echo "  wasm-bindgen..."
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 wasm-bindgen --target web --out-dir "$OUT_DIR" --out-name kosmeo "$WASM_FILE"
+# -Os after wasm-bindgen: 18 KB less gzipped and 45 % less raw (most of the inlined text); it keeps IEEE semantics,
+# and the identical check proves the bytes. Features come from the module's own target_features section
+echo "  wasm-opt -Os..."
+npx -y -p "$BINARYEN" wasm-opt "$OUT_DIR/kosmeo_bg.wasm" -Os -o "$OUT_DIR/kosmeo_bg.wasm"
 
 BYTES=$(gzip -9 -c "$OUT_DIR/kosmeo_bg.wasm" | wc -c)
 echo "  size: $(wc -c < "$OUT_DIR/kosmeo_bg.wasm") bytes, ${BYTES} gzipped"
@@ -55,6 +59,10 @@ if [[ "$SIZE_GATE" == "yes" && "$BYTES" -gt "$MAX_GZIP" ]]; then
     echo "Error: ${BYTES} gzipped bytes is over the ${MAX_GZIP} limit"
     exit 1
 fi
+
+# The glue as wasm-bindgen wrote it, beside the module, for `kosmeo/asset` (a fetched .wasm instead of the inlined one)
+mkdir -p "$OUT_DIR/asset"
+cp "$OUT_DIR/kosmeo.js" "$OUT_DIR/kosmeo.d.ts" "$OUT_DIR/kosmeo_bg.wasm" "$OUT_DIR/asset/"
 
 echo "  inlining the module..."
 # python3 where it runs (Linux, macOS), python where only that does (Windows)

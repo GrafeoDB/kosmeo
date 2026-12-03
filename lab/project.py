@@ -73,6 +73,7 @@ def project(g, P, shape=None, area=None, fixed=None, rounds=200):
     after (the cost of the projection)."""
     fixed = np.zeros(g.n, bool) if fixed is None else fixed
     before = crossings(P, g)
+    r = -1   # rounds=0 runs no pass
     pushed = into_shape(P, shape, area, fixed) if shape and area else 0
     for r in range(rounds):
         if separate_boxes(P, g.W, fixed) + clear_edges(P, g.E, g.touch, fixed) == 0: break

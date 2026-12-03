@@ -194,7 +194,7 @@ function draw(graph) {
     fig.innerHTML = '<figcaption><h2></h2><p></p></figcaption>';
     fig.querySelector('h2').textContent = name;
     fig.querySelector('p').textContent = lay.note ?? (Object.keys(lay.changed ?? {}).length ? Object.entries(lay.changed).map(([k, v]) => `${k} ${v}`).join(' · ') : 'default weights') + (lay.steps ? ` · ${lay.steps} steps per node` : '') + (lay.scales ? ` · scale steps ${lay.scales.join(' ')}` : '');
-    const half = lay.modes?.two_half, depth = lay.modes?.depth, space = lay.modes?.space;
+    const half = lay.modes?.two_half, depth = lay.modes?.depth, space = lay.modes?.space?.pos3 ? lay.modes.space : null;
     const halfOn = mode === '2.5d' && half?.pick;
     const deep = mode === '3d' || halfOn;
     const pos = halfOn ? half.pos : mode === '3d' && space ? Object.fromEntries(Object.entries(space.pos3).map(([k, p]) => [k, p.slice(0, 2)])) : lay.pos;
@@ -253,9 +253,15 @@ function draw(graph) {
     if (deep) {
       svg.classList.add('orbit');
       let drag = null;
-      svg.addEventListener('pointerdown', (e) => { spin.auto = false; drag = [e.clientX, e.clientY]; svg.setPointerCapture(e.pointerId); });
+      // capture only once the pointer moves, so a plain click still reaches the node under it (2.5D click-to-raise)
+      svg.addEventListener('pointerdown', (e) => { spin.auto = false; drag = [e.clientX, e.clientY]; });
       svg.addEventListener('pointermove', (e) => {
         if (!drag) return;
+        if (!svg.hasPointerCapture(e.pointerId)) {
+          // a few pixels of jitter still count as a click
+          if (Math.hypot(e.clientX - drag[0], e.clientY - drag[1]) < 4) return;
+          svg.setPointerCapture(e.pointerId);
+        }
         spin.theta += (e.clientX - drag[0]) * 0.01;
         spin.tilt = Math.min(1.4, Math.max(0, spin.tilt + (e.clientY - drag[1]) * 0.01));
         drag = [e.clientX, e.clientY];
@@ -270,7 +276,7 @@ function draw(graph) {
       : 'No type to put in the background (the graph has no types, or hiding one removes no crossing).';
     if (mode === '3d') note.textContent = space
       ? `free 3D: ${space.depth} u deep · seen from the front ${space.crossings} crossings, ${space.separated} of them apart in depth · x,y moved ${space.moved} u from 2D · ${space.main} ${space.main_off} u from the centre · 3D stress ${space.stress} · drag to orbit`
-      : depth ?`${depth.separated} of ${depth.crossings} crossings at least 0.5 L apart in depth${depth.least != null ? `, closest ${depth.least} L` : ''} · deepest ${depth.deepest} L · drag to orbit` : '';
+      : depth ? `${lay.modes?.space?.error ? `free 3D failed (${lay.modes.space.error}), showing the depth view · ` : ''}${depth.separated} of ${depth.crossings} crossings at least 0.5 L apart in depth${depth.least != null ? `, closest ${depth.least} L` : ''} · deepest ${depth.deepest} L · drag to orbit` : '';
     if (note.textContent) fig.append(note);
     const wrap = document.createElement('div'); wrap.className = 'table';
     const t = document.createElement('table');

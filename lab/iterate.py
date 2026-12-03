@@ -114,7 +114,9 @@ def parse_variant(spec):
             opts['weights'].update(p.get('weights', {})); opts['dials'].update(p.get('dials', {}))
             opts.update({o: p[o] for o in ('shape', 'compactness', 'start') if o in p})
         elif k == 'shape': en.gauge(v); opts['shape'] = v
-        elif k == 'compactness': opts['compactness'] = float(v)
+        elif k == 'compactness':
+            opts['compactness'] = float(v)
+            if not 0 <= opts['compactness'] <= 1: raise ValueError(f'compactness {v} is outside 0..1')
         elif k == 'start': opts['start'] = v   # planar (centred, default), plain, spectral or spectral-norm
         elif k == 'steps': opts['steps'] = int(v)   # annealing steps per node for this variant (0: start, scale, projection)
         elif k == 'project': opts['project'] = v not in ('0', 'off', 'no')
@@ -187,7 +189,10 @@ def main():
         elif a == '--preview': preview = argv.pop(0)
         elif a == '--out': out = argv.pop(0)
         elif a == '--no-modes': modes = False
-        elif a == '--engine': engine = argv.pop(0)
+        elif a == '--engine':
+            engine = argv.pop(0)
+            if engine not in ('python', 'rust'): sys.exit(f'--engine {engine}: python or rust')
+        elif a.startswith('--'): sys.exit(f'unknown option {a}')
         else:
             vname, _, spec = a.partition('=')
             try: variants.append((vname, parse_variant(spec)))

@@ -18,7 +18,7 @@ def layout(graph, *, size=None, edge_type=None, **options):
 
     `size` names a vertex attribute holding each vertex's radius (every vertex must have it); `edge_type` names an
     edge attribute whose values become edge types. Every other keyword goes to `kosmeo.layout` (`preset`, `seed`,
-    `edge_length`, `frame`, ...).
+    `edge_length`, `frame`, `on_progress`, ...).
     """
     import igraph
 

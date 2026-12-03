@@ -30,8 +30,8 @@ use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
 use kosmeo_core::{
-    Dimensions, Engine, Graph, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Result, Shape,
-    Step, Switch, TreeStyle, math,
+    Dimensions, Engine, Graph, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Progress,
+    Result, Shape, Step, Switch, TreeStyle, math,
 };
 
 /// Between two nodes in a row, beyond their boxes, in edge lengths (as dot's `nodesep` is half its `ranksep`).
@@ -55,6 +55,8 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
         ("pinned", options.pinned.is_some()),
         ("anchor", options.anchor.is_some()),
         ("hide", options.hide != Hide::None),
+        // Placed at create: no iterations for a budget to cap
+        ("budget", options.budget != kosmeo_core::WorkBudget::Auto),
     ]
     .into_iter()
     .find_map(|(option, set)| set.then_some(option))
@@ -1075,7 +1077,13 @@ impl Engine for Placed {
         Step {
             energy: 0.0,
             done: true,
+            fraction: 1.0,
         }
+    }
+
+    /// Every phase (layers, order, coordinates) runs at create, so the run is done before its first step.
+    fn progress(&self) -> Progress {
+        Progress::DONE
     }
 
     fn positions(&self) -> &[f32] {
@@ -1105,6 +1113,7 @@ impl Engine for Placed {
             hidden: Vec::new(),
             hide_candidates: Vec::new(),
             group_bounds: Vec::new(),
+            group: None,
             drawn_as: "",
             drawn_reason: "",
             chosen: self.chosen.clone(),

@@ -5,6 +5,17 @@ use crate::math;
 /// A point in the plane.
 pub type Point = [f64; 2];
 
+/// grafeo-ui's seed spiral: node i at radius 10 sqrt(i), turned by the golden angle (2.39996 radians) each node. The
+/// force engine's `classic` start, and where the engines put the nodes of a graph without edges.
+pub fn spiral(n: usize) -> Vec<Point> {
+    (0..n)
+        .map(|i| {
+            let (radius, turn) = (10.0 * (i as f64).sqrt(), i as f64 * 2.39996);
+            [radius * math::cos(turn), radius * math::sin(turn)]
+        })
+        .collect()
+}
+
 fn sub(from: Point, to: Point) -> Point {
     [from[0] - to[0], from[1] - to[1]]
 }

@@ -67,7 +67,8 @@ named_enum! {
         Multilevel = "multilevel",
         /// Planned: spring forces from the spectral start (Pivot MDS on large graphs), the lab's spectral+springs.
         Springs = "springs",
-        /// Planned: a focus node in the middle, each hop on the next ring.
+        /// A focus node in the middle (`main_node`, else the top node by PageRank), every other node on a ring by
+        /// its hops or rank (`focus_rings`). Energy engine, 2D, below 1,000 nodes; slow from a few hundred nodes.
         Focus = "focus",
         /// Edges flowing one way in layers.
         Layered = "layered",
@@ -77,7 +78,8 @@ named_enum! {
         Radial = "radial",
         /// Each subtree on a small circle around its parent.
         Balloon = "balloon",
-        /// Planned: nodes of one type or community in their own region.
+        /// Nodes of one group in their own region: `group`, else `node_type`, else communities (Louvain). Energy
+        /// engine, 2D, below 1,000 nodes; slow from a few hundred nodes.
         Grouped = "grouped",
         /// Every node on the rim; `ball` in 3D, every node on a sphere.
         Circle = "circle",
@@ -381,6 +383,33 @@ impl FromStr for MoveKind {
     }
 }
 
+named_enum! {
+    /// Which nodes a warm start places (design section 11).
+    Place {
+        /// Every node: the placed ones move within the move cap. The default.
+        All = "all",
+        /// Only the nodes without a `previous` position: the others stay exactly still.
+        New = "new",
+    }
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self::All
+    }
+}
+
+impl FromStr for Place {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "place",
+            name: text.to_owned(),
+        })
+    }
+}
+
 /// 2D or 3D positions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Dimensions {
@@ -449,6 +478,31 @@ impl FromStr for FocusRings {
     }
 }
 
+/// The work units of `budget: auto` on the force engine, for one call (every candidate and every run of the 2.5D mode
+/// together). What the schedule without a budget spent at 9,001 nodes / 36,004 edges on 2026-12-03
+/// (`kosmeo-multilevel/examples/budget_ladder.rs --spend`): 91,960,825 force evaluations on gnm and 90,737,723 on
+/// clustered, rounded up. That schedule took 461 to 526 ms of steps in grafeo-ui's production Chrome on a Ryzen 7
+/// 7800X3D (770 to 830 ms start to drawn), so 9,001 nodes keeps its time and larger graphs stop at it. A placeholder:
+/// grafeo-ui's Chrome calibration against the 900 ms target sets the final number.
+pub const AUTO_UNITS: u64 = 92_000_000;
+
+/// How much work an iterative layout may do (design section 2.4): a count of work units, the same on every machine,
+/// never a time. A force run counts its force evaluations, each iteration: the Barnes-Hut node-body pairs, plus one
+/// per node and one per edge of the level it iterates on; an annealing run counts one unit per move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkBudget {
+    /// The library's budget: on the force engine [`AUTO_UNITS`], set so a 9,001-node graph takes the time it took
+    /// before the budget; the annealing engine keeps its own schedule (`steps_per_node`). Graphs that converge sooner
+    /// stop sooner. The default.
+    #[default]
+    Auto,
+    /// At most this many units, planned across the run so a cut run is the best layout for that work. Above 0. The
+    /// force engine checks it between iterations, so a run may overshoot it by the one iteration that crossed it; the
+    /// annealing engine stops on it exactly. The layouts placed at create (`layered`, `tree`, `radial`, `balloon`,
+    /// `circle`) refuse it.
+    Units(u64),
+}
+
 /// Where a layout starts (design section 5).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Start {
@@ -508,6 +562,10 @@ pub struct LayoutOptions {
     pub weights: Vec<(Term, f32)>,
     /// The node to put in the middle; `None` takes the top node by PageRank.
     pub main_node: Option<u32>,
+    /// `focus` only: the weight of the `ring` term, per node; `None` keeps the preset's (50,000).
+    pub ring_weight: Option<f32>,
+    /// `grouped` only: the weight of the `group` term, per node; `None` keeps the preset's (10,000,000).
+    pub group_weight: Option<f32>,
     /// Warm start: `dimensions` floats per node, NaN for nodes without one.
     pub previous: Option<Vec<f32>>,
     /// Per node, `true` keeps its `previous` position exactly.
@@ -516,6 +574,9 @@ pub struct LayoutOptions {
     pub move_cap: MoveCap,
     /// Which of the two caps applies.
     pub move_kind: MoveKind,
+    /// With `previous`: [`Place::New`] keeps every node that has a previous position exactly still and places only
+    /// the others (incremental placement, `classic` in 2D).
+    pub place: Place,
     /// How `tree` places nodes in a row: compact (as dot) unless tidy is asked for (design section 10).
     pub tree_style: TreeStyle,
     /// `tree` and `radial`: a node's leaf children in a block of short rows under it (fan rows, no nodes on edges).
@@ -573,6 +634,8 @@ pub struct LayoutOptions {
     pub seed: u64,
     /// A cap on the optimiser's iterations; the caller enforces any time cap.
     pub max_iterations: Option<u32>,
+    /// The work the optimiser may do, in units; whichever of it and `max_iterations` comes first applies.
+    pub budget: WorkBudget,
     /// Where the layout starts.
     pub start: Start,
     /// Annealing moves per node.
@@ -612,10 +675,13 @@ impl Default for LayoutOptions {
             dials: Vec::new(),
             weights: Vec::new(),
             main_node: None,
+            ring_weight: None,
+            group_weight: None,
             previous: None,
             pinned: None,
             move_cap: MoveCap::default(),
             move_kind: MoveKind::Change,
+            place: Place::All,
             tree_style: TreeStyle::Compact,
             leaf_stacking: Switch::Auto,
             block_width: None,
@@ -638,6 +704,7 @@ impl Default for LayoutOptions {
             edge_length: 55.0,
             seed: 7,
             max_iterations: None,
+            budget: WorkBudget::Auto,
             start: Start::Preset,
             steps_per_node: 1000,
             floor_cap: 8.0,
@@ -697,6 +764,13 @@ impl LayoutOptions {
                 range,
             })
         };
+        if self.budget == WorkBudget::Units(0) {
+            return refuse(
+                "budget",
+                0.0,
+                "a whole number of work units above 0, or auto",
+            );
+        }
         if let Some(c) = self.compactness.filter(|c| !(0.0..=1.0).contains(c)) {
             return refuse("compactness", f64::from(c), "from 0 to 1");
         }
@@ -739,6 +813,14 @@ impl LayoutOptions {
         ] {
             if !(0.0..=1.0).contains(&share) {
                 return refuse(option, f64::from(share), "from 0 to 1");
+            }
+        }
+        for (option, weight) in [
+            ("ring_weight", self.ring_weight),
+            ("group_weight", self.group_weight),
+        ] {
+            if let Some(w) = weight.filter(|w| !(*w >= 0.0 && w.is_finite())) {
+                return refuse(option, f64::from(w), "finite, at least 0");
             }
         }
         if let Some(&(_, w)) = self
@@ -905,6 +987,20 @@ mod tests {
             ),
             (
                 LayoutOptions {
+                    ring_weight: Some(-3.0),
+                    ..base()
+                },
+                "ring_weight",
+            ),
+            (
+                LayoutOptions {
+                    group_weight: Some(f32::NAN),
+                    ..base()
+                },
+                "group_weight",
+            ),
+            (
+                LayoutOptions {
                     most_hidden_nodes: f32::NAN,
                     ..base()
                 },
@@ -916,6 +1012,13 @@ mod tests {
                     ..base()
                 },
                 "most_hidden_edges",
+            ),
+            (
+                LayoutOptions {
+                    budget: WorkBudget::Units(0),
+                    ..base()
+                },
+                "budget",
             ),
         ];
         for (options, option) in &cases {

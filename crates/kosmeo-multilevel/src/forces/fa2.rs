@@ -98,8 +98,12 @@ pub struct ForceAtlas2<const D: usize> {
     efficiency: f64,
     /// Per node, whether it stays where it is (a pinned node of a warm start); empty when none does.
     fixed: Vec<bool>,
+    /// Whether the repulsion is summed for the moving nodes alone, one tree walk each (see [`Self::walking_moving`]).
+    walk_moving: bool,
     /// Per node, the repulsion of the iteration in progress (kept to reuse its memory).
     pushes: Vec<[f64; D]>,
+    /// The force evaluations of the last iteration.
+    evaluations: u64,
 }
 
 impl<const D: usize> ForceAtlas2<D> {
@@ -127,7 +131,9 @@ impl<const D: usize> ForceAtlas2<D> {
             speed: 1.0,
             efficiency: 1.0,
             fixed: Vec::new(),
+            walk_moving: false,
             pushes: Vec::new(),
+            evaluations: 0,
         }
     }
 
@@ -136,6 +142,17 @@ impl<const D: usize> ForceAtlas2<D> {
     #[must_use]
     pub fn fixing(self, fixed: Vec<bool>) -> Self {
         Self { fixed, ..self }
+    }
+
+    /// The same run summing the repulsion only for the nodes that move, one tree walk each, instead of one walk per
+    /// leaf for every node: far cheaper when a few nodes move among many held ones (`place: "new"`), but not the same
+    /// sums, so only the runs that ask for it get it.
+    #[must_use]
+    pub fn walking_moving(self) -> Self {
+        Self {
+            walk_moving: true,
+            ..self
+        }
     }
 
     /// Whether `v` is held, in a loop compiled once with fixed nodes and once without, so a run without any pays
@@ -147,6 +164,12 @@ impl<const D: usize> ForceAtlas2<D> {
     /// The run's settings.
     pub fn settings(&self) -> Settings {
         self.settings
+    }
+
+    /// The force evaluations of the last iteration: Barnes-Hut node-body pairs, plus one per node (gravity) and one
+    /// per edge (attraction).
+    pub fn evaluations(&self) -> u64 {
+        self.evaluations
     }
 
     /// One iteration over every node: forces, then moves. Returns the total distance moved and the sum of the
@@ -166,7 +189,19 @@ impl<const D: usize> ForceAtlas2<D> {
         let tree = Tree::new(p, &self.mass);
         // One tree walk per leaf for every node's repulsion (experiment 25)
         self.pushes.resize(count, [0.0; D]);
-        tree.repulsions(p, &self.mass, settings.theta, &mut self.pushes);
+        let pairs = if self.walk_moving {
+            let mut pairs = 0;
+            for v in 0..count {
+                if !self.held::<FIXED>(v) {
+                    self.pushes[v] =
+                        tree.repulsion_counted(p, &self.mass, v, settings.theta, &mut pairs);
+                }
+            }
+            pairs
+        } else {
+            tree.repulsions(p, &self.mass, settings.theta, &mut self.pushes)
+        };
+        self.evaluations = pairs + (count + self.edges.len()) as u64;
         for v in 0..count {
             if self.held::<FIXED>(v) {
                 self.force[v] = [0.0; D];

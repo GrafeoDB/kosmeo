@@ -169,9 +169,23 @@ impl<const D: usize> Tree<D> {
     /// exact. Below 1 / √D (0.7 in 2D, 0.57 in 3D) no cell counts as one body for a node inside it; `Spring`'s 0.6 is
     /// above the 3D bound, so there a cell holding `v` may rarely count as one. Nodes on `v`'s own spot are skipped.
     pub fn repulsion(&self, p: &[[f64; D]], mass: &[f64], v: usize, theta: f64) -> [f64; D] {
+        self.repulsion_counted(p, mass, v, theta, &mut 0)
+    }
+
+    /// [`Tree::repulsion`], adding to `count` the bodies (cells and nodes) it summed: the work units of the force
+    /// budget.
+    pub fn repulsion_counted(
+        &self,
+        p: &[[f64; D]],
+        mass: &[f64],
+        v: usize,
+        theta: f64,
+        count: &mut u64,
+    ) -> [f64; D] {
         let at = p[v];
         let mut force = [0.0; D];
         let mut push = |from: &[f64; D], weight: f64, d2: f64| {
+            *count += 1;
             for axis in 0..D {
                 force[axis] += weight * (at[axis] - from[axis]) / d2;
             }
@@ -207,8 +221,17 @@ impl<const D: usize> Tree<D> {
     /// below `theta`, so the test is at least as strict as each node's own; each node then sums the leaf's list, the
     /// far cells first, then the near nodes one by one. A cell holding the leaf never counts as one body for it,
     /// whatever `theta` (above 1 / sqrt(2) in 2D its centre can be far enough from the leaf's box to pass the test).
-    pub fn repulsions(&self, p: &[[f64; D]], mass: &[f64], theta: f64, out: &mut [[f64; D]]) {
+    /// Returns the node-body pairs it summed (each node against each body on its leaf's lists): the work units of the
+    /// force budget, the same count on every platform.
+    pub fn repulsions(
+        &self,
+        p: &[[f64; D]],
+        mass: &[f64],
+        theta: f64,
+        out: &mut [[f64; D]],
+    ) -> u64 {
         let (mut far, mut near) = (Vec::new(), Vec::new());
+        let mut pairs = 0_u64;
         for (at, leaf) in self
             .cells
             .iter()
@@ -248,6 +271,7 @@ impl<const D: usize> Tree<D> {
                     i += 1;
                 }
             }
+            pairs += (own.len() * (far.len() + near.len())) as u64;
             for &v in own {
                 let v = v as usize;
                 let at = p[v];
@@ -272,6 +296,7 @@ impl<const D: usize> Tree<D> {
                 out[v] = force;
             }
         }
+        pairs
     }
 }
 

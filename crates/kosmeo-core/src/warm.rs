@@ -5,7 +5,7 @@
 use crate::geometry::Point;
 use crate::graph::Graph;
 use crate::math;
-use crate::options::{LayoutOptions, MoveCap, MoveKind};
+use crate::options::{LayoutOptions, MoveCap, MoveKind, Place};
 use crate::{LayoutError, Result};
 
 /// How far apart seeded nodes start, in anchor radii: along a ring and from one ring to the next (grafeo-ui's
@@ -29,6 +29,8 @@ pub struct Warm {
     pub anchor: Option<usize>,
     /// The cap on the mean move of the placed nodes that aren't pinned, in edge lengths.
     pub cap: f64,
+    /// Which nodes the run places; with [`Place::New`] every placed node is pinned.
+    pub place: Place,
 }
 
 /// `count` spots in rings around `centre`, as grafeo-ui's `seedAround` places them: rings from [`FIRST_RING`] times
@@ -69,7 +71,9 @@ impl Warm {
     ///
     /// [`LayoutError::LengthMismatch`] for a `previous` or `pinned` of the wrong length,
     /// [`LayoutError::OptionOutOfRange`] for an infinite previous coordinate or an `anchor` past the node count, and
-    /// [`LayoutError::NoPrevious`] for a pinned or anchor node without a previous position.
+    /// [`LayoutError::NoPrevious`] for a pinned or anchor node without a previous position, and
+    /// [`LayoutError::OptionOutOfRange`] for `place: "new"` without a node that has a previous position (nothing to
+    /// keep still).
     pub fn from_options(options: &LayoutOptions, n: usize) -> Result<Option<Self>> {
         let refuse = |option, value: f64, range| {
             Err(LayoutError::OptionOutOfRange {
@@ -140,8 +144,20 @@ impl Warm {
             });
         }
         if (0..n).all(lacks) {
+            if options.place == Place::New {
+                return refuse(
+                    "place",
+                    f64::NAN,
+                    "\"all\", or \"new\" with a `previous` position for some node",
+                );
+            }
             return Ok(None);
         }
+        // Placing only the new nodes: every placed node is held exactly, as a pinned one
+        let pinned = match options.place {
+            Place::All => pinned,
+            Place::New => (0..n).map(|v| !lacks(v)).collect(),
+        };
         let MoveCap { change, hide } = options.move_cap;
         Ok(Some(Self {
             previous,
@@ -151,7 +167,29 @@ impl Warm {
                 MoveKind::Change => change,
                 MoveKind::Hide => hide,
             }),
+            place: options.place,
         }))
+    }
+
+    /// Where each node is shown while `place: "new"` relaxes, given where the run starts (`start`, from
+    /// [`Warm::start`]): a placed node at its previous position; a new node at the anchor, else at its first placed
+    /// neighbour, else at its seed.
+    pub fn origins(&self, graph: &Graph, start: &[Point]) -> Vec<Point> {
+        (0..self.previous.len())
+            .map(|v| {
+                if self.placed(v) {
+                    return self.previous[v];
+                }
+                let from = self.anchor.or_else(|| {
+                    graph
+                        .neighbours(v)
+                        .iter()
+                        .map(|&u| u as usize)
+                        .find(|&u| self.placed(u))
+                });
+                from.map_or(start[v], |u| self.previous[u])
+            })
+            .collect()
     }
 
     /// Whether node `v` has a previous position.
@@ -464,6 +502,47 @@ mod tests {
         .unwrap();
         let p = warm.start(&graph, &[5.0, 3.0, 5.0, 5.0], 30.0);
         assert_eq!(&p[2..], &rings([30.0, 0.0], 3.0, 2)[..]);
+    }
+
+    #[test]
+    fn place_new_pins_every_placed_node_and_shows_new_ones_at_their_origin() {
+        // 0 - 1 placed, 2 hangs off 1, 3 off 2 only (no placed neighbour)
+        let graph = Graph::new(&GraphInput::new(4, vec![[0, 1], [1, 2], [2, 3]]));
+        let nan = f32::NAN;
+        let options = LayoutOptions {
+            place: Place::New,
+            ..options(vec![0.0, 0.0, 10.0, 0.0, nan, nan, nan, nan])
+        };
+        let warm = Warm::from_options(&options, 4).unwrap().unwrap();
+        assert_eq!(warm.pinned, [true, true, false, false]);
+        let start = warm.start(&graph, &[1.0; 4], 10.0);
+        let o = warm.origins(&graph, &start);
+        assert_eq!(&o[..3], &[[0.0, 0.0], [10.0, 0.0], [10.0, 0.0]]);
+        assert_eq!(o[3], start[3], "no placed neighbour: its seed");
+        let anchored = Warm::from_options(
+            &LayoutOptions {
+                anchor: Some(0),
+                ..options.clone()
+            },
+            4,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(&anchored.origins(&graph, &start)[2..], &[[0.0, 0.0]; 2]);
+        // Nothing placed: nothing to keep still
+        assert!(matches!(
+            Warm::from_options(
+                &LayoutOptions {
+                    previous: Some(vec![nan; 8]),
+                    ..options
+                },
+                4
+            ),
+            Err(LayoutError::OptionOutOfRange {
+                option: "place",
+                ..
+            })
+        ));
     }
 
     #[test]

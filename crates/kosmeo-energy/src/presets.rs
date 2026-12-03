@@ -1,6 +1,10 @@
-//! The presets on the energy engine (design section 10) as settings: weights, compactness and start.
+//! The presets on the energy engine (design section 10) as settings: weights, compactness, start, and the settings
+//! of `focus` and `grouped`. You can change any of them and pass them to [`crate::create_with`].
 
 use kosmeo_core::{LayoutError, Preset, Result, Term};
+
+use crate::focus::FocusSettings;
+use crate::grouped::GroupSettings;
 
 /// The start a preset uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +17,10 @@ pub enum PresetStart {
     Spectral,
     /// The pivot start (Pivot MDS and stress SGD).
     Pivot,
+    /// `focus`: every node on its ring (see [`crate::focus::start`]).
+    Rings,
+    /// `grouped`: the pivot start with each group drawn in its own region (see [`crate::grouped::start`]).
+    Groups,
 }
 
 /// What a preset sets; the caller's options override it.
@@ -26,20 +34,25 @@ pub struct Settings {
     pub compactness: f32,
     /// The start.
     pub start: PresetStart,
+    /// `focus`: its rings and the `ring` term; `None` elsewhere.
+    pub focus: Option<FocusSettings>,
+    /// `grouped`: its groups, start and `group` term; `None` elsewhere.
+    pub grouped: Option<GroupSettings>,
 }
 
 /// The settings of an energy preset.
 ///
 /// # Errors
 ///
-/// [`LayoutError::NotImplemented`] for the planned layouts on this engine (focus, grouped) and for presets of other
-/// engines.
+/// [`LayoutError::NotImplemented`] for presets of other engines.
 pub fn settings(preset: Preset) -> Result<Settings> {
     let two_phase = |compactness| Settings {
         dials: Vec::new(),
         weights: Vec::new(),
         compactness,
         start: PresetStart::Planar,
+        focus: None,
+        grouped: None,
     };
     // compact and smooth: picked at cross 40 and cross_angle 10 before the centre term existed (design section 10)
     let picked = |extra: &[(Term, f32)], compactness| Settings {
@@ -55,6 +68,8 @@ pub fn settings(preset: Preset) -> Result<Settings> {
         .collect(),
         compactness,
         start: PresetStart::PlainPlanar,
+        focus: None,
+        grouped: None,
     };
     Ok(match preset {
         Preset::Kosmeo => two_phase(0.5),
@@ -64,6 +79,8 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             weights: Vec::new(),
             compactness: 0.3,
             start: PresetStart::Spectral,
+            focus: None,
+            grouped: None,
         },
         Preset::Compact => picked(&[], 0.67),
         Preset::Smooth => picked(&[(Term::Angle, 850.0), (Term::Sibling, 223.53)], 0.41),
@@ -80,6 +97,26 @@ pub fn settings(preset: Preset) -> Result<Settings> {
                 .collect(),
             compactness: 0.3,
             start: PresetStart::Pivot,
+            focus: None,
+            grouped: None,
+        },
+        // The rings, the clearances, crossings and angles; no centre or shape pull, which the rings replace
+        Preset::Focus => Settings {
+            dials: Vec::new(),
+            weights: vec![(Term::Centre, 0.0), (Term::Shape, 0.0)],
+            compactness: 0.5,
+            start: PresetStart::Rings,
+            focus: Some(FocusSettings::default()),
+            grouped: None,
+        },
+        // The two-phase energy with the group term, from the grouped start
+        Preset::Grouped => Settings {
+            dials: Vec::new(),
+            weights: Vec::new(),
+            compactness: 0.5,
+            start: PresetStart::Groups,
+            focus: None,
+            grouped: Some(GroupSettings::default()),
         },
         other => {
             return Err(LayoutError::NotImplemented {

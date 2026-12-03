@@ -117,5 +117,200 @@ pub enum LayoutError {
     },
 }
 
+impl LayoutError {
+    /// The variant's name, a stable code for the bindings to match on (`"TooLarge"`, `"Unsupported"`, ...); the
+    /// message may change wording, the code doesn't.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::EdgeOutOfRange { .. } => "EdgeOutOfRange",
+            Self::LengthMismatch { .. } => "LengthMismatch",
+            Self::DialOutOfRange { .. } => "DialOutOfRange",
+            Self::OptionOutOfRange { .. } => "OptionOutOfRange",
+            Self::Unsupported { .. } => "Unsupported",
+            Self::TooLarge { .. } => "TooLarge",
+            Self::UnknownName { .. } => "UnknownName",
+            Self::NoPrevious { .. } => "NoPrevious",
+            Self::UnknownPreset(_) => "UnknownPreset",
+            Self::UnknownTerm(_) => "UnknownTerm",
+            Self::NotImplemented { .. } => "NotImplemented",
+            Self::EngineNotEnabled { .. } => "EngineNotEnabled",
+        }
+    }
+
+    /// The variant's fields by their Rust names (`node_count`), for the bindings to hand over as the error's detail;
+    /// `UnknownPreset` and `UnknownTerm` name theirs `name`.
+    pub fn fields(&self) -> Vec<(&'static str, Field)> {
+        let text = |value: &str| Field::Text(value.to_owned());
+        let count = |value: u32| Field::Number(f64::from(value));
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "edge indices and array lengths stay far below 2^53"
+        )]
+        let size = |value: usize| Field::Number(value as f64);
+        match self {
+            Self::EdgeOutOfRange {
+                edge,
+                node,
+                node_count,
+            } => vec![
+                ("edge", size(*edge)),
+                ("node", count(*node)),
+                ("node_count", count(*node_count)),
+            ],
+            Self::LengthMismatch {
+                what,
+                per,
+                expected,
+                got,
+            } => vec![
+                ("what", text(what)),
+                ("per", text(per)),
+                ("expected", size(*expected)),
+                ("got", size(*got)),
+            ],
+            Self::DialOutOfRange { term, value } => vec![
+                ("term", text(term)),
+                ("value", Field::Number(f64::from(*value))),
+            ],
+            Self::OptionOutOfRange {
+                option,
+                value,
+                range,
+            } => vec![
+                ("option", text(option)),
+                ("value", Field::Number(*value)),
+                ("range", text(range)),
+            ],
+            Self::Unsupported { option, layout } => {
+                vec![("option", text(option)), ("layout", text(layout))]
+            }
+            Self::TooLarge {
+                layout,
+                node_count,
+                limit,
+            } => vec![
+                ("layout", text(layout)),
+                ("limit", count(*limit)),
+                ("node_count", count(*node_count)),
+            ],
+            Self::UnknownName { option, name } => {
+                vec![("option", text(option)), ("name", text(name))]
+            }
+            Self::NoPrevious { option, node } => {
+                vec![("option", text(option)), ("node", count(*node))]
+            }
+            Self::UnknownPreset(name) | Self::UnknownTerm(name) => vec![("name", text(name))],
+            Self::NotImplemented { layout } => vec![("layout", text(layout))],
+            Self::EngineNotEnabled { layout, feature } => {
+                vec![("layout", text(layout)), ("feature", text(feature))]
+            }
+        }
+    }
+}
+
+/// One field of an error, as [`LayoutError::fields`] gives it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Field {
+    /// A count, an index or an option's value (possibly NaN, for a value that isn't a number).
+    Number(f64),
+    /// A name.
+    Text(String),
+}
+
 /// The result type of kosmeo.
 pub type Result<T> = std::result::Result<T, LayoutError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One of each variant, matched without a wildcard: a new variant fails to compile here until it has its code.
+    fn every_variant() -> Vec<LayoutError> {
+        let all = vec![
+            LayoutError::EdgeOutOfRange {
+                edge: 3,
+                node: 19,
+                node_count: 3,
+            },
+            LayoutError::LengthMismatch {
+                what: "size",
+                per: "node",
+                expected: 3,
+                got: 19,
+            },
+            LayoutError::DialOutOfRange {
+                term: "cross",
+                value: 1.9,
+            },
+            LayoutError::OptionOutOfRange {
+                option: "compactness",
+                value: 3.0,
+                range: "from 0 to 1",
+            },
+            LayoutError::Unsupported {
+                option: "hide",
+                layout: "spectral",
+            },
+            LayoutError::TooLarge {
+                layout: "focus",
+                node_count: 1988,
+                limit: 999,
+            },
+            LayoutError::UnknownName {
+                option: "motion",
+                name: "slow".into(),
+            },
+            LayoutError::NoPrevious {
+                option: "pinned",
+                node: 3,
+            },
+            LayoutError::UnknownPreset("bloom".into()),
+            LayoutError::UnknownTerm("glow".into()),
+            LayoutError::NotImplemented { layout: "springs" },
+            LayoutError::EngineNotEnabled {
+                layout: "tree",
+                feature: "layered",
+            },
+        ];
+        for error in &all {
+            match error {
+                LayoutError::EdgeOutOfRange { .. }
+                | LayoutError::LengthMismatch { .. }
+                | LayoutError::DialOutOfRange { .. }
+                | LayoutError::OptionOutOfRange { .. }
+                | LayoutError::Unsupported { .. }
+                | LayoutError::TooLarge { .. }
+                | LayoutError::UnknownName { .. }
+                | LayoutError::NoPrevious { .. }
+                | LayoutError::UnknownPreset(_)
+                | LayoutError::UnknownTerm(_)
+                | LayoutError::NotImplemented { .. }
+                | LayoutError::EngineNotEnabled { .. } => {}
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn every_variant_has_its_own_code_and_its_fields() {
+        let all = every_variant();
+        let mut codes: Vec<&str> = all.iter().map(LayoutError::code).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.len(), all.len(), "{codes:?}");
+        for error in &all {
+            // The code is the variant's name, as Debug spells it
+            let name = format!("{error:?}");
+            assert!(name.starts_with(error.code()), "{name}");
+            assert!(!error.fields().is_empty(), "{error:?}");
+        }
+        assert_eq!(
+            all[5].fields(),
+            [
+                ("layout", Field::Text("focus".into())),
+                ("limit", Field::Number(999.0)),
+                ("node_count", Field::Number(1988.0)),
+            ]
+        );
+    }
+}

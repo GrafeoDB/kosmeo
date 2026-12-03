@@ -22,7 +22,9 @@
 //! 3D form of their own also answer to a 3D name, an alias for the 2D preset in 3D (`ball` is `circle` with
 //! `dimensions: 3`); a caller may use either. The energy presets (`kosmeo`, `tight`, `spectral`, `compact`,
 //! `smooth`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the
-//! force engine with `classic`'s forces, so above that size these presets give `classic`'s layout.
+//! force engine with `classic`'s forces, so above that size these presets give `classic`'s layout. `focus` and
+//! `grouped` stay on the energy engine at every size: it draws them below 1,000 nodes and refuses them from there
+//! (`TooLarge`), since `classic` would draw neither rings nor groups.
 //!
 //! A caller may use the preset name or the 3D name:
 //!
@@ -41,11 +43,12 @@
 
 mod hide;
 
+pub use kosmeo_core::options::AUTO_UNITS;
 pub use kosmeo_core::{
-    Chosen, CircleStart, Detail, Dimensions, Engine, EngineKind, FocusRings, Goal, Graph,
-    GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, LayoutResult, Measures, MissedGoal,
-    Motion, MoveCap, MoveKind, Preset, Result, Shape, Start, Step, Switch, Term, TreeDirection,
-    TreeStyle,
+    BudgetUse, Chosen, CircleStart, Detail, Dimensions, Engine, EngineKind, Field, FocusRings,
+    Goal, Graph, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, LayoutResult, Measures,
+    MissedGoal, Motion, MoveCap, MoveKind, Place, Preset, Progress, Result, Shape, Start, Step,
+    Switch, Term, TreeDirection, TreeStyle, WorkBudget,
 };
 
 /// Starts a layout: checks the input and options, then hands the graph to the preset's engine.
@@ -53,16 +56,46 @@ pub use kosmeo_core::{
 /// # Errors
 ///
 /// The input's and options' check errors ([`LayoutError::EdgeOutOfRange`], [`LayoutError::LengthMismatch`],
-/// [`LayoutError::DialOutOfRange`]), [`LayoutError::EngineNotEnabled`] when the preset's engine is compiled out, and
-/// [`LayoutError::NotImplemented`] for layouts not built yet.
+/// [`LayoutError::DialOutOfRange`], [`LayoutError::OptionOutOfRange`], including a `main_node` past the last node),
+/// [`LayoutError::EngineNotEnabled`] when the preset's engine is compiled out, and [`LayoutError::NotImplemented`]
+/// for layouts not built yet. `place: "new"` is refused with [`LayoutError::Unsupported`] on a preset not drawn by
+/// `classic` in 2D, and with [`LayoutError::OptionOutOfRange`] without `previous`. Every refusal
+/// happens here: `step` and `result` of a run that started never fail.
+///
+/// A graph of 0 or 1 node, and on the energy and force engines a graph without edges, is placed here: the run is done
+/// before its first step.
 pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
     input.check()?;
     options.check()?;
+    if let Some(node) = options.main_node.filter(|&v| v >= input.node_count) {
+        return Err(LayoutError::OptionOutOfRange {
+            option: "main_node",
+            value: f64::from(node),
+            range: "a node index below the node count",
+        });
+    }
     let (drawn, kind) = route(options, input.node_count as usize);
+    // Only `classic`'s warm start keeps nodes still and places the rest (with `hide`, on the visible part)
+    if options.place == Place::New && drawn != Preset::Classic {
+        return Err(LayoutError::Unsupported {
+            option: "place",
+            layout: options.preset.name_in(options.dimensions),
+        });
+    }
     let reason = if drawn == options.preset { "" } else { ROUTED };
     // 2.5D wraps every engine; in 3D the engines still refuse `hide` until the depth bands exist
     let inner = if options.hide != Hide::None && options.dimensions == Dimensions::Two {
-        hide::create(input, options)?
+        let mut run = hide::create(input, options)?;
+        // On a trivial graph every run of the 2.5D mode is placed at create, so its choices can be made here too:
+        // the whole graph's layout, the choice of type and the visible part's runs, a handful of `step(0)`s
+        if input.node_count < 2 || input.edges.is_empty() {
+            for _ in 0..HIDE_STAGES {
+                if run.step(0).done {
+                    break;
+                }
+            }
+        }
+        run
     } else {
         engine(input, options)?
     };
@@ -70,9 +103,13 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
         inner,
         name: drawn.name_in(options.dimensions),
         engine: feature_of(kind),
+        place: options.place.name(),
         reason,
     }))
 }
+
+/// The runs of the 2.5D mode at most: the whole graph's layout, the visible part kept still, and two relayouts.
+const HIDE_STAGES: usize = 4;
 
 /// Why an energy preset was drawn as `classic`. The threshold is `LayoutOptions::exact_below`, not a fixed
 /// number; interpolating the value would change `LayoutResult::drawn_reason` from `&'static str` to `String`.
@@ -85,6 +122,8 @@ struct Drawn {
     name: &'static str,
     /// The engine that drew it (`chosen.engine`).
     engine: &'static str,
+    /// Which nodes it placed (`chosen.place`).
+    place: &'static str,
     reason: &'static str,
 }
 
@@ -95,6 +134,14 @@ impl Engine for Drawn {
 
     fn positions(&self) -> &[f32] {
         self.inner.positions()
+    }
+
+    fn progress(&self) -> Progress {
+        self.inner.progress()
+    }
+
+    fn budget(&self) -> Option<BudgetUse> {
+        self.inner.budget()
     }
 
     fn result(&self) -> LayoutResult {
@@ -110,6 +157,7 @@ impl Engine for Drawn {
             drawn_reason: reason,
             chosen: kosmeo_core::Chosen {
                 engine: self.engine,
+                place: self.place,
                 ..inner.chosen.clone()
             },
             ..inner
@@ -163,10 +211,15 @@ pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResul
 /// stay on the energy engine below `exact_below` nodes, until their multilevel annealing exists (design section 6.3);
 /// the energy engine itself switches to pivot pairs and the pivot start at 1,000 nodes whatever `exact_below` says.
 /// From `exact_below` up a graph goes to the force engine with `classic`'s forces, so it lays out in seconds instead of running for
-/// minutes. `detail: Full` keeps the energy engine at any size.
+/// minutes. `detail: Full` keeps the energy engine at any size. `focus` and `grouped` stay on the energy engine at
+/// every size, which refuses them from 1,000 nodes up (`TooLarge`): `classic` would silently draw neither rings nor
+/// groups.
 pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
     let preset = options.preset;
     match preset.engine() {
+        EngineKind::Energy if matches!(preset, Preset::Focus | Preset::Grouped) => {
+            (preset, EngineKind::Energy)
+        }
         EngineKind::Energy
             if options.detail == Detail::Auto && n >= options.exact_below as usize =>
         {
@@ -174,6 +227,13 @@ pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
         }
         engine => (preset, engine),
     }
+}
+
+/// The engine [`create_layout`] runs for `options` on `node_count` nodes, named as the result's `chosen.engine`:
+/// `"energy"`, `"multilevel"` or `"layered"`. Known before the run, for a caller that sizes its steps by engine (an
+/// iteration on the force engine, an annealing move on the energy engine).
+pub fn engine_of(options: &LayoutOptions, node_count: u32) -> &'static str {
+    feature_of(route(options, node_count as usize).1)
 }
 
 fn feature_of(kind: EngineKind) -> &'static str {
@@ -216,7 +276,7 @@ mod tests {
             route(&LayoutOptions::preset(Preset::Spectral), 9_001),
             (Preset::Classic, EngineKind::Multilevel)
         );
-        // The force presets and the planned layouts keep their own engine at any size
+        // The force and layered presets, focus and grouped keep their own engine at any size
         assert_eq!(
             route(&LayoutOptions::preset(Preset::Multilevel), 9_001),
             (Preset::Multilevel, EngineKind::Multilevel)
@@ -225,6 +285,12 @@ mod tests {
             route(&LayoutOptions::preset(Preset::Tree), 9_001),
             (Preset::Tree, EngineKind::Layered)
         );
+        for preset in [Preset::Focus, Preset::Grouped] {
+            assert_eq!(
+                route(&LayoutOptions::preset(preset), 9_001),
+                (preset, EngineKind::Energy)
+            );
+        }
     }
 
     #[test]
@@ -238,6 +304,91 @@ mod tests {
         let graph = GraphInput::new(1_200, edges);
         let result = layout(&graph, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();
         assert_eq!(result.positions.len(), 2_400);
+    }
+
+    #[test]
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
+    fn engine_of_names_the_engine_the_result_reports() {
+        let ring = |n: u32| GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
+        for (preset, n, engine) in [
+            (Preset::Kosmeo, 30, "energy"),
+            (Preset::Kosmeo, 1_000, "multilevel"),
+            (Preset::Classic, 30, "multilevel"),
+            (Preset::Multilevel, 30, "multilevel"),
+            (Preset::Tree, 30, "layered"),
+            (Preset::Circle, 30, "layered"),
+        ] {
+            let options = LayoutOptions {
+                steps_per_node: 5,
+                ..LayoutOptions::preset(preset)
+            };
+            assert_eq!(engine_of(&options, n), engine, "{preset:?} on {n}");
+            let result = layout(&ring(n), &options).unwrap();
+            assert_eq!(result.chosen.engine, engine, "{preset:?} on {n}");
+        }
+    }
+
+    #[test]
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
+    fn place_new_is_classic_in_the_plane_only_and_reported_in_chosen() {
+        let ring = GraphInput::new(12, (0..12).map(|v| [v, (v + 1) % 12]).collect());
+        let mut previous: Vec<f32> = (0..20).map(|x| x as f32 * 10.0).collect();
+        previous.extend([f32::NAN; 4]);
+        let new = |preset| LayoutOptions {
+            previous: Some(previous.clone()),
+            place: Place::New,
+            steps_per_node: 5,
+            ..LayoutOptions::preset(preset)
+        };
+        for preset in [
+            Preset::Tree,
+            Preset::Kosmeo,
+            Preset::Circle,
+            Preset::Multilevel,
+        ] {
+            assert_eq!(
+                create_layout(&ring, &new(preset)).err(),
+                Some(LayoutError::Unsupported {
+                    option: "place",
+                    layout: preset.name()
+                }),
+                "{preset:?}"
+            );
+        }
+        let hidden = LayoutOptions {
+            hide: Hide::Auto,
+            ..new(Preset::Tree)
+        };
+        assert!(matches!(
+            create_layout(&ring, &hidden).err(),
+            Some(LayoutError::Unsupported {
+                option: "place",
+                ..
+            })
+        ));
+        assert_eq!(
+            "every".parse::<Place>(),
+            Err(LayoutError::UnknownName {
+                option: "place",
+                name: "every".into()
+            })
+        );
+        assert_eq!(
+            layout(&ring, &new(Preset::Classic)).unwrap().chosen.place,
+            "new"
+        );
+        // `all` is the default, and what every other run reports
+        let plain = LayoutOptions::preset(Preset::Classic);
+        assert_eq!(plain.place, Place::All);
+        let all = layout(&ring, &plain).unwrap();
+        assert_eq!(all.chosen.place, "all");
+        assert_eq!(
+            layout(&ring, &LayoutOptions::preset(Preset::Tree))
+                .unwrap()
+                .chosen
+                .place,
+            "all"
+        );
     }
 
     #[test]

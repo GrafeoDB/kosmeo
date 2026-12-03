@@ -9,6 +9,8 @@ use kosmeo_core::{Shape, Term};
 
 use crate::prepared::Prepared;
 use crate::terms;
+use crate::terms::focus::RingTerm;
+use crate::terms::group::GroupTerm;
 use crate::weights::Weights;
 
 /// The state the local energy reads.
@@ -38,6 +40,10 @@ pub struct Scene {
     pub edge_grid: Grid,
     /// The largest node radius and the largest half caption height: how far a query must reach for any node.
     pub reach: [f64; 2],
+    /// `focus`: the rings each node is held on.
+    pub rings: Option<RingTerm>,
+    /// `grouped`: the groups each node is kept with.
+    pub groups: Option<GroupTerm>,
 }
 
 impl Scene {
@@ -73,6 +79,8 @@ impl Scene {
             node_grid: Grid::new(&[], edge_length),
             edge_grid: Grid::new(&[], edge_length),
             reach,
+            rings: None,
+            groups: None,
         };
         scene.unit = scene.regress();
         scene.rebuild();
@@ -136,6 +144,17 @@ impl Scene {
         self.p = p;
         self.unit = self.regress();
         self.rebuild();
+        self.refit();
+    }
+
+    /// The ring spacing and the group centres fitted to the positions, after a reset or a scale step.
+    pub fn refit(&mut self) {
+        if let Some(rings) = &mut self.rings {
+            rings.fit(&self.p, self.edge_length);
+        }
+        if let Some(groups) = &mut self.groups {
+            groups.fit(&self.p, self.shape);
+        }
     }
 
     /// The scale step: the uniform scale about the centre that brings the area the nodes fill to `target`, held between
@@ -159,6 +178,7 @@ impl Scene {
         self.area = target;
         self.unit = self.regress();
         self.rebuild();
+        self.refit();
         scale
     }
 
@@ -235,6 +255,12 @@ impl Scene {
         }
         if on(Term::Sibling) {
             energy += w.get(Term::Sibling) * terms::sibling::sibling(self, v) / norm.sibling;
+        }
+        if let Some(rings) = &self.rings {
+            energy += rings.weight * terms::focus::ring(self, rings, v) / norm.nodes;
+        }
+        if let Some(groups) = &self.groups {
+            energy += groups.weight * terms::group::group(self, groups, v) / norm.nodes;
         }
         energy
     }

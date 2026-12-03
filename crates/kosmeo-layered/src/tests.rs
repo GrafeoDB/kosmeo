@@ -319,6 +319,79 @@ fn circle_captions_neither_widen_gaps_nor_move_nodes_off_the_ring() {
     assert_eq!(tree(&plain, &options), tree(&captioned, &options));
 }
 
+/// Without `circle_lift`, every node of `input` sits at one radius from the ring's centre and every angular gap is
+/// the same: the radius to 1e-6 relative, the gaps to 1e-6 rad (the f32 positions alone move an angle by about
+/// 1e-8 at 1,000 nodes, 1e-6 of the gap there), on the positions as returned.
+fn assert_true_circle(input: &GraphInput, what: &str) {
+    let options = LayoutOptions::preset(Preset::Circle);
+    assert!(!options.circle_lift, "lift is opt-in");
+    let p = tree(input, &options);
+    #[allow(clippy::cast_precision_loss, reason = "a node count")]
+    let n = p.len() as f64;
+    // Equal angles round a full circle sum to the centre
+    let centre = [
+        p.iter().map(|q| q[0]).sum::<f64>() / n,
+        p.iter().map(|q| q[1]).sum::<f64>() / n,
+    ];
+    let radius: Vec<f64> = p
+        .iter()
+        .map(|q| kosmeo_core::math::hypot(q[0] - centre[0], q[1] - centre[1]))
+        .collect();
+    for (v, r) in radius.iter().enumerate() {
+        assert!(
+            (r / radius[0] - 1.0).abs() < 1e-6,
+            "{what}: node {v} at {r}, node 0 at {}",
+            radius[0]
+        );
+    }
+    let mut angles: Vec<f64> = p
+        .iter()
+        .map(|q| kosmeo_core::math::atan2(q[1] - centre[1], q[0] - centre[0]))
+        .collect();
+    angles.sort_by(f64::total_cmp);
+    let step = std::f64::consts::TAU / n;
+    let wrap = angles[0] + std::f64::consts::TAU - angles[angles.len() - 1];
+    for gap in angles.windows(2).map(|w| w[1] - w[0]).chain([wrap]) {
+        assert!(
+            (gap - step).abs() < 1e-6,
+            "{what}: gap {gap} against {step}"
+        );
+    }
+}
+
+#[test]
+fn circle_without_lift_is_a_true_circle_with_even_gaps() {
+    // grafeo-ui's home sample (34 nodes, 67 edges, its `sampleGraph` in order), with uneven node sizes and captions
+    #[rustfmt::skip]
+    let edges: Vec<[u32; 2]> = vec![
+        [0, 7], [0, 3], [0, 12], [0, 1], [1, 2], [2, 4], [3, 2], [6, 5], [5, 7], [5, 0], [7, 8], [8, 9], [8, 10],
+        [8, 11], [11, 13], [12, 13], [12, 14], [13, 15], [14, 8], [16, 0], [17, 0], [0, 18], [1, 18], [2, 18],
+        [3, 18], [4, 18], [5, 21], [6, 21], [7, 22], [8, 19], [9, 19], [10, 19], [11, 19], [12, 20], [13, 20],
+        [14, 20], [15, 20], [16, 22], [17, 23], [0, 24], [1, 24], [2, 24], [3, 26], [4, 28], [5, 24], [6, 24],
+        [7, 24], [8, 25], [9, 25], [10, 25], [11, 28], [12, 26], [13, 26], [14, 26], [15, 29], [16, 29], [17, 27],
+        [18, 24], [19, 25], [20, 26], [21, 24], [22, 28], [23, 27], [1, 30], [1, 31], [20, 32], [6, 33],
+    ];
+    let mut degree = [0_u8; 34];
+    for &[a, b] in &edges {
+        degree[a as usize] += 1;
+        degree[b as usize] += 1;
+    }
+    let sample = GraphInput {
+        size: Some(degree.iter().map(|&d| 4.0 + f32::from(d)).collect()),
+        caption: Some(
+            (0..34_u8)
+                .map(|v| [30.0 + f32::from(v % 7) * 12.0, 12.0])
+                .collect(),
+        ),
+        ..GraphInput::new(34, edges)
+    };
+    assert_true_circle(&sample, "home sample");
+    assert_true_circle(
+        &GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 4_000)),
+        "gnm 1,000",
+    );
+}
+
 fn compact() -> LayoutOptions {
     LayoutOptions {
         tree_style: kosmeo_core::TreeStyle::Compact,
@@ -601,4 +674,32 @@ fn a_deep_tree_in_a_wide_frame_grows_right_and_nothing_else_moves() {
     });
     assert_eq!(plain.positions, pinned.positions);
     assert_eq!(plain.chosen.tree_direction, Some("down"));
+}
+
+#[test]
+fn a_numeric_budget_is_refused_and_auto_reports_none() {
+    let input = GraphInput::new(3, vec![[0, 1], [1, 2]]);
+    for preset in [
+        Preset::Tree,
+        Preset::Layered,
+        Preset::Radial,
+        Preset::Balloon,
+        Preset::Circle,
+    ] {
+        let numeric = LayoutOptions {
+            budget: kosmeo_core::WorkBudget::Units(100),
+            ..LayoutOptions::preset(preset)
+        };
+        assert_eq!(
+            create(&input, &numeric).err(),
+            Some(LayoutError::Unsupported {
+                option: "budget",
+                layout: preset.name()
+            }),
+            "{preset:?}"
+        );
+        let mut run = create(&input, &LayoutOptions::preset(preset)).expect("auto is accepted");
+        while !run.step(100).done {}
+        assert_eq!(run.result().chosen.budget, None, "{preset:?}");
+    }
 }

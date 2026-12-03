@@ -166,7 +166,8 @@ impl<const D: usize> Tree<D> {
     /// The sum over the other nodes `u` of `mass[u] (p[v] - p[u]) / d²`, d their distance: a repulsion falling off as
     /// 1 / d, before its coefficient. A cell of side s at distance d from `p[v]` counts as one body when s / d <
     /// `theta` (Barnes and Hut's test; graphology's 2 s / d < theta makes its 0.5 a 0.25 here); `theta` 0 is
-    /// exact. Below 0.7 no cell counts as one body for a node inside it. Nodes on `v`'s own spot are skipped.
+    /// exact. Below 1 / √D (0.7 in 2D, 0.57 in 3D) no cell counts as one body for a node inside it; `Spring`'s 0.6 is
+    /// above the 3D bound, so there a cell holding `v` may rarely count as one. Nodes on `v`'s own spot are skipped.
     pub fn repulsion(&self, p: &[[f64; D]], mass: &[f64], v: usize, theta: f64) -> [f64; D] {
         let at = p[v];
         let mut force = [0.0; D];

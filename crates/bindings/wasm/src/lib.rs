@@ -580,8 +580,8 @@ pub struct Finished {
 
 #[wasm_bindgen(js_class = "LayoutResult")]
 impl Finished {
-    /// With `hide`: `{ kind: "node" | "edge", type, score, hiddenNodes, candidates: [{ kind, type, score,
-    /// hiddenNodes }] }`, `type` the name from `types`; `null` when nothing is hidden. A plain object, so it posts
+    /// With `hide`: `{ kind: "node" | "edge", type, score, hiddenNodes, eligible, candidates: [{ kind,
+    /// type, score, hiddenNodes, eligible }] }`, `type` the name from `types`; `null` when nothing is hidden. A plain object, so it posts
     /// from a worker as is.
     #[wasm_bindgen(getter)]
     pub fn hidden(&self) -> JsValue {
@@ -590,14 +590,14 @@ impl Finished {
             .map_or(JsValue::NULL, json_parse)
     }
 
-    /// With `hide: "auto"`: every type scored, best first, each `{ kind, type, score, hiddenNodes }`; also when
+    /// With `hide: "auto"`: every type scored, best first, each `{ kind, type, score, hiddenNodes, eligible }`; also when
     /// nothing was hidden. Empty otherwise.
     #[wasm_bindgen(getter, js_name = hideCandidates)]
     pub fn hide_candidates(&self) -> JsValue {
         json_parse(&self.candidates_json)
     }
 
-    /// Every hidden type, each `{ kind, type, score, hiddenNodes }`: the node type and the edge type when both are
+    /// Every hidden type, each `{ kind, type, score, hiddenNodes, eligible }`: the node type and the edge type when both are
     /// given. Empty when nothing is hidden.
     #[wasm_bindgen(getter, js_name = hiddenTypes)]
     pub fn hidden_types(&self) -> JsValue {
@@ -605,8 +605,8 @@ impl Finished {
     }
 
     /// What the automatic settings chose, to read or to pin for a reproducible run: `{ engine: "energy" |
-    /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth } | null, hide: { relayout, reason } |
-    /// null, circle: { start } | null }`. Each part is set by the layouts it applies to.
+    /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth } |
+    /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null }`. Each part is set by the layouts it applies to.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)

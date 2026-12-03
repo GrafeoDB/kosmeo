@@ -3,8 +3,8 @@
 //! of the graph is finished before the next begins. Then circular sifting: each node in turn, the busiest first, is
 //! carried once around the circle by swaps with its neighbour, the change in crossings of each swap counted from the
 //! two nodes' edges alone, and left where the count was lowest. Rounds repeat while they gain, up to [`ROUNDS`]. A
-//! depth-first order from the main node is a second start, kept when it crosses less: it puts any tree (and a plain
-//! cycle) on the circle without crossings, and sifting never adds one.
+//! depth-first order from the main node and the input order are the other starts, kept when they cross less: depth
+//! first puts any tree (and a plain cycle) on the circle without crossings, and sifting never adds one.
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -21,8 +21,8 @@ pub fn order(n: usize, edges: &[[u32; 2]], main: Option<usize>) -> Vec<u32> {
     order_with(n, edges, main, SIFT_UP_TO, kosmeo_core::CircleStart::Auto).0
 }
 
-/// [`order`] sifted up to `sift_up_to` nodes from the start `start` asks for, with the start kept (`"depth-first"` or
-/// `"greedy"`).
+/// [`order`] sifted up to `sift_up_to` nodes from the start `start` asks for, with the start kept (`"depth-first"`,
+/// `"greedy"` or `"input"`).
 pub fn order_with(
     n: usize,
     edges: &[[u32; 2]],
@@ -37,15 +37,16 @@ pub fn order_with(
             near[b as usize].push(a);
         }
     }
-    // Two starts, the one with fewer crossings kept (the greedy on a tie): the greedy order, and depth first from
-    // the main node, which puts a tree (and a cycle) on the circle with none
+    // The start `start` asks for; `Auto` keeps the one with the fewest crossings of the greedy order, depth first from
+    // the main node (which puts a tree or a cycle on the circle with none) and the input order
     let (mut ring, kept) = match start {
         kosmeo_core::CircleStart::DepthFirst => (depth_first(&near, main), "depth-first"),
         kosmeo_core::CircleStart::Greedy => (greedy(&near), "greedy"),
         kosmeo_core::CircleStart::Input => (input_order(n), "input"),
         kosmeo_core::CircleStart::Auto => {
             // The fewest crossings; ties keep the earlier of greedy, depth first, input
-            let mut best = (count(&greedy(&near), edges), greedy(&near), "greedy");
+            let first = greedy(&near);
+            let mut best = (count(&first, edges), first, "greedy");
             for (ring, name) in [
                 (depth_first(&near, main), "depth-first"),
                 (input_order(n), "input"),

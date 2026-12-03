@@ -121,7 +121,8 @@ pub struct HiddenType {
     pub score: f32,
     /// Nodes it hides (0 for an edge type).
     pub hidden_nodes: u32,
-    /// Whether `auto` may choose it: it leaves at least half the nodes and half the edges visible, and an edge.
+    /// Whether `auto` may choose it: it hides at most `most_hidden_nodes` of the nodes and `most_hidden_edges` of the
+    /// edges (half each by default), and at least one edge stays visible.
     pub eligible: bool,
 }
 

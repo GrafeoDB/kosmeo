@@ -79,8 +79,8 @@ impl Settings {
     }
 }
 
-/// A ForceAtlas2 run's state between iterations, in `D` dimensions (2 or 3): the same forces in space, with an
-/// octree for the repulsion.
+/// A ForceAtlas2 run's state between iterations, in `D` dimensions (2 or 3): the same forces in space, with a
+/// quadtree (2D) or an octree (3D) for the repulsion.
 #[derive(Debug, Clone)]
 pub struct ForceAtlas2<const D: usize> {
     settings: Settings,

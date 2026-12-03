@@ -6,10 +6,9 @@
 //!   where that layout put them and only the hidden ones are placed (Steven, 2026-12-01). When nothing eligible scores
 //!   above 0 that layout is the result. Both runs go through `step`, so no call does more than
 //!   one engine's step plus the scoring.
-//! - **Given types, or a `previous`:** no scoring layout. With `previous`, `auto` scores on it, and the visible part
-//!   is a warm start from it under the hide cap (`move_kind: Hide`). Engines that don't take `previous` keep the
-//!   visible nodes exactly at `previous` and only the hidden ones are placed (Steven, 2026-12-01); a visible node
-//!   without a previous position is placed as a hidden one is.
+//! - **Given types, or a `previous`:** no scoring layout. With `previous`, `auto` scores on it, and the visible nodes
+//!   stay exactly at `previous` whatever the engine; only the hidden ones are placed (Steven, 2026-12-01). A visible
+//!   node without a previous position is placed as a hidden one is.
 //! - **Edge types:** their edges leave the layout and their nodes stay visible; derived edges are for hidden nodes
 //!   only, so an edge type derives none.
 
@@ -253,8 +252,8 @@ fn pick<T: Copy>(values: &[T], keep: &[usize]) -> Vec<T> {
 }
 
 /// The layout of what `hidden` leaves visible: the subgraph with its nodes renumbered in index order and its edges'
-/// types carried over, laid out by `options`' engine (a warm start under the hide cap with `previous`), or with
-/// `still` kept at `options.previous`.
+/// types carried over, laid out by `options`' engine, or with `still` kept at `options.previous` (always the case
+/// when `previous` is set).
 fn visible(
     input: &GraphInput,
     options: &LayoutOptions,

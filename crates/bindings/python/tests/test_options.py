@@ -292,6 +292,8 @@ def test_an_edge_of_three_values_is_refused():
 def test_an_item_that_is_not_a_pair_is_refused():
     for option, edges, given in [
         ("edges", [0], {}),
+        ("edges", [(0, -1)], {}),
+        ("edges", [(0, "x")], {}),
         ("captions", [(0, 1)], {"captions": [1.0] * 3}),
         ("start", [(0, 1)], {"start": [0.0, 1.0, 2.0]}),
     ]:

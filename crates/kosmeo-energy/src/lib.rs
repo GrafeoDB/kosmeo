@@ -59,7 +59,8 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// # Errors
 ///
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
-/// for a `main_node` past the node count, and for a `grouped` region that isn't above 0 or a gap below 0;
+/// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
+/// isn't a finite number of 0 or more;
 /// [`LayoutError::TooLarge`] for `focus` and `grouped`, or any preset with `settings.focus` or `settings.grouped`,
 /// from the exact limit up (1,000 nodes), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
 /// source the input lacks.
@@ -92,7 +93,8 @@ pub fn create_with(
         });
     }
     if let Some(grouped) = &settings.grouped {
-        // A region of 0 puts every node off its group's centre infinitely far out
+        // The group term divides by the region (a region of 0 makes its energy infinite or NaN), and a gap must be a
+        // distance
         let out = |option, value, range| LayoutError::OptionOutOfRange {
             option,
             value,

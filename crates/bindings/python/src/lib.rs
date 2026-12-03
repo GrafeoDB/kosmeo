@@ -107,7 +107,17 @@ where
             };
             let mut two = item?.try_iter().map_err(|_| not_a_pair())?;
             match (two.next(), two.next(), two.next()) {
-                (Some(a), Some(b), None) => Ok([a?.extract()?, b?.extract()?]),
+                (Some(a), Some(b), None) => {
+                    let value = |one: PyResult<Bound<'_, PyAny>>| {
+                        one?.extract().map_err(|error: PyErr| {
+                            invalid(
+                                option,
+                                format!("an item of {option} holds a value it can't take: {error}"),
+                            )
+                        })
+                    };
+                    Ok([value(a)?, value(b)?])
+                }
                 _ => Err(not_a_pair()),
             }
         })

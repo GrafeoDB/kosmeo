@@ -36,8 +36,10 @@ def run(count, edges, size, edge_types, options, edge_weights=None):
     """The engine's positions for `count` nodes and index `edges`, as `(x, y)` tuples. `edge_types` and
     `edge_weights` may come in `options` instead of from an attribute, not both."""
     adapted = {"size": size, "edge_types": edge_types, "edge_weights": edge_weights}
+    # An option given as None is not given, as in kosmeo.layout, so it never hides an attribute's values
+    given = {key: value for key, value in options.items() if value is not None}
     for key, own in [("edge_types", "edge_type"), ("edge_weights", "weight")]:
-        if key in options and adapted[key] is not None:
+        if key in given and adapted[key] is not None:
             raise refused(f"give `{key}` or `{own}`, not both", key)
-    result = _layout(count, edges, **(adapted | options))
+    result = _layout(count, edges, **(adapted | given))
     return [tuple(p) for p in result["positions"]]

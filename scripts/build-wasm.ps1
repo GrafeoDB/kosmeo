@@ -18,7 +18,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 # A trailing separator would put .building and .old inside the package instead of beside it
-$OutDir = $OutDir.TrimEnd('\', '/')
+if ($OutDir -notmatch '^[A-Za-z]:[\\/]$') { $OutDir = $OutDir.TrimEnd('\', '/') }
 # Gzipped bytes the module may take: every engine in one module (Steven, 2026-12-01). Release prep splits the build
 # per engine (energy, multilevel, layered as features), so an app loads only what it uses
 $MaxGzip = 327680

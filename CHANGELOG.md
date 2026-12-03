@@ -23,7 +23,7 @@ Fix release: the findings of the 0.1.0 review fixed, and documentation that matc
 - **Pinned nodes leave the step size alone in 3D `multilevel`**: their forces no longer count in the energy that sets the adaptive step, as in `classic`.
 - **`drawn_reason` names `exact_below`**: energy presets drawn as `classic` say they switch at `exact_below` nodes, not at a fixed 1,000.
 - **The TypeScript docs list every field**: `hidden`, `hideCandidates` and `hiddenTypes` include `eligible`, and `chosen` includes `circle.lift` and `tree.direction`.
-- **The WASM build swaps the package in place**: `build-wasm.ps1` and `build-wasm.sh` replace `pkg` atomically again, put the old package back if the swap fails, accept an `--out-dir` with a trailing slash and keep a caller's `RUSTFLAGS`.
+- **The WASM build swaps the package in place**: `build-wasm.ps1` and `build-wasm.sh` replace `pkg` by a rename again, copying over it only when the folder is held open, put the old package back if the swap fails, accept an `--out-dir` with a trailing slash and keep a caller's `RUSTFLAGS`.
 - **The local CI scripts match CI**: `ci-local.sh` and `ci-local.ps1` run from any folder and, with `--full`, include the Python lint and type checks.
 - **Build output stays out of git**: the maturin-built `_kosmeo.pyd` is untracked and ignored.
 

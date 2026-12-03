@@ -91,7 +91,7 @@ FNV-1a with 64 bits (offset basis `0xcbf29ce484222325`, prime `0x100000001b3`) o
 
 ## Vectors
 
-The first ten edges and the hash of the whole list, per family and size. The Rust and Python implementations both reproduce every value below, and grafeo-ui's `largeResult` gives the same clustered edges and hashes (20,000 / 80,000, added 2026-12-01: Rust and Python so far, grafeo-ui's to confirm).
+The first ten edges and the hash of the whole list, per family and size. The Rust and Python implementations both reproduce every value below. grafeo-ui's `largeResult` gives the same clustered edges and hashes up to 9,001 / 36,004; its match at 20,000 / 80,000 (added 2026-12-01) is still to be confirmed.
 
 ### gnm
 

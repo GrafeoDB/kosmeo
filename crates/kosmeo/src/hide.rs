@@ -252,8 +252,8 @@ fn pick<T: Copy>(values: &[T], keep: &[usize]) -> Vec<T> {
 }
 
 /// The layout of what `hidden` leaves visible: the subgraph with its nodes renumbered in index order and its edges'
-/// types carried over, laid out by `options`' engine, or with `still` kept at `options.previous` (always the case
-/// when `previous` is set).
+/// types carried over, laid out by `options`' engine, or with `still` kept at `options.previous`. The caller says
+/// which: `create` keeps a caller's `previous` still, the warm relayout lays out from its own.
 fn visible(
     input: &GraphInput,
     options: &LayoutOptions,

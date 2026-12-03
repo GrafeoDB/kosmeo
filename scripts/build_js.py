@@ -80,7 +80,8 @@ async function load(input) {
   } catch {
     wasm = false;
   }
-  const build = await import(wasm ? "./kosmeo.js" : "./js/index.js");
+  // Two literal imports, so bundlers see both builds
+  const build = wasm ? await import("./kosmeo.js") : await import("./js/index.js");
   await build.default(input);
   loaded = wasm ? "wasm" : "js";
   ({ Layout, LayoutResult, Options } = build);

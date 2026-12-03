@@ -76,7 +76,8 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
 
 /// Why an energy preset was drawn as `classic`. The threshold is `LayoutOptions::exact_below`, not a fixed
 /// number; interpolating the value would change `LayoutResult::drawn_reason` from `&'static str` to `String`.
-const ROUTED: &str = "the energy presets lay out with classic's forces from `exact_below` nodes";
+const ROUTED: &str =
+    "the energy presets lay out with classic's forces from exact_below nodes (1,000 unless set)";
 
 /// A layout that names in its result the preset that drew it.
 struct Drawn {

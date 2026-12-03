@@ -203,8 +203,15 @@ fn main() {
     let only: Option<u32> = args
         .iter()
         .position(|a| a == "--only")
-        .and_then(|i| args.get(i + 1))
-        .map(|n| n.parse().expect("--only takes a node count"));
+        .map(|i| args.get(i + 1).expect("--only takes a node count"))
+        .map(|n| {
+            let nodes: u32 = n.parse().expect("--only takes a node count");
+            assert!(
+                LADDER.iter().any(|&(m, _)| m == nodes),
+                "--only takes a ladder node count"
+            );
+            nodes
+        });
     println!(
         "| graph | preset | nodes / edges | crossings plain | crossings auto | hidden (score) | scored (hidden nodes) | score s | plain s | auto s | warm crossings / s | warm move L |"
     );

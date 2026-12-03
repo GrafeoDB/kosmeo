@@ -267,7 +267,8 @@ function draw(graph) {
         drag = [e.clientX, e.clientY];
         for (const v of views) v();
       });
-      svg.addEventListener('pointerup', () => { drag = null; });
+      // on window: a press released outside the svg before the capture still ends the drag
+      for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { drag = null; });
     }
     fig.append(svg);
     const note = document.createElement('p'); note.className = 'modenote';
@@ -276,7 +277,7 @@ function draw(graph) {
       : 'No type to put in the background (the graph has no types, or hiding one removes no crossing).';
     if (mode === '3d') note.textContent = space
       ? `free 3D: ${space.depth} u deep · seen from the front ${space.crossings} crossings, ${space.separated} of them apart in depth · x,y moved ${space.moved} u from 2D · ${space.main} ${space.main_off} u from the centre · 3D stress ${space.stress} · drag to orbit`
-      : depth ? `${lay.modes?.space?.error ? `free 3D failed (${lay.modes.space.error}), showing the depth view · ` : ''}${depth.separated} of ${depth.crossings} crossings at least 0.5 L apart in depth${depth.least != null ? `, closest ${depth.least} L` : ''} · deepest ${depth.deepest} L · drag to orbit` : '';
+      : depth ? `${lay.modes?.space?.error ? `${lay.modes.space.error}, showing the depth view · ` : ''}${depth.separated} of ${depth.crossings} crossings at least 0.5 L apart in depth${depth.least != null ? `, closest ${depth.least} L` : ''} · deepest ${depth.deepest} L · drag to orbit` : '';
     if (note.textContent) fig.append(note);
     const wrap = document.createElement('div'); wrap.className = 'table';
     const t = document.createElement('table');

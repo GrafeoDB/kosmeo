@@ -12,7 +12,7 @@ A layout with no preset named uses `kosmeo`. Every preset is a name you pass in 
 | `spectral` | Short edges; lays out on its own from a spectral start |
 | `compact` | Energy preset tuned for compact drawings |
 | `smooth` | Energy preset tuned for smooth drawings |
-| `stress` | Similar to Graphviz neato; stress pairs of edges plus 50 pivots above 1,000 nodes |
+| `stress` | Similar to Graphviz neato |
 | `multilevel` | Similar to Graphviz sfdp: coarsening by matching with Barnes-Hut forces |
 
 ## Structured layouts
@@ -31,11 +31,13 @@ A layout with no preset named uses `kosmeo`. Every preset is a name you pass in 
 
 ## 3D
 
-`classic` and `multilevel` lay out in 3D with `dimensions: 3`. The other presets return `LayoutError::Unsupported` for 3D for now. Layouts with a 3D form of their own also answer to a 3D name, an alias for the preset with `dimensions: 3`: `orbit` (`focus`), `stack` (`layered`), `cone` (`tree`), `onion` (`radial`), `bubble` (`balloon`), `islands` (`grouped`) and `ball` (`circle`).
+`classic` and `multilevel` lay out in 3D with `dimensions: 3`. The other built presets and layouts return `LayoutError::Unsupported` for 3D for now, and the planned ones `LayoutError::NotImplemented` in any dimension. Layouts with a 3D form of their own also answer to a 3D name, an alias for the preset with `dimensions: 3`: `orbit` (`focus`), `stack` (`layered`), `cone` (`tree`), `onion` (`radial`), `bubble` (`balloon`), `islands` (`grouped`) and `ball` (`circle`). The names are accepted today; the 3D layouts behind them aren't built yet.
 
 ## Sizes
 
-The energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit.
+The energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit.
+
+Inside the energy engine a second threshold applies, fixed at 1,000 nodes: from there up stress compares each node's edges plus 50 pivots instead of every pair, and the presets start from Pivot MDS. Raising `exact_below` above 1,000 keeps larger graphs on the energy engine, but they already use the pivot pairs and start.
 
 ## Engines
 

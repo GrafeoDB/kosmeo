@@ -267,3 +267,23 @@ def test_forceatlas2_options_on_classic_and_their_refusals():
         with pytest.raises(ValueError) as invalid:
             kosmeo.layout(4, EDGES, "classic", gravity=value)
         assert coded(invalid) == ("InvalidOption", {"option": "gravity"}), value
+
+
+def test_edges_captions_and_start_take_any_pairs():
+    # Edges loaded from JSON arrive as lists of lists; numpy rows and tuples give the same layout
+    tuples = kosmeo.layout(4, EDGES, "classic", captions=[(30.0, 12.0)] * 4)
+    lists = kosmeo.layout(4, [list(e) for e in EDGES], "classic", captions=[[30.0, 12.0]] * 4)
+    assert lists["positions"] == tuples["positions"]
+    started = kosmeo.layout(
+        4, EDGES, "stress", start=[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+    )
+    assert len(started["positions"]) == 4
+    np = pytest.importorskip("numpy")
+    rows = kosmeo.layout(4, np.array(EDGES), "classic", captions=np.array([[30.0, 12.0]] * 4))
+    assert rows["positions"] == tuples["positions"]
+
+
+def test_an_edge_of_three_values_is_refused():
+    with pytest.raises(ValueError) as raised:
+        kosmeo.layout(3, [[0, 1, 2]], "classic")
+    assert raised.value.code == "InvalidOption"

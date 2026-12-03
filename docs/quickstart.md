@@ -109,6 +109,8 @@ import kosmeo
 result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="spectral")
 ```
 
+An edge is any pair: a tuple, a list (as JSON loads it) or a numpy row, and the same holds for `captions` and a `start` of points.
+
 networkx and igraph graphs lay out directly: `kosmeo.networkx.layout(G)` returns a networkx `pos` dict and `kosmeo.igraph.layout(g)` an `igraph.Layout`. Install the adapters with `kosmeo[networkx]` or `kosmeo[igraph]`.
 
 ## Errors

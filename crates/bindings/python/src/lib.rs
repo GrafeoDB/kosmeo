@@ -90,10 +90,28 @@ fn start(given: Option<&Bound<'_, PyAny>>) -> PyResult<Start> {
             )),
         };
     }
-    let points: Vec<(f32, f32)> = given.extract()?;
-    Ok(Start::Given(
-        points.into_iter().flat_map(|(x, y)| [x, y]).collect(),
-    ))
+    Ok(Start::Given(pairs::<f32>(given, "start")?.concat()))
+}
+
+/// Pairs from any iterable of two-item iterables: tuples, lists (as JSON loads them) or numpy rows.
+fn pairs<T>(given: &Bound<'_, PyAny>, option: &str) -> PyResult<Vec<[T; 2]>>
+where
+    T: for<'a, 'py> FromPyObject<'a, 'py, Error = PyErr>,
+{
+    given
+        .try_iter()?
+        .map(|item| {
+            let item = item?;
+            let mut two = item.try_iter()?;
+            match (two.next(), two.next(), two.next()) {
+                (Some(a), Some(b), None) => Ok([a?.extract()?, b?.extract()?]),
+                _ => Err(invalid(
+                    option,
+                    format!("each item of {option} must be a pair of two values"),
+                )),
+            }
+        })
+        .collect()
 }
 
 fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDict>> {
@@ -183,10 +201,10 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 fn layout_graph<'py>(
     py: Python<'py>,
     node_count: u32,
-    edges: Vec<(u32, u32)>,
+    edges: &Bound<'py, PyAny>,
     preset: &str,
     seed: u64,
-    captions: Option<Vec<(f32, f32)>>,
+    captions: Option<&Bound<'py, PyAny>>,
     edge_types: Option<Vec<u32>>,
     start: Option<&Bound<'py, PyAny>>,
     dials: Option<BTreeMap<String, f32>>,
@@ -250,13 +268,13 @@ fn layout_graph<'py>(
     let types = types.unwrap_or_default();
     let hide = hide_of(hide, &types)?;
     let input = GraphInput {
-        caption: captions.map(|c| c.into_iter().map(|(w, h)| [w, h]).collect()),
+        caption: captions.map(|c| pairs::<f32>(c, "captions")).transpose()?,
         edge_type: edge_types,
         node_type: node_types,
         group,
         size,
         weight: edge_weights,
-        ..GraphInput::new(node_count, edges.into_iter().map(|(a, b)| [a, b]).collect())
+        ..GraphInput::new(node_count, pairs::<u32>(edges, "edges")?)
     };
     let defaults = LayoutOptions::named(preset).map_err(to_py)?;
     let options = LayoutOptions {

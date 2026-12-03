@@ -79,7 +79,7 @@ if ($Full) {
         Push-Location crates/bindings/python
         try { Invoke-Check "maturin build --release --out dist" } finally { Pop-Location }
         $Wheel = (Get-ChildItem crates/bindings/python/dist/*.whl | Select-Object -First 1).Name
-        Invoke-Check "uv run --no-project --python 3.13 --with crates/bindings/python/dist/$Wheel --with networkx --with igraph --with pytest pytest crates/bindings/python/tests"
+        Invoke-Check "uv run --no-project --python 3.13 --with crates/bindings/python/dist/$Wheel --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests"
         # ruff and ty against the built wheel so the native _kosmeo import resolves; versions as ci.yml pins them
         Push-Location crates/bindings/python
         try {

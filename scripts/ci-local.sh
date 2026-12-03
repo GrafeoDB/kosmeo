@@ -81,7 +81,7 @@ if [[ $FULL -eq 1 ]]; then
     if have maturin && have uv; then
         (cd crates/bindings/python && maturin build --release --out dist)
         uv run --no-project --python 3.13 --with "$(ls crates/bindings/python/dist/*.whl)" \
-            --with networkx --with igraph --with pytest pytest crates/bindings/python/tests
+            --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests
         # ruff and ty against the built wheel so the native _kosmeo import resolves; versions as ci.yml pins them
         (cd crates/bindings/python &&
             uvx ruff@0.17.6 check &&

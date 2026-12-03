@@ -107,7 +107,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       # The networkx and igraph adapters against the built wheel
       - run: |
-          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with pytest pytest crates/bindings/python/tests
+          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests
 
   python-lint:
     name: Python lint and types

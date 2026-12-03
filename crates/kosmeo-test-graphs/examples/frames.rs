@@ -61,13 +61,12 @@ fn frames(input: &GraphInput, options: &LayoutOptions, every: Option<u64>) -> Ve
     let mut pairs = Vec::new();
     loop {
         let units = engine.budget().map_or(0, |b| b.units);
-        if engine.step(1).done {
-            break;
-        }
+        // The done step's frame counts too: on multilevel it can bring back the best candidate
+        let done = engine.step(1).done;
         let now = engine.progress().level;
         let spent = engine.budget().map_or(0, |b| b.units) - units;
         since += spent;
-        if every.is_some_and(|u| since < u) && now == level {
+        if !done && every.is_some_and(|u| since < u) && now == level {
             continue;
         }
         since = 0;
@@ -79,6 +78,9 @@ fn frames(input: &GraphInput, options: &LayoutOptions, every: Option<u64>) -> Ve
         });
         last = frame;
         level = now;
+        if done {
+            break;
+        }
     }
     pairs
 }

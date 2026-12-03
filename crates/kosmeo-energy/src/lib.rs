@@ -105,7 +105,7 @@ pub fn create_with(
             return Err(out("gap", grouped.gap, "a finite number, 0 or more"));
         }
     }
-    let exact_below = options.exact_below as usize;
+    let exact_below = options.exact_below.min(EXACT_CAP) as usize;
     let prepared = Prepared::exact_below(input, exact_below);
     let n = prepared.n();
     if let Some(main) = options.main_node
@@ -236,9 +236,13 @@ pub fn create_with(
 pub const PLANNED_LIMIT: u32 = 999;
 
 /// The most nodes this engine takes (the top of the shared test ladder). Every pair's hop distance is kept only below
-/// `LayoutOptions::exact_below` (1,000 unless set); from there up, edges plus pivots (design 17.1), so memory stays
-/// linear up to the limit.
+/// `LayoutOptions::exact_below` (1,000 unless set, at most [`EXACT_CAP`]); from there up, edges plus pivots (design
+/// 17.1), so memory stays linear up to the limit.
 pub const NODE_LIMIT: u32 = 20_000;
+
+/// The most nodes the exact mode (every pair, the preset's own start) runs on, whatever `exact_below` says: its hop
+/// table grows with the square of the nodes, about 50 MB here.
+pub const EXACT_CAP: u32 = 5_000;
 
 /// The weights of a layout: the defaults, the preset's dials and raw weights, then the caller's dials (relative to
 /// the preset's weight) and raw weights.
@@ -419,6 +423,22 @@ mod tests {
             start_at(1_000, Start::Preset),
             start_at(1_000, Start::Pivot)
         );
+    }
+
+    #[test]
+    fn the_exact_mode_ends_at_its_cap_whatever_exact_below_says() {
+        // Above EXACT_CAP nodes the start is the pivot one, so the pairs are the approximate ones too
+        let n = EXACT_CAP + 1;
+        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, 2 * n));
+        let start = |start| {
+            let options = LayoutOptions {
+                exact_below: 20_000,
+                start,
+                ..LayoutOptions::preset(Preset::Kosmeo)
+            };
+            create(&input, &options).unwrap().positions().to_vec()
+        };
+        assert_eq!(start(Start::Preset), start(Start::Pivot));
     }
 
     #[test]

@@ -933,8 +933,10 @@ impl<const D: usize> Run<D> {
         self.packed(p)
     }
 
-    /// A coarse level's frame: each input node at its node's spot, scaled so the input edges between those spots have the edge length as their mean and centred on the input nodes, as the
-    /// finest level's frames are: a level change keeps the scale and the centre.
+    /// A coarse level's frame: each input node at its node's spot, scaled so the mean over every input edge of the
+    /// distance between its ends' spots is the edge length, and centred on the input nodes, as the finest level's frames
+    /// are: a level change keeps the scale and the centre. An edge within one node counts at length 0, as the finer
+    /// level counts it near 0 after prolongation.
     fn coarse_frame(&self) -> Vec<[f64; D]> {
         let n = self.graph.node_count();
         let at = |v: usize| &self.p[self.ancestor[v] as usize];

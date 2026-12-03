@@ -1,4 +1,4 @@
-//! Prints the published vectors of test-graphs.md for one size: the first ten edges of both families, their
+//! Prints the published vectors of docs/test-graphs.md for one size: the first ten edges of both families, their
 //! hashes, the clustered family's loops and repeated pairs, its first ten labels and its label counts.
 //!
 //! ```text

@@ -1,4 +1,4 @@
-//! The performance checkpoint on the shared ladder (test-graphs.md): for each size and family, the energy
+//! The performance checkpoint on the shared ladder (docs/test-graphs.md): for each size and family, the energy
 //! engine's setup time, its cost per move (the median of sweeps of n moves) and one room check (the fourth sweep
 //! holds the first), then with `--full` the whole run to done: its time and its measures. Captions are the lab's: 6 units per character, 12 high; clustered nodes are named
 //! "{label} {i}", gnm nodes "{i}".
@@ -8,7 +8,7 @@
 //! ```
 //!
 //! `--write DIR` also writes each graph as `{family}-{nodes}-{edges}.txt` (`source target` per line, then the
-//! captions as `w h` per node after a `captions` line), for the WASM run of `scripts/ladder-wasm.mjs`.
+//! captions as `w h` per node after a `captions` line), for the WASM run of `scripts/ladder-wasm.ts`.
 
 use std::fmt::Write as _;
 use std::time::Instant;

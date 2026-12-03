@@ -106,8 +106,8 @@ fn run(input: &GraphInput, options: &LayoutOptions) -> (LayoutResult, f64) {
 }
 
 fn start_crossings(input: &GraphInput, centred: bool) -> (u32, f64) {
-    let clock = Instant::now();
     let prepared = Prepared::new(input);
+    let clock = Instant::now();
     let p = planar(&prepared.graph, &prepared.importance, centred, 7, 55.0);
     let seconds = clock.elapsed().as_secs_f64();
     let crossed = crossings(&p, &prepared.edges, &mut Budget::unlimited()).unwrap_or(u32::MAX);

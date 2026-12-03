@@ -257,7 +257,7 @@ fn main() {
             let result = kosmeo::layout(&input, &options).expect("the case lays out");
             _ = writeln!(
                 index,
-                "{name} {preset} {next} {:016x} leafStacking=true",
+                "{name} {preset} {next} {:016x} leafStacking=auto",
                 hash(&result.positions)
             );
         }

@@ -1,5 +1,5 @@
 # The lab graphs (lab/iterate.py graphs()), the lab's planar starts and its results (lab/lab2.json, 1,000 steps
-# per node). Exported from the lab; do not edit by hand.
+# per node). A one-off export from the lab; no script in the repo writes this file, so a change is made by hand.
 graph sample 34
 caption 42 12
 caption 48 12

@@ -1,4 +1,4 @@
-//! The force presets on the shared ladder (test-graphs.md): for each size, family and preset, the time to done,
+//! The force presets on the shared ladder (docs/test-graphs.md): for each size, family and preset, the time to done,
 //! the time of the result (room, projection and measures), the iterations, and the crossings and overlaps after the
 //! projection, as a markdown table. Captions are the lab's: 6 units per character, 12 high; clustered nodes are named
 //! "{label} {i}", gnm nodes "{i}".

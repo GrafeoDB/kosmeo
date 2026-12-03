@@ -204,7 +204,7 @@ fn main() {
         .iter()
         .position(|a| a == "--only")
         .and_then(|i| args.get(i + 1))
-        .and_then(|n| n.parse().ok());
+        .map(|n| n.parse().expect("--only takes a node count"));
     println!(
         "| graph | preset | nodes / edges | crossings plain | crossings auto | hidden (score) | scored (hidden nodes) | score s | plain s | auto s | warm crossings / s | warm move L |"
     );

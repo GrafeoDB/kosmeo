@@ -1,6 +1,6 @@
 //! Scores drawn positions exported by another tool (grafeo-ui's ladder) with kosmeo's exact meters, so both sides count
 //! the same: per file, crossings, node overlaps, nodes on edges and the median edge, as drawn. The graph is rebuilt
-//! from the shared ladder's generators (test-graphs.md), so the file holds positions only.
+//! from the shared ladder's generators (docs/test-graphs.md), so the file holds positions only.
 //!
 //! ```text
 //! cargo run --release -p kosmeo-multilevel --example score -- FILE...

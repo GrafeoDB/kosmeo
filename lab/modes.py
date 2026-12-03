@@ -40,12 +40,13 @@ def background(G, pos, node_type, edge_type):
         V = {ix[k] for k, v in node_type.items() if v == t}
         if len(V) > TWO_HALF['most_hidden'] * len(keys): continue
         hid = np.array([a in V or b in V for a, b in E])
-        if not hid.any(): continue
+        # as Rust's eligible rule (kosmeo-core hide.rs): at most the share of edges too, and one edge left visible
+        if not hid.any() or hid.all() or hid.sum() > TWO_HALF['most_hidden'] * len(E): continue
         cands.append(dict(kind='node', type=t, hidden_nodes=len(V), hidden_edges=int(hid.sum()),
                           score=(total - count(P, E[~hid])) / hid.sum()))
     for t in sorted(set(edge_type.values()) - {None, ''}):
         hid = np.array([edge_type[(keys[a], keys[b])] == t for a, b in E])
-        if not hid.any() or hid.all(): continue
+        if not hid.any() or hid.all() or hid.sum() > TWO_HALF['most_hidden'] * len(E): continue
         cands.append(dict(kind='edge', type=t, hidden_nodes=0, hidden_edges=int(hid.sum()),
                           score=(total - count(P, E[~hid])) / hid.sum()))
     for c in cands: c['score'] = round(float(c['score']), 2)
@@ -70,7 +71,7 @@ def two_half(G, labels, pos, node_type, edge_type, frame, weights=None, **opts):
     out = en.layout(F, labels, {**(weights or {}), 'stability': TWO_HALF['stability']}, steps_per_node=TWO_HALF['steps_per_node'], **opts,
                     start=prev.copy(), prev=prev, reach=0.6, frame=frame, cap=3.0)
     Q = np.array([out[k] for k in fkeys])
-    # The mean move capped at 0.5 L: pulled back towards the 2D places when over
+    # The mean move capped at TWO_HALF['cap'] L: pulled back towards the 2D places when over
     moved = np.hypot(*(Q - prev).T).mean() / en.L
     if moved > TWO_HALF['cap']: Q = prev + (Q - prev) * (TWO_HALF['cap'] / moved); moved = TWO_HALF['cap']
     refined = {k: tuple(map(float, q)) for k, q in zip(fkeys, Q)}

@@ -54,9 +54,8 @@ def test_target_grows_with_captions():
 
 def test_the_floor_grows_until_clean_and_never_past_its_cap():
     G = nx.complete_graph(6); labels = {k: 'Tarantino' for k in G.nodes}; g = en.Graph(G, labels)
-    en.layout(G, labels, steps_per_node=40, start='kk', compactness=1, project=False)
-    assert en.min_area(g) <= en.layout.floor <= en.FLOOR_CAP * en.min_area(g) * (1 + 1e-9)
     P = np.array(list(en.layout(G, labels, steps_per_node=40, start='kk', compactness=1, project=False).values()))
+    assert en.min_area(g) <= en.layout.floor <= en.FLOOR_CAP * en.min_area(g) * (1 + 1e-9)
     # Clean, or cleanable by the projection without tangling, or the floor hit its cap
     import project as pj
     Q = P.copy(); pj.project(g, Q)

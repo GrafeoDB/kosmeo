@@ -1,4 +1,4 @@
-//! The force presets in 3D against grafeo-ui's current 3D layout, on the shared ladder (test-graphs.md, the dense
+//! The force presets in 3D against grafeo-ui's current 3D layout, on the shared ladder (docs/test-graphs.md, the dense
 //! case aside), in grafeo-ui's units: edge length L = clamp(12 cbrt(n), 8, 60) and spheres of radius 0.15 L (the default
 //! node size). grafeo-ui's layout is ported below as `reference`: d3-force style, mulberry32 seed 1, 300 ticks.
 //!
@@ -287,9 +287,10 @@ fn family(name: &str, nodes: u32, edges: u32) -> Vec<[u32; 2]> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| {
-        args.iter()
-            .position(|a| a == name)
-            .and_then(|i| args.get(i + 1))
+        args.iter().position(|a| a == name).map(|i| {
+            args.get(i + 1)
+                .unwrap_or_else(|| panic!("{name} takes a value"))
+        })
     };
     if let Some(at) = args.iter().position(|a| a == "--one") {
         let [preset, name, nodes] = [1, 2, 3].map(|k| args[at + k].as_str());
@@ -314,8 +315,20 @@ fn main() {
         );
         return;
     }
-    let only: Option<u32> = flag("--only").and_then(|n| n.parse().ok());
-    let seeds: u32 = flag("--seeds").and_then(|n| n.parse().ok()).unwrap_or(5);
+    let only: Option<u32> = flag("--only").map(|n| {
+        let nodes: u32 = n.parse().expect("--only takes a node count");
+        assert!(
+            LADDER.iter().any(|&(m, e)| m == nodes && e < 10 * m),
+            "--only takes a sparse ladder node count"
+        );
+        nodes
+    });
+    let seeds: u32 = flag("--seeds").map_or(5, |n| {
+        n.parse()
+            .ok()
+            .filter(|&s| s > 0)
+            .expect("--seeds takes a positive whole number")
+    });
     // `--d3`: the reference's repulsion as d3's many-body force (1 / d) instead of inverse-square
     let d3 = args.iter().any(|a| a == "--d3");
     let mut tally = [[0_u32; 3]; 2];

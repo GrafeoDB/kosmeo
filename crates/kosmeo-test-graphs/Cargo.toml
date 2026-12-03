@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "The test graphs kosmeo and grafeo-ui share (test-graphs.md); for tests and benchmarks only"
+description = "The test graphs kosmeo and grafeo-ui share (docs/test-graphs.md); for tests and benchmarks only"
 publish = false
 
 [dependencies]

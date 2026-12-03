@@ -88,8 +88,8 @@ impl Layered {
             down[a as usize].push(b);
             up[b as usize].push(a);
         }
-        // Equal swaps only where the layers are network simplex's: on longest-path layers they widened Brandes and
-        // Köpf by a fifth for 2 % fewer crossings (experiment 39; Steven, 2026-12-02)
+        // Equal swaps up to `equal_up_to` nodes, by default network simplex's limit: on longest-path layers they
+        // widened Brandes and Köpf by a fifth for 2 % fewer crossings (experiment 39; Steven, 2026-12-02)
         let plateau = self.real <= equal_up_to;
         let mut best: Vec<Vec<u32>> = Vec::new();
         let mut least = u64::MAX;

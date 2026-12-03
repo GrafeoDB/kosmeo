@@ -31,6 +31,8 @@ while [[ $# -gt 0 ]]; do
         *)              echo "Unknown option: $1"; exit 1 ;;
     esac
 done
+# A trailing slash would put .building and .old inside the package instead of beside it
+[ "$OUT_DIR" = "/" ] || OUT_DIR="${OUT_DIR%/}"
 
 # Built in a sibling folder and swapped in at the end, so a consumer never sees a half-built package and a failed
 # build leaves the last good one in place
@@ -80,7 +82,10 @@ rm -rf "${FINAL_DIR}.old"
 if [[ ! -d "$FINAL_DIR" ]]; then
     mv "$OUT_DIR" "$FINAL_DIR"
 elif mv "$FINAL_DIR" "${FINAL_DIR}.old" 2>/dev/null; then
-    mv "$OUT_DIR" "$FINAL_DIR"
+    if ! mv "$OUT_DIR" "$FINAL_DIR"; then
+        mv "${FINAL_DIR}.old" "$FINAL_DIR"
+        exit 1
+    fi
     rm -rf "${FINAL_DIR}.old"
 else
     # Windows refuses to rename a folder another process holds open (a dev server watching the linked package):

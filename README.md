@@ -6,7 +6,7 @@ Graph layout for node-link views: one call lays out your graph, given as flat ar
 
 ```bash
 cargo add kosmeo          # Rust
-npm install kosmeo    # browser, WebAssembly
+npm install kosmeo        # browser, WebAssembly
 uv pip install kosmeo     # Python
 ```
 
@@ -49,11 +49,11 @@ The lab's home sample graph (34 nodes, 67 edges) as three presets draw it, nodes
 
 ## Features
 
-- **Presets:** `kosmeo`, `classic` (parameters similar to forceatlas2), `tight`, `spectral` (short edges), `compact`, `smooth`, `stress` (similar to something like neato) and `multilevel`.
+- **Presets:** `kosmeo`, `classic` (parameters similar to ForceAtlas2), `tight`, `spectral` (short edges), `compact`, `smooth`, `stress` (similar to Graphviz neato) and `multilevel` (similar to sfdp).
+- **Structured layouts:** `layered` (as Graphviz dot), `tree`, `radial`, `balloon` and `circle`. `springs`, `focus` and `grouped` are named but not built yet.
 - **Sizes:** the energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one.
-- **Planned layouts:** `focus`, `layered`, `tree`, `radial`, `balloon`, `grouped` and `circle`; in 3D they answer to `orbit`, `stack`, `cone`, `onion`, `bubble`, `islands` and `ball`.
 - **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered; each a Cargo feature.
-- **Modes:** 2D, 3D, and a node or edge type hidden on a lower layer (2.5D).
+- **Modes:** 2D; 3D on `classic` and `multilevel`; a node or edge type hidden on a lower layer (2.5D).
 - **Deterministic:** the same input and seed give the same positions.
 - **Steppable:** `step(n)` for animated layouts and caller-side time caps; no engine reads a clock.
 

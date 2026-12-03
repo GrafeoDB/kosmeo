@@ -73,15 +73,17 @@ export function backend() {
 }
 
 async function load(input) {
-  let build;
+  // Probe with the smallest module so only a refusal picks the JS build; a real load error still throws
+  let wasm = true;
   try {
-    build = await import("./kosmeo.js");
-    await build.default(input);
-    loaded = "wasm";
+    await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
   } catch {
-    build = await import("./js/index.js");
-    loaded = "js";
+    wasm = false;
   }
+  // Two literal imports, so bundlers see both builds
+  const build = wasm ? await import("./kosmeo.js") : await import("./js/index.js");
+  await build.default(input);
+  loaded = wasm ? "wasm" : "js";
   ({ Layout, LayoutResult, Options } = build);
 }
 

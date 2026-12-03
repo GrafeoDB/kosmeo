@@ -47,7 +47,7 @@ macro_rules! named_enum {
 }
 
 named_enum! {
-    /// A named layout: the presets chosen on the lab page and the layouts planned after them (design section 10).
+    /// A named layout: the presets chosen on the lab page and the layouts built after them (design section 10).
     Preset {
         /// Parameters similar to forceatlas2. Not the default preset: that is [`Preset::Kosmeo`].
         Classic = "classic",
@@ -69,17 +69,17 @@ named_enum! {
         Springs = "springs",
         /// Planned: a focus node in the middle, each hop on the next ring.
         Focus = "focus",
-        /// Planned: edges flowing one way in layers.
+        /// Edges flowing one way in layers.
         Layered = "layered",
-        /// Planned: a tree from a root, each depth a row.
+        /// A tree from a root, each depth a row.
         Tree = "tree",
-        /// Planned: the same depths as rings around the root.
+        /// The same depths as rings around the root.
         Radial = "radial",
-        /// Planned: each subtree on a small circle around its parent.
+        /// Each subtree on a small circle around its parent.
         Balloon = "balloon",
         /// Planned: nodes of one type or community in their own region.
         Grouped = "grouped",
-        /// Planned: every node on the rim; `ball` in 3D, every node on a sphere.
+        /// Every node on the rim; `ball` in 3D, every node on a sphere.
         Circle = "circle",
     }
 }
@@ -459,7 +459,8 @@ pub enum Start {
     Given(Vec<f32>),
     /// The spectral start (Hall's quadratic placement).
     Spectral,
-    /// The planar start (design section 5): a maximal planar subgraph drawn without crossings.
+    /// The planar start (design section 5): a maximal planar subgraph drawn without crossings. From
+    /// [`crate::pairs::EXACT_BELOW`] nodes up it gives way to the pivot start, as the preset's own start does.
     Planar,
     /// The pivot start: Pivot MDS refined by stress SGD, O(k (n + m)); what a preset's start becomes from
     /// [`crate::pairs::EXACT_BELOW`] nodes up.
@@ -533,7 +534,9 @@ pub struct LayoutOptions {
     /// `Auto` (the default): the energy presets are drawn by the force engine with `classic`'s forces from
     /// `exact_below` nodes; `Full` runs the energy engine at any size (up to the node limit).
     pub detail: Detail,
-    /// With `detail: Auto`: the node count from which the energy presets are drawn as `classic`.
+    /// With `detail: Auto`: the node count from which the energy presets are drawn as `classic`. It doesn't move the
+    /// energy engine's own switch to pivot stress pairs and the pivot start, which stays at
+    /// [`crate::pairs::EXACT_BELOW`] (1,000) nodes.
     pub exact_below: u32,
     /// `hide: Auto`: the largest share of the nodes a type may hide and still be chosen.
     pub most_hidden_nodes: f32,
@@ -730,6 +733,14 @@ impl LayoutOptions {
                 return refuse("move_cap", f64::from(cap), "finite, at least 0");
             }
         }
+        for (option, share) in [
+            ("most_hidden_nodes", self.most_hidden_nodes),
+            ("most_hidden_edges", self.most_hidden_edges),
+        ] {
+            if !(0.0..=1.0).contains(&share) {
+                return refuse(option, f64::from(share), "from 0 to 1");
+            }
+        }
         if let Some(&(_, w)) = self
             .weights
             .iter()
@@ -891,6 +902,20 @@ mod tests {
                     ..base()
                 },
                 "weights",
+            ),
+            (
+                LayoutOptions {
+                    most_hidden_nodes: f32::NAN,
+                    ..base()
+                },
+                "most_hidden_nodes",
+            ),
+            (
+                LayoutOptions {
+                    most_hidden_edges: 1.5,
+                    ..base()
+                },
+                "most_hidden_edges",
             ),
         ];
         for (options, option) in &cases {

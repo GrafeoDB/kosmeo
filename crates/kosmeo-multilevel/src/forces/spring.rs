@@ -94,8 +94,12 @@ impl<const D: usize> Spring<D> {
         }
         let (mut moved, mut energy) = (0.0, 0.0);
         for (v, (q, force)) in p.iter_mut().zip(&self.force).enumerate() {
+            // A pinned node's force counts nowhere, as in fa2, so the adaptive step follows only the nodes that move
+            if self.fixed.get(v).is_some_and(|&pin| pin) {
+                continue;
+            }
             let size = length(force);
-            if size > 0.0 && !self.fixed.get(v).is_some_and(|&pin| pin) {
+            if size > 0.0 {
                 for axis in 0..D {
                     q[axis] += self.step * force[axis] / size;
                 }

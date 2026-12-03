@@ -13,9 +13,12 @@ The Python prototype of the layout energy in the design note: the place where yo
 - **`planar2.json`**: a hand-tuned two-phase layout of the sample, kept as a reference (not on the page).
 - **`lab2.json`**: the latest results, read by the page.
 - **`layout-lab.html`**: the page that draws `lab2.json`; serve it from the same folder.
+- **`tokens.css`**: the page's design tokens, copied from the design repository's tokens build (regenerate there, don't edit here).
 - **`fixtures.py`**: exports the sample and the energy's values on it for the Rust crates' parity tests.
 - **`test_rust.py`**: checks that the Rust engine is deterministic and lands where the lab does.
 - **`test_energy.py`**: checks for the dials, the shape gauges, the target area and the projection (`python test_energy.py`).
+- **`test_graphs.py`**: checks the shared test graphs in `fixtures.py` against grafeo-ui's clustered vectors and the published gnm rules (`python test_graphs.py`).
+- **`data/`**: real folder trees of the public grafeo repository, as edge and name lists, for the layout ladder (its `README.md` gives the source commit).
 
 ## Requirements
 

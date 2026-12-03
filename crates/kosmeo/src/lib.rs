@@ -21,8 +21,8 @@
 //! A layout with no preset named uses `kosmeo`; `classic` has parameters similar to forceatlas2. Layouts with a
 //! 3D form of their own also answer to a 3D name, an alias for the 2D preset in 3D (`ball` is `circle` with
 //! `dimensions: 3`); a caller may use either. The energy presets (`kosmeo`, `tight`, `spectral`, `compact`,
-//! `smooth`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with
-//! `classic`'s forces, so above that size these presets give `classic`'s layout.
+//! `smooth`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the
+//! force engine with `classic`'s forces, so above that size these presets give `classic`'s layout.
 //!
 //! A caller may use the preset name or the 3D name:
 //!
@@ -74,8 +74,10 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
     }))
 }
 
-/// Why an energy preset was drawn as `classic`.
-const ROUTED: &str = "the energy presets lay out with classic's forces from 1,000 nodes";
+/// Why an energy preset was drawn as `classic`. The threshold is `LayoutOptions::exact_below`, not a fixed
+/// number; interpolating the value would change `LayoutResult::drawn_reason` from `&'static str` to `String`.
+const ROUTED: &str =
+    "the energy presets lay out with classic's forces from exact_below nodes (1,000 unless set)";
 
 /// A layout that names in its result the preset that drew it.
 struct Drawn {
@@ -158,8 +160,9 @@ pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResul
 }
 
 /// The preset and engine that draw `options.preset` on a graph of `n` nodes. With `detail: Auto` the energy presets
-/// lay out in exact mode below `exact_below` nodes, until their multilevel annealing exists (design section 6.3); from
-/// there up a graph goes to the force engine with `classic`'s forces, so it lays out in seconds instead of running for
+/// stay on the energy engine below `exact_below` nodes, until their multilevel annealing exists (design section 6.3);
+/// the energy engine itself switches to pivot pairs and the pivot start at 1,000 nodes whatever `exact_below` says.
+/// From `exact_below` up a graph goes to the force engine with `classic`'s forces, so it lays out in seconds instead of running for
 /// minutes. `detail: Full` keeps the energy engine at any size.
 pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
     let preset = options.preset;

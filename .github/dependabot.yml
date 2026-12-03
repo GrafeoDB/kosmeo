@@ -37,4 +37,4 @@ updates:
 
   # No npm entry: crates/bindings/wasm/package.json has no dependencies and no
   # lockfile (wasm-bindgen is a pinned build tool installed via cargo), and the
-  # docs build with `uvx zensical` inline in the workflow — nothing to update.
+  # docs build with `uvx zensical` inline in the workflow: nothing to update.

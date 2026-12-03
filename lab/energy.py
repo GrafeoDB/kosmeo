@@ -135,7 +135,8 @@ def hard_overlaps(P, g):
     ox = np.minimum(x1[iu[0]], x1[iu[1]]) - np.maximum(x0[iu[0]], x0[iu[1]])
     count = int(((ox > 0) & (np.abs(P[iu[0], 1] - P[iu[1], 1]) < 2 * max(R, CAP_H / 2))).sum())
     if g.m:
-        count += int(((pt_seg(P, P[g.E[:, 0]], P[g.E[:, 1]]) < R + 3) & ~g.touch.T).sum())
+        import project as pj   # here, not at the top: project imports energy
+        count += int(((pt_seg(P, P[g.E[:, 0]], P[g.E[:, 1]]) < pj.EDGE_CLEAR) & ~g.touch.T).sum())
     return count
 
 
@@ -436,7 +437,7 @@ def layout(G, labels, weights=None, steps_per_node=1500, seed=7, start='planar',
     if floor: sc.floor = floor; sc.frozen = True
     steps = steps_per_node * g.n
     rounds = rounds if sized else 0
-    every = steps // rounds if rounds else steps + 1
+    every = max(1, steps // rounds) if rounds else steps + 1   # at least 1: fewer steps than rounds rescales every step
     check_every = max(1, steps // FLOOR_CHECKS)
     sc.scales = []
     for step in range(steps):
@@ -496,6 +497,7 @@ def measure(G, pos, labels, shape=DEFAULT_SHAPE):
     gs = gauge(shape)(P - P.mean(0)) / math.sqrt(A) if A > 0 else np.zeros(g.n)
     m['g_max'] = round(float(gs.max()), 3); m['outside'] = round(float((gs > 1).mean()), 3)   # share of nodes beyond g = 1
     if g.m == 0: return m
+    import project as pj   # here, not at the top: project imports energy
     A, B = P[E[:, 0]], P[E[:, 1]]
     angles = []
     for e in range(g.m):
@@ -506,7 +508,7 @@ def measure(G, pos, labels, shape=DEFAULT_SHAPE):
         near = apart & ~X
         m['edge_edge'] += int((seg_many(A[e], B[e], A[near], B[near]) < 4).sum())
         free = ~g.touch[e]
-        m['node_edge'] += int((pt_seg(P[free], A[e][None], B[e][None])[:, 0] < R + 3).sum())
+        m['node_edge'] += int((pt_seg(P[free], A[e][None], B[e][None])[:, 0] < pj.EDGE_CLEAR).sum())
     if angles: m['min_cross_angle'] = round(min(angles)); m['median_cross_angle'] = round(float(np.median(angles)))
     # Shallowness: cos^2 of each crossing's angle, summed (0 for square crossings, 1 for each grazing one)
     m['shallowness'] = round(float((np.cos(np.radians(angles)) ** 2).sum()), 2) if angles else 0.0

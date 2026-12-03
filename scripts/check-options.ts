@@ -96,7 +96,7 @@ expect(
   }, /dimensions/),
 );
 
-expect('a tree is drawn as "tree", with no reason', result.drawnAs === "tree" && result.drawnReason === "");
+expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === "tree" && result.drawnReason === "");
 {
   // An energy preset from 1,000 nodes is drawn as classic, and says so
   const n = 1000;
@@ -166,7 +166,7 @@ expect(
       options.preset = "tree";
       options.treeDirection = "up";
       new Layout(4, edges, options);
-    }, /tree_direction|treeDirection|up/),
+    }, /unknown tree_direction "up"/),
   );
   expect(
     "a bad switch is refused",

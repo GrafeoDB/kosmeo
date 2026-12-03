@@ -1,6 +1,6 @@
 //! # kosmeo-test-graphs
 //!
-//! The test graphs kosmeo and grafeo-ui measure on, defined in `test-graphs.md`: two families on one
+//! The test graphs kosmeo and grafeo-ui measure on, defined in `docs/test-graphs.md`: two families on one
 //! ladder of sizes. `gnm` is a uniform random graph on SplitMix64; `clustered` is grafeo-ui's `largeResult` demo
 //! graph, generated exactly as grafeo-ui does it. For tests and benchmarks only; not published.
 
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(loops_and_repeats(&graph.edges), (0, 4811));
     }
 
-    /// The published vectors of test-graphs.md: the first ten gnm edges and both families' hashes, as the lab's
+    /// The published vectors of docs/test-graphs.md: the first ten gnm edges and both families' hashes, as the lab's
     /// independent Python implementation computes them.
     #[test]
     fn both_families_match_the_published_vectors() {

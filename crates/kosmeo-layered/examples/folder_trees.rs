@@ -71,6 +71,10 @@ fn dot(n: u32, edges: &[[u32; 2]]) -> Option<(Vec<[f64; 2]>, f64)> {
         .arg(&path)
         .output()
         .ok()?;
+    if !out.status.success() {
+        eprintln!("dot failed: {}", String::from_utf8_lossy(&out.stderr));
+        return None;
+    }
     let seconds = clock.elapsed().as_secs_f64();
     let mut p = vec![[0.0; 2]; n as usize];
     for line in String::from_utf8_lossy(&out.stdout).lines() {

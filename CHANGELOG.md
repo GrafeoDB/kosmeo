@@ -2,6 +2,31 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.2.0] - Unreleased (aiming for 2026-12-04)
+
+Feature complete (for now) and initial polish
+
+## [0.1.5] - 2026-12-03
+
+Fix release: the findings of the 0.1.0 review fixed, and documentation that matches what is built. Three things behave differently: `most_hidden_nodes` and `most_hidden_edges` outside 0 to 1 are refused, 3D `multilevel` layouts with `pinned` nodes take different steps, and the npm entry throws on a failed WASM load instead of switching to the JS build.
+
+### Changed
+
+- **The npm entry falls back to JavaScript only where WebAssembly is refused**: `init()` first checks that the page allows WebAssembly. A Content-Security-Policy refusal or a missing `WebAssembly` still loads the JS build. Any other load failure (a bad `input`, a link error) now throws from `init()` instead of running the JS build 1.8 to 2.4 times slower.
+- **The docs list what is built**: the README, kosmeo.dev and the API docs describe `layered`, `tree`, `radial`, `balloon` and `circle` as layouts, not planned ones. `springs`, `focus` and `grouped` remain planned, and 3D is stated as `classic` and `multilevel` only.
+- **The shared test graphs are published**: `docs/test-graphs.md` defines the ladder and both graph families, with test vectors.
+- **Package homepages point to kosmeo.dev**: on crates.io, npm and PyPI.
+
+### Fixed
+
+- **`most_hidden_nodes` and `most_hidden_edges` are checked**: a value outside 0 to 1, or not finite, returns `LayoutError::OptionOutOfRange`; before, NaN left every type ineligible without a message.
+- **Pinned nodes leave the step size alone in 3D `multilevel`**: their forces no longer count in the energy that sets the adaptive step, as in `classic`.
+- **`drawn_reason` names `exact_below`**: energy presets drawn as `classic` say they switch at `exact_below` nodes, not at a fixed 1,000.
+- **The TypeScript docs list every field**: `hidden`, `hideCandidates` and `hiddenTypes` include `eligible`, and `chosen` includes `circle.lift` and `tree.direction`.
+- **The WASM build swaps the package in place**: `build-wasm.ps1` and `build-wasm.sh` replace `pkg` by a rename again, copying over it only when the folder is held open, put the old package back if the swap fails, accept an `--out-dir` with a trailing slash and keep a caller's `RUSTFLAGS`.
+- **The local CI scripts match CI**: `ci-local.sh` and `ci-local.ps1` run from any folder and, with `--full`, include the Python lint and type checks.
+- **Build output stays out of git**: the maturin-built `_kosmeo.pyd` is untracked and ignored.
+
 ## [0.1.4] - 2026-12-02
 
 Release tooling only; the library is unchanged from 0.1.3.

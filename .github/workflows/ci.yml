@@ -70,12 +70,23 @@ jobs:
       - run: node scripts/check-wasm.ts
       # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
       - run: node scripts/check-fallback.ts
-      # Native, WASM and the plain-JS build must give the same bytes (design section 11)
+      # The option surface and runLayout, on each of the four entries
+      - run: |
+          node scripts/check-options.ts crates/bindings/wasm/pkg/wasm.js
+          node scripts/check-options.ts crates/bindings/wasm/pkg/index.js
+          node scripts/check-options.ts crates/bindings/wasm/pkg/js/index.js
+          node scripts/check-options.ts crates/bindings/wasm/pkg/asset/index.js
+          node scripts/check-runner.ts crates/bindings/wasm/pkg/wasm.js
+          node scripts/check-runner.ts crates/bindings/wasm/pkg/index.js
+          node scripts/check-runner.ts crates/bindings/wasm/pkg/js/index.js
+          node scripts/check-runner.ts crates/bindings/wasm/pkg/asset/index.js
+      # Native, WASM (inlined and as a file) and the plain-JS build must give the same bytes (design section 11)
       - run: |
           mkdir -p target/identical
           cargo run --release -p kosmeo-test-graphs --example identical -- target/identical
           node scripts/check-identical.ts target/identical
           node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
+          node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js
 
   python:
     name: Python package (${{ matrix.python }})
@@ -96,7 +107,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       # The networkx and igraph adapters against the built wheel
       - run: |
-          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with pytest pytest crates/bindings/python/tests
+          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests
 
   python-lint:
     name: Python lint and types

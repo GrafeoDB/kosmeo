@@ -2,7 +2,7 @@
 //!
 //! The energy engine (design sections 4 to 6): every criterion of a good drawing is a weighted term of one energy,
 //! started from a planar drawing or Pivot MDS and minimised by annealing (the lab's reference) or by SGD and Adam
-//! (the interactive path). It draws the two-phase presets, `stress`, and the planned focus and grouped layouts, and
+//! (the interactive path). It draws the two-phase presets, `stress`, `focus` and `grouped` (below 1,000 nodes), and
 //! the 2.5D and 3D modes. You probably want the `kosmeo` crate, which picks the engine for a preset.
 //!
 //! ## Modules
@@ -11,7 +11,7 @@
 //! - [`start`]: the starts of section 5
 //! - [`optimise`]: annealing and SGD with Adam (section 6.2)
 //! - [`modes`]: hidden types (2.5D) and depth (3D)
-//! - [`focus`], [`grouped`]: the planned layouts on this engine (section 10)
+//! - [`focus`], [`grouped`]: the rings and the groups of those two layouts (section 10)
 
 #![forbid(unsafe_code)]
 
@@ -21,6 +21,8 @@ pub mod focus;
 pub mod grouped;
 pub mod modes;
 pub mod optimise;
+#[cfg(test)]
+mod planned_tests;
 pub mod prepared;
 pub mod presets;
 pub mod scene;
@@ -30,27 +32,58 @@ pub mod weights;
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
-use kosmeo_core::pairs::EXACT_BELOW;
-use kosmeo_core::{Engine, GraphInput, LayoutError, LayoutOptions, Result, Start};
+use kosmeo_core::{Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start};
 
 use crate::optimise::anneal::{Annealing, Finish, RANGE, min_area};
 use crate::prepared::Prepared;
 use crate::presets::PresetStart;
 use crate::scene::Scene;
+use crate::terms::focus::RingTerm;
+use crate::terms::group::GroupTerm;
 use crate::weights::Weights;
 
 /// Starts a layout of `input` with the energy engine: the preset's weights, compactness and start, overridden by the
-/// options (dials, then raw weights; compactness; start).
+/// options (dials, then raw weights; compactness; start). [`create_with`] with the preset's own settings.
 ///
 /// # Errors
 ///
-/// [`LayoutError::NotImplemented`] for the planned layouts on this engine; [`LayoutError::LengthMismatch`] for given
-/// start positions of the wrong length.
+/// As [`create_with`], and [`LayoutError::NotImplemented`] for presets of other engines.
 pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
-    let settings = presets::settings(options.preset)?;
+    create_with(input, options, presets::settings(options.preset)?)
+}
+
+/// [`create`] with `settings` in place of the preset's own: you can set every weight, start and constant the preset
+/// would choose (`presets::settings` gives the preset's, to change). `settings.focus` and `settings.grouped` turn the
+/// `ring` and `group` terms on with their rings and groups, whatever the preset.
+///
+/// # Errors
+///
+/// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
+/// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
+/// isn't a finite number of 0 or more;
+/// [`LayoutError::TooLarge`] for `focus` and `grouped`, or any preset with `settings.focus` or `settings.grouped`,
+/// from the exact limit up (1,000 nodes), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
+/// source the input lacks.
+pub fn create_with(
+    input: &GraphInput,
+    options: &LayoutOptions,
+    mut settings: presets::Settings,
+) -> Result<Box<dyn Engine>> {
     let layout = options.preset.name();
     if let Some(option) = unsupported(options) {
         return Err(LayoutError::Unsupported { option, layout });
+    }
+    // focus and grouped count every crossing exactly; above the exact limit a run would take minutes to hours, and
+    // the scale work (multilevel annealing) isn't built, so they say so instead of drawing something else
+    let planned = matches!(options.preset, Preset::Focus | Preset::Grouped)
+        || settings.focus.is_some()
+        || settings.grouped.is_some();
+    if planned && input.node_count > PLANNED_LIMIT {
+        return Err(LayoutError::TooLarge {
+            layout,
+            node_count: input.node_count,
+            limit: PLANNED_LIMIT,
+        });
     }
     if input.node_count > NODE_LIMIT {
         return Err(LayoutError::TooLarge {
@@ -59,8 +92,53 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
             limit: NODE_LIMIT,
         });
     }
-    let prepared = Prepared::new(input);
+    if let Some(grouped) = &settings.grouped {
+        // The group term divides by the region (a region of 0 makes its energy infinite or NaN), and a gap must be a
+        // distance
+        let out = |option, value, range| LayoutError::OptionOutOfRange {
+            option,
+            value,
+            range,
+        };
+        if !(grouped.region.is_finite() && grouped.region > 0.0) {
+            return Err(out("region", grouped.region, "a finite number above 0"));
+        }
+        if !(grouped.gap.is_finite() && grouped.gap >= 0.0) {
+            return Err(out("gap", grouped.gap, "a finite number, 0 or more"));
+        }
+    }
+    let exact_below = options.exact_below.min(EXACT_CAP) as usize;
+    let prepared = Prepared::exact_below(input, exact_below);
     let n = prepared.n();
+    if let Some(main) = options.main_node
+        && main as usize >= n
+    {
+        return Err(LayoutError::OptionOutOfRange {
+            option: "main_node",
+            value: f64::from(main),
+            range: "a node index below the node count",
+        });
+    }
+    if let (Some(focus), Some(weight)) = (&mut settings.focus, options.ring_weight) {
+        focus.weight = f64::from(weight);
+    }
+    if let (Some(grouped), Some(weight)) = (&mut settings.grouped, options.group_weight) {
+        grouped.weight = f64::from(weight);
+    }
+    // Without edges there is nothing to untangle: the nodes start where they end, and the run is done at once
+    let edgeless = input.edges.is_empty();
+    // No nodes, no focus node to ring around
+    let rings = settings.focus.filter(|_| n > 0).map(|chosen| {
+        let focus = focus::focus_node(&prepared.graph, options.main_node);
+        let rings = focus::rings(&prepared.graph, focus, options.focus_rings, chosen.on_ring);
+        (rings, chosen)
+    });
+    let groups = settings
+        .grouped
+        .map(|chosen| {
+            grouped::groups(input, &prepared.graph, &chosen).map(|groups| (groups, chosen))
+        })
+        .transpose()?;
     let weights = weights(&settings, options);
     let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
     let edge_length = f64::from(options.edge_length);
@@ -73,8 +151,8 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
         }
         p
     };
-    let start: Vec<Point> = match (&options.start, settings.start) {
-        (Start::Given(flat), _) => {
+    let start: Vec<Point> = match (&options.start, settings.start, &rings, &groups) {
+        (Start::Given(flat), ..) => {
             if flat.len() != 2 * n {
                 return Err(LayoutError::LengthMismatch {
                     what: "start",
@@ -89,18 +167,33 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
                 .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
                 .collect()
         }
-        (Start::Pivot, _) | (Start::Preset, PresetStart::Pivot) => {
+        // A single node has nowhere to go but the origin
+        _ if n < 2 => vec![[0.0; 2]; n],
+        // Both are O(n + m) plus the pivot start, so they stay at any size
+        (Start::Preset, PresetStart::Rings, Some((rings, _)), _) => {
+            scaled(focus::start(&prepared.graph, rings))
+        }
+        (Start::Preset, PresetStart::Groups, _, Some((groups, chosen))) => {
+            let pivot = start::pivot_mds::pivot_mds(&prepared.graph, options.seed);
+            scaled(grouped::start(groups, pivot, chosen))
+        }
+        // The seed spiral, grown to the target area by the run's last scale step
+        _ if edgeless => scaled(kosmeo_core::geometry::spiral(n)),
+        // The ring and group starts need their settings; without them, the pivot start
+        (Start::Pivot, ..)
+        | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => {
             scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed))
         }
-        // From the exact limit up, a preset's own start gives way to the pivot start (design section 17.1)
-        (Start::Preset | Start::Planar, _) if n >= EXACT_BELOW => {
+        // From the exact limit up a preset's own start gives way to the pivot start (17.1); a chosen planar one stays
+        (Start::Preset, ..) if n >= exact_below => {
             scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed))
         }
-        (Start::Spectral, _) | (Start::Preset, PresetStart::Spectral) => {
+        (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => {
             scaled(start::spectral::spectral(&prepared.graph))
         }
         // In the lab's frame, not grown to the target: the scale steps take it there, as in the lab
-        (Start::Planar, _) | (Start::Preset, PresetStart::Planar | PresetStart::PlainPlanar) => {
+        (Start::Planar, ..)
+        | (Start::Preset, PresetStart::Planar | PresetStart::PlainPlanar, ..) => {
             let centred = !matches!(
                 (&options.start, settings.start),
                 (Start::Preset, PresetStart::PlainPlanar)
@@ -114,11 +207,15 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
             )
         }
     };
-    let scene = Scene::new(prepared, start, weights, options.shape, edge_length);
+    let mut scene = Scene::new(prepared, start, weights, options.shape, edge_length);
+    scene.rings =
+        rings.map(|(rings, chosen)| RingTerm::new(rings, chosen.weight, &scene.p, edge_length));
+    scene.groups =
+        groups.map(|(groups, chosen)| GroupTerm::new(groups, &chosen, &scene.p, scene.shape));
     Ok(Box::new(Annealing::new(
         scene,
         compactness,
-        options.steps_per_node,
+        if edgeless { 0 } else { options.steps_per_node },
         f64::from(options.floor_cap),
         options.seed,
         Finish {
@@ -128,12 +225,26 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
             push_cap: options.push_cap.map(f64::from),
             measures: options.measures.unwrap_or(options.frame.is_none()),
         },
+        match options.budget {
+            kosmeo_core::WorkBudget::Auto => None,
+            kosmeo_core::WorkBudget::Units(moves) => Some(moves),
+        },
     )))
 }
 
+/// The most nodes `focus` and `grouped` take: below the exact limit (`pairs::EXACT_BELOW`). They count every crossing
+/// exactly, so above it a run would take minutes to hours, and the multilevel annealing that would serve larger graphs
+/// isn't built; they refuse rather than hand the graph to `classic`, which draws neither rings nor groups.
+pub const PLANNED_LIMIT: u32 = 999;
+
 /// The most nodes this engine takes (the top of the shared test ladder). Every pair's hop distance is kept only below
-/// `pairs::EXACT_BELOW`; above it, edges plus pivots (design 17.1), so memory stays linear up to the limit.
+/// `LayoutOptions::exact_below` (1,000 unless set, at most [`EXACT_CAP`]); from there up, edges plus pivots (design
+/// 17.1), so memory stays linear up to the limit.
 pub const NODE_LIMIT: u32 = 20_000;
+
+/// The most nodes the exact mode (every pair, the preset's own start) runs on, whatever `exact_below` says: its hop
+/// table grows with the square of the nodes, about 50 MB here.
+pub const EXACT_CAP: u32 = 5_000;
 
 /// The weights of a layout: the defaults, the preset's dials and raw weights, then the caller's dials (relative to
 /// the preset's weight) and raw weights.
@@ -153,7 +264,11 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
         ("previous", options.previous.is_some()),
         ("pinned", options.pinned.is_some()),
         ("anchor", options.anchor.is_some()),
-        ("main_node", options.main_node.is_some()),
+        // Only focus has a main node of its own; the others take the top node by PageRank
+        (
+            "main_node",
+            options.main_node.is_some() && options.preset != Preset::Focus,
+        ),
         ("hide", options.hide != Hide::None),
         ("max_iterations", options.max_iterations.is_some()),
     ]
@@ -163,7 +278,8 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use kosmeo_core::{Dimensions, Hide, Preset, Term};
+    use kosmeo_core::pairs::EXACT_BELOW;
+    use kosmeo_core::{Dimensions, Hide, Term};
 
     use super::*;
 
@@ -291,13 +407,59 @@ mod tests {
         assert!(run.positions().iter().all(|x| x.is_finite()));
     }
 
+    /// The start positions of `kosmeo` on a 30-node graph with this `exact_below` and start.
+    fn start_at(exact_below: u32, start: Start) -> Vec<f32> {
+        let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
+        let options = LayoutOptions {
+            exact_below,
+            start,
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        create(&input, &options).unwrap().positions().to_vec()
+    }
+
     #[test]
-    fn a_planned_layout_says_it_is_not_built_yet() {
+    fn the_preset_start_gives_way_to_the_pivot_start_from_exact_below() {
+        assert_eq!(start_at(10, Start::Preset), start_at(10, Start::Pivot));
+        assert_ne!(
+            start_at(1_000, Start::Preset),
+            start_at(1_000, Start::Pivot)
+        );
+    }
+
+    #[test]
+    fn the_exact_mode_ends_at_its_cap_whatever_exact_below_says() {
+        // Above EXACT_CAP nodes the start is the pivot one, so the pairs are the approximate ones too
+        let n = EXACT_CAP + 1;
+        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, 2 * n));
+        let start = |start| {
+            let options = LayoutOptions {
+                exact_below: 20_000,
+                start,
+                ..LayoutOptions::preset(Preset::Kosmeo)
+            };
+            create(&input, &options).unwrap().positions().to_vec()
+        };
+        assert_eq!(start(Start::Preset), start(Start::Pivot));
+    }
+
+    #[test]
+    fn an_explicit_planar_start_stays_planar_from_exact_below() {
+        assert_eq!(start_at(10, Start::Planar), start_at(1_000, Start::Planar));
+    }
+
+    #[test]
+    fn the_planned_limit_sits_just_below_the_exact_limit() {
+        assert_eq!(PLANNED_LIMIT as usize + 1, EXACT_BELOW);
+    }
+
+    #[test]
+    fn another_engines_preset_is_not_drawn_here() {
         let input = GraphInput::new(2, vec![[0, 1]]);
-        let result = create(&input, &LayoutOptions::preset(Preset::Focus));
+        let result = create(&input, &LayoutOptions::preset(Preset::Tree));
         assert_eq!(
             result.err(),
-            Some(LayoutError::NotImplemented { layout: "focus" })
+            Some(LayoutError::NotImplemented { layout: "tree" })
         );
     }
 }

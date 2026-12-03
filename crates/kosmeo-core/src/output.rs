@@ -18,6 +18,8 @@ pub struct LayoutResult {
     /// `grouped`: per group (in increasing group number), its box: `dimensions` floats of the low corner, then
     /// `dimensions` of the high corner.
     pub group_bounds: Vec<f32>,
+    /// `grouped`: per node, its group number, the index of its box in `group_bounds`; `None` for the other presets.
+    pub group: Option<Vec<u32>>,
     /// The preset that drew the layout (set by the facade): the one asked for, or the one it was routed to.
     pub drawn_as: &'static str,
     /// Why the layout was drawn as another preset than the one asked for; empty when it wasn't.
@@ -96,6 +98,8 @@ pub struct Measures {
 pub struct Chosen {
     /// The engine that drew it: `"energy"`, `"multilevel"` or `"layered"` (pinned by `detail` and the preset).
     pub engine: &'static str,
+    /// Which nodes were placed, `"all"` or `"new"` (set by the facade from `place`).
+    pub place: &'static str,
     /// `tree` and `radial` with leaf stacking: the block width kept, `Some(0)` for no blocks (`block_width`).
     pub block_width: Option<u32>,
     /// `tree` with subtree rows: the band width kept in L, `Some(0)` for no bands (`band_width`).
@@ -108,6 +112,55 @@ pub struct Chosen {
     pub circle_lift: Option<bool>,
     /// `tree`: the way it grows, `"down"` or `"right"` (`tree_direction`).
     pub tree_direction: Option<&'static str>,
+    /// `focus`: the node in the middle, the top node by PageRank unless given (`main_node`).
+    pub focus_node: Option<u32>,
+    /// `focus`: the rings around the focus node (set by `focus_rings`).
+    pub rings: Option<u32>,
+    /// `grouped`: where the groups came from, `"group"`, `"node_type"` or `"communities"` (the first the input
+    /// carries; pinned by passing `group` or `node_type`).
+    pub group_source: Option<&'static str>,
+    /// `grouped`: the number of groups.
+    pub groups: Option<u32>,
+    /// The iterative engines: the work the run did against its budget (`budget`); `None` for the layouts placed at
+    /// create.
+    pub budget: Option<BudgetUse>,
+    /// `classic`: the gravity it ran with (`gravity`); `None` for the other layouts.
+    pub gravity: Option<GravityUse>,
+}
+
+/// The gravity a `classic` run used.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GravityUse {
+    /// The pull towards the centre: [`crate::options::AUTO_GRAVITY`] when auto, else the option's.
+    pub value: f64,
+    /// Whether `gravity` was auto.
+    pub auto: bool,
+}
+
+/// The work a run did against its budget, in work units (see [`crate::WorkBudget`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BudgetUse {
+    /// Units spent.
+    pub units: u64,
+    /// Units the plan allotted at create: the budget, or less when the preset's own caps need less.
+    pub planned: u64,
+    /// Whether the budget was `auto`.
+    pub auto: bool,
+    /// Whether the budget, not convergence or an iteration cap, ended the run (or a level of it) early.
+    pub cut: bool,
+}
+
+impl BudgetUse {
+    /// Two runs' use together: units and plans added, cut when either was.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            units: self.units.saturating_add(other.units),
+            planned: self.planned.saturating_add(other.planned),
+            auto: self.auto && other.auto,
+            cut: self.cut || other.cut,
+        }
+    }
 }
 
 /// A node or edge type hidden on a lower layer, or a candidate for it (design section 8).

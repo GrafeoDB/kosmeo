@@ -11,7 +11,7 @@ use kosmeo_core::measure::{crossings, hard_overlaps, measure};
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::project::{fill_frame, missed, project, project_in_frame, pull_outliers};
 use kosmeo_core::rng::Rng;
-use kosmeo_core::{Engine, Step};
+use kosmeo_core::{BudgetUse, Engine, Progress, Step};
 
 use crate::prepared::Prepared;
 use crate::scene::Scene;
@@ -102,12 +102,20 @@ pub struct Annealing {
     push_cap: Option<f64>,
     measures: bool,
     ran: u64,
+    /// The moves of the whole schedule, the floor phase's included: the denominator of the progress.
+    planned: u64,
+    /// A numeric budget: the most moves the run makes; `None` for `auto`, the schedule as set.
+    budget: Option<u64>,
+    /// The moves of the schedule as set, before a budget shortened it.
+    full: u64,
     energy: f64,
     flat: Vec<f32>,
 }
 
 impl Annealing {
-    /// A run from the scene's positions. Below compactness 1 it first learns the size floor (design section 4.4).
+    /// A run from the scene's positions. Below compactness 1 it first learns the size floor (design section 4.4). A
+    /// `budget` of moves shortens the schedule to the most moves per node that fit it, so a cut run anneals the whole
+    /// schedule faster rather than stopping halfway; below one move per node, the run stops at the budget.
     pub fn new(
         scene: Scene,
         compactness: f64,
@@ -115,6 +123,7 @@ impl Annealing {
         floor_cap: f64,
         seed: u64,
         finish: Finish,
+        budget: Option<u64>,
     ) -> Self {
         let estimate = min_area(&scene.prepared, scene.edge_length);
         let sized = scene.p.len() > 1;
@@ -144,12 +153,57 @@ impl Annealing {
             push_cap: finish.push_cap,
             measures: finish.measures,
             ran: 0,
+            planned: 0,
+            budget,
+            full: 0,
             energy: 0.0,
             flat: Vec::new(),
         };
+        run.planned = run.schedule();
+        run.full = run.planned;
+        if let Some(budget) = budget.filter(|&b| b < run.planned) {
+            // The most moves per node that fit, found by halving: the schedule grows with them
+            let (mut low, mut high) = (1, run.steps_per_node);
+            while high - low > 1 {
+                let mid = usize::midpoint(low, high);
+                run.steps_per_node = mid;
+                if run.schedule() <= budget {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            run.steps_per_node = low;
+            run.planned = run.schedule().min(budget);
+        }
         run.begin();
         run.flatten();
         run
+    }
+
+    /// The moves of the whole schedule at the current moves per node, the floor phase's included.
+    fn schedule(&self) -> u64 {
+        let n = self.scene.p.len() as u64;
+        let floor = if self.phase == Phase::Floor {
+            self.floor_steps() * n
+        } else {
+            0
+        };
+        self.main_steps() * n + floor
+    }
+
+    /// What `focus` and `grouped` chose on their own: the focus node and the rings, the group source and the groups.
+    fn chosen(&self) -> kosmeo_core::Chosen {
+        let rings = self.scene.rings.as_ref().map(|term| &term.rings);
+        let groups = self.scene.groups.as_ref().map(|term| &term.groups);
+        kosmeo_core::Chosen {
+            focus_node: rings.and_then(|rings| u32::try_from(rings.focus).ok()),
+            // Ring 0 is the focus node itself
+            rings: rings.and_then(|rings| u32::try_from(rings.radius.len() - 1).ok()),
+            group_source: groups.map(|groups| groups.source.name()),
+            groups: groups.and_then(|groups| u32::try_from(groups.count()).ok()),
+            ..kosmeo_core::Chosen::default()
+        }
     }
 
     fn target(&self) -> f64 {
@@ -180,24 +234,41 @@ impl Annealing {
         self.scene.reset(p);
         self.rng = Rng::new(self.seed);
         self.energy = 0.0;
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a step count per node, at most the u32 steps_per_node"
+        )]
         let per_node = if self.phase == Phase::Floor {
-            // Rounded share of the steps, at least one per node
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a small positive step count"
-            )]
-            let share = (self.steps_per_node as f64 * FLOOR_PHASE).round() as usize;
-            share.max(1)
+            self.floor_steps()
         } else {
-            self.steps_per_node
-        };
+            self.main_steps()
+        } as usize;
         self.steps = per_node * self.scene.p.len();
         self.step = 0;
         self.every = (self.steps / ROUNDS).max(1);
         self.check_every = (self.steps / FLOOR_CHECKS).max(1);
         if self.steps == 0 {
             self.finish_phase();
+        }
+    }
+
+    /// The floor phase's moves per node: a rounded share of the run's, at least one unless the run has none.
+    fn floor_steps(&self) -> u64 {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a small positive step count"
+        )]
+        let share = (self.steps_per_node as f64 * FLOOR_PHASE).round() as u64;
+        share.max(1).min(self.steps_per_node as u64)
+    }
+
+    /// The main phase's moves per node; none for a single node, which has nowhere to go (it stays at the origin).
+    fn main_steps(&self) -> u64 {
+        if self.scene.p.len() < 2 {
+            0
+        } else {
+            self.steps_per_node as u64
         }
     }
 
@@ -374,6 +445,9 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point]) {
 impl Engine for Annealing {
     fn step(&mut self, n: u32) -> Step {
         for _ in 0..n {
+            if self.budget.is_some_and(|budget| self.ran >= budget) {
+                self.phase = Phase::Done;
+            }
             if self.phase == Phase::Done {
                 break;
             }
@@ -383,11 +457,43 @@ impl Engine for Annealing {
         Step {
             energy: narrow(self.energy),
             done: self.phase == Phase::Done,
+            fraction: self.progress().fraction,
+        }
+    }
+
+    fn progress(&self) -> Progress {
+        let done = self.phase == Phase::Done;
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            reason = "a share from 0 to 1"
+        )]
+        let fraction = if done || self.planned == 0 {
+            1.0
+        } else {
+            // Below 1 until the last move: f32 rounding must not report a run done early
+            ((self.ran as f64 / self.planned as f64) as f32).min(0.999_999)
+        };
+        Progress {
+            fraction,
+            iterations: u32::try_from(self.ran).unwrap_or(u32::MAX),
+            expected_iterations: Some(u32::try_from(self.planned).unwrap_or(u32::MAX)),
+            level: 0,
+            levels: 1,
         }
     }
 
     fn positions(&self) -> &[f32] {
         &self.flat
+    }
+
+    fn budget(&self) -> Option<BudgetUse> {
+        Some(BudgetUse {
+            units: self.ran,
+            planned: self.planned,
+            auto: self.budget.is_none(),
+            cut: self.budget.is_some_and(|budget| budget < self.full),
+        })
     }
 
     fn result(&self) -> LayoutResult {
@@ -464,10 +570,20 @@ impl Engine for Annealing {
             derived: Vec::new(),
             hidden: Vec::new(),
             hide_candidates: Vec::new(),
-            group_bounds: Vec::new(),
+            group_bounds: self.scene.groups.as_ref().map_or_else(Vec::new, |term| {
+                crate::grouped::bounds(&term.groups, &p, &boxes.radius)
+            }),
+            group: self
+                .scene
+                .groups
+                .as_ref()
+                .map(|term| term.groups.of.clone()),
             drawn_as: "",
             drawn_reason: "",
-            chosen: kosmeo_core::Chosen::default(),
+            chosen: kosmeo_core::Chosen {
+                budget: self.budget(),
+                ..self.chosen()
+            },
             missed: missed(&m, outside),
             measures: m,
         }
@@ -602,5 +718,36 @@ mod tests {
         };
         let run = create(&complete(4), &planar).expect("the planar start is built");
         assert!(run.positions().iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn a_budget_of_moves_shortens_the_schedule_and_never_passes_it() {
+        let input = GraphInput::new(40, kosmeo_test_graphs::gnm(40, 80));
+        let run = |budget| {
+            let options = LayoutOptions {
+                budget,
+                steps_per_node: 50,
+                ..LayoutOptions::preset(Preset::Kosmeo)
+            };
+            let mut engine = create(&input, &options).unwrap();
+            while !engine.step(100).done {}
+            engine.result().chosen.budget.unwrap()
+        };
+        let auto = run(kosmeo_core::WorkBudget::Auto);
+        assert!(
+            auto.auto && !auto.cut && auto.units == auto.planned,
+            "{auto:?}"
+        );
+        // Under the schedule: fewer moves per node, the whole schedule annealed; below one per node, a stop
+        for budget in [auto.units / 3, 10] {
+            let cut = run(kosmeo_core::WorkBudget::Units(budget));
+            assert!(
+                cut.cut && !cut.auto && cut.units <= budget && cut.planned <= budget,
+                "{cut:?}"
+            );
+        }
+        assert_eq!(run(kosmeo_core::WorkBudget::Units(10)).units, 10);
+        let more = run(kosmeo_core::WorkBudget::Units(auto.units * 2));
+        assert_eq!((more.units, more.cut), (auto.units, false));
     }
 }

@@ -11,12 +11,12 @@ use kosmeo_core::measure3;
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::{
-    MAX_PASSES, OUTLIER_SHARE, PACK_GAP, fill_frame, fit_scale, missed, pack_components, project,
+    MAX_PASSES, OUTLIER_SHARE, fill_frame, fit_scale, missed, pack_components, project,
     project_in_frame, pull_outliers,
 };
 use kosmeo_core::rng::Rng;
 use kosmeo_core::warm::Warm;
-use kosmeo_core::{Engine, Graph, GraphInput, Shape, Step};
+use kosmeo_core::{BudgetUse, Engine, Graph, GraphInput, Place, Progress, Shape, Step, WorkBudget};
 
 use crate::coarsen::{Level, coarsen};
 use crate::forces::fa2::{ForceAtlas2, Settings};
@@ -122,6 +122,8 @@ pub struct Plan<const D: usize> {
     pub unit: f64,
     /// The settings that shape a layout in space (unused in the plane).
     pub space: Space,
+    /// The work the whole run may do, every candidate's together; `Auto` is [`crate::AUTO_UNITS`].
+    pub budget: WorkBudget,
 }
 
 /// The settings of a layout in space, each today's value by default: set from grafeo-ui's layout and the ladder.
@@ -176,6 +178,9 @@ pub struct Finish {
     pub push_cap: Option<f64>,
     /// Whether the full measures are taken.
     pub measures: bool,
+    /// The gap in edge lengths at which the smaller components are packed near the main body; `None` leaves them
+    /// where the forces put them.
+    pub pack: Option<f64>,
 }
 
 /// A force layout in progress, in `D` dimensions.
@@ -189,6 +194,8 @@ pub struct Run<const D: usize> {
     level: usize,
     /// Per input node, its node on the current level.
     ancestor: Vec<u32>,
+    /// On a coarse level, the level's edges with the input edges each stands for, built when a frame first asks.
+    framing: std::cell::OnceCell<Vec<([u32; 2], u32)>>,
     p: Vec<[f64; D]>,
     forces: Forces<D>,
     edge_length: f64,
@@ -205,12 +212,39 @@ pub struct Run<const D: usize> {
     measures: bool,
     rng: Rng,
     iterations: u32,
+    /// The iterations of every level and candidate so far.
+    total_iterations: u32,
     /// Candidates still to run after this one, and the best finished so far with its crossings and nodes on edges.
     left: u32,
     best: Option<((u32, u32), Vec<[f64; D]>)>,
     ran: u64,
     done: bool,
     energy: f64,
+    /// The budget in units, for every candidate together.
+    budget: u64,
+    /// Units spent so far, by every candidate, and by this one.
+    spent: u64,
+    spent_here: u64,
+    /// This candidate's share of the budget: what was left when it began, over the candidates still to run.
+    share: u64,
+    /// What the current level may spend, planned at its start, and what it has spent.
+    allowance: u64,
+    spent_level: u64,
+    /// The units of the last iteration of the current level (0 before its first).
+    last: u64,
+    /// Per level (0 the finest), its iterations as planned: run on the finished levels, estimated on the current one
+    /// and the finer ones. For `expected_iterations`.
+    limits: Vec<u32>,
+    /// The iterations of the candidates before this one.
+    before: u32,
+    /// This candidate's progress denominator: its units as currently estimated, never falling; and the finished
+    /// candidates' denominators, summed.
+    estimate: u64,
+    estimated: u64,
+    /// The fraction shown so far, never falling.
+    shown: f32,
+    /// Whether the budget ended a level before convergence or its cap.
+    cut: bool,
     /// The positions as `positions()` hands them out, built when first asked for after a step: a caller that steps
     /// one iteration at a time but draws once a frame doesn't pay for every iteration's mapping and packing.
     flat: std::cell::OnceCell<Vec<f32>>,
@@ -218,8 +252,15 @@ pub struct Run<const D: usize> {
     warmed: Option<Warmed<D>>,
     /// The nodes that move, for the convergence test of a warm run (pinned ones don't).
     free: usize,
-    /// The connected components, the main body first, when there are several: packed near the main body.
+    /// The connected components, the main body first, when there are several and they are packed: packed near the
+    /// main body, `pack_gap` edge lengths out.
     parts: Vec<Vec<usize>>,
+    pack_gap: f64,
+    /// Per input edge, its ends and weight, when the input has weights.
+    weighted: Option<Vec<([u32; 2], f64)>>,
+    /// With `place: "new"`, per node where it is shown until the run is done, in the caller's coordinates: a new node
+    /// at its origin ([`Warm::origins`]).
+    origins: Option<Vec<Point>>,
 }
 
 #[allow(
@@ -259,9 +300,11 @@ impl<const D: usize> Run<D> {
         let graph = Graph::new(input);
         let n = graph.node_count();
         let mut parts = graph.components();
-        if parts.len() < 2 {
+        // Without edges every node is a part of its own, and packing them would pull them all onto one ring
+        if parts.len() < 2 || input.edges.is_empty() || finish.pack.is_none() {
             parts.clear();
         }
+        let plan_budget = plan.budget;
         let mut run = Self {
             left: plan.candidates.max(1) - 1,
             plan,
@@ -269,6 +312,7 @@ impl<const D: usize> Run<D> {
             levels: Vec::new(),
             level: 0,
             ancestor: Vec::new(),
+            framing: std::cell::OnceCell::new(),
             p: Vec::new(),
             forces: Forces::Spring(Spring::new(0, 0.0)),
             edge_length,
@@ -280,14 +324,42 @@ impl<const D: usize> Run<D> {
             measures: finish.measures,
             rng: Rng::new(seed),
             iterations: 0,
+            total_iterations: 0,
             best: None,
             ran: 0,
-            done: n < 2,
+            // Under two nodes, or without edges, there are no forces to balance: the start is the result
+            done: n < 2 || input.edges.is_empty(),
             energy: 0.0,
+            budget: match plan_budget {
+                WorkBudget::Auto => kosmeo_core::options::AUTO_UNITS,
+                WorkBudget::Units(units) => units,
+            },
+            spent: 0,
+            spent_here: 0,
+            share: 0,
+            allowance: 0,
+            spent_level: 0,
+            last: 0,
+            limits: Vec::new(),
+            before: 0,
+            estimate: 0,
+            estimated: 0,
+            shown: 0.0,
+            cut: false,
             flat: std::cell::OnceCell::new(),
             warmed: None,
             free: n,
             parts,
+            pack_gap: finish.pack.unwrap_or(0.0),
+            weighted: input.weight.as_ref().map(|weight| {
+                input
+                    .edges
+                    .iter()
+                    .copied()
+                    .zip(weight.iter().map(|&w| f64::from(w)))
+                    .collect()
+            }),
+            origins: None,
         };
         run.begin();
         run
@@ -322,6 +394,9 @@ impl<const D: usize> Run<D> {
                     shrink,
                     length,
                 });
+                if warm.place == Place::New {
+                    self.origins = Some(warm.origins(&self.graph, &start));
+                }
                 start
                     .iter()
                     .map(|q| cast(&[(q[0] - centre[0]) * shrink, (q[1] - centre[1]) * shrink]))
@@ -361,7 +436,12 @@ impl<const D: usize> Run<D> {
             }
             begin => {
                 let begin = begin.clone();
-                self.levels = coarsen(&self.graph, self.plan.coarsest, &mut self.rng);
+                // A run done at create has nothing to coarsen: its start is its result
+                self.levels = if self.done {
+                    Vec::new()
+                } else {
+                    coarsen(&self.graph, self.plan.coarsest, &mut self.rng)
+                };
                 let count = self
                     .levels
                     .last()
@@ -371,6 +451,14 @@ impl<const D: usize> Run<D> {
                     Begin::Ball => {
                         let radius = ball_radius(self.plan.unit, self.plan.space.ball, count);
                         (0..count).map(|_| in_ball(&mut self.rng, radius)).collect()
+                    }
+                    // The seed spiral in place of a random start, at classic's spacing in the plan's unit
+                    _ if self.done => {
+                        let spacing = self.plan.unit / crate::CLASSIC_UNIT;
+                        crate::spiral(count)
+                            .iter()
+                            .map(|q| cast(&[q[0] * spacing, q[1] * spacing]))
+                            .collect()
                     }
                     _ => {
                         let side = (count as f64).sqrt();
@@ -391,6 +479,97 @@ impl<const D: usize> Run<D> {
         self.forces = self.forces_at(first);
         self.iterations = 0;
         self.trace();
+        // Each candidate gets an equal share of what is left when it starts
+        self.share = self.budget.saturating_sub(self.spent) / u64::from(self.left + 1);
+        self.spent_here = 0;
+        self.estimated = self.estimated.saturating_add(self.estimate);
+        self.estimate = 0;
+        self.before = self.total_iterations;
+        self.limits = vec![0; self.levels.len() + 1];
+        self.replan();
+        self.update_progress();
+    }
+
+    /// The iteration cap of level `l` from [`Stop`]: what the level gets when the budget doesn't bind.
+    fn full(&self, l: usize) -> u32 {
+        // A cap of 0 runs one iteration, as it always has
+        self.plan.stop.cap_of(self.graph_at(l).node_count()).max(1)
+    }
+
+    /// Units one iteration of level `l` is expected to cost: the current level's last iteration once it has run one,
+    /// else [`UNSEEN`] per node and edge.
+    fn cost(&self, l: usize) -> u64 {
+        if l == self.level && self.last > 0 {
+            return self.last;
+        }
+        let graph = self.graph_at(l);
+        ((graph.node_count() + graph.edge_count()) as u64)
+            .saturating_mul(UNSEEN)
+            .max(1)
+    }
+
+    /// Plans the current level with what is left of this candidate's share, coarse levels first: the finer levels
+    /// keep their part of [`fit`]'s plan at their expected cost, and the current level may spend the rest.
+    fn replan(&mut self) {
+        self.last = 0;
+        self.spent_level = 0;
+        let left = self.share.saturating_sub(self.spent_here);
+        let order: Vec<usize> = (0..=self.level).rev().collect();
+        let full: Vec<u32> = order.iter().map(|&l| self.full(l)).collect();
+        let cost: Vec<u64> = order.iter().map(|&l| self.cost(l)).collect();
+        let fitted = fit(&full, &cost, left);
+        let finer: u64 = fitted
+            .iter()
+            .zip(&cost)
+            .skip(1)
+            .map(|(&i, &c)| u64::from(i).saturating_mul(c))
+            .sum();
+        self.allowance = left.saturating_sub(finer);
+        for (&l, &iterations) in order.iter().zip(&fitted) {
+            self.limits[l] = iterations;
+        }
+        self.limits[self.level] = self.expected_here();
+    }
+
+    /// The iterations the current level is expected to run: what its allowance pays for at its expected cost, up to
+    /// its cap.
+    fn expected_here(&self) -> u32 {
+        let paid = self.allowance.saturating_sub(self.spent_level) / self.cost(self.level);
+        let more = u32::try_from(paid).unwrap_or(u32::MAX);
+        self.iterations
+            .saturating_add(more)
+            .min(self.full(self.level))
+    }
+
+    /// The progress after a change: this candidate's denominator is its share, or less when its plan is expected to
+    /// spend less, and never falls; the fraction never falls either.
+    fn update_progress(&mut self) {
+        if self.done {
+            self.shown = 1.0;
+            return;
+        }
+        let here = self.cost(self.level).saturating_mul(u64::from(
+            self.full(self.level).saturating_sub(self.iterations),
+        ));
+        let ahead = self.allowance.saturating_sub(self.spent_level).min(here)
+            + (0..self.level)
+                .map(|l| u64::from(self.limits[l]).saturating_mul(self.cost(l)))
+                .sum::<u64>();
+        self.limits[self.level] = self.expected_here();
+        let estimate = self.share.min(self.spent_here.saturating_add(ahead));
+        self.estimate = self.estimate.max(estimate).max(self.spent_here);
+        let candidates = self.plan.candidates.max(1);
+        #[allow(clippy::cast_precision_loss, reason = "a share from 0 to 1")]
+        let within = if self.estimate == 0 {
+            0.0
+        } else {
+            self.spent_here as f64 / self.estimate as f64
+        };
+        let index = candidates - 1 - self.left;
+        #[allow(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
+        let fraction = ((f64::from(index) + within) / f64::from(candidates)) as f32;
+        // Below 1 until done: f32 rounding must not report a run done early
+        self.shown = self.shown.max(fraction.min(0.999_999));
     }
 
     fn graph_at(&self, level: usize) -> &Graph {
@@ -425,15 +604,19 @@ impl<const D: usize> Run<D> {
         let graph = self.graph_at(self.level);
         match self.plan.model {
             Model::Atlas(settings) => {
+                let weight = self.weighted.as_deref().map(|w| self.level_weights(w));
                 let fa2 = ForceAtlas2::new(
                     graph,
-                    None,
+                    weight.as_deref(),
                     Settings {
                         slow_down: Settings::inferred(graph.node_count()).slow_down,
                         ..settings
                     },
                 );
                 Forces::Atlas(match self.pinned() {
+                    Some(pinned) if self.origins.is_some() => {
+                        fa2.fixing(pinned.clone()).walking_moving()
+                    }
                     Some(pinned) => fa2.fixing(pinned.clone()),
                     None => fa2,
                 })
@@ -452,6 +635,31 @@ impl<const D: usize> Run<D> {
         }
     }
 
+    /// Per edge of the current level's graph (`Graph::edges`), the mean weight of the input edges it stands for:
+    /// parallel and reversed edges merge, a coarse edge is every input edge between its two merged nodes, and loops
+    /// drop out. All weights 1 is the same run as no weights.
+    fn level_weights(&self, weighted: &[([u32; 2], f64)]) -> Vec<f64> {
+        let edges = self.graph_at(self.level).edges();
+        let mut sum = vec![(0.0, 0.0); edges.len()];
+        let up = |v: u32| {
+            self.levels[..self.level]
+                .iter()
+                .fold(v, |at, level| level.parent[at as usize])
+        };
+        for &([a, b], w) in weighted {
+            let (a, b) = (up(a), up(b));
+            if a == b {
+                continue;
+            }
+            let e = edges
+                .binary_search(&[a.min(b), a.max(b)])
+                .expect("every edge of a level comes from an input edge");
+            sum[e].0 += w;
+            sum[e].1 += 1.0;
+        }
+        sum.iter().map(|&(total, count)| total / count).collect()
+    }
+
     /// Recomputes each input node's node on the current level.
     fn trace(&mut self) {
         self.ancestor = (0..self.graph.node_count())
@@ -461,10 +669,40 @@ impl<const D: usize> Run<D> {
                     .fold(index(v), |at, level| level.parent[at as usize])
             })
             .collect();
+        self.framing = std::cell::OnceCell::new();
     }
 
-    /// One iteration on the current level, then the convergence test.
+    /// The input edges counted per pair of their ends' nodes on the current level.
+    fn framing(&self) -> Vec<([u32; 2], u32)> {
+        let n = self.graph.node_count();
+        let mut pairs: Vec<[u32; 2]> = Vec::new();
+        for v in 0..n {
+            for &u in self.graph.neighbours(v).iter().filter(|&&u| u as usize > v) {
+                let (a, b) = (self.ancestor[v], self.ancestor[u as usize]);
+                pairs.push([a.min(b), a.max(b)]);
+            }
+        }
+        pairs.sort_unstable();
+        let mut links: Vec<([u32; 2], u32)> = Vec::new();
+        for pair in pairs {
+            match links.last_mut() {
+                Some((last, count)) if *last == pair => *count += 1,
+                _ => links.push((pair, 1)),
+            }
+        }
+        links
+    }
+
+    /// One iteration on the current level, then the convergence test; a level the plan gives no iterations ends
+    /// without one.
     fn iterate(&mut self) {
+        // The allowance is checked between iterations: a level overshoots it by at most the iteration that crossed it
+        if self.spent_level >= self.allowance {
+            self.cut = true;
+            self.finish_level();
+            self.update_progress();
+            return;
+        }
         // In space, the spheres pushed apart before the forces' step, every `collide_every` iterations
         let every = self.plan.space.collide_every;
         if D == 3 && self.level == 0 && every > 0 && self.iterations.is_multiple_of(every) {
@@ -475,22 +713,34 @@ impl<const D: usize> Run<D> {
         } else {
             &self.levels[self.level - 1].graph
         };
-        let (moved, energy) = match &mut self.forces {
-            Forces::Atlas(fa2) => fa2.iterate(&mut self.p),
-            Forces::Spring(spring) => spring.iterate(&mut self.p, graph),
+        let (moved, energy, cost) = match &mut self.forces {
+            Forces::Atlas(fa2) => {
+                let (moved, energy) = fa2.iterate(&mut self.p);
+                (moved, energy, fa2.evaluations())
+            }
+            Forces::Spring(spring) => {
+                let (moved, energy) = spring.iterate(&mut self.p, graph);
+                (moved, energy, spring.evaluations())
+            }
         };
         let n = self.p.len();
-        let length = mean_edge(graph, &self.p).unwrap_or(self.plan.unit);
+        let length = mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit);
         self.energy = energy;
         self.iterations += 1;
+        self.total_iterations = self.total_iterations.saturating_add(1);
         self.ran += n as u64;
+        self.spent = self.spent.saturating_add(cost);
+        self.spent_here = self.spent_here.saturating_add(cost);
+        self.spent_level = self.spent_level.saturating_add(cost);
+        self.last = cost;
         // A warm run's pinned nodes don't move, so the mean is over the ones that do
         let free = if self.warmed.is_some() { self.free } else { n };
         if moved / free as f64 / length < self.plan.stop.tolerance
-            || self.iterations >= self.plan.stop.cap_of(n)
+            || self.iterations >= self.full(self.level)
         {
             self.finish_level();
         }
+        self.update_progress();
     }
 
     /// One pass of the sphere projection in the run's own units (each radius over the output scale), pinned nodes
@@ -525,10 +775,13 @@ impl<const D: usize> Run<D> {
     /// the finer level at its parent's spot, spread by the growth in nodes, plus a little jitter so merged pairs come
     /// apart.
     fn finish_level(&mut self) {
+        self.limits[self.level] = self.iterations;
         if self.level == 0 {
             self.finish_candidate();
             return;
         }
+        #[cfg(test)]
+        let before = self.coarse_frame();
         let level = &self.levels[self.level - 1];
         // The spread grows with the nodes per area, or per volume in space
         let ratio = level.parent.len() as f64 / self.p.len() as f64;
@@ -550,6 +803,21 @@ impl<const D: usize> Run<D> {
         self.iterations = 0;
         self.forces = self.forces_at(crate::FINER_STEP);
         self.trace();
+        self.replan();
+        #[cfg(test)]
+        {
+            let after = if self.level == 0 {
+                self.output()
+            } else {
+                self.coarse_frame()
+            };
+            let jump = before
+                .iter()
+                .zip(&after)
+                .map(|(p, q)| length(&sub(p, q)))
+                .fold(0.0, f64::max);
+            FRAME_JUMPS.with_borrow_mut(|jumps| jumps.push(jump / self.edge_length));
+        }
     }
 
     /// Keeps the candidate if it crosses least so far, ties going to the fewest nodes on edges (as drawn, with a
@@ -609,6 +877,31 @@ impl<const D: usize> Run<D> {
                 Begin::Warm(warm) => {
                     let mut flat: Vec<Point> = p.iter().map(cast).collect();
                     warm.hold(&mut flat, warmed.length);
+                    // Until the relax is done the new nodes show at their origins: the last frame places them, and
+                    // a caller tweens them out from there
+                    if let Some(origins) = &self.origins
+                        && !self.done
+                    {
+                        for v in (0..flat.len()).filter(|&v| !warm.placed(v)) {
+                            flat[v] = origins[v];
+                        }
+                    }
+                    // Done: each new node at most PLACE_REACH edge lengths from its origin, before the result's separation
+                    if let Some(origins) = &self.origins
+                        && self.done
+                    {
+                        let reach = PLACE_REACH * self.edge_length;
+                        for v in (0..flat.len()).filter(|&v| !warm.placed(v)) {
+                            let away = [flat[v][0] - origins[v][0], flat[v][1] - origins[v][1]];
+                            let d = math::hypot(away[0], away[1]);
+                            if d > reach {
+                                flat[v] = [
+                                    origins[v][0] + away[0] * reach / d,
+                                    origins[v][1] + away[1] * reach / d,
+                                ];
+                            }
+                        }
+                    }
                     return flat.iter().map(cast).collect();
                 }
                 Begin::Held(held) => {
@@ -629,7 +922,7 @@ impl<const D: usize> Run<D> {
             }
         }
         let centre = centre.map(|sum| sum / count);
-        let mut p: Vec<[f64; D]> = self
+        let p: Vec<[f64; D]> = self
             .ancestor
             .iter()
             .map(|&at| {
@@ -637,18 +930,65 @@ impl<const D: usize> Run<D> {
                 std::array::from_fn(|axis| (q[axis] - centre[axis]) * scale)
             })
             .collect();
+        self.packed(p)
+    }
+
+    /// A coarse level's frame: each input node at its node's spot, scaled so the mean over every input edge of the
+    /// distance between its ends' spots is the edge length, and centred on the input nodes, as the finest level's frames
+    /// are: a level change keeps the scale and the centre. An edge within one node counts at length 0, as the finer
+    /// level counts it near 0 after prolongation.
+    fn coarse_frame(&self) -> Vec<[f64; D]> {
+        let n = self.graph.node_count();
+        let at = |v: usize| &self.p[self.ancestor[v] as usize];
+        let links = self.framing.get_or_init(|| self.framing());
+        let (mut sum, mut total) = (0.0, 0);
+        for &([a, b], count) in links {
+            sum += f64::from(count) * length(&sub(&self.p[a as usize], &self.p[b as usize]));
+            total += count;
+        }
+        // Every input edge within one node: the level's own scale
+        let scale = if sum > 0.0 {
+            self.edge_length * f64::from(total) / sum
+        } else {
+            self.scale()
+        };
+        let mut centre = [0.0; D];
+        for v in 0..n {
+            for axis in 0..D {
+                centre[axis] += at(v)[axis];
+            }
+        }
+        let centre = centre.map(|sum| sum / n.max(1) as f64);
+        let p = self
+            .ancestor
+            .iter()
+            .map(|&up| {
+                let q = &self.p[up as usize];
+                std::array::from_fn(|axis| (q[axis] - centre[axis]) * scale)
+            })
+            .collect();
+        self.packed(p)
+    }
+
+    /// The smaller components packed near the main body.
+    fn packed(&self, mut p: Vec<[f64; D]>) -> Vec<[f64; D]> {
         // A few far pieces would set a fit's scale (FA2's gravity keeps them close; spring forces have none)
         if D == 2 {
             let mut flat: Vec<Point> = p.iter().map(cast).collect();
-            pack_components(&mut flat, &self.parts, PACK_GAP * self.edge_length);
+            pack_components(&mut flat, &self.parts, self.pack_gap * self.edge_length);
             return flat.iter().map(cast).collect();
         }
-        pack(&mut p, &self.parts, PACK_GAP * self.edge_length);
+        pack(&mut p, &self.parts, self.pack_gap * self.edge_length);
         p
     }
 
     fn flatten(&self) -> Vec<f32> {
-        self.output().iter().flatten().map(|&x| narrow(x)).collect()
+        let p = if self.level == 0 {
+            self.output()
+        } else {
+            self.coarse_frame()
+        };
+        p.iter().flatten().map(|&x| narrow(x)).collect()
     }
 
     /// The result in space: no frame; grown for room (not around pins), then overlapping spheres pushed apart, the
@@ -695,9 +1035,73 @@ impl<const D: usize> Run<D> {
             opacity: vec![1.0; n],
             missed: missed(&m, 0),
             measures: m,
+            chosen: kosmeo_core::Chosen {
+                budget: self.budget(),
+                ..kosmeo_core::Chosen::default()
+            },
             ..LayoutResult::default()
         }
     }
+}
+
+/// `place: "new"` on a graph whose projection only moves boxes apart: the projection over the new nodes and the kept
+/// ones their boxes come near, so overlaps among kept nodes, which never move, don't spend the budget (20 new nodes on
+/// gnm 9,001 / 36,004: 12 overlaps of new nodes were left when it ran out). Grown and run again while a new node's box
+/// reaches a kept node left out.
+pub(crate) fn separate_new(p: &mut [Point], boxes: &Boxes, old: &[bool], budget: &mut Budget) {
+    let moving: Vec<usize> = (0..p.len()).filter(|&v| !old[v]).collect();
+    let mut chosen: Vec<bool> = old.iter().map(|&o| !o).collect();
+    // The new nodes are separated from each other once even when no kept node is near
+    let mut grew = true;
+    loop {
+        // Kept nodes a new node's box, grown by its own size on each side, reaches
+        let rects: Vec<[f64; 4]> = moving
+            .iter()
+            .map(|&v| {
+                let [left, right, top, bottom] = boxes.extent(v, p[v]);
+                let [w, h] = [right - left, bottom - top];
+                [left - w, right + w, top - h, bottom + h]
+            })
+            .collect();
+        for u in 0..p.len() {
+            let [left, right, top, bottom] = boxes.extent(u, p[u]);
+            if !chosen[u]
+                && rects
+                    .iter()
+                    .any(|r| left < r[1] && r[0] < right && top < r[3] && r[2] < bottom)
+            {
+                chosen[u] = true;
+                grew = true;
+            }
+        }
+        if !grew || budget.ran_out() {
+            return;
+        }
+        grew = false;
+        let nodes: Vec<usize> = (0..p.len()).filter(|&v| chosen[v]).collect();
+        let mut part: Vec<Point> = nodes.iter().map(|&v| p[v]).collect();
+        let part_boxes = Boxes {
+            radius: nodes.iter().map(|&v| boxes.radius[v]).collect(),
+            caption: nodes.iter().map(|&v| boxes.caption[v]).collect(),
+        };
+        let fixed: Vec<bool> = nodes.iter().map(|&v| old[v]).collect();
+        let edgeless = Graph::new(&GraphInput::new(index(nodes.len()), Vec::new()));
+        project(&mut part, &edgeless, &part_boxes, None, &fixed, budget);
+        for (&v, q) in nodes.iter().zip(part) {
+            p[v] = q;
+        }
+    }
+}
+
+/// `place: "new"`: how far a new node may end from its origin, in edge lengths. The relax alone puts leaves of a node at
+/// the kept graph's edge 14 to 71 L out (its whole repulsion against one edge); ForceAtlas2 in grafeo-ui, 4 to 21 L.
+pub const PLACE_REACH: f64 = 2.0;
+
+#[cfg(test)]
+thread_local! {
+    /// Per level change, the most a node moves between the frames of the same state before and after prolongation, in
+    /// edge lengths: what the frames add at a level change, apart from the iterations' own moves.
+    pub(crate) static FRAME_JUMPS: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Candidate checks one in-loop collision pass may spend.
@@ -881,6 +1285,66 @@ fn room(
     }
 }
 
+/// Force evaluations per node and edge expected of an iteration on a level that hasn't run yet: on the high side
+/// (gnm 9,001's finest level measured 21.7, middle levels 1 to 5), so the plan keeps enough for the finer levels.
+pub const UNSEEN: u64 = 24;
+
+/// Steps of the factor [`fit`] scales the caps by.
+const FIT_STEPS: u64 = 1 << 16;
+
+/// Iterations per level that fit `units`, levels in `full`'s order (the coarsest first), each costing its `cost` per
+/// iteration: `full` itself when it fits; else every level's full count scaled by one factor (at least one
+/// iteration), the largest that fits; and when even one each doesn't fit, one for each level in order while they
+/// last. Whole numbers only, so every platform plans the same.
+pub fn fit(full: &[u32], cost: &[u64], units: u64) -> Vec<u32> {
+    let total = |k: u64| -> u64 {
+        full.iter().zip(cost).fold(0_u64, |sum, (&f, &c)| {
+            sum.saturating_add(scaled(f, k).saturating_mul(c))
+        })
+    };
+    let scaled_by = |k: u64| -> Vec<u32> {
+        full.iter()
+            .map(|&f| u32::try_from(scaled(f, k)).unwrap_or(u32::MAX))
+            .collect()
+    };
+    if total(FIT_STEPS) <= units {
+        return full.to_vec();
+    }
+    if total(0) <= units {
+        // The largest k with total(k) within units: total(0) fits, total(FIT_STEPS) doesn't
+        let (mut low, mut high) = (0, FIT_STEPS);
+        while high - low > 1 {
+            let mid = u64::midpoint(low, high);
+            if total(mid) <= units {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        return scaled_by(low);
+    }
+    let mut left = units;
+    full.iter()
+        .zip(cost)
+        .map(|(&f, &c)| {
+            let one = f > 0 && c <= left;
+            if one {
+                left -= c;
+            }
+            u32::from(one)
+        })
+        .collect()
+}
+
+/// `full` iterations scaled by `k` of [`FIT_STEPS`], rounded down, at least one (none when `full` is none).
+fn scaled(full: u32, k: u64) -> u64 {
+    if full == 0 {
+        0
+    } else {
+        (u64::from(full) * k / FIT_STEPS).max(1)
+    }
+}
+
 fn index(value: usize) -> u32 {
     u32::try_from(value).expect("node counts fit in u32")
 }
@@ -899,7 +1363,44 @@ impl<const D: usize> Engine for Run<D> {
         Step {
             energy: narrow(self.energy),
             done: self.done,
+            fraction: self.progress().fraction,
         }
+    }
+
+    /// Each candidate is an equal share; within one, units done over its denominator (see `update_progress`).
+    /// `expected_iterations` follows the plan: the iterations run, the current level's expected ones and the finer
+    /// levels' planned ones, the candidates still to come counted as this one.
+    fn progress(&self) -> Progress {
+        let levels = self.levels.len() + 1;
+        let planned = self
+            .limits
+            .iter()
+            .fold(0_u32, |sum, &limit| sum.saturating_add(limit));
+        let expected = self
+            .before
+            .saturating_add(planned.saturating_mul(self.left + 1));
+        Progress {
+            fraction: self.shown,
+            iterations: self.total_iterations,
+            // A finished run's plan is what it ran, none for a run done at create
+            expected_iterations: Some(if self.done {
+                self.total_iterations
+            } else {
+                expected
+            }),
+            level: u32::try_from(self.levels.len() - self.level).unwrap_or(u32::MAX),
+            levels: u32::try_from(levels).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// Units spent (exact), the progress denominators summed as `planned`, and whether the budget ended a level.
+    fn budget(&self) -> Option<BudgetUse> {
+        Some(BudgetUse {
+            units: self.spent,
+            planned: self.estimated.saturating_add(self.estimate),
+            auto: self.plan.budget == WorkBudget::Auto,
+            cut: self.cut,
+        })
     }
 
     fn positions(&self) -> &[f32] {
@@ -927,14 +1428,19 @@ impl<const D: usize> Engine for Run<D> {
                 }
                 (None, Some(_)) => {
                     let edgeless = Graph::new(&GraphInput::new(index(n), Vec::new()));
-                    let graph = if self.graph.edge_count() <= FULL_PROJECTION {
-                        &self.graph
+                    if self.graph.edge_count() <= FULL_PROJECTION {
+                        project(&mut p, &self.graph, &self.boxes, None, &old, &mut budget);
+                    } else if warm.place == Place::New {
+                        separate_new(&mut p, &self.boxes, &old, &mut budget);
                     } else {
-                        &edgeless
-                    };
-                    project(&mut p, graph, &self.boxes, None, &old, &mut budget);
+                        project(&mut p, &edgeless, &self.boxes, None, &old, &mut budget);
+                    }
                 }
                 _ => {}
+            }
+            // The projection works at another scale and maps back: pinned nodes end at their exact positions
+            for v in (0..n).filter(|&v| warm.pinned[v]) {
+                p[v] = warm.previous[v];
             }
         } else if let Some(frame) = self.frame {
             // Drawn after a fit to the frame: the layout is shaped to fill it, growing for room changes nothing there,
@@ -1004,9 +1510,13 @@ impl<const D: usize> Engine for Run<D> {
             hidden: Vec::new(),
             hide_candidates: Vec::new(),
             group_bounds: Vec::new(),
+            group: None,
             drawn_as: "",
             drawn_reason: "",
-            chosen: kosmeo_core::Chosen::default(),
+            chosen: kosmeo_core::Chosen {
+                budget: self.budget(),
+                ..kosmeo_core::Chosen::default()
+            },
             missed: missed(&m, 0),
             measures: m,
         }

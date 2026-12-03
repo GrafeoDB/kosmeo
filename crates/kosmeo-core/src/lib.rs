@@ -40,13 +40,16 @@ pub mod rng;
 pub mod shape;
 pub mod warm;
 
-pub use engine::{Engine, Step};
-pub use error::{LayoutError, Result};
+pub use engine::{Engine, Progress, Step};
+pub use error::{Field, LayoutError, Result};
 pub use graph::Graph;
 pub use input::GraphInput;
 pub use options::{
-    CircleStart, Detail, Dimensions, EngineKind, FocusRings, Hide, LayoutOptions, Motion, MoveCap,
-    MoveKind, Preset, Start, Switch, Term, TreeDirection, TreeStyle,
+    Atlas, CircleStart, Detail, Dimensions, EngineKind, FocusRings, Hide, Hubs, LayoutOptions,
+    Motion, MoveCap, MoveKind, Place, Preset, Start, Switch, Term, TreeDirection, TreeStyle,
+    WorkBudget,
 };
-pub use output::{Chosen, Goal, HiddenType, LayoutResult, Measures, MissedGoal};
+pub use output::{
+    BudgetUse, Chosen, Goal, GravityUse, HiddenType, LayoutResult, Measures, MissedGoal,
+};
 pub use shape::Shape;

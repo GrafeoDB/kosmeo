@@ -9,6 +9,8 @@ use kosmeo_core::{Shape, Term};
 
 use crate::prepared::Prepared;
 use crate::terms;
+use crate::terms::focus::RingTerm;
+use crate::terms::group::GroupTerm;
 use crate::weights::Weights;
 
 /// The state the local energy reads.
@@ -38,6 +40,10 @@ pub struct Scene {
     pub edge_grid: Grid,
     /// The largest node radius and the largest half caption height: how far a query must reach for any node.
     pub reach: [f64; 2],
+    /// `focus`: the rings each node is held on.
+    pub rings: Option<RingTerm>,
+    /// `grouped`: the groups each node is kept with.
+    pub groups: Option<GroupTerm>,
 }
 
 impl Scene {
@@ -73,6 +79,8 @@ impl Scene {
             node_grid: Grid::new(&[], edge_length),
             edge_grid: Grid::new(&[], edge_length),
             reach,
+            rings: None,
+            groups: None,
         };
         scene.unit = scene.regress();
         scene.rebuild();
@@ -136,6 +144,17 @@ impl Scene {
         self.p = p;
         self.unit = self.regress();
         self.rebuild();
+        self.refit();
+    }
+
+    /// The ring spacing and the group centres fitted to the positions, after a reset or a scale step.
+    pub fn refit(&mut self) {
+        if let Some(rings) = &mut self.rings {
+            rings.fit(&self.p, self.edge_length);
+        }
+        if let Some(groups) = &mut self.groups {
+            groups.fit(&self.p, self.shape);
+        }
     }
 
     /// The scale step: the uniform scale about the centre that brings the area the nodes fill to `target`, held between
@@ -159,6 +178,7 @@ impl Scene {
         self.area = target;
         self.unit = self.regress();
         self.rebuild();
+        self.refit();
         scale
     }
 
@@ -235,6 +255,16 @@ impl Scene {
         }
         if on(Term::Sibling) {
             energy += w.get(Term::Sibling) * terms::sibling::sibling(self, v) / norm.sibling;
+        }
+        if let Some(rings) = &self.rings
+            && rings.weight != 0.0
+        {
+            energy += rings.weight * terms::focus::ring(self, rings, v) / norm.nodes;
+        }
+        if let Some(groups) = &self.groups
+            && groups.weight != 0.0
+        {
+            energy += groups.weight * terms::group::group(self, groups, v) / norm.nodes;
         }
         energy
     }
@@ -376,6 +406,45 @@ mod tests {
         assert_terms_match_the_reference(&scene);
         scene.rescale(scene.area * 2.0, 0.0, f64::INFINITY);
         assert_terms_match_the_reference(&scene);
+    }
+
+    #[test]
+    fn the_rings_and_groups_are_refitted_after_moves_and_a_rescale() {
+        use crate::grouped::{GroupSettings, GroupSource, Groups};
+        let mut scene = crowded(5, 80, 140, 400.0);
+        let rings =
+            crate::focus::rings(&scene.prepared.graph, 0, kosmeo_core::FocusRings::Hops, 0.7);
+        let of: Vec<u32> = (0..80).map(|v| v % 5).collect();
+        let groups = Groups {
+            source: GroupSource::Given,
+            of,
+            size: vec![16; 5],
+        };
+        let settings = GroupSettings::default();
+        scene.rings = Some(RingTerm::new(rings.clone(), 1.0, &scene.p, 55.0));
+        scene.groups = Some(GroupTerm::new(
+            groups.clone(),
+            &settings,
+            &scene.p,
+            scene.shape,
+        ));
+        let mut rng = kosmeo_core::rng::Rng::new(9);
+        for _ in 0..300 {
+            let v = rng.below(scene.p.len());
+            let old = scene.p[v];
+            scene.p[v] = [
+                old[0] + 80.0 * rng.next_f64() - 40.0,
+                old[1] + 80.0 * rng.next_f64() - 40.0,
+            ];
+            scene.moved(v, old);
+        }
+        scene.rescale(scene.area * 2.0, 0.0, f64::INFINITY);
+        // Fitted to the rescaled positions, as fresh terms would be
+        assert_eq!(scene.rings, Some(RingTerm::new(rings, 1.0, &scene.p, 55.0)));
+        assert_eq!(
+            scene.groups,
+            Some(GroupTerm::new(groups, &settings, &scene.p, scene.shape))
+        );
     }
 
     #[test]

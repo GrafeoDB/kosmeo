@@ -62,11 +62,17 @@ if [[ $FULL -eq 1 ]]; then
         node scripts/check-wasm.ts
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
         node scripts/check-fallback.ts
-        # Native, WASM and the plain-JS build must give the same bytes (design section 11)
+        # The option surface and runLayout, on each of the four entries
+        for entry in crates/bindings/wasm/pkg/wasm.js crates/bindings/wasm/pkg/index.js crates/bindings/wasm/pkg/js/index.js crates/bindings/wasm/pkg/asset/index.js; do
+            node scripts/check-options.ts "$entry"
+            node scripts/check-runner.ts "$entry"
+        done
+        # Native, WASM (inlined and as a file) and the plain-JS build must give the same bytes (design section 11)
         mkdir -p target/identical
         cargo run --release -p kosmeo-test-graphs --example identical -- target/identical
         node scripts/check-identical.ts target/identical
         node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
+        node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js
     else
         echo "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     fi
@@ -75,7 +81,7 @@ if [[ $FULL -eq 1 ]]; then
     if have maturin && have uv; then
         (cd crates/bindings/python && maturin build --release --out dist)
         uv run --no-project --python 3.13 --with "$(ls crates/bindings/python/dist/*.whl)" \
-            --with networkx --with igraph --with pytest pytest crates/bindings/python/tests
+            --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests
         # ruff and ty against the built wheel so the native _kosmeo import resolves; versions as ci.yml pins them
         (cd crates/bindings/python &&
             uvx ruff@0.17.6 check &&

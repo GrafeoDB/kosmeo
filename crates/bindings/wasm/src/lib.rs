@@ -17,21 +17,89 @@
 //! while (!run.step(100)) postMessage(run.positions());
 //! const { positions, missed } = run.result(); // projected: the positions to keep
 //! ```
+//!
+//! Every throw is an `Error` named `"KosmeoError"` with a `code` (the Rust error's variant, or `"InvalidOption"` for
+//! an option of the wrong shape) and a `detail` object holding its values; `step` and `result` never throw.
 
 #![forbid(unsafe_code)]
 
 use std::fmt::Write as _;
 
-use kosmeo::{Chosen, Dimensions, Engine, GraphInput, HiddenType, Hide, LayoutOptions, Switch};
+use kosmeo::{
+    Atlas, Chosen, Dimensions, Engine, Field, GraphInput, HiddenType, Hide, LayoutError,
+    LayoutOptions, Switch, WorkBudget,
+};
 use wasm_bindgen::prelude::*;
 
-// JSON.parse and Reflect.get from the host, so plain objects cross without another crate
+// JSON.parse, Reflect and Uint32Array.from from the host, so plain objects and typed arrays cross without another
+// crate
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = JSON, js_name = parse)]
     fn json_parse(text: &str) -> JsValue;
     #[wasm_bindgen(js_namespace = Reflect, js_name = get, catch)]
     fn reflect_get(target: &JsValue, key: &JsValue) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_namespace = Reflect, js_name = set)]
+    fn reflect_set(target: &JsValue, key: &JsValue, value: &JsValue) -> bool;
+    #[wasm_bindgen(js_namespace = Uint32Array, js_name = from)]
+    fn uint32_array(values: &[u32]) -> JsValue;
+}
+
+/// What the constructor throws: a JavaScript `Error` named `"KosmeoError"`, its message the Rust error's, with `code`
+/// and `detail` (the error's values, by their camelCase names).
+pub struct KosmeoError(JsValue);
+
+impl KosmeoError {
+    fn new(code: &str, message: &str, fields: &[(&str, Field)]) -> Self {
+        let error: JsValue = JsError::new(message).into();
+        let detail = json_parse("{}");
+        for (key, value) in fields {
+            let value = match value {
+                Field::Number(x) => JsValue::from_f64(*x),
+                Field::Text(text) => JsValue::from_str(text),
+            };
+            reflect_set(&detail, &JsValue::from_str(&camel(key)), &value);
+        }
+        reflect_set(&error, &"name".into(), &"KosmeoError".into());
+        reflect_set(&error, &"code".into(), &code.into());
+        reflect_set(&error, &"detail".into(), &detail);
+        Self(error)
+    }
+
+    /// An option of the wrong shape or type, named as JavaScript names it.
+    fn invalid(option: &str, message: &str) -> Self {
+        Self::new(
+            "InvalidOption",
+            message,
+            &[("option", Field::Text(option.to_owned()))],
+        )
+    }
+}
+
+impl From<LayoutError> for KosmeoError {
+    fn from(error: LayoutError) -> Self {
+        Self::new(error.code(), &error.to_string(), &error.fields())
+    }
+}
+
+impl From<KosmeoError> for JsValue {
+    fn from(error: KosmeoError) -> Self {
+        error.0
+    }
+}
+
+/// A Rust field name as JavaScript spells it: `node_count` to `nodeCount`.
+fn camel(name: &str) -> String {
+    let mut parts = name.split('_');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
 }
 
 /// The options of a layout (design section 2.2), every one optional: set the fields, then pass the object to
@@ -64,6 +132,12 @@ pub struct Options {
     /// A cap on the iterations, for a fixed step count (tests, reduced motion).
     #[wasm_bindgen(js_name = maxIterations)]
     pub max_iterations: Option<u32>,
+    /// The work the layout may do: `"auto"` (the default) or a positive whole number of work units, the same on
+    /// every machine. A unit is one force evaluation on `classic` and `multilevel` (`"auto"` is 92,000,000, about
+    /// 9,001 nodes' run), one annealing move on the energy presets (`"auto"` keeps their schedule). The layouts placed
+    /// at once (`tree`, `layered`, `radial`, `balloon`, `circle`) refuse a number. A force run checks it between
+    /// iterations, so it may pass it by the one iteration that crossed it; `result().chosen.budget` reports the work.
+    pub budget: JsValue,
     /// The stage width the layout will be fitted to, in pixels; with `frameHeight`, sizes and captions are pixels and
     /// the result is projected and measured as drawn.
     #[wasm_bindgen(js_name = frameWidth)]
@@ -94,6 +168,10 @@ pub struct Options {
     /// With `previous`: `"change"` (the default, a mean move of at most 0.5 edge lengths) or `"hide"` (1.5).
     #[wasm_bindgen(js_name = moveKind)]
     pub move_kind: Option<String>,
+    /// With `previous` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node that
+    /// has a previous position exactly still and places only the others. Frames show the new nodes at their origin
+    /// (the anchor, else their first kept neighbour, else their seed) until the relax is done.
+    pub place: Option<String>,
     /// `tree` only: `"compact"` (the default: as dot packs it, narrower on irregular trees) or `"tidy"` (parents
     /// centred, mirrored subtrees mirrored).
     #[wasm_bindgen(js_name = treeStyle)]
@@ -167,6 +245,34 @@ pub struct Options {
     /// Per node, its group for `grouped` (any numbering); without it `grouped` groups by `nodeType`, and without
     /// that by communities it finds.
     pub group: Option<Vec<u32>>,
+    /// `classic` only: per edge, its weight (finite, at least 0); parallel edges are drawn as one with the mean of
+    /// their weights. The other presets refuse it (`Unsupported`), so no weight is silently ignored. Python names it
+    /// `edge_weights`, as its `weights` are the energy terms' weights.
+    pub weights: Option<Vec<f32>>,
+    /// `classic`: each edge's attraction is scaled by its weight to this power, at least 0; 1 when unset.
+    #[wasm_bindgen(js_name = edgeWeightInfluence)]
+    pub edge_weight_influence: Option<f64>,
+    /// `classic`: `"neutral"` (the default, ForceAtlas2's attraction), `"outside"` (ForceAtlas2's dissuade hubs) or
+    /// `"centre"` (kosmeo's own: hubs drawn inwards).
+    pub hubs: Option<String>,
+    /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards LinLog (1).
+    #[wasm_bindgen(js_name = clusterSeparation)]
+    pub cluster_separation: Option<f64>,
+    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05 as graphology's `inferSettings`) or a
+    /// number at least 0; `result().chosen.gravity` reports it.
+    pub gravity: JsValue,
+    /// `classic`: gravity growing with distance (ForceAtlas2's strong gravity); `true` when unset.
+    #[wasm_bindgen(js_name = strongGravity)]
+    pub strong_gravity: Option<bool>,
+    /// `classic`: the smaller components packed in near the main body; `true` when unset.
+    #[wasm_bindgen(js_name = packComponents)]
+    pub pack_components: Option<bool>,
+    /// `classic`, with `packComponents`: how far outside the main body the other components sit, in edge lengths;
+    /// 1 when unset.
+    #[wasm_bindgen(js_name = packGap)]
+    pub pack_gap: Option<f64>,
+    /// `classic`: the Barnes-Hut accuracy, tested per leaf, at least 0 (0 sums every pair); 0.9 when unset.
+    pub theta: Option<f64>,
     /// The type to put on a lower layer (2.5D): `null` or unset for none, `"auto"`, or `{ node?, edge? }` with type
     /// names from `types`.
     pub hide: JsValue,
@@ -176,10 +282,61 @@ pub struct Options {
     /// `focus` only: `"hops"` (the default), `"degree"` or `"pagerank"` sets each node's ring.
     #[wasm_bindgen(js_name = focusRings)]
     pub focus_rings: Option<String>,
+    /// The node to start from: the middle of `focus`, the root of `tree`, `radial` and `balloon`, the start of
+    /// `circle`'s order. Unset, the top node by PageRank. The other presets refuse it.
+    #[wasm_bindgen(js_name = mainNode)]
+    pub main_node: Option<u32>,
+    /// `focus` only: the weight of the term that holds each node on its ring, per node; 50,000 when unset.
+    #[wasm_bindgen(js_name = ringWeight)]
+    pub ring_weight: Option<f32>,
+    /// `grouped` only: the weight of the term that holds each group in its region, per node; 10,000,000 when unset.
+    #[wasm_bindgen(js_name = groupWeight)]
+    pub group_weight: Option<f32>,
+}
+
+/// The budget from `"auto"` or a positive whole number of work units; unset is `"auto"`.
+fn budget_of(value: &JsValue) -> Result<WorkBudget, KosmeoError> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(WorkBudget::Auto);
+    }
+    if value.as_string().as_deref() == Some("auto") {
+        return Ok(WorkBudget::Auto);
+    }
+    let Some(units) = value.as_f64() else {
+        return Err(KosmeoError::invalid(
+            "budget",
+            "budget is \"auto\" or a positive whole number of work units",
+        ));
+    };
+    if units >= 1.0 && units.fract() == 0.0 && units <= 9.0e15 {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a positive whole number below 2^53, checked just above"
+        )]
+        let units = units as u64;
+        return Ok(WorkBudget::Units(units));
+    }
+    Err(LayoutError::OptionOutOfRange {
+        option: "budget",
+        value: units,
+        range: "a whole number of work units above 0, or auto",
+    }
+    .into())
+}
+
+/// `classic`'s gravity from `"auto"` or a number; unset is `"auto"` (`None`).
+fn gravity_of(value: &JsValue) -> Result<Option<f64>, KosmeoError> {
+    if value.is_undefined() || value.is_null() || value.as_string().as_deref() == Some("auto") {
+        return Ok(None);
+    }
+    value.as_f64().map(Some).ok_or_else(|| {
+        KosmeoError::invalid("gravity", "gravity is \"auto\" or a number at least 0")
+    })
 }
 
 /// An auto switch from `true`, `false`, `"auto"`, `"on"` or `"off"`; unset is `"auto"`.
-fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, JsError> {
+fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoError> {
     if value.is_undefined() || value.is_null() {
         return Ok(Switch::Auto);
     }
@@ -187,25 +344,29 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, JsError> {
         return Ok(if on { Switch::On } else { Switch::Off });
     }
     let text = value.as_string().ok_or_else(|| {
-        JsError::new(&format!(
-            "{option} is true, false, \"auto\", \"on\" or \"off\""
-        ))
+        KosmeoError::invalid(
+            option,
+            &format!("{option} is true, false, \"auto\", \"on\" or \"off\""),
+        )
     })?;
     Ok(Switch::parse(option, &text)?)
 }
 
-/// What auto chose, as JSON: `{ engine, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth } | null, hide: { relayout, reason } | null,
-/// circle: { start, lift } | null, tree: { direction } | null }`.
-fn chosen_json(chosen: &Chosen, reason: &str) -> String {
+/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth } | null, hide: { relayout, reason } | null,
+/// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
+/// gravity: { value, auto } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
+fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let leaf = chosen
         .block_width
         .map_or("null".to_owned(), |w| format!("{{\"blockWidth\":{w}}}"));
     let bands = chosen
         .band_width
         .map_or("null".to_owned(), |w| format!("{{\"bandWidth\":{w}}}"));
-    let hide = chosen.hide_relayout.map_or("null".to_owned(), |relayout| {
-        format!("{{\"relayout\":{relayout},\"reason\":{}}}", quoted(reason))
-    });
+    let hide = match chosen.hide_relayout {
+        _ if !hidden => "null".to_owned(),
+        Some(relayout) => format!("{{\"relayout\":{relayout},\"reason\":{}}}", quoted(reason)),
+        None => format!("{{\"relayout\":null,\"reason\":{}}}", quoted(reason)),
+    };
     let circle = chosen.circle_start.map_or("null".to_owned(), |start| {
         format!(
             "{{\"start\":{},\"lift\":{}}}",
@@ -218,41 +379,77 @@ fn chosen_json(chosen: &Chosen, reason: &str) -> String {
         .map_or("null".to_owned(), |direction| {
             format!("{{\"direction\":{}}}", quoted(direction))
         });
+    let focus = chosen.focus_node.map_or("null".to_owned(), |node| {
+        format!(
+            "{{\"node\":{node},\"rings\":{}}}",
+            chosen.rings.unwrap_or(0)
+        )
+    });
+    // The source names the input field it came from, so `node_type` reads as the option's JS name
+    let grouped = chosen.group_source.map_or("null".to_owned(), |source| {
+        let source = if source == "node_type" {
+            "nodeType"
+        } else {
+            source
+        };
+        format!(
+            "{{\"source\":{},\"groups\":{}}}",
+            quoted(source),
+            chosen.groups.unwrap_or(0)
+        )
+    });
+    let budget = chosen.budget.map_or("null".to_owned(), |used| {
+        format!(
+            "{{\"units\":{},\"planned\":{},\"auto\":{},\"cut\":{}}}",
+            used.units, used.planned, used.auto, used.cut
+        )
+    });
+    let gravity = chosen.gravity.map_or("null".to_owned(), |used| {
+        format!("{{\"value\":{},\"auto\":{}}}", used.value, used.auto)
+    });
     format!(
-        "{{\"engine\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree}}}",
-        quoted(chosen.engine)
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity}}}",
+        quoted(chosen.engine),
+        quoted(chosen.place)
     )
 }
 
 /// `hide` as the engine takes it: the names resolved through `types`.
-fn hide_of(value: &JsValue, types: Option<&[String]>) -> Result<Hide, JsError> {
+fn hide_of(value: &JsValue, types: Option<&[String]>) -> Result<Hide, KosmeoError> {
+    let wrong = || {
+        KosmeoError::invalid(
+            "hide",
+            "hide is null, \"auto\" or { node?, edge? } with type names",
+        )
+    };
     if value.is_undefined() || value.is_null() {
         return Ok(Hide::None);
     }
     if let Some(text) = value.as_string() {
         return match text.as_str() {
             "auto" => Ok(Hide::Auto),
-            _ => Err(JsError::new(
-                "hide is null, \"auto\" or { node?, edge? } with type names",
-            )),
+            _ => Err(wrong()),
         };
     }
-    let index = |key: &str| -> Result<Option<u32>, JsError> {
-        let named = reflect_get(value, &JsValue::from_str(key)).map_err(|_| {
-            JsError::new("hide is null, \"auto\" or { node?, edge? } with type names")
-        })?;
+    let index = |key: &str| -> Result<Option<u32>, KosmeoError> {
+        let named = reflect_get(value, &JsValue::from_str(key)).map_err(|_| wrong())?;
         if named.is_undefined() || named.is_null() {
             return Ok(None);
         }
         let name = named
             .as_string()
-            .ok_or_else(|| JsError::new(&format!("hide.{key} is a type name")))?;
+            .ok_or_else(|| KosmeoError::invalid("hide", &format!("hide.{key} is a type name")))?;
         let at = types
             .and_then(|all| all.iter().position(|t| *t == name))
-            .ok_or_else(|| JsError::new(&format!("hide.{key}: no type named {name:?} in types")))?;
-        Ok(Some(
-            u32::try_from(at).map_err(|_| JsError::new("too many types"))?,
-        ))
+            .ok_or_else(|| {
+                KosmeoError::invalid(
+                    "hide",
+                    &format!("hide.{key}: no type named {name:?} in types"),
+                )
+            })?;
+        Ok(Some(u32::try_from(at).map_err(|_| {
+            KosmeoError::invalid("types", "too many types")
+        })?))
     };
     match (index("node")?, index("edge")?) {
         (None, None) => Ok(Hide::None),
@@ -302,11 +499,12 @@ impl Options {
     }
 }
 
-fn pairs(values: Option<Vec<f32>>, what: &str) -> Result<Option<Vec<[f32; 2]>>, JsError> {
+fn pairs(values: Option<Vec<f32>>, what: &str) -> Result<Option<Vec<[f32; 2]>>, KosmeoError> {
     match values {
-        Some(flat) if !flat.len().is_multiple_of(2) => Err(JsError::new(&format!(
-            "{what} are pairs: an even number of values"
-        ))),
+        Some(flat) if !flat.len().is_multiple_of(2) => Err(KosmeoError::invalid(
+            what,
+            &format!("{what} are pairs: an even number of values"),
+        )),
         Some(flat) => Ok(Some(flat.as_chunks::<2>().0.to_vec())),
         None => Ok(None),
     }
@@ -318,6 +516,7 @@ pub struct Layout {
     run: Box<dyn Engine>,
     done: bool,
     types: Vec<String>,
+    engine: &'static str,
 }
 
 #[wasm_bindgen]
@@ -327,13 +526,18 @@ impl Layout {
     ///
     /// # Errors
     ///
-    /// Throws for an odd-length edge or caption array, an unknown preset or motion, a `resultBudget` that isn't a
-    /// positive whole number, bad input, or a layout not built yet.
+    /// Throws a `KosmeoError` for an odd-length edge or caption array, an unknown preset, motion or hubs, a
+    /// `resultBudget` that isn't a positive whole number, a `budget` that is neither `"auto"` nor a positive whole
+    /// number (`OptionOutOfRange` for a number, `InvalidOption` for another type), bad input, or a layout not built yet. This is the only
+    /// call that throws: once a layout starts, `step`, `progress` and `result` don't.
     #[wasm_bindgen(constructor)]
-    pub fn new(node_count: u32, edges: &[u32], options: &Options) -> Result<Layout, JsError> {
+    pub fn new(node_count: u32, edges: &[u32], options: &Options) -> Result<Layout, KosmeoError> {
         let given = options.clone();
         if !edges.len().is_multiple_of(2) {
-            return Err(JsError::new("edges are pairs: an even number of values"));
+            return Err(KosmeoError::invalid(
+                "edges",
+                "edges are pairs: an even number of values",
+            ));
         }
         let hide = hide_of(&given.hide, given.types.as_deref())?;
         let input = GraphInput {
@@ -342,6 +546,7 @@ impl Layout {
             node_type: given.node_type,
             edge_type: given.edge_type,
             group: given.group,
+            weight: given.weights,
             ..GraphInput::new(node_count, edges.as_chunks::<2>().0.to_vec())
         };
         let defaults = LayoutOptions::named(given.preset.as_deref().unwrap_or("kosmeo"))?;
@@ -349,7 +554,7 @@ impl Layout {
             None => defaults.dimensions,
             Some(2) => Dimensions::Two,
             Some(3) => Dimensions::Three,
-            Some(_) => return Err(JsError::new("dimensions is 2 or 3")),
+            Some(_) => return Err(KosmeoError::invalid("dimensions", "dimensions is 2 or 3")),
         };
         let result_budget = match given.result_budget {
             Some(budget) if budget >= 1.0 && budget.fract() == 0.0 && budget <= 9.0e15 => {
@@ -361,7 +566,12 @@ impl Layout {
                 let checks = budget as u64;
                 checks
             }
-            Some(_) => return Err(JsError::new("resultBudget is a positive whole number")),
+            Some(_) => {
+                return Err(KosmeoError::invalid(
+                    "resultBudget",
+                    "resultBudget is a positive whole number",
+                ));
+            }
             None => defaults.result_budget,
         };
         let options = LayoutOptions {
@@ -375,10 +585,34 @@ impl Layout {
                 .transpose()?
                 .or(defaults.motion),
             max_iterations: given.max_iterations.or(defaults.max_iterations),
+            budget: budget_of(&given.budget)?,
             result_budget,
             project: given.project.unwrap_or(defaults.project),
             push_cap: given.push_cap,
             measures: given.measures,
+            atlas: Atlas {
+                hubs: given
+                    .hubs
+                    .as_deref()
+                    .map(str::parse)
+                    .transpose()?
+                    .unwrap_or(defaults.atlas.hubs),
+                cluster_separation: given
+                    .cluster_separation
+                    .unwrap_or(defaults.atlas.cluster_separation),
+                gravity: gravity_of(&given.gravity)?,
+                strong_gravity: given
+                    .strong_gravity
+                    .unwrap_or(defaults.atlas.strong_gravity),
+                edge_weight_influence: given
+                    .edge_weight_influence
+                    .unwrap_or(defaults.atlas.edge_weight_influence),
+                pack_components: given
+                    .pack_components
+                    .unwrap_or(defaults.atlas.pack_components),
+                pack_gap: given.pack_gap.unwrap_or(defaults.atlas.pack_gap),
+                theta: given.theta.unwrap_or(defaults.atlas.theta),
+            },
             previous: given.previous,
             pinned: given
                 .pinned
@@ -390,6 +624,12 @@ impl Layout {
                 .map(str::parse)
                 .transpose()?
                 .unwrap_or(defaults.move_kind),
+            place: given
+                .place
+                .as_deref()
+                .map(str::parse)
+                .transpose()?
+                .unwrap_or(defaults.place),
             tree_style: given
                 .tree_style
                 .as_deref()
@@ -434,7 +674,12 @@ impl Layout {
                     let checks = checks as u64;
                     checks
                 }
-                Some(_) => return Err(JsError::new("hideScoreBudget is a whole number")),
+                Some(_) => {
+                    return Err(KosmeoError::invalid(
+                        "hideScoreBudget",
+                        "hideScoreBudget is a whole number",
+                    ));
+                }
                 None => defaults.hide_score_budget,
             },
             simplex_up_to: given.simplex_up_to.unwrap_or(defaults.simplex_up_to),
@@ -457,6 +702,9 @@ impl Layout {
                 .transpose()?
                 .unwrap_or(defaults.tree_direction),
             derived_cap: given.derived_cap.unwrap_or(defaults.derived_cap),
+            main_node: given.main_node.or(defaults.main_node),
+            ring_weight: given.ring_weight.or(defaults.ring_weight),
+            group_weight: given.group_weight.or(defaults.group_weight),
             focus_rings: given
                 .focus_rings
                 .as_deref()
@@ -466,7 +714,12 @@ impl Layout {
             frame: match (given.frame_width, given.frame_height) {
                 (Some(width), Some(height)) => Some([width, height]),
                 (None, None) => None,
-                _ => return Err(JsError::new("frameWidth and frameHeight go together")),
+                _ => {
+                    return Err(KosmeoError::invalid(
+                        "frameWidth",
+                        "frameWidth and frameHeight go together",
+                    ));
+                }
             },
             ..defaults
         };
@@ -475,13 +728,52 @@ impl Layout {
             run,
             done: false,
             types: given.types.unwrap_or_default(),
+            engine: kosmeo::engine_of(&options, node_count),
         })
+    }
+
+    /// The engine that runs the layout, as `result().chosen.engine` names it: `"energy"` (`step(1)` is one annealing
+    /// move), `"multilevel"` (`step(1)` is one force iteration) or `"layered"` (placed at create).
+    #[wasm_bindgen(
+        getter,
+        unchecked_return_type = "\"energy\" | \"multilevel\" | \"layered\""
+    )]
+    pub fn engine(&self) -> String {
+        self.engine.to_owned()
     }
 
     /// Runs up to `n` steps; returns `true` once the layout is done.
     pub fn step(&mut self, n: u32) -> bool {
         self.done = self.run.step(n).done;
         self.done
+    }
+
+    /// How far the run is: `{ fraction, iterations, expectedIterations, level, levels }`. `fraction` climbs from 0 to
+    /// exactly 1 once `step` returns `true`: work units done over units planned, never time. `expectedIterations`
+    /// follows the plan when the engine knows it, else `null`; `level` and `levels` are the force engine's (the
+    /// coarsest is 0).
+    #[wasm_bindgen(
+        unchecked_return_type = "{ fraction: number; iterations: number; expectedIterations: number | null; level: number; levels: number }"
+    )]
+    pub fn progress(&self) -> JsValue {
+        let progress = self.run.progress();
+        let object = json_parse("{}");
+        let expected = progress
+            .expected_iterations
+            .map_or(JsValue::NULL, |e| JsValue::from_f64(f64::from(e)));
+        for (key, value) in [
+            ("fraction", JsValue::from_f64(f64::from(progress.fraction))),
+            (
+                "iterations",
+                JsValue::from_f64(f64::from(progress.iterations)),
+            ),
+            ("expectedIterations", expected),
+            ("level", JsValue::from_f64(f64::from(progress.level))),
+            ("levels", JsValue::from_f64(f64::from(progress.levels))),
+        ] {
+            reflect_set(&object, &JsValue::from_str(key), &value);
+        }
+        object
     }
 
     /// The current positions, `dimensions` floats per node, as a copy the worker can transfer. These are the
@@ -518,7 +810,12 @@ impl Layout {
             opacity: result.opacity,
             derived: result.derived.into_iter().flatten().collect(),
             group_bounds: result.group_bounds,
-            chosen_json: chosen_json(&result.chosen, result.drawn_reason),
+            group: result.group,
+            chosen_json: chosen_json(
+                &result.chosen,
+                result.drawn_reason,
+                !result.hidden.is_empty(),
+            ),
             drawn_as: result.drawn_as.to_owned(),
             drawn_reason: result.drawn_reason.to_owned(),
             hidden_json: hidden,
@@ -572,6 +869,7 @@ pub struct Finished {
     /// Why it was drawn as another preset; empty when it wasn't.
     #[wasm_bindgen(js_name = drawnReason)]
     pub drawn_reason: String,
+    group: Option<Vec<u32>>,
     hidden_json: Option<String>,
     candidates_json: String,
     hidden_types_json: String,
@@ -590,6 +888,12 @@ impl Finished {
             .map_or(JsValue::NULL, json_parse)
     }
 
+    /// `grouped`: per node, its group number, the index of its box in `groupBounds`; `null` for the other presets.
+    #[wasm_bindgen(getter, unchecked_return_type = "Uint32Array | null")]
+    pub fn group(&self) -> JsValue {
+        self.group.as_deref().map_or(JsValue::NULL, uint32_array)
+    }
+
     /// With `hide: "auto"`: every type scored, best first, each `{ kind, type, score, hiddenNodes, eligible }`; also when
     /// nothing was hidden. Empty otherwise.
     #[wasm_bindgen(getter, js_name = hideCandidates)]
@@ -606,7 +910,12 @@ impl Finished {
 
     /// What the automatic settings chose, to read or to pin for a reproducible run: `{ engine: "energy" |
     /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth } |
-    /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null }`. Each part is set by the layouts it applies to.
+    /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
+    /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
+    /// units, planned, auto, cut } | null, gravity: { value, auto } | null }`. Each part is set by the layouts it
+    /// applies to; `budget` by the iterative ones: the units spent (exact), the units planned, whether the budget was
+    /// `"auto"`, and whether the budget, not convergence, ended the run; `gravity` by `classic`: the gravity it ran
+    /// with and whether it was `"auto"`.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)

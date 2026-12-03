@@ -23,11 +23,10 @@ pub mod forces;
 pub mod run;
 pub mod space;
 
-use kosmeo_core::geometry::Point;
-use kosmeo_core::math;
+use kosmeo_core::project::PACK_GAP;
 use kosmeo_core::warm::Warm;
 use kosmeo_core::{
-    Dimensions, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start,
+    Dimensions, Engine, GraphInput, LayoutError, LayoutOptions, Place, Preset, Result, Start,
 };
 
 use crate::forces::fa2::{Motion, Settings};
@@ -60,6 +59,12 @@ fn dense_work(n: usize, m: usize) -> u64 {
     let work = (CLASSIC_WORK as f64 * factor) as u64;
     work
 }
+pub use kosmeo_core::options::AUTO_UNITS;
+
+/// `place: "new"`: the new nodes relax for at most this many iterations (unless `max_iterations` says otherwise),
+/// stopping sooner when their mean move falls below [`CLASSIC_TOLERANCE`]; a numeric `budget` caps it too.
+pub const PLACE_CAP: u32 = 100;
+
 /// ForceAtlas2's typical edge length at scaling 10, in its own units (18 to 35 on the lab graphs): a given start's mean
 /// edge length is read as this, and it is the unit of a graph without edges.
 pub const CLASSIC_UNIT: f64 = 25.0;
@@ -84,8 +89,9 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// Starts a layout of `input` with the force engine. It honours `dimensions` (3 lays out in space with an octree,
 /// from grafeo-ui's ball start), `edge_length` (the mean edge length of the result before the room growth), `seed`,
 /// `start` (given positions are read up to scale and run once, without coarsening), `max_iterations` (per level and
-/// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area). It
-/// ignores `shape`, `compactness`, `dials`, `weights`, `steps_per_node` and `move_cap`.
+/// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area). On
+/// `classic` it also honours the edge weights of the input and the ForceAtlas2 options in `atlas`; `multilevel` ignores those options and refuses edge weights. It ignores `shape`,
+/// `compactness`, `dials`, `weights`, `steps_per_node` and `move_cap`.
 ///
 /// In 3D, `previous` and `pinned` are a start: nodes with a previous position start there and pinned ones stay there
 /// exactly, the others start in the ball, and the result stays in the caller's coordinates, but without the plane's
@@ -100,6 +106,12 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
     let layout = options.preset.name();
     if let Some(option) = unsupported(options) {
         return Err(LayoutError::Unsupported { option, layout });
+    }
+    if input.weight.is_some() && options.preset != Preset::Classic {
+        return Err(LayoutError::Unsupported {
+            option: "weight",
+            layout,
+        });
     }
     let n = input.node_count as usize;
     // A given start or a warm start is run once, without coarsening
@@ -249,21 +261,40 @@ fn start<const D: usize>(
                     Some(kosmeo_core::Motion::Smooth) => Motion::Smooth,
                     None => Motion::Fast,
                 },
+                hubs: options.atlas.hubs,
+                cluster_separation: options.atlas.cluster_separation,
+                gravity: options
+                    .atlas
+                    .gravity
+                    .unwrap_or(kosmeo_core::options::AUTO_GRAVITY),
+                strong_gravity: options.atlas.strong_gravity,
+                edge_weight_influence: options.atlas.edge_weight_influence,
+                theta: options.atlas.theta,
                 ..Settings::inferred(n)
             }),
             begin,
             coarsest: coarsen::COARSEST,
             candidates,
-            stop: Stop {
-                tolerance: CLASSIC_TOLERANCE,
-                cap: options.max_iterations.unwrap_or(CLASSIC_CAP),
-                work: options
-                    .max_iterations
-                    .is_none()
-                    .then_some((dense_work(n, input.edges.len()), CLASSIC_FLOOR)),
+            // Placing only the new nodes: one short relax, no work cap by node count
+            stop: if options.place == Place::New {
+                Stop {
+                    tolerance: CLASSIC_TOLERANCE,
+                    cap: options.max_iterations.unwrap_or(PLACE_CAP),
+                    work: None,
+                }
+            } else {
+                Stop {
+                    tolerance: CLASSIC_TOLERANCE,
+                    cap: options.max_iterations.unwrap_or(CLASSIC_CAP),
+                    work: options
+                        .max_iterations
+                        .is_none()
+                        .then_some((dense_work(n, input.edges.len()), CLASSIC_FLOOR)),
+                }
             },
             unit: CLASSIC_UNIT,
             space: Space::default(),
+            budget: options.budget,
         },
         Preset::Multilevel => Plan {
             model: Model::Spring,
@@ -277,6 +308,7 @@ fn start<const D: usize>(
             },
             unit: MULTILEVEL_UNIT,
             space: Space::default(),
+            budget: options.budget,
         },
         _ => {
             return Err(LayoutError::NotImplemented {
@@ -294,20 +326,20 @@ fn start<const D: usize>(
             frame: options.frame.map(|frame| frame.map(f64::from)),
             push_cap: options.push_cap.map(f64::from),
             measures: options.measures.unwrap_or(options.frame.is_none()),
+            // The ForceAtlas2 options are `classic`'s; `multilevel` always packs at the default gap
+            pack: match options.preset {
+                Preset::Classic => options
+                    .atlas
+                    .pack_components
+                    .then_some(options.atlas.pack_gap),
+                _ => Some(PACK_GAP),
+            },
         },
         options.seed,
     )))
 }
 
-/// grafeo-ui's seed spiral: node i at radius 10 sqrt(i), turned by the golden angle (2.39996 radians) each node.
-pub fn spiral(n: usize) -> Vec<Point> {
-    (0..n)
-        .map(|i| {
-            let (radius, turn) = (10.0 * (i as f64).sqrt(), i as f64 * 2.39996);
-            [radius * math::cos(turn), radius * math::sin(turn)]
-        })
-        .collect()
-}
+pub use kosmeo_core::geometry::spiral;
 
 /// The first option set that this engine doesn't honour yet.
 fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
@@ -326,6 +358,11 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
         // In space: no frame to fill (the camera fits a ball), and no rings to seed around an anchor yet
         ("frame", space && options.frame.is_some()),
         ("anchor", space && options.anchor.is_some()),
+        // Placing only the new nodes needs the plane's rings and the `classic` forces' held nodes
+        (
+            "place",
+            options.place == Place::New && (space || options.preset == Preset::Multilevel),
+        ),
         ("main_node", options.main_node.is_some()),
         ("hide", options.hide != Hide::None),
     ]

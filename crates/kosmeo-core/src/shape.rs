@@ -16,7 +16,7 @@ pub enum Shape {
     Circle,
     /// A square (a cube in 3D).
     Square,
-    /// An equilateral triangle, apex up (y grows down).
+    /// An equilateral triangle, apex up (y grows up, as in every position kosmeo gives).
     Triangle,
     /// A rectangle of this width over height.
     Rectangle {
@@ -57,7 +57,7 @@ impl Shape {
             Self::Triangle => {
                 let half = 3.0_f64.sqrt() / 2.0;
                 let inradius = 1.0 / (3.0 * 3.0_f64.sqrt()).sqrt();
-                y.max(half * x - 0.5 * y).max(-half * x - 0.5 * y) / inradius
+                (-y).max(half * x + 0.5 * y).max(-half * x + 0.5 * y) / inradius
             }
             Self::Rectangle { aspect } => {
                 let r = aspect.sqrt();
@@ -78,9 +78,11 @@ mod tests {
         assert!(close(Shape::Square.gauge(0.5, 0.2)));
         assert!(close(Shape::Rectangle { aspect: 4.0 }.gauge(1.0, 0.0)));
         assert!(close(Shape::Rectangle { aspect: 4.0 }.gauge(0.0, 0.25)));
-        // The triangle's bottom edge lies at its inradius below the centroid
+        // Apex up in y-up positions: the flat bottom edge lies its inradius below the centroid, the apex twice that above
         let inradius = 1.0 / (3.0 * 3.0_f64.sqrt()).sqrt();
-        assert!(close(Shape::Triangle.gauge(0.0, inradius)));
+        assert!(close(Shape::Triangle.gauge(0.0, -inradius)));
+        assert!(close(Shape::Triangle.gauge(0.0, 2.0 * inradius)));
+        assert!(Shape::Triangle.gauge(0.0, inradius) < 1.0);
     }
 
     #[test]

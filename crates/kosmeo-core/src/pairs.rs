@@ -52,7 +52,12 @@ fn breadth_first(graph: &Graph, source: usize, row: &mut [u16]) {
 impl Pairs {
     /// The pairs for this graph: every pair below [`EXACT_BELOW`] nodes, edges and [`PIVOTS`] pivots from there up.
     pub fn of(graph: &Graph) -> Self {
-        if graph.node_count() < EXACT_BELOW {
+        Self::exact_below(graph, EXACT_BELOW)
+    }
+
+    /// [`Pairs::of`] with `exact_below` in place of [`EXACT_BELOW`].
+    pub fn exact_below(graph: &Graph, exact_below: usize) -> Self {
+        if graph.node_count() < exact_below {
             Self::all(graph)
         } else {
             Self::pivots(graph, PIVOTS)

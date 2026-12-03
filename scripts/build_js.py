@@ -7,8 +7,12 @@ bundler target into <pkg>/js and turn the module into JavaScript with binaryen's
 - makes the glue's memory views follow wasm2js's memory: a WASM memory that grows detaches its old buffer, which
   wasm-bindgen's view caches watch for; wasm2js's grows into a new buffer and leaves the old one attached, so the
   caches would keep writing into the old one;
-- writes `js/index.js` (the WASM build's API: `init()` resolves at once) and the package's main entry `index.js`,
-  which loads the WASM build and switches to the JS build when the page refuses WebAssembly.
+- writes `js/index.js` (the WASM build's API: `init()` resolves at once), `wasm.js` (the WASM build, `kosmeo/wasm`),
+  `asset/index.js` (the WASM build with its module as a file, `kosmeo/asset`) and the package's main entry `index.js`, which loads the WASM build and switches to the JS build when the page refuses
+  WebAssembly. `js/index.js` and `wasm.js` hand out an `Options` that refuses a value of the wrong type, which the
+  generated setters would coerce (a string seed to 0, any string to `true`);
+- copies the runner (`crates/bindings/wasm/runner.js`, written by hand) into the package, and has each entry export
+  `runLayout` bound to its own `Layout`.
 
 Every patch must find its pattern, so a wasm-bindgen upgrade that changes the glue fails here, not in a browser.
 
@@ -16,6 +20,7 @@ Usage: python scripts/build_js.py <pkg-dir>
 """
 
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -27,13 +32,20 @@ def patch(path: Path, pattern: str, replacement: str, at_least: int = 1) -> None
     source = path.read_text(encoding="utf-8")
     patched, count = re.subn(pattern, replacement, source)
     if count < at_least:
-        sys.exit(f"{path}: pattern {pattern!r} found {count} times, expected {at_least}; check the wasm-bindgen version")
+        sys.exit(
+            f"{path}: pattern {pattern!r} found {count} times, expected {at_least}; check the wasm-bindgen version"
+        )
     path.write_text(patched, encoding="utf-8")
 
 
 patch(js / "kosmeo.js", r'"\./kosmeo_bg\.wasm"', '"./kosmeo_bg.wasm.js"')
 # The typed-array views: renew when the memory's buffer is another one, not only when it was detached
-patch(js / "kosmeo_bg.js", r"(cached\w+Memory0)\.byteLength === 0", r"\1.buffer !== wasm.memory.buffer", at_least=3)
+patch(
+    js / "kosmeo_bg.js",
+    r"(cached\w+Memory0)\.byteLength === 0",
+    r"\1.buffer !== wasm.memory.buffer",
+    at_least=3,
+)
 patch(
     js / "kosmeo_bg.js",
     r"cachedDataViewMemory0\.buffer\.detached === true \|\| \(cachedDataViewMemory0\.buffer\.detached === undefined && "
@@ -43,26 +55,236 @@ patch(
 for leftover in ["kosmeo_bg.wasm", "kosmeo_bg.wasm.d.ts", "stripped.wasm"]:
     (js / leftover).unlink(missing_ok=True)
 
+# The error guard both entries export: a plain check of name and code, so it holds across realms (a worker's errors)
+IS_KOSMEO_ERROR = """
+/** Whether `e` is an error kosmeo threw: named "KosmeoError", with a string `code` and a `detail` object. */
+export function isKosmeoError(e) {
+  return (
+    typeof e === "object" && e !== null && e.name === "KosmeoError" && typeof e.code === "string" &&
+    typeof e.detail === "object" && e.detail !== null
+  );
+}
+"""
+CODES = [
+    "EdgeOutOfRange",
+    "LengthMismatch",
+    "DialOutOfRange",
+    "OptionOutOfRange",
+    "Unsupported",
+    "TooLarge",
+    "NotImplemented",
+    "EngineNotEnabled",
+    "NoPrevious",
+    "UnknownName",
+    "UnknownPreset",
+    "UnknownTerm",
+    "InvalidOption",
+]
+ERROR_TYPES = f"""
+/** A KosmeoError's `code`: the Rust error's variant, or "InvalidOption" for an option of the wrong shape or type. */
+export type KosmeoErrorCode = {" | ".join(f'"{code}"' for code in CODES)};
+/** What the Layout constructor throws; once a layout starts, nothing throws. */
+export interface KosmeoError extends Error {{
+  name: "KosmeoError";
+  code: KosmeoErrorCode;
+  /** The error's values by name, such as `{{ layout, limit, nodeCount }}` for TooLarge or `{{ option }}` for InvalidOption. */
+  detail: Record<string, unknown>;
+}}
+/** Whether `e` is an error kosmeo threw. */
+export function isKosmeoError(e: unknown): e is KosmeoError;
+"""
+
+# Each Options setter's declared type, read from the declarations so it follows the Rust fields; the `any` ones
+# (budget, gravity, hide, hideRelayout, leafStacking, subtreeRows) are checked in Rust
+declared = re.search(
+    r"export class Options \{(.*?)\n\}",
+    (pkg / "kosmeo.d.ts").read_text(encoding="utf-8"),
+    re.DOTALL,
+)
+if declared is None:
+    sys.exit(f"{pkg / 'kosmeo.d.ts'}: no Options class; check the wasm-bindgen version")
+KINDS = {
+    name: kind.replace(" | null | undefined", "")
+    for name, kind in re.findall(r"set (\w+)\(value: ([^)]+)\);", declared.group(1))
+}
+if len(KINDS) < 40:
+    sys.exit(
+        f"{pkg / 'kosmeo.d.ts'}: {len(KINDS)} Options setters found, expected 40 or more"
+    )
+# The u32 fields, which the glue wraps with `>>> 0` (-1 to 4294967295, 1.5 to 1): an integer in range or refused
+glue = (pkg / "kosmeo.js").read_text(encoding="utf-8")
+U32 = re.findall(
+    r"\n    set (\w+)\(arg0\) \{\n[^\n]*\(arg0\) >>> 0\);\n    \}",
+    glue[glue.index("export class Options") :],
+)
+if len(U32) < 10:
+    sys.exit(
+        f"{pkg / 'kosmeo.js'}: {len(U32)} u32 Options setters found, expected 10 or more"
+    )
+INTEGER = "integer 0..4294967295"
+KINDS.update(dict.fromkeys(U32, INTEGER))
+KIND_TABLE = ",\n".join(f'  {name}: "{kind}"' for name, kind in sorted(KINDS.items()))
+GUARD = (
+    """
+// The declared type of every Options field the glue would coerce instead of refusing
+const KINDS = {
+"""
+    + KIND_TABLE
+    + """,
+};
+const fits = (value, kind) => {
+  if (kind === "number" || kind === "boolean" || kind === "string") return typeof value === kind;
+  if (kind === "integer 0..4294967295") return Number.isSafeInteger(value) && value >= 0 && value <= 4294967295;
+  if (kind === "string[]") return Array.isArray(value) && value.every((v) => typeof v === "string");
+  // "Float32Array | number[]" and the like; the tag, not instanceof, so arrays from another realm count
+  const array = kind.split(" | ")[0];
+  return Object.prototype.toString.call(value) === `[object ${array}]` || (Array.isArray(value) && value.every((v) => typeof v === "number"));
+};
+// Options with every typed field checked before the glue's setter: a wrong type throws an InvalidOption KosmeoError
+const guarded = (Raw) => {
+  class Options extends Raw {}
+  for (const [name, kind] of Object.entries(KINDS)) {
+    const own = Object.getOwnPropertyDescriptor(Raw.prototype, name);
+    Object.defineProperty(Options.prototype, name, {
+      configurable: true,
+      get: own.get,
+      set(value) {
+        if (value != null && !fits(value, kind)) {
+          const got = Array.isArray(value) ? "an array of other values" : typeof value;
+          throw Object.assign(new Error(`invalid option ${name}: expected ${kind}, got ${got}`), {
+            name: "KosmeoError",
+            code: "InvalidOption",
+            detail: { option: name, expected: kind },
+          });
+        }
+        own.set.call(this, value);
+      },
+    });
+  }
+  return Options;
+};
+"""
+)
+
+# The runner, one hand-written module the three entries share
+shutil.copyfile(
+    Path(__file__).parent.parent / "crates/bindings/wasm/runner.js", pkg / "runner.js"
+)
+RUNNER_TYPES = """
+/** How far a run is, as `Layout.progress()` gives it. */
+export interface Progress {
+  fraction: number;
+  iterations: number;
+  expectedIterations: number | null;
+  level: number;
+  levels: number;
+}
+/** A frame of a run: the positions as `Layout.positions()` gives them (a copy, to transfer), and the progress. */
+export interface Frame {
+  positions: Float32Array;
+  progress: Progress;
+}
+/** How runLayout runs a layout. */
+export interface RunOptions {
+  /** Milliseconds of work between yields to the event loop, a finite number; 6 unless set. */
+  sliceMs?: number;
+  /** Called with a frame at most every `frameMs` and always at a level change. */
+  onFrame?: (frame: Frame) => void;
+  /** The least milliseconds between frames; 100 unless set. */
+  frameMs?: number;
+  /** `false`: no `onFrame` calls, the same slicing; `true` unless set. */
+  frames?: boolean;
+  /** Aborting stops the run at the next chunk and rejects with a DOMException named "AbortError". */
+  signal?: AbortSignal;
+  /** The positions to start from, passed as `previous` with no pins (`classic`); other presets refuse it. */
+  resumeFrom?: Float32Array | number[] | null;
+}
+/**
+ * Lays out a graph in slices, yielding to the event loop between them: the constructor's arguments, then how to run.
+ * Resolves to the same result as `new Layout(...)`, stepped to done, `result()`; the caller frees it. Rejects with the
+ * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite), or with an AbortError.
+ */
+export function runLayout(
+  nodeCount: number,
+  edges: Uint32Array | number[],
+  options: import("./kosmeo.js").Options,
+  run?: RunOptions,
+): Promise<import("./kosmeo.js").LayoutResult>;
+"""
+
 (js / "index.js").write_text(
     """// The plain-JavaScript build of kosmeo (wasm2js), for pages that refuse WebAssembly: the same API and the same
 // bytes as the WASM build, about 1.8 times slower. init() resolves at once; there is no module to instantiate.
-export { Layout, LayoutResult, Options } from "./kosmeo.js";
+import { Layout, Options as Raw } from "./kosmeo.js";
+import { runner } from "../runner.js";
+export { Layout, LayoutResult } from "./kosmeo.js";
 
 export default async function init() {}
-""",
+"""
+    + GUARD
+    + """export const Options = guarded(Raw);
+export const runLayout = runner(() => Layout);
+"""
+    + IS_KOSMEO_ERROR,
     encoding="utf-8",
 )
 (js / "index.d.ts").write_text(
     """export { Layout, LayoutResult, Options } from "./kosmeo.js";
 /** Resolves at once: the JavaScript build has no module to instantiate. */
 export default function init(): Promise<void>;
-""",
+"""
+    + ERROR_TYPES
+    + RUNNER_TYPES,
     encoding="utf-8",
+)
+
+
+def wasm_entry(path: Path, about: str, runner: str) -> None:
+    """A WASM entry over the glue beside it: the glue's API, with an Options that refuses a wrong type."""
+    path.write_text(
+        f"""// {about}
+import {{ Layout, Options as Raw }} from "./kosmeo.js";
+import {{ runner }} from "{runner}";
+export * from "./kosmeo.js";
+export {{ default }} from "./kosmeo.js";
+"""
+        + GUARD
+        + """export const Options = guarded(Raw);
+// Like the classes, it needs init() to have resolved
+export const runLayout = runner(() => Layout);
+"""
+        + IS_KOSMEO_ERROR,
+        encoding="utf-8",
+    )
+    path.with_name(path.stem + ".d.ts").write_text(
+        """export * from "./kosmeo.js";
+export { default } from "./kosmeo.js";
+"""
+        + ERROR_TYPES
+        + RUNNER_TYPES,
+        encoding="utf-8",
+    )
+
+
+wasm_entry(
+    pkg / "wasm.js",
+    "The WASM build of kosmeo on its own (`kosmeo/wasm`), the module inlined as base64.",
+    "./runner.js",
+)
+# `kosmeo/asset`: the same build with the module as a file beside the glue (build-wasm copies both into asset/).
+# init() fetches it with WebAssembly.instantiateStreaming, falling back to arrayBuffer() where the server's MIME type
+# isn't application/wasm; a worker then skips the decoding of about 1 MB of base64 before its first step
+wasm_entry(
+    pkg / "asset" / "index.js",
+    "The WASM build of kosmeo with its module as a separate file (`kosmeo/asset`): init() fetches `kosmeo_bg.wasm`\n"
+    "// beside this file, or takes `{ module_or_path }` (a URL, a Response, or the bytes, as in Node).",
+    "../runner.js",
 )
 (pkg / "index.js").write_text(
     """// The kosmeo entry. init() loads the WASM build; where the page refuses WebAssembly (a Content-Security-Policy
 // without 'wasm-unsafe-eval', or no WebAssembly at all) it loads the plain-JavaScript build of the same engine
 // instead, which gives the same bytes, about 1.8 times slower. The classes are bound once init() resolves.
+import { runner } from "./runner.js";
 export let Layout, LayoutResult, Options;
 let loaded = null;
 let loading = null;
@@ -81,7 +303,7 @@ async function load(input) {
     wasm = false;
   }
   // Two literal imports, so bundlers see both builds
-  const build = wasm ? await import("./kosmeo.js") : await import("./js/index.js");
+  const build = wasm ? await import("./wasm.js") : await import("./js/index.js");
   await build.default(input);
   loaded = wasm ? "wasm" : "js";
   ({ Layout, LayoutResult, Options } = build);
@@ -92,7 +314,14 @@ export default function init(input) {
   loading ??= load(input);
   return loading;
 }
-""",
+
+// Bound to the classes init() loaded; before init() resolves there is no Options to pass, so it rejects
+export const runLayout = runner(() => {
+  if (!Layout) throw new Error("kosmeo: await init() before runLayout");
+  return Layout;
+});
+"""
+    + IS_KOSMEO_ERROR,
     encoding="utf-8",
 )
 (pkg / "index.d.ts").write_text(
@@ -104,8 +333,13 @@ export default function init(input) {
 export default function init(module_or_path?: unknown): Promise<void>;
 /** Which build init() loaded: "wasm" or "js"; null before it resolves. */
 export function backend(): "wasm" | "js" | null;
-""",
+"""
+    + ERROR_TYPES
+    + RUNNER_TYPES,
     encoding="utf-8",
 )
-size = sum((js / name).stat().st_size for name in ["kosmeo.js", "kosmeo_bg.js", "kosmeo_bg.wasm.js"])
+size = sum(
+    (js / name).stat().st_size
+    for name in ["kosmeo.js", "kosmeo_bg.js", "kosmeo_bg.wasm.js"]
+)
 print(f"  plain-JS build: {size} bytes")

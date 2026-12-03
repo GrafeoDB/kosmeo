@@ -79,3 +79,51 @@ def test_igraph_reads_sizes_and_edge_types_from_named_attributes():
         edge_types=[0, 1, 0],
     )["positions"]
     assert [tuple(p) for p in layout] == [tuple(p) for p in want]
+
+
+def test_both_adapters_read_edge_weights_from_a_named_attribute():
+    graph = nx.path_graph(6)
+    for i, (a, b) in enumerate(graph.edges):
+        graph.edges[a, b]["w"] = 1.0 + i
+    pos = kosmeo.networkx.layout(graph, preset="classic", weight="w")
+    want = kosmeo.layout(
+        6, list(graph.edges), preset="classic", edge_weights=[1.0, 2.0, 3.0, 4.0, 5.0]
+    )
+    assert [pos[node] for node in graph.nodes] == [tuple(p) for p in want["positions"]]
+    del graph.edges[2, 3]["w"]
+    with pytest.raises(ValueError, match="has no 'w'"):
+        kosmeo.networkx.layout(graph, preset="classic", weight="w")
+    g = ig.Graph(edges=list(graph.edges))
+    g.es["w"] = [1.0, 2.0, 3.0, 4.0, 5.0]
+    layout = kosmeo.igraph.layout(g, preset="classic", weight="w")
+    assert [tuple(p) for p in layout] == [tuple(p) for p in want["positions"]]
+    with pytest.raises(ValueError, match="edge 0 has no 'missing'") as missing:
+        kosmeo.igraph.layout(g, preset="classic", weight="missing")
+    assert vars(missing.value) == {"code": "InvalidOption", "detail": {"option": "weight"}}
+
+
+def test_both_adapters_pass_edge_weights_and_edge_types_on_and_refuse_them_twice():
+    graph = nx.path_graph(6)
+    weights = [1.0, 2.0, 3.0, 4.0, 5.0]
+    want = kosmeo.layout(6, list(graph.edges), preset="classic", edge_weights=weights)["positions"]
+    pos = kosmeo.networkx.layout(graph, preset="classic", edge_weights=weights)
+    assert [pos[node] for node in graph.nodes] == [tuple(p) for p in want]
+    g = ig.Graph(edges=list(graph.edges))
+    assert [tuple(p) for p in kosmeo.igraph.layout(g, preset="classic", edge_weights=weights)] == [
+        tuple(p) for p in want
+    ]
+    g.es["w"] = weights
+    g.es["kind"] = ["x"] * 5
+    for i, (a, b) in enumerate(graph.edges):
+        graph.edges[a, b].update(w=weights[i], kind="x")
+    for given in [
+        {"weight": "w", "edge_weights": weights},
+        {"edge_type": "kind", "edge_types": [0] * 5},
+    ]:
+        for adapter, drawn in [(kosmeo.networkx.layout, graph), (kosmeo.igraph.layout, g)]:
+            with pytest.raises(ValueError, match="not both") as twice:
+                adapter(drawn, preset="classic", **given)
+            assert vars(twice.value)["code"] == "InvalidOption"
+    # An explicit None is no value given
+    pos = kosmeo.networkx.layout(graph, preset="classic", weight="w", edge_weights=None)
+    assert [pos[node] for node in graph.nodes] == [tuple(p) for p in want]

@@ -35,6 +35,8 @@ pub struct Spring<const D: usize> {
     adaptive: bool,
     /// Per node, whether it stays where it is (a pinned node); empty when none does.
     fixed: Vec<bool>,
+    /// The force evaluations of the last iteration.
+    evaluations: u64,
 }
 
 impl<const D: usize> Spring<D> {
@@ -48,7 +50,13 @@ impl<const D: usize> Spring<D> {
             mass: vec![1.0; n],
             adaptive: true,
             fixed: Vec::new(),
+            evaluations: 0,
         }
+    }
+
+    /// The force evaluations of the last iteration: Barnes-Hut node-body pairs, plus one per node and one per edge.
+    pub fn evaluations(&self) -> u64 {
+        self.evaluations
     }
 
     /// A run whose step only cools, for a layout that has settled: no node travels more than `step / (1 - 0.9)`.
@@ -78,8 +86,9 @@ impl<const D: usize> Spring<D> {
             }
         }
         let pull = GRAVITY / count.sqrt();
+        let mut pairs = 0;
         for v in 0..p.len() {
-            let push = tree.repulsion(p, &self.mass, v, THETA);
+            let push = tree.repulsion_counted(p, &self.mass, v, THETA, &mut pairs);
             let mut force: [f64; D] = std::array::from_fn(|axis| {
                 REPULSION * push[axis] - pull * (p[v][axis] - centre[axis])
             });
@@ -121,6 +130,7 @@ impl<const D: usize> Spring<D> {
             self.step *= COOL;
         }
         self.energy = energy;
+        self.evaluations = pairs + (p.len() + graph.edge_count()) as u64;
         (moved, energy)
     }
 }

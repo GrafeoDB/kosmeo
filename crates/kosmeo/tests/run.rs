@@ -1,0 +1,371 @@
+//! The run's promises across every preset: refusals come at create, trivial graphs are done at create, progress
+//! climbs to exactly 1, and the chunks a caller steps in don't change the layout.
+
+#![cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
+
+use kosmeo::{
+    Dimensions, Engine, FocusRings, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Shape,
+    Switch,
+};
+
+/// A ring of 19 with a chord from every third node: crossings to remove, degree to rank, a tree to grow.
+fn ring() -> GraphInput {
+    let n = 19;
+    let mut edges: Vec<[u32; 2]> = (0..n).map(|v| [v, (v + 1) % n]).collect();
+    edges.extend((0..n).step_by(3).map(|v| [v, (v + 8) % n]));
+    GraphInput {
+        node_type: Some((0..n).map(|v| u32::from(v % 3 == 0)).collect()),
+        edge_type: Some((0..edges.len()).map(|e| u32::from(e >= 19)).collect()),
+        ..GraphInput::new(n, edges)
+    }
+}
+
+/// Every preset's options with a short schedule, so the sweep stays quick.
+fn quick(preset: Preset) -> LayoutOptions {
+    LayoutOptions {
+        steps_per_node: 19,
+        ..LayoutOptions::preset(preset)
+    }
+}
+
+/// A run to the end in steps of `chunk`, with its progress checked on the way: never falling, below 1 until done,
+/// exactly 1 then.
+fn finish(run: &mut Box<dyn Engine>, chunk: u32, what: &str) -> Vec<f32> {
+    let mut last = run.progress().fraction;
+    assert!((0.0..=1.0).contains(&last), "{what}: {last}");
+    for _ in 0..1_000_000 {
+        let step = run.step(chunk);
+        let now = run.progress();
+        assert_eq!(step.fraction, now.fraction, "{what}");
+        assert!(
+            now.fraction >= last,
+            "{what}: {} after {last}",
+            now.fraction
+        );
+        assert_eq!(step.done, now.fraction == 1.0, "{what}: {now:?}");
+        assert!(now.level < now.levels, "{what}: {now:?}");
+        last = now.fraction;
+        if step.done {
+            return run.result().positions;
+        }
+    }
+    panic!("{what} never finished");
+}
+
+#[test]
+fn trivial_graphs_are_done_at_create_on_every_preset() {
+    let graphs = [
+        ("no nodes", GraphInput::new(0, Vec::new())),
+        ("one node", GraphInput::new(1, Vec::new())),
+        ("one node with a loop", GraphInput::new(1, vec![[0, 0]])),
+        ("no edges", GraphInput::new(19, Vec::new())),
+    ];
+    for &preset in Preset::ALL {
+        for (what, input) in &graphs {
+            for hide in [Hide::None, Hide::Auto] {
+                let options = LayoutOptions {
+                    hide,
+                    ..LayoutOptions::preset(preset)
+                };
+                let typed = GraphInput {
+                    node_type: Some(vec![0; input.node_count as usize]),
+                    ..input.clone()
+                };
+                let label = format!("{preset:?} {what} {hide:?}");
+                let mut run = match kosmeo::create_layout(&typed, &options) {
+                    Ok(run) => run,
+                    Err(LayoutError::NotImplemented { .. }) => continue,
+                    Err(error) => panic!("{label}: {error}"),
+                };
+                assert_eq!(run.progress().fraction, 1.0, "{label}");
+                let step = run.step(1);
+                assert!(step.done, "{label}");
+                assert_eq!(step.fraction, 1.0, "{label}");
+                let result = run.result();
+                assert_eq!(result.positions.len(), 2 * input.node_count as usize);
+                assert!(result.positions.iter().all(|x| x.is_finite()), "{label}");
+                if input.node_count == 1 {
+                    assert_eq!(result.positions, [0.0, 0.0], "{label}");
+                }
+                assert_eq!(result.drawn_as, preset.name(), "{label}");
+                if input.node_count > 0 {
+                    match preset {
+                        Preset::Focus => assert_eq!(result.chosen.focus_node, Some(0), "{label}"),
+                        Preset::Grouped => assert!(result.chosen.groups.is_some(), "{label}"),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn edgeless_graphs_keep_their_nodes_apart() {
+    for preset in [Preset::Kosmeo, Preset::Classic, Preset::Multilevel] {
+        let result = kosmeo::layout(&GraphInput::new(19, Vec::new()), &quick(preset)).unwrap();
+        assert_eq!(result.measures.node_overlaps, 0, "{preset:?}");
+        assert_eq!(result.measures.steps, 0, "{preset:?}");
+    }
+}
+
+#[test]
+fn progress_climbs_to_exactly_one_on_every_preset() {
+    let input = ring();
+    for &preset in Preset::ALL {
+        for hide in [Hide::None, Hide::Auto] {
+            let options = LayoutOptions {
+                hide,
+                ..quick(preset)
+            };
+            let mut run = match kosmeo::create_layout(&input, &options) {
+                Ok(run) => run,
+                Err(LayoutError::NotImplemented { .. }) => continue,
+                Err(error) => panic!("{preset:?}: {error}"),
+            };
+            let before = run.progress();
+            finish(&mut run, 7, &format!("{preset:?} {hide:?}"));
+            let after = run.progress();
+            assert!(after.iterations >= before.iterations, "{preset:?}");
+        }
+    }
+}
+
+#[test]
+fn the_multilevel_engine_reports_its_levels_from_the_coarsest() {
+    let n = 319;
+    let edges: Vec<[u32; 2]> = (0..n)
+        .flat_map(|v| [[v, (v + 1) % n], [v, (v * 19 + 3) % n]])
+        .collect();
+    let input = GraphInput::new(n, edges);
+    let mut run =
+        kosmeo::create_layout(&input, &LayoutOptions::preset(Preset::Multilevel)).unwrap();
+    let first = run.progress();
+    assert!(first.levels > 1, "{first:?}");
+    assert_eq!(first.level, 0);
+    assert!(first.expected_iterations.is_some_and(|e| e > 0));
+    let mut seen = 0;
+    while !run.step(1).done {
+        let now = run.progress();
+        seen = seen.max(now.level);
+    }
+    assert_eq!(seen + 1, first.levels);
+}
+
+/// The options a caller may set on each engine, each accepted at create on the presets it applies to.
+fn accepted() -> Vec<(&'static str, LayoutOptions)> {
+    let base = LayoutOptions::default;
+    vec![
+        ("defaults", base()),
+        (
+            "frame and push",
+            LayoutOptions {
+                frame: Some([319.0, 188.0]),
+                push_cap: Some(0.5),
+                ..base()
+            },
+        ),
+        (
+            "no projection, no measures",
+            LayoutOptions {
+                project: false,
+                measures: Some(false),
+                ..base()
+            },
+        ),
+        (
+            "tiny result budget",
+            LayoutOptions {
+                result_budget: 3,
+                ..base()
+            },
+        ),
+        (
+            "compactness and shape",
+            LayoutOptions {
+                compactness: Some(1.0),
+                shape: Shape::Rectangle { aspect: 1.9 },
+                ..base()
+            },
+        ),
+        (
+            "main node and rings by rank",
+            LayoutOptions {
+                main_node: Some(3),
+                focus_rings: FocusRings::PageRank,
+                ring_weight: Some(0.0),
+                group_weight: Some(88.0),
+                ..base()
+            },
+        ),
+        (
+            "hide auto, relayouts on",
+            LayoutOptions {
+                hide: Hide::Auto,
+                hide_relayout: Switch::On,
+                ..base()
+            },
+        ),
+        (
+            "hide an edge type",
+            LayoutOptions {
+                hide: Hide::Types {
+                    node: None,
+                    edge: Some(1),
+                },
+                ..base()
+            },
+        ),
+        (
+            "3D",
+            LayoutOptions {
+                dimensions: Dimensions::Three,
+                ..base()
+            },
+        ),
+        (
+            "warm start, pinned",
+            LayoutOptions {
+                previous: Some((0..38).map(|i| (i * 19 % 88) as f32).collect()),
+                pinned: Some((0..19).map(|v| v % 3 == 0).collect()),
+                anchor: Some(0),
+                ..base()
+            },
+        ),
+        (
+            "leaf stacking and bands",
+            LayoutOptions {
+                leaf_stacking: Switch::On,
+                subtree_rows: Switch::On,
+                circle_lift: true,
+                ..base()
+            },
+        ),
+        (
+            "one iteration",
+            LayoutOptions {
+                max_iterations: Some(1),
+                ..base()
+            },
+        ),
+    ]
+}
+
+#[test]
+fn every_accepted_option_set_runs_to_the_end_without_failing() {
+    let graphs = [
+        ("ring", ring()),
+        ("no edges", GraphInput::new(19, Vec::new())),
+        ("one node", GraphInput::new(1, Vec::new())),
+    ];
+    let mut ran = 0;
+    for &preset in Preset::ALL {
+        for (what, options) in accepted() {
+            for (graph, input) in &graphs {
+                let options = LayoutOptions {
+                    preset,
+                    steps_per_node: 19,
+                    previous: options
+                        .previous
+                        .as_ref()
+                        .map(|p| p[..2 * input.node_count as usize].to_vec()),
+                    pinned: options
+                        .pinned
+                        .as_ref()
+                        .map(|p| p[..input.node_count as usize].to_vec()),
+                    anchor: options.anchor.filter(|_| input.node_count > 0),
+                    main_node: options.main_node.filter(|&v| v < input.node_count),
+                    ..options.clone()
+                };
+                // Refusals are allowed, at create only
+                let Ok(mut run) = kosmeo::create_layout(input, &options) else {
+                    continue;
+                };
+                let positions = finish(&mut run, 88, &format!("{preset:?} {what} {graph}"));
+                assert!(
+                    positions.iter().all(|x| x.is_finite()),
+                    "{preset:?} {what} {graph}"
+                );
+                ran += 1;
+            }
+        }
+    }
+    assert!(ran > 100, "{ran}");
+}
+
+#[test]
+fn a_main_node_past_the_last_node_is_refused_at_create_on_every_preset() {
+    for &preset in Preset::ALL {
+        let options = LayoutOptions {
+            main_node: Some(19),
+            ..LayoutOptions::preset(preset)
+        };
+        assert_eq!(
+            kosmeo::create_layout(&ring(), &options).err(),
+            Some(LayoutError::OptionOutOfRange {
+                option: "main_node",
+                value: 19.0,
+                range: "a node index below the node count"
+            }),
+            "{preset:?}"
+        );
+    }
+}
+
+/// The layout after `calls` calls of `step(chunk)`, or at the end if it comes first.
+fn after(preset: Preset, hide: Hide, chunk: u32, calls: u32) -> Vec<f32> {
+    let options = LayoutOptions {
+        hide,
+        ..quick(preset)
+    };
+    let mut run = kosmeo::create_layout(&ring(), &options).unwrap();
+    for _ in 0..calls {
+        if run.step(chunk).done {
+            break;
+        }
+    }
+    run.positions().to_vec()
+}
+
+#[test]
+fn the_chunks_a_run_is_stepped_in_never_change_its_result() {
+    for &preset in Preset::ALL {
+        for hide in [Hide::None, Hide::Auto] {
+            let options = LayoutOptions {
+                hide,
+                ..quick(preset)
+            };
+            let Ok(mut one) = kosmeo::create_layout(&ring(), &options) else {
+                continue;
+            };
+            let mut many = kosmeo::create_layout(&ring(), &options).unwrap();
+            let by_one = finish(&mut one, 1, "by one");
+            let by_many = finish(&mut many, 1000, "by many");
+            assert_eq!(by_one, by_many, "{preset:?} {hide:?}");
+        }
+    }
+}
+
+/// Where `step(1)` n times is `step(n)`: on the energy engine a step is one annealing move, and the layered engine and
+/// the circle are done at create. Not on the force engine, whose `step(n)` runs whole iterations until it has updated
+/// n nodes (one iteration at least), nor across the 2.5D mode's runs, where a call ends at the run that finishes in it.
+#[test]
+fn where_a_step_is_one_move_n_steps_of_one_are_one_step_of_n() {
+    for preset in [
+        Preset::Kosmeo,
+        Preset::Stress,
+        Preset::Focus,
+        Preset::Grouped,
+        Preset::Tree,
+        Preset::Layered,
+        Preset::Radial,
+        Preset::Balloon,
+        Preset::Circle,
+    ] {
+        assert_eq!(
+            after(preset, Hide::None, 1, 88),
+            after(preset, Hide::None, 88, 1),
+            "{preset:?}"
+        );
+    }
+}

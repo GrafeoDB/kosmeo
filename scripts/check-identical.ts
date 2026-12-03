@@ -5,14 +5,18 @@
 // and `key=value` options on their index line (JSON objects and comma lists included, for `hide`, `types` and the
 // type arrays). Run: node scripts/check-identical.ts DIR [ENTRY], ENTRY the build
 // to check (the WASM build `crates/bindings/wasm/pkg/kosmeo.js` unless given; `.../pkg/js/index.js` for the
-// plain-JavaScript build).
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+// plain-JavaScript build, `.../pkg/asset/index.js` for the entry with the module as a file).
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [dir, entry = "crates/bindings/wasm/pkg/kosmeo.js"]: [string, string] = process.argv.slice(2);
 const kosmeo = await import(pathToFileURL(resolve(entry)).href);
-await kosmeo.default();
+// kosmeo/asset fetches the .wasm beside it, which Node's fetch can't do from a file: URL: hand it a Response served
+// as application/wasm, so the result comes through WebAssembly.instantiateStreaming
+const wasmFile = join(dirname(resolve(entry)), "kosmeo_bg.wasm");
+const served = existsSync(wasmFile) && new Response(readFileSync(wasmFile), { headers: { "content-type": "application/wasm" } });
+await kosmeo.default(served ? { module_or_path: served } : undefined);
 // Read after init(): the main entry binds its classes then
 const { Layout, Options } = kosmeo;
 const fnv1a = (bytes: Uint8Array): string => {

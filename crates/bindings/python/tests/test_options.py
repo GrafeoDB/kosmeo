@@ -85,3 +85,224 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     assert lifted["chosen"]["circle"]["lift"] is True
     with pytest.raises(ValueError, match="hide_relayout"):
         kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
+
+
+def test_focus_and_grouped_lay_out_below_1000_nodes_and_report_what_they_chose():
+    focus = kosmeo.layout(4, EDGES, "focus", steps_per_node=30, exact_below=3)
+    assert focus["drawn_as"] == "focus" and focus["chosen"]["engine"] == "energy"
+    assert focus["chosen"]["focus"] == {"node": 2, "rings": 1}
+    assert focus["chosen"]["grouped"] is None
+    grouped = kosmeo.layout(4, EDGES, "grouped", steps_per_node=30, group=[19, 19, 3, 3])
+    assert grouped["chosen"]["grouped"] == {"source": "group", "groups": 2}
+    assert len(grouped["group_bounds"]) == 8 and grouped["chosen"]["focus"] is None
+    ring = [(v, (v + 1) % 1000) for v in range(1000)]
+    for preset in ("focus", "grouped"):
+        with pytest.raises(ValueError, match="999"):
+            kosmeo.layout(1000, ring, preset)
+        with pytest.raises(NotImplementedError, match="dimensions"):
+            kosmeo.layout(4, EDGES, preset, dimensions=3)
+
+
+def coded(raised):
+    """The `code` and `detail` kosmeo sets on the exceptions it raises."""
+    attributes = vars(raised.value)
+    return attributes["code"], attributes["detail"]
+
+
+def test_errors_carry_a_code_and_their_values():
+    ring = [(v, (v + 1) % 1000) for v in range(1000)]
+    with pytest.raises(ValueError) as too_large:
+        kosmeo.layout(1000, ring, "focus")
+    assert coded(too_large) == ("TooLarge", {"layout": "focus", "limit": 999, "node_count": 1000})
+    with pytest.raises(NotImplementedError) as unsupported:
+        kosmeo.layout(4, EDGES, "focus", dimensions=3)
+    assert coded(unsupported) == ("Unsupported", {"option": "dimensions", "layout": "focus"})
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
+    assert coded(unknown) == ("UnknownName", {"option": "hide_relayout", "name": "sometimes"})
+    with pytest.raises(ValueError) as invalid:
+        kosmeo.layout(4, EDGES, "classic", hide_relayout=3)
+    assert coded(invalid) == ("InvalidOption", {"option": "hide_relayout"})
+    with pytest.raises(ValueError) as out_of_range:
+        kosmeo.layout(4, EDGES, "focus", main_node=19)
+    code, detail = coded(out_of_range)
+    assert (code, detail["option"]) == ("OptionOutOfRange", "main_node")
+
+
+def test_on_progress_reports_a_climbing_fraction_that_ends_at_1():
+    seen = []
+    plain = kosmeo.layout(4, EDGES, "kosmeo", steps_per_node=3000)
+    out = kosmeo.layout(4, EDGES, "kosmeo", steps_per_node=3000, on_progress=seen.append)
+    assert out["positions"] == plain["positions"]
+    assert len(seen) > 1 and seen == sorted(seen) and seen[-1] == 1.0
+    assert all(0.0 <= f < 1.0 for f in seen[:-1])
+
+
+def test_grouped_reports_each_nodes_group_and_focus_takes_its_main_node_and_weights():
+    grouped = kosmeo.layout(4, EDGES, "grouped", steps_per_node=30, group=[19, 19, 3, 3])
+    assert grouped["group"] == [1, 1, 0, 0]
+    assert kosmeo.layout(4, EDGES, "tree")["group"] is None
+    focus = kosmeo.layout(4, EDGES, "focus", steps_per_node=30, main_node=3)
+    assert focus["chosen"]["focus"]["node"] == 3
+    weighted = kosmeo.layout(4, EDGES, "focus", steps_per_node=30, ring_weight=0.0)
+    assert weighted["positions"] != kosmeo.layout(4, EDGES, "focus", steps_per_node=30)["positions"]
+    with pytest.raises(ValueError, match="group_weight"):
+        kosmeo.layout(4, EDGES, "grouped", group_weight=-1.0)
+
+
+def test_trivial_graphs_are_laid_out_at_once():
+    for preset in ("kosmeo", "classic", "multilevel", "focus", "grouped", "tree", "circle"):
+        assert kosmeo.layout(1, [], preset)["positions"] == [[0.0, 0.0]]
+        assert kosmeo.layout(0, [], preset)["positions"] == []
+        assert len(kosmeo.layout(19, [], preset)["positions"]) == 19
+
+
+def test_budget_is_auto_or_a_positive_int_and_the_result_reports_the_work():
+    ring = [(v, (v + 1) % 400) for v in range(400)] + [(v, (v * 7 + 3) % 400) for v in range(400)]
+    auto = kosmeo.layout(400, ring, "classic", measures=False)["chosen"]["budget"]
+    assert set(auto) == {"units", "planned", "auto", "cut"}
+    assert auto["auto"] is True and auto["cut"] is False and auto["units"] > 0
+    cut = kosmeo.layout(400, ring, "classic", budget=50_000, measures=False)["chosen"]["budget"]
+    assert cut["cut"] is True and cut["auto"] is False and cut["units"] < auto["units"]
+    assert kosmeo.layout(4, EDGES, "tree", budget="auto")["chosen"]["budget"] is None
+    with pytest.raises(NotImplementedError) as unsupported:
+        kosmeo.layout(4, EDGES, "tree", budget=100)
+    assert coded(unsupported) == ("Unsupported", {"option": "budget", "layout": "tree"})
+    for value in [0, -3, 1.5, float("nan"), float("inf")]:
+        with pytest.raises(ValueError) as refused:
+            kosmeo.layout(4, EDGES, "classic", budget=value)
+        assert (coded(refused)[0], coded(refused)[1]["option"]) == ("OptionOutOfRange", "budget"), (
+            value
+        )
+    for value in ["soon", True, [100]]:
+        with pytest.raises(ValueError) as refused:
+            kosmeo.layout(4, EDGES, "classic", budget=value)
+        assert coded(refused) == ("InvalidOption", {"option": "budget"}), value
+
+
+def test_place_new_keeps_the_placed_nodes_still_and_is_reported():
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    first = kosmeo.layout(30, ring, "classic")["positions"]
+    grown = ring + [(0, v) for v in range(30, 36)]
+    previous = [tuple(q) for q in first] + [(float("nan"), float("nan"))] * 6
+    out = kosmeo.layout(36, grown, "classic", previous=previous, anchor=0, place="new")
+    assert out["positions"][:30] == first
+    assert out["chosen"]["place"] == "new"
+    assert kosmeo.layout(30, ring, "classic")["chosen"]["place"] == "all"
+    with pytest.raises(NotImplementedError) as off_classic:
+        kosmeo.layout(36, grown, "tree", previous=previous, place="new")
+    assert coded(off_classic) == ("Unsupported", {"option": "place", "layout": "tree"})
+    with pytest.raises(ValueError) as without:
+        kosmeo.layout(36, grown, "classic", place="new")
+    assert (coded(without)[0], coded(without)[1]["option"]) == ("OptionOutOfRange", "place")
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(36, grown, "classic", previous=previous, place="every")
+    assert coded(unknown) == ("UnknownName", {"option": "place", "name": "every"})
+
+
+def test_place_new_with_hide_keeps_the_hidden_nodes_and_reports_no_relayout():
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    typed = {"types": ["A", "B"], "hide": {"node": "B"}}
+    first = kosmeo.layout(30, ring, "classic", node_types=[v % 3 // 2 for v in range(30)], **typed)
+    grown = ring + [(0, v) for v in range(30, 36)]
+    previous = [tuple(q) for q in first["positions"]] + [(float("nan"), float("nan"))] * 6
+    out = kosmeo.layout(
+        36,
+        grown,
+        "classic",
+        previous=previous,
+        anchor=0,
+        place="new",
+        node_types=[v % 3 // 2 for v in range(30)] + [0, 1] * 3,
+        **typed,
+    )
+    assert out["positions"][:30] == first["positions"]
+    assert out["chosen"]["place"] == "new"
+    assert out["chosen"]["hide"]["relayout"] is None
+    assert out["hidden"]["type"] == "B"
+
+
+def test_forceatlas2_options_on_classic_and_their_refusals():
+    ring = [(v, (v + 1) % 40) for v in range(40)] + [(0, 20), (5, 25)]
+    plain = kosmeo.layout(40, ring, "classic")
+    assert plain["chosen"]["gravity"] == {"value": 0.05, "auto": True}
+    ones = kosmeo.layout(40, ring, "classic", edge_weights=[1.0] * len(ring))
+    assert ones["positions"] == plain["positions"], "all weights 1 is the unweighted layout"
+    for option, value in [
+        ("edge_weights", [3.0] + [1.0] * (len(ring) - 1)),
+        ("hubs", "outside"),
+        ("cluster_separation", 1.0),
+        ("gravity", 0.5),
+        ("strong_gravity", False),
+        ("theta", 0.5),
+    ]:
+        out = kosmeo.layout(40, ring, "classic", **{option: value})
+        assert out["positions"] != plain["positions"], option
+    assert kosmeo.layout(40, ring, "classic", gravity=0.5)["chosen"]["gravity"] == {
+        "value": 0.5,
+        "auto": False,
+    }
+    assert kosmeo.layout(4, EDGES, "tree")["chosen"]["gravity"] is None
+    with pytest.raises(NotImplementedError) as off_classic:
+        kosmeo.layout(4, EDGES, "kosmeo", edge_weights=[1.0] * 4)
+    assert coded(off_classic) == ("Unsupported", {"option": "weight", "layout": "kosmeo"})
+    for option, value in [
+        ("edge_weights", [1.0, -1.0, 1.0, 1.0]),
+        ("cluster_separation", 2.0),
+        ("gravity", -1.0),
+        ("edge_weight_influence", float("nan")),
+        ("pack_gap", float("inf")),
+        ("theta", -0.5),
+    ]:
+        with pytest.raises(ValueError) as refused:
+            kosmeo.layout(4, EDGES, "classic", **{option: value})
+        expected = "weight" if option == "edge_weights" else option
+        assert (coded(refused)[0], coded(refused)[1]["option"]) == ("OptionOutOfRange", expected), (
+            option
+        )
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(4, EDGES, "classic", hubs="middle")
+    assert coded(unknown) == ("UnknownName", {"option": "hubs", "name": "middle"})
+    for value in ["strong", True]:
+        with pytest.raises(ValueError) as invalid:
+            kosmeo.layout(4, EDGES, "classic", gravity=value)
+        assert coded(invalid) == ("InvalidOption", {"option": "gravity"}), value
+
+
+def test_edges_captions_and_start_take_any_pairs():
+    # Edges loaded from JSON arrive as lists of lists; numpy rows and tuples give the same layout
+    tuples = kosmeo.layout(4, EDGES, "classic", captions=[(30.0, 12.0)] * 4)
+    lists = kosmeo.layout(4, [list(e) for e in EDGES], "classic", captions=[[30.0, 12.0]] * 4)
+    assert lists["positions"] == tuples["positions"]
+    started = kosmeo.layout(
+        4, EDGES, "stress", start=[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+    )
+    assert len(started["positions"]) == 4
+    np = pytest.importorskip("numpy")
+    rows = kosmeo.layout(4, np.array(EDGES), "classic", captions=np.array([[30.0, 12.0]] * 4))
+    assert rows["positions"] == tuples["positions"]
+
+
+def test_an_edge_of_three_values_is_refused():
+    with pytest.raises(ValueError) as raised:
+        kosmeo.layout(3, [[0, 1, 2]], "classic")
+    assert coded(raised) == ("InvalidOption", {"option": "edges"})
+
+
+def test_an_item_that_is_not_a_pair_is_refused():
+    for option, edges, given in [
+        ("edges", [0], {}),
+        ("edges", [(0, -1)], {}),
+        ("edges", [(0, "x")], {}),
+        ("captions", [(0, 1)], {"captions": [1.0] * 3}),
+        ("start", [(0, 1)], {"start": [0.0, 1.0, 2.0]}),
+    ]:
+        with pytest.raises(ValueError) as raised:
+            kosmeo.layout(3, edges, "classic", **given)
+        assert coded(raised) == ("InvalidOption", {"option": option})
+
+
+def test_an_unknown_start_is_an_unknown_name():
+    with pytest.raises(ValueError) as raised:
+        kosmeo.layout(3, [(0, 1)], "classic", start="random")
+    assert coded(raised) == ("UnknownName", {"option": "start", "name": "random"})

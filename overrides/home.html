@@ -1,0 +1,16 @@
+{% extends "main.html" %}
+{% block content %}
+<section class="kosmeo-hero">
+  <h1 class="kosmeo-hero__title">Graph layout that settles.</h1>
+  <p class="kosmeo-hero__line">One call lays out a graph in 2D or 3D. Rust, WebAssembly and Python, the same positions everywhere.</p>
+  <div class="kosmeo-hero__actions">
+    <a class="md-button md-button--primary" href="{{ 'quickstart/' | url }}">Get started</a>
+    <pre class="kosmeo-hero__install"><code>npm install kosmeo</code></pre>
+  </div>
+</section>
+<section class="kosmeo-stage" data-stage data-base="{{ 'assets' | url }}" aria-label="kosmeo laying out a graph in this page">
+  <noscript><p class="kosmeo-stage__stat">The live layout needs JavaScript. The gallery below shows each layout.</p></noscript>
+</section>
+<p class="kosmeo-stage__note">Every position comes from kosmeo, running in this page; between two layouts the stage glides from one result to the next.</p>
+{{ page.content }}
+{% endblock %}

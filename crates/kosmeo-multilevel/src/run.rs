@@ -11,7 +11,7 @@ use kosmeo_core::measure3;
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::{
-    MAX_PASSES, OUTLIER_SHARE, PACK_GAP, fill_frame, fit_scale, missed, pack_components, project,
+    MAX_PASSES, OUTLIER_SHARE, fill_frame, fit_scale, missed, pack_components, project,
     project_in_frame, pull_outliers,
 };
 use kosmeo_core::rng::Rng;
@@ -178,6 +178,9 @@ pub struct Finish {
     pub push_cap: Option<f64>,
     /// Whether the full measures are taken.
     pub measures: bool,
+    /// The gap in edge lengths at which the smaller components are packed near the main body; `None` leaves them
+    /// where the forces put them.
+    pub pack: Option<f64>,
 }
 
 /// A force layout in progress, in `D` dimensions.
@@ -247,8 +250,12 @@ pub struct Run<const D: usize> {
     warmed: Option<Warmed<D>>,
     /// The nodes that move, for the convergence test of a warm run (pinned ones don't).
     free: usize,
-    /// The connected components, the main body first, when there are several: packed near the main body.
+    /// The connected components, the main body first, when there are several and they are packed: packed near the
+    /// main body, `pack_gap` edge lengths out.
     parts: Vec<Vec<usize>>,
+    pack_gap: f64,
+    /// Per input edge, its ends and weight, when the input has weights.
+    weighted: Option<Vec<([u32; 2], f64)>>,
     /// With `place: "new"`, per node where it is shown until the run is done, in the caller's coordinates: a new node
     /// at its origin ([`Warm::origins`]).
     origins: Option<Vec<Point>>,
@@ -292,7 +299,7 @@ impl<const D: usize> Run<D> {
         let n = graph.node_count();
         let mut parts = graph.components();
         // Without edges every node is a part of its own, and packing them would pull them all onto one ring
-        if parts.len() < 2 || input.edges.is_empty() {
+        if parts.len() < 2 || input.edges.is_empty() || finish.pack.is_none() {
             parts.clear();
         }
         let plan_budget = plan.budget;
@@ -340,6 +347,15 @@ impl<const D: usize> Run<D> {
             warmed: None,
             free: n,
             parts,
+            pack_gap: finish.pack.unwrap_or(0.0),
+            weighted: input.weight.as_ref().map(|weight| {
+                input
+                    .edges
+                    .iter()
+                    .copied()
+                    .zip(weight.iter().map(|&w| f64::from(w)))
+                    .collect()
+            }),
             origins: None,
         };
         run.begin();
@@ -585,9 +601,10 @@ impl<const D: usize> Run<D> {
         let graph = self.graph_at(self.level);
         match self.plan.model {
             Model::Atlas(settings) => {
+                let weight = self.weighted.as_deref().map(|w| self.level_weights(w));
                 let fa2 = ForceAtlas2::new(
                     graph,
-                    None,
+                    weight.as_deref(),
                     Settings {
                         slow_down: Settings::inferred(graph.node_count()).slow_down,
                         ..settings
@@ -613,6 +630,31 @@ impl<const D: usize> Run<D> {
                 })
             }
         }
+    }
+
+    /// Per edge of the current level's graph (`Graph::edges`), the mean weight of the input edges it stands for:
+    /// parallel and reversed edges merge, a coarse edge is every input edge between its two merged nodes, and loops
+    /// drop out. All weights 1 is the same run as no weights.
+    fn level_weights(&self, weighted: &[([u32; 2], f64)]) -> Vec<f64> {
+        let edges = self.graph_at(self.level).edges();
+        let mut sum = vec![(0.0, 0.0); edges.len()];
+        let up = |v: u32| {
+            self.levels[..self.level]
+                .iter()
+                .fold(v, |at, level| level.parent[at as usize])
+        };
+        for &([a, b], w) in weighted {
+            let (a, b) = (up(a), up(b));
+            if a == b {
+                continue;
+            }
+            let e = edges
+                .binary_search(&[a.min(b), a.max(b)])
+                .expect("every edge of a level comes from an input edge");
+            sum[e].0 += w;
+            sum[e].1 += 1.0;
+        }
+        sum.iter().map(|&(total, count)| total / count).collect()
     }
 
     /// Recomputes each input node's node on the current level.
@@ -850,10 +892,10 @@ impl<const D: usize> Run<D> {
         // A few far pieces would set a fit's scale (FA2's gravity keeps them close; spring forces have none)
         if D == 2 {
             let mut flat: Vec<Point> = p.iter().map(cast).collect();
-            pack_components(&mut flat, &self.parts, PACK_GAP * self.edge_length);
+            pack_components(&mut flat, &self.parts, self.pack_gap * self.edge_length);
             return flat.iter().map(cast).collect();
         }
-        pack(&mut p, &self.parts, PACK_GAP * self.edge_length);
+        pack(&mut p, &self.parts, self.pack_gap * self.edge_length);
         p
     }
 

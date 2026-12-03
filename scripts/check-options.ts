@@ -411,6 +411,73 @@ expect(
 }
 
 {
+  // ForceAtlas2's options on classic: today's values by default, chosen.gravity reported, wrong values refused
+  const caught = (build: () => unknown): any => {
+    try {
+      build();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  const ring = new Uint32Array(80).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 40));
+  // The ring plus chords from node 0 to every 4th node: on the bare ring every mass is the mean, so hubs can't move it
+  const hubbed = new Uint32Array([...ring, ...Array.from({ length: 9 }, (_, k) => [0, 4 * (k + 1)]).flat()]);
+  const make = (preset: string, more: (o: any) => void = () => {}, edges = ring) => () => {
+    const options = new Options();
+    options.preset = preset;
+    more(options);
+    return new Layout(40, edges, options);
+  };
+  const draw = (more: (o: any) => void = () => {}, edges = ring) => {
+    const run = make("classic", more, edges)();
+    while (!run.step(1000)) {}
+    return run.result();
+  };
+  const plain = draw();
+  const same = (a: Float32Array, b: Float32Array) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  expect("chosen.gravity is { value: 0.05, auto: true } by default", plain.chosen.gravity?.value === 0.05 && plain.chosen.gravity?.auto === true);
+  expect("a number pins gravity", draw((o) => (o.gravity = 0.2)).chosen.gravity?.auto === false);
+  expect(
+    "the defaults set by hand are the default layout",
+    same(
+      draw((o) => Object.assign(o, { hubs: "neutral", clusterSeparation: 0, gravity: "auto", strongGravity: true, edgeWeightInfluence: 1, packComponents: true, packGap: 1, theta: 0.9 })).positions,
+      plain.positions,
+    ),
+  );
+  expect("weights all 1 are the unweighted layout", same(draw((o) => (o.weights = new Float32Array(40).fill(1))).positions, plain.positions));
+  const hubPlain = draw(() => {}, hubbed).positions;
+  for (const hubs of ["outside", "centre"]) {
+    expect(`hubs ${hubs} changes the layout of a graph with a hub`, !same(draw((o) => (o.hubs = hubs), hubbed).positions, hubPlain));
+  }
+  const tree = make("tree")();
+  while (!tree.step(1000)) {}
+  expect("chosen.gravity is null off classic", tree.result().chosen.gravity === null);
+  const weighted = caught(make("kosmeo", (o) => (o.weights = new Float32Array(40).fill(1))));
+  expect("weights on an energy preset are Unsupported", weighted?.code === "Unsupported" && weighted.detail.option === "weight" && weighted.detail.layout === "kosmeo");
+  const short = caught(make("classic", (o) => (o.weights = new Float32Array(3))));
+  expect("weights of the wrong length are LengthMismatch", short?.code === "LengthMismatch" && short.detail.what === "weight");
+  for (const [option, value, name] of [
+    ["weights", new Float32Array(40).fill(-1), "weight"],
+    ["edgeWeightInfluence", -1, "edge_weight_influence"],
+    ["clusterSeparation", 1.5, "cluster_separation"],
+    ["gravity", -0.5, "gravity"],
+    ["gravity", Number.POSITIVE_INFINITY, "gravity"],
+    ["packGap", Number.NaN, "pack_gap"],
+    ["theta", -0.1, "theta"],
+  ] as const) {
+    const refused = caught(make("classic", (o) => (o[option] = value)));
+    expect(`${option} ${value} is OptionOutOfRange`, refused?.code === "OptionOutOfRange" && refused.detail.option === name);
+  }
+  const hubs = caught(make("classic", (o) => (o.hubs = "middle")));
+  expect("an unknown hubs is UnknownName", hubs?.code === "UnknownName" && hubs.detail.option === "hubs" && hubs.detail.name === "middle");
+  for (const value of ["strong", true, [0.1]]) {
+    const refused = caught(make("classic", (o) => (o.gravity = value)));
+    expect(`gravity ${JSON.stringify(value)} is InvalidOption`, refused?.code === "InvalidOption" && refused.detail.option === "gravity");
+  }
+}
+
+{
   // Progress: from 0 to exactly 1 once step says done, never falling
   const options = new Options();
   options.preset = "kosmeo";
@@ -472,6 +539,8 @@ expect(
     { maxIterations: 1, motion: "smooth" },
     { detail: "full", exactBelow: 3 },
     { budget: 300 },
+    { hubs: "outside", clusterSeparation: 1, gravity: 0, strongGravity: false, packComponents: false, theta: 0 },
+    { weights: "weights", edgeWeightInfluence: 2, packGap: 3, gravity: "auto" },
   ];
   const graphs: [string, number, Uint32Array][] = [
     ["four nodes", 4, edges],
@@ -491,6 +560,7 @@ expect(
           edges: new Uint32Array(pairs.length / 2).map((_, e) => e % 2),
           previous: new Float32Array(2 * count).map((_, i) => (i * 19) % 88),
           pinned: new Uint8Array(count).map((_, v) => (v === 0 ? 1 : 0)),
+          weights: new Float32Array(pairs.length / 2).fill(2),
         };
         for (const [key, value] of Object.entries(set)) options[key] = typeof value === "string" && value in fill ? fill[value] : value;
         let run;

@@ -43,12 +43,13 @@
 
 mod hide;
 
+pub use kosmeo_core::options::AUTO_GRAVITY;
 pub use kosmeo_core::options::AUTO_UNITS;
 pub use kosmeo_core::{
-    BudgetUse, Chosen, CircleStart, Detail, Dimensions, Engine, EngineKind, Field, FocusRings,
-    Goal, Graph, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, LayoutResult, Measures,
-    MissedGoal, Motion, MoveCap, MoveKind, Place, Preset, Progress, Result, Shape, Start, Step,
-    Switch, Term, TreeDirection, TreeStyle, WorkBudget,
+    Atlas, BudgetUse, Chosen, CircleStart, Detail, Dimensions, Engine, EngineKind, Field,
+    FocusRings, Goal, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs, LayoutError,
+    LayoutOptions, LayoutResult, Measures, MissedGoal, Motion, MoveCap, MoveKind, Place, Preset,
+    Progress, Result, Shape, Start, Step, Switch, Term, TreeDirection, TreeStyle, WorkBudget,
 };
 
 /// Starts a layout: checks the input and options, then hands the graph to the preset's engine.
@@ -59,7 +60,9 @@ pub use kosmeo_core::{
 /// [`LayoutError::DialOutOfRange`], [`LayoutError::OptionOutOfRange`], including a `main_node` past the last node),
 /// [`LayoutError::EngineNotEnabled`] when the preset's engine is compiled out, and [`LayoutError::NotImplemented`]
 /// for layouts not built yet. `place: "new"` is refused with [`LayoutError::Unsupported`] on a preset not drawn by
-/// `classic` in 2D, and with [`LayoutError::OptionOutOfRange`] without `previous`. Every refusal
+/// `classic` in 2D, and with [`LayoutError::OptionOutOfRange`] without `previous`. Edge weights
+/// (`GraphInput::weight`) are refused with [`LayoutError::Unsupported`] on a preset not drawn by `classic`; the other
+/// ForceAtlas2 options (`hubs`, `gravity` and the rest) are ignored there. Every refusal
 /// happens here: `step` and `result` of a run that started never fail.
 ///
 /// A graph of 0 or 1 node, and on the energy and force engines a graph without edges, is placed here: the run is done
@@ -79,6 +82,13 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
     if options.place == Place::New && drawn != Preset::Classic {
         return Err(LayoutError::Unsupported {
             option: "place",
+            layout: options.preset.name_in(options.dimensions),
+        });
+    }
+    // Until track E gives the energy engine weighted stress lengths, only `classic` honours edge weights
+    if input.weight.is_some() && drawn != Preset::Classic {
+        return Err(LayoutError::Unsupported {
+            option: "weight",
             layout: options.preset.name_in(options.dimensions),
         });
     }
@@ -104,6 +114,10 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
         name: drawn.name_in(options.dimensions),
         engine: feature_of(kind),
         place: options.place.name(),
+        gravity: (drawn == Preset::Classic).then(|| GravityUse {
+            value: options.atlas.gravity.unwrap_or(AUTO_GRAVITY),
+            auto: options.atlas.gravity.is_none(),
+        }),
         reason,
     }))
 }
@@ -124,6 +138,8 @@ struct Drawn {
     engine: &'static str,
     /// Which nodes it placed (`chosen.place`).
     place: &'static str,
+    /// The gravity of a `classic` run (`chosen.gravity`).
+    gravity: Option<GravityUse>,
     reason: &'static str,
 }
 
@@ -158,6 +174,7 @@ impl Engine for Drawn {
             chosen: kosmeo_core::Chosen {
                 engine: self.engine,
                 place: self.place,
+                gravity: self.gravity,
                 ..inner.chosen.clone()
             },
             ..inner
@@ -388,6 +405,57 @@ mod tests {
                 .chosen
                 .place,
             "all"
+        );
+    }
+
+    #[test]
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
+    fn edge_weights_are_classics_and_gravity_is_reported_by_classic_only() {
+        let ring = |n: u32| GraphInput {
+            weight: Some(vec![2.0; n as usize]),
+            ..GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect())
+        };
+        let quick = |preset| LayoutOptions {
+            steps_per_node: 5,
+            ..LayoutOptions::preset(preset)
+        };
+        for preset in [Preset::Kosmeo, Preset::Tree, Preset::Multilevel] {
+            assert_eq!(
+                create_layout(&ring(30), &quick(preset)).err(),
+                Some(LayoutError::Unsupported {
+                    option: "weight",
+                    layout: preset.name()
+                }),
+                "{preset:?}"
+            );
+        }
+        // From `exact_below` nodes the energy presets are drawn by classic, which takes the weights
+        let routed = layout(&ring(1_000), &quick(Preset::Kosmeo)).unwrap();
+        assert_eq!(
+            routed.chosen.gravity,
+            Some(GravityUse {
+                value: AUTO_GRAVITY,
+                auto: true
+            })
+        );
+        let pinned = LayoutOptions {
+            atlas: kosmeo_core::Atlas {
+                gravity: Some(0.2),
+                ..kosmeo_core::Atlas::default()
+            },
+            ..quick(Preset::Classic)
+        };
+        assert_eq!(
+            layout(&ring(30), &pinned).unwrap().chosen.gravity,
+            Some(GravityUse {
+                value: 0.2,
+                auto: false
+            })
+        );
+        let tree = GraphInput::new(4, vec![[0, 1], [1, 2], [1, 3]]);
+        assert_eq!(
+            layout(&tree, &quick(Preset::Tree)).unwrap().chosen.gravity,
+            None
         );
     }
 

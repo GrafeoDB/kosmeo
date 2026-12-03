@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use layout::{
-    Dimensions, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, Measures, Preset,
-    Start, Switch, Term, WorkBudget,
+    Atlas, Dimensions, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, Measures,
+    Preset, Start, Switch, Term, WorkBudget,
 };
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
@@ -155,7 +155,12 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// root of the tree layouts. `ring_weight` (`focus`) and `group_weight` (`grouped`): the weights of the terms that hold
 /// nodes on their ring and groups in their region. `group` in the dict: `grouped`'s group number per node (its box's
 /// index in `group_bounds`), else `None`. `on_progress`: called with the run's fraction done (0 to 1, exactly 1 at the
-/// end) after every batch of steps. Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
+/// end) after every batch of steps. ForceAtlas2's options on `classic` (ignored by the other presets):
+/// `edge_weights` (per edge, finite and at least 0; named so because `weights` are the energy terms'; the other
+/// presets refuse it) with `edge_weight_influence` (1), `hubs` (`"neutral"`, `"outside"` for dissuade hubs, or
+/// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards LinLog), `gravity` (`"auto"`, 0.05, or a number;
+/// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `strong_gravity` (`True`), `pack_components`
+/// (`True`) with `pack_gap` (1, in edge lengths) and `theta` (0.9). Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
 #[pyfunction(name = "layout")]
 #[pyo3(signature = (
     node_count, edges, preset = "kosmeo", seed = 7, *, captions = None, edge_types = None, start = None,
@@ -167,6 +172,8 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
     most_hidden_edges = None, hide_relayout = None, hide_score_budget = None, simplex_up_to = None,
     equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
+    edge_weights = None, edge_weight_influence = None, hubs = None, cluster_separation = None, gravity = None,
+    strong_gravity = None, pack_components = None, pack_gap = None, theta = None,
     on_progress = None
 ))]
 #[allow(
@@ -229,6 +236,15 @@ fn layout_graph<'py>(
     main_node: Option<u32>,
     ring_weight: Option<f32>,
     group_weight: Option<f32>,
+    edge_weights: Option<Vec<f32>>,
+    edge_weight_influence: Option<f64>,
+    hubs: Option<&str>,
+    cluster_separation: Option<f64>,
+    gravity: Option<&Bound<'py, PyAny>>,
+    strong_gravity: Option<bool>,
+    pack_components: Option<bool>,
+    pack_gap: Option<f64>,
+    theta: Option<f64>,
     on_progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let types = types.unwrap_or_default();
@@ -239,6 +255,7 @@ fn layout_graph<'py>(
         node_type: node_types,
         group,
         size,
+        weight: edge_weights,
         ..GraphInput::new(node_count, edges.into_iter().map(|(a, b)| [a, b]).collect())
     };
     let defaults = LayoutOptions::named(preset).map_err(to_py)?;
@@ -255,6 +272,21 @@ fn layout_graph<'py>(
         frame: frame.map(|(width, height)| [width, height]),
         push_cap,
         measures,
+        atlas: Atlas {
+            hubs: hubs
+                .map(str::parse)
+                .transpose()
+                .map_err(to_py)?
+                .unwrap_or(defaults.atlas.hubs),
+            cluster_separation: cluster_separation.unwrap_or(defaults.atlas.cluster_separation),
+            gravity: gravity_of(gravity)?,
+            strong_gravity: strong_gravity.unwrap_or(defaults.atlas.strong_gravity),
+            edge_weight_influence: edge_weight_influence
+                .unwrap_or(defaults.atlas.edge_weight_influence),
+            pack_components: pack_components.unwrap_or(defaults.atlas.pack_components),
+            pack_gap: pack_gap.unwrap_or(defaults.atlas.pack_gap),
+            theta: theta.unwrap_or(defaults.atlas.theta),
+        },
         previous: previous.map(|p| p.into_iter().flat_map(|(x, y)| [x, y]).collect()),
         pinned,
         anchor,
@@ -448,6 +480,15 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("budget", py.None())?,
     }
+    match result.chosen.gravity {
+        Some(used) => {
+            let gravity = PyDict::new(py);
+            gravity.set_item("value", used.value)?;
+            gravity.set_item("auto", used.auto)?;
+            chosen.set_item("gravity", gravity)?;
+        }
+        None => chosen.set_item("gravity", py.None())?,
+    }
     out.set_item("chosen", chosen)?;
     out.set_item("drawn_reason", result.drawn_reason)?;
     out.set_item("measures", measures_dict(py, &result.measures)?)?;
@@ -501,6 +542,26 @@ fn budget_of(value: Option<&Bound<'_, PyAny>>) -> PyResult<WorkBudget> {
     Err(invalid(
         "budget",
         "budget is \"auto\" or a positive int of work units".to_owned(),
+    ))
+}
+
+/// `classic`'s gravity from `None` or `"auto"` (`None`), or a number.
+fn gravity_of(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<f64>> {
+    let Some(value) = value.filter(|v| !v.is_none()) else {
+        return Ok(None);
+    };
+    if value.extract::<String>().is_ok_and(|text| text == "auto") {
+        return Ok(None);
+    }
+    // A bool would extract as 0 or 1
+    if !value.is_instance_of::<PyBool>()
+        && let Ok(gravity) = value.extract::<f64>()
+    {
+        return Ok(Some(gravity));
+    }
+    Err(invalid(
+        "gravity",
+        "gravity is \"auto\" or a number at least 0".to_owned(),
     ))
 }
 

@@ -220,3 +220,50 @@ def test_place_new_with_hide_keeps_the_hidden_nodes_and_reports_no_relayout():
     assert out["chosen"]["place"] == "new"
     assert out["chosen"]["hide"]["relayout"] is None
     assert out["hidden"]["type"] == "B"
+
+
+def test_forceatlas2_options_on_classic_and_their_refusals():
+    ring = [(v, (v + 1) % 40) for v in range(40)] + [(0, 20), (5, 25)]
+    plain = kosmeo.layout(40, ring, "classic")
+    assert plain["chosen"]["gravity"] == {"value": 0.05, "auto": True}
+    ones = kosmeo.layout(40, ring, "classic", edge_weights=[1.0] * len(ring))
+    assert ones["positions"] == plain["positions"], "all weights 1 is the unweighted layout"
+    for option, value in [
+        ("edge_weights", [3.0] + [1.0] * (len(ring) - 1)),
+        ("hubs", "outside"),
+        ("cluster_separation", 1.0),
+        ("gravity", 0.5),
+        ("strong_gravity", False),
+        ("theta", 0.5),
+    ]:
+        out = kosmeo.layout(40, ring, "classic", **{option: value})
+        assert out["positions"] != plain["positions"], option
+    assert kosmeo.layout(40, ring, "classic", gravity=0.5)["chosen"]["gravity"] == {
+        "value": 0.5,
+        "auto": False,
+    }
+    assert kosmeo.layout(4, EDGES, "tree")["chosen"]["gravity"] is None
+    with pytest.raises(NotImplementedError) as off_classic:
+        kosmeo.layout(4, EDGES, "kosmeo", edge_weights=[1.0] * 4)
+    assert coded(off_classic) == ("Unsupported", {"option": "weight", "layout": "kosmeo"})
+    for option, value in [
+        ("edge_weights", [1.0, -1.0, 1.0, 1.0]),
+        ("cluster_separation", 2.0),
+        ("gravity", -1.0),
+        ("edge_weight_influence", float("nan")),
+        ("pack_gap", float("inf")),
+        ("theta", -0.5),
+    ]:
+        with pytest.raises(ValueError) as refused:
+            kosmeo.layout(4, EDGES, "classic", **{option: value})
+        expected = "weight" if option == "edge_weights" else option
+        assert (coded(refused)[0], coded(refused)[1]["option"]) == ("OptionOutOfRange", expected), (
+            option
+        )
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(4, EDGES, "classic", hubs="middle")
+    assert coded(unknown) == ("UnknownName", {"option": "hubs", "name": "middle"})
+    for value in ["strong", True]:
+        with pytest.raises(ValueError) as invalid:
+            kosmeo.layout(4, EDGES, "classic", gravity=value)
+        assert coded(invalid) == ("InvalidOption", {"option": "gravity"}), value

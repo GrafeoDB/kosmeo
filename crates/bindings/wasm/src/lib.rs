@@ -26,8 +26,8 @@
 use std::fmt::Write as _;
 
 use kosmeo::{
-    Chosen, Dimensions, Engine, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
-    Switch, WorkBudget,
+    Atlas, Chosen, Dimensions, Engine, Field, GraphInput, HiddenType, Hide, LayoutError,
+    LayoutOptions, Switch, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -245,6 +245,34 @@ pub struct Options {
     /// Per node, its group for `grouped` (any numbering); without it `grouped` groups by `nodeType`, and without
     /// that by communities it finds.
     pub group: Option<Vec<u32>>,
+    /// `classic` only: per edge, its weight (finite, at least 0); parallel edges are drawn as one with the mean of
+    /// their weights. The other presets refuse it (`Unsupported`), so no weight is silently ignored. Python names it
+    /// `edge_weights`, as its `weights` are the energy terms' weights.
+    pub weights: Option<Vec<f32>>,
+    /// `classic`: each edge's attraction is scaled by its weight to this power, at least 0; 1 when unset.
+    #[wasm_bindgen(js_name = edgeWeightInfluence)]
+    pub edge_weight_influence: Option<f64>,
+    /// `classic`: `"neutral"` (the default, ForceAtlas2's attraction), `"outside"` (ForceAtlas2's dissuade hubs) or
+    /// `"centre"` (kosmeo's own: hubs drawn inwards).
+    pub hubs: Option<String>,
+    /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards LinLog (1).
+    #[wasm_bindgen(js_name = clusterSeparation)]
+    pub cluster_separation: Option<f64>,
+    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05 as graphology's `inferSettings`) or a
+    /// number at least 0; `result().chosen.gravity` reports it.
+    pub gravity: JsValue,
+    /// `classic`: gravity growing with distance (ForceAtlas2's strong gravity); `true` when unset.
+    #[wasm_bindgen(js_name = strongGravity)]
+    pub strong_gravity: Option<bool>,
+    /// `classic`: the smaller components packed in near the main body; `true` when unset.
+    #[wasm_bindgen(js_name = packComponents)]
+    pub pack_components: Option<bool>,
+    /// `classic`, with `packComponents`: how far outside the main body the other components sit, in edge lengths;
+    /// 1 when unset.
+    #[wasm_bindgen(js_name = packGap)]
+    pub pack_gap: Option<f64>,
+    /// `classic`: the Barnes-Hut accuracy, tested per leaf, at least 0 (0 sums every pair); 0.9 when unset.
+    pub theta: Option<f64>,
     /// The type to put on a lower layer (2.5D): `null` or unset for none, `"auto"`, or `{ node?, edge? }` with type
     /// names from `types`.
     pub hide: JsValue,
@@ -297,6 +325,16 @@ fn budget_of(value: &JsValue) -> Result<WorkBudget, KosmeoError> {
     .into())
 }
 
+/// `classic`'s gravity from `"auto"` or a number; unset is `"auto"` (`None`).
+fn gravity_of(value: &JsValue) -> Result<Option<f64>, KosmeoError> {
+    if value.is_undefined() || value.is_null() || value.as_string().as_deref() == Some("auto") {
+        return Ok(None);
+    }
+    value.as_f64().map(Some).ok_or_else(|| {
+        KosmeoError::invalid("gravity", "gravity is \"auto\" or a number at least 0")
+    })
+}
+
 /// An auto switch from `true`, `false`, `"auto"`, `"on"` or `"off"`; unset is `"auto"`.
 fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoError> {
     if value.is_undefined() || value.is_null() {
@@ -315,8 +353,8 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
 }
 
 /// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth } | null, hide: { relayout, reason } | null,
-/// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null }`.
-/// `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
+/// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
+/// gravity: { value, auto } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
 fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let leaf = chosen
         .block_width
@@ -366,8 +404,11 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
             used.units, used.planned, used.auto, used.cut
         )
     });
+    let gravity = chosen.gravity.map_or("null".to_owned(), |used| {
+        format!("{{\"value\":{},\"auto\":{}}}", used.value, used.auto)
+    });
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity}}}",
         quoted(chosen.engine),
         quoted(chosen.place)
     )
@@ -485,7 +526,7 @@ impl Layout {
     ///
     /// # Errors
     ///
-    /// Throws a `KosmeoError` for an odd-length edge or caption array, an unknown preset or motion, a
+    /// Throws a `KosmeoError` for an odd-length edge or caption array, an unknown preset, motion or hubs, a
     /// `resultBudget` that isn't a positive whole number, a `budget` that is neither `"auto"` nor a positive whole
     /// number (`OptionOutOfRange` for a number, `InvalidOption` for another type), bad input, or a layout not built yet. This is the only
     /// call that throws: once a layout starts, `step`, `progress` and `result` don't.
@@ -505,6 +546,7 @@ impl Layout {
             node_type: given.node_type,
             edge_type: given.edge_type,
             group: given.group,
+            weight: given.weights,
             ..GraphInput::new(node_count, edges.as_chunks::<2>().0.to_vec())
         };
         let defaults = LayoutOptions::named(given.preset.as_deref().unwrap_or("kosmeo"))?;
@@ -548,6 +590,29 @@ impl Layout {
             project: given.project.unwrap_or(defaults.project),
             push_cap: given.push_cap,
             measures: given.measures,
+            atlas: Atlas {
+                hubs: given
+                    .hubs
+                    .as_deref()
+                    .map(str::parse)
+                    .transpose()?
+                    .unwrap_or(defaults.atlas.hubs),
+                cluster_separation: given
+                    .cluster_separation
+                    .unwrap_or(defaults.atlas.cluster_separation),
+                gravity: gravity_of(&given.gravity)?,
+                strong_gravity: given
+                    .strong_gravity
+                    .unwrap_or(defaults.atlas.strong_gravity),
+                edge_weight_influence: given
+                    .edge_weight_influence
+                    .unwrap_or(defaults.atlas.edge_weight_influence),
+                pack_components: given
+                    .pack_components
+                    .unwrap_or(defaults.atlas.pack_components),
+                pack_gap: given.pack_gap.unwrap_or(defaults.atlas.pack_gap),
+                theta: given.theta.unwrap_or(defaults.atlas.theta),
+            },
             previous: given.previous,
             pinned: given
                 .pinned
@@ -847,9 +912,10 @@ impl Finished {
     /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth } |
     /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
-    /// units, planned, auto, cut } | null }`. Each part is set by the layouts it applies to; `budget` by the iterative
-    /// ones: the units spent (exact), the units planned, whether the budget was `"auto"`, and whether the budget, not
-    /// convergence, ended the run.
+    /// units, planned, auto, cut } | null, gravity: { value, auto } | null }`. Each part is set by the layouts it
+    /// applies to; `budget` by the iterative ones: the units spent (exact), the units planned, whether the budget was
+    /// `"auto"`, and whether the budget, not convergence, ended the run; `gravity` by `classic`: the gravity it ran
+    /// with and whether it was `"auto"`.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)

@@ -23,6 +23,7 @@ pub mod forces;
 pub mod run;
 pub mod space;
 
+use kosmeo_core::project::PACK_GAP;
 use kosmeo_core::warm::Warm;
 use kosmeo_core::{
     Dimensions, Engine, GraphInput, LayoutError, LayoutOptions, Place, Preset, Result, Start,
@@ -88,8 +89,9 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// Starts a layout of `input` with the force engine. It honours `dimensions` (3 lays out in space with an octree,
 /// from grafeo-ui's ball start), `edge_length` (the mean edge length of the result before the room growth), `seed`,
 /// `start` (given positions are read up to scale and run once, without coarsening), `max_iterations` (per level and
-/// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area). It
-/// ignores `shape`, `compactness`, `dials`, `weights`, `steps_per_node` and `move_cap`.
+/// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area). On
+/// `classic` it also honours the edge weights of the input and the ForceAtlas2 options in `atlas`; `multilevel` ignores those options and refuses edge weights. It ignores `shape`,
+/// `compactness`, `dials`, `weights`, `steps_per_node` and `move_cap`.
 ///
 /// In 3D, `previous` and `pinned` are a start: nodes with a previous position start there and pinned ones stay there
 /// exactly, the others start in the ball, and the result stays in the caller's coordinates, but without the plane's
@@ -104,6 +106,12 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
     let layout = options.preset.name();
     if let Some(option) = unsupported(options) {
         return Err(LayoutError::Unsupported { option, layout });
+    }
+    if input.weight.is_some() && options.preset != Preset::Classic {
+        return Err(LayoutError::Unsupported {
+            option: "weight",
+            layout,
+        });
     }
     let n = input.node_count as usize;
     // A given start or a warm start is run once, without coarsening
@@ -253,6 +261,15 @@ fn start<const D: usize>(
                     Some(kosmeo_core::Motion::Smooth) => Motion::Smooth,
                     None => Motion::Fast,
                 },
+                hubs: options.atlas.hubs,
+                cluster_separation: options.atlas.cluster_separation,
+                gravity: options
+                    .atlas
+                    .gravity
+                    .unwrap_or(kosmeo_core::options::AUTO_GRAVITY),
+                strong_gravity: options.atlas.strong_gravity,
+                edge_weight_influence: options.atlas.edge_weight_influence,
+                theta: options.atlas.theta,
                 ..Settings::inferred(n)
             }),
             begin,
@@ -309,6 +326,14 @@ fn start<const D: usize>(
             frame: options.frame.map(|frame| frame.map(f64::from)),
             push_cap: options.push_cap.map(f64::from),
             measures: options.measures.unwrap_or(options.frame.is_none()),
+            // The ForceAtlas2 options are `classic`'s; `multilevel` always packs at the default gap
+            pack: match options.preset {
+                Preset::Classic => options
+                    .atlas
+                    .pack_components
+                    .then_some(options.atlas.pack_gap),
+                _ => Some(PACK_GAP),
+            },
         },
         options.seed,
     )))

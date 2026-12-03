@@ -4,7 +4,7 @@ use kosmeo_core::boxes::Boxes;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::hard_overlaps;
-use kosmeo_core::{Dimensions, Graph, Hide, LayoutResult};
+use kosmeo_core::{Atlas, Dimensions, Graph, Hide, Hubs, LayoutResult};
 
 use super::*;
 
@@ -309,6 +309,17 @@ fn options_this_engine_ignores_are_refused() {
             })
         );
     }
+    let weighted = GraphInput {
+        weight: Some(vec![1.0]),
+        ..input.clone()
+    };
+    assert_eq!(
+        create(&weighted, &LayoutOptions::preset(Preset::Multilevel)).err(),
+        Some(LayoutError::Unsupported {
+            option: "weight",
+            layout: "multilevel"
+        })
+    );
     // The spring forces of `multilevel` take no warm start yet
     let spring = || LayoutOptions::preset(Preset::Multilevel);
     for (options, option) in [
@@ -1057,4 +1068,177 @@ fn a_numeric_budget_overshoots_by_at_most_the_iteration_that_crossed_it() {
         used.auto && !used.cut && used.units < used.planned,
         "{used:?}"
     );
+}
+
+/// The mean length of the edges `pick` selects, at `p`.
+fn mean_length(input: &GraphInput, p: &[Point], pick: impl Fn(usize) -> bool) -> f64 {
+    let (mut sum, mut count) = (0.0, 0.0);
+    for (_, &[a, b]) in input.edges.iter().enumerate().filter(|&(e, _)| pick(e)) {
+        let (a, b) = (a as usize, b as usize);
+        sum += math::hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]);
+        count += 1.0;
+    }
+    sum / count
+}
+
+#[test]
+fn weights_of_one_are_the_unweighted_layout_and_heavier_edges_are_shorter() {
+    // Large enough to coarsen; the chords are the last n / 5 edges
+    let input = ringed(400);
+    let ring_edges = 400;
+    let classic = LayoutOptions::preset(Preset::Classic);
+    let plain = run(&input, &classic);
+    let ones = GraphInput {
+        weight: Some(vec![1.0; input.edges.len()]),
+        ..input.clone()
+    };
+    assert_eq!(run(&ones, &classic).positions, plain.positions);
+    // Merged edges take the mean: a pair given twice, at 0.5 and 1.5, weighs 1
+    let mut doubled = input.clone();
+    doubled.edges.push([1, 0]);
+    let mut weight = vec![1.0; input.edges.len()];
+    weight[0] = 0.5;
+    weight.push(1.5);
+    let doubled = GraphInput {
+        weight: Some(weight),
+        ..doubled
+    };
+    assert_eq!(run(&doubled, &classic).positions, plain.positions);
+    let heavy = GraphInput {
+        weight: Some(
+            (0..input.edges.len())
+                .map(|e| if e < ring_edges { 1.0 } else { 5.0 })
+                .collect(),
+        ),
+        ..input.clone()
+    };
+    let chords = |p: &[Point]| {
+        mean_length(&input, p, |e| e >= ring_edges) / mean_length(&input, p, |e| e < ring_edges)
+    };
+    let (before, after) = (
+        chords(&points(&plain)),
+        chords(&points(&run(&heavy, &classic))),
+    );
+    assert!(
+        after < before,
+        "chords over ring edges: {after} against {before}"
+    );
+}
+
+#[test]
+fn the_forceatlas2_options_at_their_defaults_change_nothing_and_each_other_value_does() {
+    let input = ringed(120);
+    let base = LayoutOptions::preset(Preset::Classic);
+    let plain = run(&input, &base);
+    let explicit = LayoutOptions {
+        atlas: Atlas {
+            hubs: Hubs::Neutral,
+            cluster_separation: 0.0,
+            gravity: Some(kosmeo_core::options::AUTO_GRAVITY),
+            strong_gravity: true,
+            edge_weight_influence: 1.0,
+            pack_components: true,
+            pack_gap: 1.0,
+            theta: 0.9,
+        },
+        ..base.clone()
+    };
+    assert_eq!(run(&input, &explicit).positions, plain.positions);
+    let weighted = GraphInput {
+        weight: Some(
+            (0..input.edges.len())
+                .map(|e| 1.0 + (e % 3) as f32)
+                .collect(),
+        ),
+        ..input.clone()
+    };
+    let with = |set: fn(&mut Atlas)| {
+        let mut options = base.clone();
+        set(&mut options.atlas);
+        options
+    };
+    let variants = [
+        with(|a| a.hubs = Hubs::Outside),
+        with(|a| a.hubs = Hubs::Centre),
+        with(|a| a.cluster_separation = 1.0),
+        with(|a| a.gravity = Some(1.0)),
+        with(|a| a.strong_gravity = false),
+        with(|a| a.theta = 0.3),
+    ];
+    for (i, options) in variants.iter().enumerate() {
+        let out = run(&input, options);
+        assert!(out.positions.iter().all(|x| x.is_finite()), "variant {i}");
+        assert_ne!(out.positions, plain.positions, "variant {i}");
+    }
+    let influence = |edge_weight_influence| {
+        run(
+            &weighted,
+            &LayoutOptions {
+                atlas: Atlas {
+                    edge_weight_influence,
+                    ..Atlas::default()
+                },
+                ..base.clone()
+            },
+        )
+        .positions
+    };
+    assert_ne!(influence(2.0), influence(1.0));
+    // Influence 0: weight^0 is 1 for the attraction, but the masses still count the weights
+    assert_ne!(influence(0.0), plain.positions);
+}
+
+#[test]
+fn packing_brings_the_components_in_by_the_gap() {
+    // Two rings and five isolated nodes, without gravity, so only packing holds the components together
+    let mut edges: Vec<[u32; 2]> = (0..30).map(|v| [v, (v + 1) % 30]).collect();
+    edges.extend((30..70).map(|v| [v, if v == 69 { 30 } else { v + 1 }]));
+    let input = GraphInput::new(75, edges);
+    let span = |pack_components, pack_gap| {
+        let options = LayoutOptions {
+            atlas: Atlas {
+                gravity: Some(0.0),
+                pack_components,
+                pack_gap,
+                ..Atlas::default()
+            },
+            project: false,
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        // How far the small ring's centre lies from the large ring's (the main body)
+        let p = points(&run(&input, &options));
+        let centre = |nodes: std::ops::Range<usize>| {
+            let count = nodes.len() as f64;
+            nodes.fold([0.0, 0.0], |sum, v| {
+                [sum[0] + p[v][0] / count, sum[1] + p[v][1] / count]
+            })
+        };
+        let (small, large) = (centre(0..30), centre(30..70));
+        math::hypot(small[0] - large[0], small[1] - large[1])
+    };
+    let (packed, wide, loose) = (span(true, 1.0), span(true, 4.0), span(false, 1.0));
+    assert!(packed < wide, "gap 1: {packed}, gap 4: {wide}");
+    assert!(wide < loose, "gap 4: {wide}, unpacked: {loose}");
+}
+
+#[test]
+fn the_forceatlas2_options_work_in_space() {
+    let input = ringed(60);
+    let options = LayoutOptions {
+        dimensions: Dimensions::Three,
+        atlas: Atlas {
+            hubs: Hubs::Outside,
+            cluster_separation: 0.5,
+            theta: 0.5,
+            ..Atlas::default()
+        },
+        ..LayoutOptions::preset(Preset::Classic)
+    };
+    let weighted = GraphInput {
+        weight: Some(vec![2.0; input.edges.len()]),
+        ..input
+    };
+    let out = run(&weighted, &options);
+    assert_eq!(out.positions.len(), 180);
+    assert!(out.positions.iter().all(|x| x.is_finite()));
 }

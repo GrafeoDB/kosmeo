@@ -124,6 +124,17 @@ pub struct Chosen {
     /// The iterative engines: the work the run did against its budget (`budget`); `None` for the layouts placed at
     /// create.
     pub budget: Option<BudgetUse>,
+    /// `classic`: the gravity it ran with (`gravity`); `None` for the other layouts.
+    pub gravity: Option<GravityUse>,
+}
+
+/// The gravity a `classic` run used.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GravityUse {
+    /// The pull towards the centre: [`crate::options::AUTO_GRAVITY`] when auto, else the option's.
+    pub value: f64,
+    /// Whether `gravity` was auto.
+    pub auto: bool,
 }
 
 /// The work a run did against its budget, in work units (see [`crate::WorkBudget`]).

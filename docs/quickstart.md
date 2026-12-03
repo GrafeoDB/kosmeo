@@ -48,7 +48,7 @@ while (!run.step(100)) {
 }
 ```
 
-`runLayout` runs the same loop for you without blocking the page: it steps in small chunks, yields to the event loop every `sliceMs`, calls `onFrame` at most every `frameMs` and resolves to the result. An `AbortSignal` cancels it:
+`runLayout` runs the same loop for you without blocking the page: it steps in small chunks, yields to the event loop every `sliceMs`, calls `onFrame` at most once per `frameMs` and at each level change of the force engine, and resolves to the result. An `AbortSignal` cancels it:
 
 ```js
 import init, { Options, runLayout } from "kosmeo";
@@ -120,7 +120,7 @@ Bad input is refused when the layout starts, with the index and lengths involved
 Each error has a stable code, the variant's name (`error.code()` in Rust). In JavaScript the `Layout` constructor throws a `KosmeoError` with `code` and `detail`:
 
 ```js
-import { isKosmeoError } from "kosmeo";
+import { isKosmeoError, Layout } from "kosmeo";
 
 try {
   new Layout(nodeCount, edges, options);

@@ -6,7 +6,7 @@ kosmeo and grafeo-ui measure speed and quality on the same graphs: two families,
 | --- | --- |
 | Rust | `crates/kosmeo-test-graphs` (for tests and benchmarks; not published) |
 | Python | `lab/fixtures.py` (`gnm`, `clustered`, `edge_hash`), checked by `lab/test_graphs.py` |
-| TypeScript | grafeo-ui, `demo/sample.ts` (`largeResult`, the clustered family) |
+| TypeScript | grafeo-ui, `demo/sample.ts` (`largeResult`, the clustered family; `gnmResult`, gnm) |
 
 ## Ladder
 

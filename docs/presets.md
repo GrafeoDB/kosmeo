@@ -24,7 +24,7 @@ A layout with no preset named uses `kosmeo`. Every preset is a name you pass in 
 | `radial` | The same depths as rings around the root |
 | `balloon` | Each subtree on a small circle around its parent |
 | `circle` | Every node on one circle, ordered for few crossings |
-| `focus` | A focus node in the middle (`main_node`, Rust only for now, else the top node by PageRank), every other node on a ring by its hops (`focusRings: "hops"`, the default) or its rank by `"degree"` or `"pagerank"` |
+| `focus` | A focus node in the middle (Rust and Python `main_node`, WASM `mainNode`; else the top node by PageRank), every other node on a ring by its hops (`focusRings: "hops"`, the default) or its rank by `"degree"` or `"pagerank"` |
 | `grouped` | The nodes of one group in a region of their own: groups from `group`, else `nodeType`, else communities found by Louvain; `groupBounds` in the result holds a box per group |
 
 `tree`, `radial` and `balloon` lay out a spanning tree of each component, so any graph works.

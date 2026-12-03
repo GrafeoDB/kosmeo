@@ -43,9 +43,9 @@ uv pip install kosmeo     # Python
 
 ## Highlights
 
-- **Deterministic:** the same input and seed give the same positions — native, WASM and Python produce byte-identical layouts.
+- **Deterministic:** the same input and seed give the same positions; native, WASM and Python produce byte-identical layouts.
 - **Steppable:** `step(n)` for animated layouts and caller-side time caps; no engine reads a clock.
 - **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered, each a Cargo feature.
-- **Modes:** 2D, 3D, and a node or edge type hidden on a lower layer (2.5D).
+- **Modes:** 2D; 3D on `classic` and `multilevel`; a node or edge type hidden on a lower layer (2.5D).
 
-See the [quickstart](quickstart.md) for all three bindings, and [presets & engines](presets.md) for the eight named presets.
+See the [quickstart](quickstart.md) for all three bindings, and [presets & engines](presets.md) for the presets and layouts.

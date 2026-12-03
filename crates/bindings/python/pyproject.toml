@@ -24,7 +24,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/GrafeoDB/kosmeo"
+Homepage = "https://kosmeo.dev"
 Repository = "https://github.com/GrafeoDB/kosmeo"
 
 [project.optional-dependencies]

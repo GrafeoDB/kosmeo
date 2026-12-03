@@ -2,7 +2,7 @@
 
 A layout with no preset named uses `kosmeo`. Every preset is a name you pass in the options; options you set override the preset's own values.
 
-## Named presets
+## Force-directed and energy presets
 
 | Preset | What it does |
 | --- | --- |
@@ -12,25 +12,39 @@ A layout with no preset named uses `kosmeo`. Every preset is a name you pass in 
 | `spectral` | Short edges; lays out on its own from a spectral start |
 | `compact` | Energy preset tuned for compact drawings |
 | `smooth` | Energy preset tuned for smooth drawings |
-| `stress` | Similar to something like neato; stress pairs of edges plus 50 pivots above 1,000 nodes |
-| `multilevel` | sfdp-like: coarsening by matching with Barnes-Hut forces |
+| `stress` | Similar to Graphviz neato; stress pairs of edges plus 50 pivots above 1,000 nodes |
+| `multilevel` | Similar to Graphviz sfdp: coarsening by matching with Barnes-Hut forces |
 
-## Planned layouts
+## Structured layouts
 
-`focus`, `layered`, `tree`, `radial`, `balloon`, `grouped` and `circle` are planned. In 3D they answer to their 3D names — `orbit`, `stack`, `cone`, `onion`, `bubble`, `islands` and `ball` — which are aliases for the 2D preset with `dimensions: 3`; either form works.
+| Layout | What it does |
+| --- | --- |
+| `layered` | Edges flowing one way in layers, as Graphviz dot draws them |
+| `tree` | A tree from a root, each depth a row; compact by default, `treeStyle: "tidy"` for the tidy tree |
+| `radial` | The same depths as rings around the root |
+| `balloon` | Each subtree on a small circle around its parent |
+| `circle` | Every node on one circle, ordered for few crossings |
+
+`tree`, `radial` and `balloon` lay out a spanning tree of each component, so any graph works.
+
+`springs`, `focus` and `grouped` are named but not built yet: they return `LayoutError::NotImplemented`.
+
+## 3D
+
+`classic` and `multilevel` lay out in 3D with `dimensions: 3`. The other presets return `LayoutError::Unsupported` for 3D for now. Layouts with a 3D form of their own also answer to a 3D name, an alias for the preset with `dimensions: 3`: `orbit` (`focus`), `stack` (`layered`), `cone` (`tree`), `onion` (`radial`), `bubble` (`balloon`), `islands` (`grouped`) and `ball` (`circle`).
 
 ## Sizes
 
-The energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`.
+The energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit.
 
 ## Engines
 
 Three engines sit behind the presets, each a Cargo feature:
 
-- **Energy** (`kosmeo-energy`): annealing over the weighted terms; exact below 1,000 nodes on the energy presets.
-- **Multilevel force** (`kosmeo-multilevel`): coarsening by matching, Barnes-Hut forces; finishes 1,000–9,001-node graphs in 0.2 to 1.8 s natively.
-- **Layered** (`kosmeo-layered`): the layered engine.
+- **Energy** (`kosmeo-energy`): annealing over the weighted terms; every stress pair below 1,000 nodes, edges plus 50 pivots from there up.
+- **Multilevel force** (`kosmeo-multilevel`): coarsening by matching, Barnes-Hut forces, in 2D and 3D; finishes 1,000 to 9,001-node graphs in 0.2 to 1.8 s natively.
+- **Layered** (`kosmeo-layered`): cycle removal, layer assignment (network simplex up to 1,000 nodes, longest path above), crossing reduction by median and transposition sweeps, and dot-style coordinates (Brandes and Köpf above 4,000 nodes plus edges); also the tree layouts and the circle order.
 
 ## Determinism
 
-The same input and seed give the same positions on every platform — native, WASM and Python produce byte-identical layouts, and CI compares native against WASM.
+The same input and seed give the same positions on every platform: native, WASM and Python produce byte-identical layouts, and CI compares native against WASM.

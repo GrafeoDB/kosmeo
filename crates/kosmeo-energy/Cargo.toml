@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 authors.workspace = true
 description = "The energy engine of kosmeo: weighted terms minimised by annealing or SGD and Adam"
 

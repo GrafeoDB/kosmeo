@@ -8,7 +8,7 @@
     "edges": 67,
     "crossings": 8,
     "overlaps": 0,
-    "ms": 1798
+    "ms": 1568
   },
   {
     "tile": "classic",
@@ -19,7 +19,7 @@
     "edges": 67,
     "crossings": 24,
     "overlaps": 0,
-    "ms": 8
+    "ms": 7
   },
   {
     "tile": "spectral",
@@ -30,7 +30,7 @@
     "edges": 67,
     "crossings": 15,
     "overlaps": 0,
-    "ms": 876
+    "ms": 795
   },
   {
     "tile": "stress",
@@ -41,7 +41,7 @@
     "edges": 67,
     "crossings": 28,
     "overlaps": 0,
-    "ms": 62
+    "ms": 67
   },
   {
     "tile": "compact",
@@ -52,7 +52,7 @@
     "edges": 67,
     "crossings": 12,
     "overlaps": 0,
-    "ms": 975
+    "ms": 1185
   },
   {
     "tile": "circle",
@@ -63,7 +63,7 @@
     "edges": 67,
     "crossings": 60,
     "overlaps": 0,
-    "ms": 3
+    "ms": 4
   },
   {
     "tile": "layered",
@@ -74,7 +74,7 @@
     "edges": 67,
     "crossings": 76,
     "overlaps": 0,
-    "ms": 5
+    "ms": 6
   },
   {
     "tile": "focus",
@@ -85,7 +85,7 @@
     "edges": 67,
     "crossings": 25,
     "overlaps": 0,
-    "ms": 840
+    "ms": 1071
   },
   {
     "tile": "grouped",
@@ -96,7 +96,7 @@
     "edges": 67,
     "crossings": 117,
     "overlaps": 0,
-    "ms": 3565
+    "ms": 4797
   },
   {
     "tile": "multilevel",
@@ -107,7 +107,7 @@
     "edges": 4000,
     "crossings": 194670,
     "overlaps": 413,
-    "ms": 202
+    "ms": 254
   },
   {
     "tile": "tree",
@@ -118,7 +118,7 @@
     "edges": 379,
     "crossings": 0,
     "overlaps": 0,
-    "ms": 59
+    "ms": 68
   },
   {
     "tile": "radial",
@@ -129,7 +129,7 @@
     "edges": 379,
     "crossings": 0,
     "overlaps": 1,
-    "ms": 4
+    "ms": 5
   },
   {
     "tile": "balloon",
@@ -140,7 +140,7 @@
     "edges": 379,
     "crossings": 0,
     "overlaps": 0,
-    "ms": 13
+    "ms": 17
   },
   {
     "tile": "classic-3d",
@@ -149,9 +149,9 @@
     "graph": "clustered-1000",
     "nodes": 1000,
     "edges": 4000,
-    "crossings": 0,
+    "crossings": null,
     "overlaps": 0,
-    "ms": 737
+    "ms": 812
   },
   {
     "tile": "hide",
@@ -162,6 +162,6 @@
     "edges": 67,
     "crossings": 0,
     "overlaps": 0,
-    "ms": 2093
+    "ms": 2634
   }
 ]

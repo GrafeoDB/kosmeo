@@ -96,8 +96,20 @@ test("every layout the stage offers runs on its graph without an error", async (
     for (const preset of presets) {
       const o = new k.Options();
       optionsFor(o, g, preset, 1, { w: 1100, h: 416 });
-      const r = await k.runLayout(g.nodeType.length, new Uint32Array(g.edges), o, { frames: FORCE.has(preset) });
+      let frames = 0;
+      const r = await k.runLayout(g.nodeType.length, new Uint32Array(g.edges), o, {
+        frames: FORCE.has(preset),
+        onFrame: (/** @type {{ positions: Float32Array }} */ f) => {
+          frames++;
+          assert.equal(f.positions.length, g.nodeType.length * 2);
+          assert.ok(f.positions.every(Number.isFinite), `${preset} on ${graph}: a frame holds a non-finite coordinate`);
+        },
+      });
       assert.equal(r.positions.length, g.nodeType.length * 2, `${preset} on ${graph}`);
+      assert.ok(Array.from(r.positions).every(Number.isFinite), `${preset} on ${graph}: a non-finite coordinate`);
+      // the stage draws frames for the force presets: the frame path must run there, and not for the placed ones
+      if (FORCE.has(preset)) assert.ok(frames > 0, `${preset} on ${graph} sent no frame`);
+      else assert.equal(frames, 0, `${preset} on ${graph} sent frames`);
       r.free(); o.free();
     }
   }

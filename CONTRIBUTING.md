@@ -21,8 +21,10 @@ Run `./scripts/ci-local.sh` (or `.\scripts\ci-local.ps1`) before you open a PR; 
 - **Errors** are typed variants of `LayoutError`, never strings; a layout that isn't built returns `NotImplemented`, never a made-up result.
 - **Casts and allows** carry a `reason` that names the bound the code enforces.
 
-## License
+## Docs preview
 
 To see the home page's live layout locally, build the WebAssembly package (`scripts/build-wasm.sh`), copy `asset/`, `js/` and `runner.js` from `crates/bindings/wasm/pkg/` into `docs/assets/kosmeo/` (ignored by git), then run `uvx zensical serve`.
+
+## License
 
 By contributing, you agree that your contributions are licensed under Apache-2.0.

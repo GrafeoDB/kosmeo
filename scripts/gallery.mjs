@@ -122,7 +122,7 @@ function draw(tile, g, res, t) {
     if (hidden(a) || hidden(b) || (res.dims === 3 && Math.min(at.pts[a].depth, at.pts[b].depth) < 0.5)) far += seg; else near += seg;
   }
   const edgeOpacity = n > 500 ? 0.28 : 0.5;
-  if (far) parts.push(`<path d="${far}" stroke="${t["edge-strong"]}" stroke-opacity="${edgeOpacity / 2.5}" fill="none"/>`);
+  if (far) parts.push(`<path d="${far}" stroke="${t["edge-strong"]}" stroke-opacity="${(edgeOpacity / 2.5).toFixed(2)}" fill="none"/>`);
   if (near) parts.push(`<path d="${near}" stroke="${t["edge-strong"]}" stroke-opacity="${edgeOpacity}" fill="none"/>`);
   let dashed = "";
   for (let d = 0; d + 2 < res.derived.length; d += 3) { const pa = p(res.derived[d]), pb = p(res.derived[d + 1]); dashed += `M${f1(pa.x)} ${f1(pa.y)}L${f1(pb.x)} ${f1(pb.y)}`; }
@@ -135,7 +135,7 @@ function draw(tile, g, res, t) {
     const c = t[`data-${(g.nodeType[i] % 8) + 1}`];
     const fade = hidden(i) ? 0.35 : res.dims === 3 ? 0.35 + 0.65 * at.pts[i].depth : 1;
     const r = res.dims === 3 ? radius * (0.7 + 0.5 * at.pts[i].depth) : radius;
-    const head = `<g fill="${mix(t.surface, c, 0.38)}" stroke="${c}" stroke-width="${ring}"${fade < 1 ? ` opacity="${f1(fade)}"` : ""}>`;
+    const head = `<g fill="${mix(t.surface, c, 0.38)}" stroke="${c}" stroke-width="${ring}"${fade < 1 ? ` opacity="${fade.toFixed(2)}"` : ""}>`;
     if (head !== open) { flush(); open = head; }
     const q = p(i);
     run += `<circle cx="${f1(q.x)}" cy="${f1(q.y)}" r="${f1(r)}"/>`;
@@ -168,7 +168,8 @@ export async function buildGallery({ outDir = OUT, tiles = TILES } = {}) {
       written.push(name);
     }
     rows.push({ tile: tile.id, preset: tile.preset, drawnAs: res.drawnAs, graph: g.name, nodes: g.nodeType.length, edges: g.edges.length / 2,
-      crossings: res.crossings, overlaps: res.overlaps, ms: Math.round(res.ms) });
+      // 3D: result().crossings is not measured (the camera view's count is not in the WASM result), so null, not 0
+      crossings: res.dims === 3 ? null : res.crossings, overlaps: res.overlaps, ms: Math.round(res.ms) });
   }
   writeFileSync(join(outDir, "gallery.json"), JSON.stringify(rows, null, 2) + "\n");
   return { written, skipped };

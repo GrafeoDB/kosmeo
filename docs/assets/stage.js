@@ -221,7 +221,7 @@ export function mount(root, { base }) {
       jsBuild = js;
       const g = (cache[graphName] ??= await (await fetch(`${base}/graphs/${graphName}.json`)).json());
       if (ctl.signal.aborted) return;
-      if (graph !== g) { graph = g; shown = null; }
+      if (graph !== g) { graph = g; shown = null; layoutPos = null; }
       const o = new k.Options();
       try {
         optionsFor(o, g, preset, seed, { w: box.w - 36, h: box.h - 36 });
@@ -265,7 +265,8 @@ export function mount(root, { base }) {
   }
   again.addEventListener("click", () => { seed += 1; run(); });
 
-  const resized = new win.ResizeObserver(() => { box = size(); if (layoutPos) { shown = place(layoutPos); draw(); } });
+  // glide(…, 0) also stops a glide under way, which would otherwise keep easing toward a target fitted to the old box
+  const resized = new win.ResizeObserver(() => { box = size(); if (layoutPos) glide(place(layoutPos), 0); });
   resized.observe(canvas);
   const themed = new win.MutationObserver(() => { colours = readColours(); draw(); });
   themed.observe(doc.body, { attributes: true, attributeFilter: ["data-md-color-scheme"] });

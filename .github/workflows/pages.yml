@@ -33,7 +33,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # wasm-bindgen-cli is kept between deploys: built from source only when its version changes
+      - uses: actions/cache@v6
+        id: wasm-bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: bash scripts/build-wasm.sh
       - name: Copy the package into the site
         run: |

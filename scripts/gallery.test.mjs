@@ -70,7 +70,23 @@ test("trees are drawn root at the top: kosmeo's y points up, SVG's down", () => 
   assert.equal(ys[g.root], Math.min(...ys), `root at ${ys[g.root]}, top node at ${Math.min(...ys)}`);
 });
 
+test("no node is drawn invisible: a faded node keeps its fade", () => {
+  for (const [name, svg] of Object.entries(svgs(first))) {
+    const fades = [...svg.matchAll(/opacity="([\d.]+)"/g)].map((m) => Number(m[1]));
+    assert.ok(fades.every((o) => o > 0), `${name} has a node at opacity 0`);
+  }
+});
+
+test("3D rows give crossings as unmeasured, not as 0", () => {
+  for (const r of index(first)) {
+    if (TILES.find((t) => t.id === r.tile)?.options?.dimensions === 3) assert.equal(r.crossings, null, r.tile);
+    else assert.equal(typeof r.crossings, "number", r.tile);
+  }
+});
+
 test("the script holds no colour of its own: every colour comes from the tokens", () => {
   const source = readFileSync(new URL("./gallery.mjs", import.meta.url), "utf8");
-  assert.equal(source.match(/#[0-9a-f]{3,8}\b/gi), null);
+  // hex, rgb() and hsl() literals, and quoted CSS colour names
+  const colour = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?)\(\s*\d|["'`](white|black|red|green|blue|gray|grey|orange|purple|yellow|teal|navy|silver)["'`]/gi;
+  assert.equal(source.match(colour), null);
 });

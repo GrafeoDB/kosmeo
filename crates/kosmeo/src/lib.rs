@@ -225,8 +225,7 @@ pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResul
 }
 
 /// The preset and engine that draw `options.preset` on a graph of `n` nodes. With `detail: Auto` the energy presets
-/// stay on the energy engine below `exact_below` nodes, until their multilevel annealing exists (design section 6.3);
-/// the energy engine itself switches to pivot pairs and the pivot start at 1,000 nodes whatever `exact_below` says.
+/// stay on the energy engine below `exact_below` nodes, until their multilevel annealing exists (design section 6.3).
 /// From `exact_below` up a graph goes to the force engine with `classic`'s forces, so it lays out in seconds instead of running for
 /// minutes. `detail: Full` keeps the energy engine at any size. `focus` and `grouped` stay on the energy engine at
 /// every size, which refuses them from 1,000 nodes up (`TooLarge`): `classic` would silently draw neither rings nor

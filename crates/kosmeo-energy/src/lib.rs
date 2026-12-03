@@ -32,7 +32,6 @@ pub mod weights;
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
-use kosmeo_core::pairs::EXACT_BELOW;
 use kosmeo_core::{Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start};
 
 use crate::optimise::anneal::{Annealing, Finish, RANGE, min_area};
@@ -88,7 +87,8 @@ pub fn create_with(
             limit: NODE_LIMIT,
         });
     }
-    let prepared = Prepared::new(input);
+    let exact_below = options.exact_below as usize;
+    let prepared = Prepared::exact_below(input, exact_below);
     let n = prepared.n();
     if let Some(main) = options.main_node
         && main as usize >= n
@@ -164,8 +164,8 @@ pub fn create_with(
         | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => {
             scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed))
         }
-        // From the exact limit up, a preset's own start gives way to the pivot start (design section 17.1)
-        (Start::Preset | Start::Planar, ..) if n >= EXACT_BELOW => {
+        // From the exact limit up a preset's own start gives way to the pivot start (17.1); a chosen planar one stays
+        (Start::Preset, ..) if n >= exact_below => {
             scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed))
         }
         (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => {
@@ -218,7 +218,8 @@ pub fn create_with(
 pub const PLANNED_LIMIT: u32 = 999;
 
 /// The most nodes this engine takes (the top of the shared test ladder). Every pair's hop distance is kept only below
-/// `pairs::EXACT_BELOW`; above it, edges plus pivots (design 17.1), so memory stays linear up to the limit.
+/// `LayoutOptions::exact_below` (1,000 unless set); from there up, edges plus pivots (design 17.1), so memory stays
+/// linear up to the limit.
 pub const NODE_LIMIT: u32 = 20_000;
 
 /// The weights of a layout: the defaults, the preset's dials and raw weights, then the caller's dials (relative to
@@ -253,6 +254,7 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use kosmeo_core::pairs::EXACT_BELOW;
     use kosmeo_core::{Dimensions, Hide, Term};
 
     use super::*;
@@ -379,6 +381,31 @@ mod tests {
         };
         let run = create(&small, &pivot).unwrap();
         assert!(run.positions().iter().all(|x| x.is_finite()));
+    }
+
+    /// The start positions of `kosmeo` on a 30-node graph with this `exact_below` and start.
+    fn start_at(exact_below: u32, start: Start) -> Vec<f32> {
+        let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
+        let options = LayoutOptions {
+            exact_below,
+            start,
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        create(&input, &options).unwrap().positions().to_vec()
+    }
+
+    #[test]
+    fn the_preset_start_gives_way_to_the_pivot_start_from_exact_below() {
+        assert_eq!(start_at(10, Start::Preset), start_at(10, Start::Pivot));
+        assert_ne!(
+            start_at(1_000, Start::Preset),
+            start_at(1_000, Start::Pivot)
+        );
+    }
+
+    #[test]
+    fn an_explicit_planar_start_stays_planar_from_exact_below() {
+        assert_eq!(start_at(10, Start::Planar), start_at(1_000, Start::Planar));
     }
 
     #[test]

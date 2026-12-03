@@ -40,6 +40,12 @@ Feature complete (for now) and initial polish
 - **Large force layouts stop at the work budget**: `classic` and `multilevel` plan `"auto"` across their levels, coarse levels first, so a run that fits the budget keeps its positions (9,001 nodes at 4 edges per node fit) and a 20,000-node graph ends at about 92,000,000 evaluations instead of running every level to its cap. A large numeric `budget` restores the old behaviour.
 - **Every refusal happens at create**: `step` and `result` never fail for a run that started; a sweep of accepted option sets on every preset checks it in the tests and in `check-options.ts`.
 
+### Fixed
+
+- **`exact_below` sets the energy engine's exact mode too**: below it every stress pair and the preset start apply, from it edges plus 50 pivots and the pivot start. Before, the energy engine switched at 1,000 nodes whatever `exact_below` said.
+- **A chosen `start: "planar"` stays planar from 1,000 nodes**: before, the large-graph start replaced it. The planar start caps its own work: 0.4 to 1.0 s natively up to 20,000 nodes.
+- **Barnes-Hut never takes a cell that holds the node as one body**: the per-node walk (3D `multilevel`, `place: "new"`, and a `theta` above 0.71 in 2D) could, and the force on that node came out up to 97 % wrong. The per-leaf walk of plain `classic` already opened such cells.
+
 ## [0.1.5] - 2026-12-03
 
 Fix release: the findings of the 0.1.0 review fixed, and documentation that matches what is built. Three things behave differently: `most_hidden_nodes` and `most_hidden_edges` outside 0 to 1 are refused, 3D `multilevel` layouts with `pinned` nodes take different steps, and the npm entry throws on a failed WASM load instead of switching to the JS build.

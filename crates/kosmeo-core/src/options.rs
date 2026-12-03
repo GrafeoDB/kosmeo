@@ -587,11 +587,11 @@ pub enum Start {
     Given(Vec<f32>),
     /// The spectral start (Hall's quadratic placement).
     Spectral,
-    /// The planar start (design section 5): a maximal planar subgraph drawn without crossings. From
-    /// [`crate::pairs::EXACT_BELOW`] nodes up it gives way to the pivot start, as the preset's own start does.
+    /// The planar start (design section 5): a maximal planar subgraph drawn without crossings. Chosen, it stays at
+    /// every size; its work caps keep it near a second up to the energy engine's node limit.
     Planar,
     /// The pivot start: Pivot MDS refined by stress SGD, O(k (n + m)); what a preset's start becomes from
-    /// [`crate::pairs::EXACT_BELOW`] nodes up.
+    /// `exact_below` nodes up.
     Pivot,
 }
 
@@ -669,9 +669,9 @@ pub struct LayoutOptions {
     /// `Auto` (the default): the energy presets are drawn by the force engine with `classic`'s forces from
     /// `exact_below` nodes; `Full` runs the energy engine at any size (up to the node limit).
     pub detail: Detail,
-    /// With `detail: Auto`: the node count from which the energy presets are drawn as `classic`. It doesn't move the
-    /// energy engine's own switch to pivot stress pairs and the pivot start, which stays at
-    /// [`crate::pairs::EXACT_BELOW`] (1,000) nodes.
+    /// The energy engine's exact mode ends here: from this node count up it compares edge and pivot pairs instead of
+    /// every pair, and a preset's own start gives way to the pivot start; with `detail: Auto` the energy presets are
+    /// drawn as `classic` from here up.
     pub exact_below: u32,
     /// `hide: Auto`: the largest share of the nodes a type may hide and still be chosen.
     pub most_hidden_nodes: f32,

@@ -29,6 +29,8 @@ struct Cell<const D: usize> {
 pub struct Tree<const D: usize> {
     cells: Vec<Cell<D>>,
     order: Vec<u32>,
+    /// Per node, the leaf cell that holds it.
+    leaf: Vec<u32>,
 }
 
 /// Moves the items `left` accepts to the front, keeping no order; returns how many there are.
@@ -69,6 +71,7 @@ impl<const D: usize> Tree<D> {
         let mut tree = Self {
             cells: Vec::with_capacity(2 * p.len()),
             order: (0..index(p.len())).collect(),
+            leaf: vec![0; p.len()],
         };
         if !p.is_empty() {
             tree.build(p, mass, 0, p.len(), low, side, 0);
@@ -106,6 +109,11 @@ impl<const D: usize> Tree<D> {
         };
         let at = self.cells.len();
         let leaf = to - from <= LEAF || depth == MAX_DEPTH;
+        if leaf {
+            for &v in &self.order[from..to] {
+                self.leaf[v as usize] = index(at);
+            }
+        }
         self.cells.push(Cell {
             centre,
             mass: total,
@@ -166,8 +174,8 @@ impl<const D: usize> Tree<D> {
     /// The sum over the other nodes `u` of `mass[u] (p[v] - p[u]) / d²`, d their distance: a repulsion falling off as
     /// 1 / d, before its coefficient. A cell of side s at distance d from `p[v]` counts as one body when s / d <
     /// `theta` (Barnes and Hut's test; graphology's 2 s / d < theta makes its 0.5 a 0.25 here); `theta` 0 is
-    /// exact. Below 1 / √D (0.7 in 2D, 0.57 in 3D) no cell counts as one body for a node inside it; `Spring`'s 0.6 is
-    /// above the 3D bound, so there a cell holding `v` may rarely count as one. Nodes on `v`'s own spot are skipped.
+    /// exact. A cell holding `v` never counts as one body for it, whatever `theta` (from 1 / √D, 0.71 in 2D and 0.58
+    /// in 3D, its centre can be far enough from `v` to pass the test). Nodes on `v`'s own spot are skipped.
     pub fn repulsion(&self, p: &[[f64; D]], mass: &[f64], v: usize, theta: f64) -> [f64; D] {
         self.repulsion_counted(p, mass, v, theta, &mut 0)
     }
@@ -183,6 +191,7 @@ impl<const D: usize> Tree<D> {
         count: &mut u64,
     ) -> [f64; D] {
         let at = p[v];
+        let own = self.leaf[v] as usize;
         let mut force = [0.0; D];
         let mut push = |from: &[f64; D], weight: f64, d2: f64| {
             *count += 1;
@@ -194,7 +203,8 @@ impl<const D: usize> Tree<D> {
         while i < self.cells.len() {
             let cell = &self.cells[i];
             let d2 = distance2(&at, &cell.centre);
-            if cell.side * cell.side < theta * theta * d2 {
+            let holds = i <= own && own < cell.skip as usize;
+            if !holds && cell.side * cell.side < theta * theta * d2 {
                 push(&cell.centre, cell.mass, d2);
                 i = cell.skip as usize;
                 continue;
@@ -501,6 +511,27 @@ mod tests {
             let error = relative3(all[v], exact3(&p, &mass, v));
             assert!(error < 0.25, "node {v}: {error}");
         }
+    }
+
+    #[test]
+    fn a_cell_holding_the_node_never_counts_as_one_body_for_it() {
+        // `v` at a corner with a light node beside it, heavy nodes at the far corner: the root's centre is far enough
+        // from `v` to pass the test, above 1 / sqrt(3) in 3D (Spring's 0.6) and 1 / sqrt(2) in 2D (classic's 0.9)
+        let mut p3 = vec![[0.0; 3], [0.001, 0.0, 0.0]];
+        p3.extend([[1.0; 3]; 20]);
+        let mass: Vec<f64> = (0..22).map(|v| if v < 2 { 1.0 } else { 5.0 }).collect();
+        let error = relative3(
+            Tree::new(&p3, &mass).repulsion(&p3, &mass, 0, 0.6),
+            exact3(&p3, &mass, 0),
+        );
+        assert!(error < 0.01, "3D: {error}");
+        let p2: Vec<Point> = p3.iter().map(|q| [q[0], q[1]]).collect();
+        let (got, want) = (
+            Tree::new(&p2, &mass).repulsion(&p2, &mass, 0, 0.9),
+            exact(&p2, &mass, 0),
+        );
+        let error = math::hypot(got[0] - want[0], got[1] - want[1]) / math::hypot(want[0], want[1]);
+        assert!(error < 0.01, "2D: {error}");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! every term (design section 4.2), all computed once per layout.
 
 use kosmeo_core::math;
-use kosmeo_core::pairs::Pairs;
+use kosmeo_core::pairs::{EXACT_BELOW, Pairs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use kosmeo_core::boxes::Boxes;
@@ -49,6 +49,11 @@ pub struct Prepared {
 impl Prepared {
     /// Prepares a checked input (see `GraphInput::check`).
     pub fn new(input: &GraphInput) -> Self {
+        Self::exact_below(input, EXACT_BELOW)
+    }
+
+    /// [`Prepared::new`] keeping every pair below `exact_below` nodes, edges and pivots from there up.
+    pub fn exact_below(input: &GraphInput, exact_below: usize) -> Self {
         let graph = Graph::new(input);
         let n = graph.node_count();
         let edges = graph.edges();
@@ -57,7 +62,7 @@ impl Prepared {
             incident[a as usize].push(e);
             incident[b as usize].push(e);
         }
-        let pairs = Pairs::of(&graph);
+        let pairs = Pairs::exact_below(&graph, exact_below);
         let importance = importance(&graph, edges.len());
         let siblings = siblings(&graph, input);
         let joined = pairs.count(&graph);
@@ -181,6 +186,20 @@ mod tests {
             .pairs
             .each(&prepared.graph, 0, |u, hop| found.push((u, hop)));
         assert_eq!(found, vec![(1, 1)]);
+    }
+
+    #[test]
+    fn every_pair_is_kept_below_exact_below_only() {
+        let input = GraphInput::new(4, vec![[0, 1], [1, 2], [2, 3]]);
+        assert!(matches!(Prepared::new(&input).pairs, Pairs::All { .. }));
+        assert!(matches!(
+            Prepared::exact_below(&input, 4).pairs,
+            Pairs::Pivots { .. }
+        ));
+        assert!(matches!(
+            Prepared::exact_below(&input, 5).pairs,
+            Pairs::All { .. }
+        ));
     }
 
     #[test]

@@ -389,6 +389,30 @@ fn main() {
             hash(&result.positions)
         );
     }
+    // 3D on clustered 1,000 / 4,000 too: `classic` (what grafeo-ui shows in 3D) and `multilevel`, whose spring forces
+    // walk the Barnes-Hut tree per node, the path the containment guard changed
+    for preset in ["classic", "multilevel"] {
+        let nodes = 1_000_u32;
+        let edges = clustered(1_000, 4_000).edges;
+        let captions = captions_of(nodes);
+        let name = format!("{preset}-3d-clustered-1000.txt");
+        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+        let options = LayoutOptions {
+            dimensions: kosmeo::Dimensions::Three,
+            edge_length: 20.0,
+            ..LayoutOptions::named(preset).expect("a known preset")
+        };
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(nodes, edges)
+        };
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        _ = writeln!(
+            index,
+            "{name} {preset} {nodes} {:016x} dimensions=3 edgeLength=20",
+            hash(&result.positions)
+        );
+    }
     // ---- End of track D ----
     // `tree` in a wide frame turned to grow right (`treeDirection: auto`): a path of 120 with a leaf on each
     {

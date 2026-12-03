@@ -1,7 +1,7 @@
-# All the CI checks, locally, in the order of .github/workflows/ci.yml: formatting and clippy (all
-# features and each engine alone), tests, the lab's self-checks, typos and cargo-deny. With -Full
-# also the WASM package build and its checks and the Python wheel's tests (slow). A missing tool
-# skips its step with a message instead of failing. Usage:
+# The checks of .github/workflows/ci.yml, locally: formatting and clippy (all features and each
+# engine alone), tests, the lab's self-checks, typos and cargo-deny. With -Full also the WASM
+# package build and its checks, and the Python wheel's tests, lint and types (slow). A missing tool
+# skips its step with a message instead of failing. Runs from any folder. Usage:
 #
 #   .\scripts\ci-local.ps1           # quick: everything except the WASM and Python package builds
 #   .\scripts\ci-local.ps1 -Full     # everything CI runs
@@ -9,6 +9,8 @@
 param([switch]$Full)
 
 $ErrorActionPreference = "Stop"
+# Every path below is relative to the repository root
+Set-Location (Split-Path $PSScriptRoot)
 
 function Invoke-Check([string]$Command) {
     Write-Host "`n== $Command =="
@@ -53,7 +55,7 @@ if (Test-Have "cargo-deny") { Invoke-Check "cargo deny check" } else { Write-Hos
 if ($Full) {
     Write-Host "`n== wasm package =="
     if ((Test-NodeModern) -and (Test-Have "wasm-bindgen") -and ((rustup target list --installed) -match "wasm32-unknown-unknown")) {
-        Invoke-Check ".\scripts\build-wasm.sh"
+        Invoke-Check ".\scripts\build-wasm.ps1"
         Invoke-Check "node scripts/check-wasm.ts"
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
         Invoke-Check "node scripts/check-fallback.ts"
@@ -72,6 +74,13 @@ if ($Full) {
         try { Invoke-Check "maturin build --release --out dist" } finally { Pop-Location }
         $Wheel = (Get-ChildItem crates/bindings/python/dist/*.whl | Select-Object -First 1).Name
         Invoke-Check "uv run --no-project --python 3.13 --with crates/bindings/python/dist/$Wheel --with networkx --with igraph --with pytest pytest crates/bindings/python/tests"
+        # ruff and ty against the built wheel so the native _kosmeo import resolves; versions as ci.yml pins them
+        Push-Location crates/bindings/python
+        try {
+            Invoke-Check "uvx ruff@0.17.6 check"
+            Invoke-Check "uvx ruff@0.17.6 format --check"
+            Invoke-Check "uvx --with dist/$Wheel --with pytest --with networkx --with igraph 'ty==1.0.0' check python tests"
+        } finally { Pop-Location }
     } else {
         Write-Host "maturin or uv missing; skipped"
     }

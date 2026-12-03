@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# All the CI checks, locally, in the order of .github/workflows/ci.yml: formatting and clippy (all
-# features and each engine alone), tests, the lab's self-checks, typos and cargo-deny. With --full
-# also the WASM package build and its checks and the Python wheel's tests (slow). A missing tool
-# skips its step with a message instead of failing. Usage:
+# The checks of .github/workflows/ci.yml, locally: formatting and clippy (all features and each
+# engine alone), tests, the lab's self-checks, typos and cargo-deny. With --full also the WASM
+# package build and its checks, and the Python wheel's tests, lint and types (slow). A missing tool
+# skips its step with a message instead of failing. Runs from any folder. Usage:
 #
 #   ./scripts/ci-local.sh            # quick: everything except the WASM and Python package builds
 #   ./scripts/ci-local.sh --quick    # same as no flag
 #   ./scripts/ci-local.sh --full     # everything CI runs
 
 set -euo pipefail
+# Every path below is relative to the repository root
+cd "$(dirname "$0")/.."
 
 FULL=0
 for arg in "$@"; do
@@ -74,6 +76,11 @@ if [[ $FULL -eq 1 ]]; then
         (cd crates/bindings/python && maturin build --release --out dist)
         uv run --no-project --python 3.13 --with "$(ls crates/bindings/python/dist/*.whl)" \
             --with networkx --with igraph --with pytest pytest crates/bindings/python/tests
+        # ruff and ty against the built wheel so the native _kosmeo import resolves; versions as ci.yml pins them
+        (cd crates/bindings/python &&
+            uvx ruff@0.17.6 check &&
+            uvx ruff@0.17.6 format --check &&
+            uvx --with "$(ls dist/*.whl)" --with pytest --with networkx --with igraph "ty==1.0.0" check python tests)
     else
         echo "maturin or uv missing; skipped"
     fi

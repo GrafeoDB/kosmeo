@@ -47,7 +47,9 @@ for (const line of readFileSync(join(dir, "expected.txt"), "utf8").trim().split(
     else options[key] = Number.isNaN(Number(value)) ? value : Number(value);
   }
   const run = new Layout(Number(nodes), new Uint32Array(edgeText.trim().split(/\s+/).map(Number)), options);
-  while (!run.step(1000)) {}
+  let steps = 0;
+  while (!run.step(1000) && steps < 10000) steps++;
+  if (steps >= 10000) throw new Error(`${file} never finished`);
   const positions = run.result().positions;
   const got = fnv1a(new Uint8Array(new Float32Array(positions).buffer));
   console.log(`${got === expected ? "same" : "DIFFERENT"}  ${file}  native ${expected}  ${entry} ${got}`);

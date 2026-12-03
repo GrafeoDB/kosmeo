@@ -53,6 +53,8 @@ jobs:
   wasm:
     name: WASM package
     runs-on: ubuntu-latest
+    # The check scripts step layouts in loops; a layout that never finishes must not hold the runner for hours
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@v1

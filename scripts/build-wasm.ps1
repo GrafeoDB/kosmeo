@@ -17,6 +17,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# A trailing separator would put .building and .old inside the package instead of beside it
+$OutDir = $OutDir.TrimEnd('\', '/')
 # Gzipped bytes the module may take: every engine in one module (Steven, 2026-12-01). Release prep splits the build
 # per engine (energy, multilevel, layered as features), so an app loads only what it uses
 $MaxGzip = 327680
@@ -43,9 +45,12 @@ wasm-bindgen --target web --out-dir $OutDir --out-name kosmeo $WasmFile
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $Wasm = Join-Path $OutDir "kosmeo_bg.wasm"
-$Raw = [System.IO.File]::ReadAllBytes($Wasm)
+# .NET resolves relative paths against the process folder, not PowerShell's current location
+$Raw = [System.IO.File]::ReadAllBytes((Resolve-Path $Wasm).Path)
 $Buffer = New-Object System.IO.MemoryStream
-$Gzip = New-Object System.IO.Compression.GZipStream($Buffer, [System.IO.Compression.CompressionLevel]::Optimal)
+# Windows PowerShell 5.1 lacks SmallestSize, so there it reads slightly above gzip -9: the gate is stricter, not looser
+$Level = if ([Enum]::GetNames([System.IO.Compression.CompressionLevel]) -contains "SmallestSize") { "SmallestSize" } else { "Optimal" }
+$Gzip = New-Object System.IO.Compression.GZipStream($Buffer, [System.IO.Compression.CompressionLevel]$Level)
 $Gzip.Write($Raw, 0, $Raw.Length); $Gzip.Close()
 $Bytes = $Buffer.ToArray().Length
 Write-Host "  size: $($Raw.Length) bytes, $Bytes gzipped"
@@ -61,11 +66,12 @@ Write-Host "Building the plain-JS build (wasm2js)"
 # No SIMD (wasm2js has none) and no later features: RUSTFLAGS replaces the +simd128 of .cargo/config.toml
 $JsTarget = Join-Path $Target "js"
 $SavedTarget = $env:CARGO_TARGET_DIR
+$SavedFlags = $env:RUSTFLAGS
 $env:RUSTFLAGS = "-C target-cpu=mvp"
 $env:CARGO_TARGET_DIR = $JsTarget
 cargo build --target wasm32-unknown-unknown --profile wasm -p kosmeo-wasm
 $Status = $LASTEXITCODE
-Remove-Item Env:RUSTFLAGS
+$env:RUSTFLAGS = $SavedFlags
 $env:CARGO_TARGET_DIR = $SavedTarget
 if ($Status -ne 0) { exit $Status }
 $JsDir = Join-Path $OutDir "js"
@@ -91,8 +97,13 @@ $Swapped = $false
 if (-not (Test-Path $FinalDir)) {
     Rename-Item $OutDir (Split-Path $FinalDir -Leaf); $Swapped = $true
 } else {
-    try { Rename-Item $FinalDir "$FinalDir.old" -ErrorAction Stop; $Swapped = $true } catch { }
-    if ($Swapped) { Rename-Item $OutDir (Split-Path $FinalDir -Leaf); Remove-Item -Recurse -Force "$FinalDir.old" }
+    $Leaf = Split-Path $FinalDir -Leaf
+    try { Rename-Item $FinalDir "$Leaf.old" -ErrorAction Stop; $Swapped = $true } catch { }
+    if ($Swapped) {
+        try { Rename-Item $OutDir $Leaf -ErrorAction Stop }
+        catch { Rename-Item "$FinalDir.old" $Leaf; throw }
+        Remove-Item -Recurse -Force "$FinalDir.old"
+    }
 }
 if (-not $Swapped) {
     # Windows refuses to rename a folder another process holds open (a dev server watching the linked package):

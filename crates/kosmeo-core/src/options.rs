@@ -590,8 +590,8 @@ pub enum Start {
     /// The planar start (design section 5): a maximal planar subgraph drawn without crossings. Chosen, it stays at
     /// every size; its work caps keep it near a second up to the energy engine's node limit.
     Planar,
-    /// The pivot start: Pivot MDS refined by stress SGD, O(k (n + m)); what a preset's start becomes from
-    /// `exact_below` nodes up.
+    /// The pivot start: Pivot MDS refined by stress SGD, O(k (n + m)); what a preset's start becomes from the lower
+    /// of `exact_below` and 5,000 nodes up.
     Pivot,
 }
 
@@ -669,8 +669,8 @@ pub struct LayoutOptions {
     /// `Auto` (the default): the energy presets are drawn by the force engine with `classic`'s forces from
     /// `exact_below` nodes; `Full` runs the energy engine at any size (up to the node limit).
     pub detail: Detail,
-    /// The energy engine's exact mode ends here, and at 5,000 nodes whatever this says (its hop table grows with the
-    /// square of the nodes): from there up it compares edge and pivot pairs instead of every pair, and a preset's own
+    /// The energy engine's exact mode ends at the lower of this and 5,000 nodes (its hop table grows with the square
+    /// of the nodes): from there up it compares edge and pivot pairs instead of every pair, and a preset's own
     /// start gives way to the pivot start (`focus` and `grouped` keep their ring and group starts). With `detail: Auto`
     /// the energy presets are drawn as `classic` from this node count up.
     pub exact_below: u32,

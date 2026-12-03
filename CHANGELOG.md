@@ -43,10 +43,9 @@ Feature complete (for now) and initial polish
 
 ### Fixed
 
-- **`exact_below` sets the energy engine's exact mode too**: below it every stress pair and the preset start apply, from it edges plus 50 pivots and the pivot start. Before, the energy engine switched at 1,000 nodes whatever `exact_below` said.
+- **`exact_below` sets the energy engine's exact mode too, up to 5,000 nodes**: below the lower of the two every stress pair and the preset start apply, from it edges plus 50 pivots and the pivot start (the cap keeps the hop table from growing to about 800 MB at 20,000 nodes). Before, the energy engine switched at 1,000 nodes whatever `exact_below` said.
 - **A chosen `start: "planar"` stays planar from 1,000 nodes**: before, the large-graph start replaced it. The planar start caps its own work: 0.4 to 1.0 s natively up to 20,000 nodes.
 - **Barnes-Hut never takes a cell that holds the node as one body**: the per-node walk (3D `multilevel`, `place: "new"`, and a `theta` above 0.71 in 2D) could, and the force on that node came out up to 97 % wrong. The per-leaf walk of plain `classic` already opened such cells.
-- **The energy engine caps its exact mode at 5,000 nodes**: a large `exact_below` (such as 20,000 with `detail: "auto"`) kept every pair up to that size, with a hop table of about 800 MB at 20,000 nodes; from 5,000 nodes the engine now uses edges and pivots, and `exact_below` still sets where the energy presets go to `classic`.
 - **`progress().iterations` counts a returning relayout once**: with `hide`, a relayout that won and came back after a later one lost had its iterations added twice, so the count jumped by thousands in one `step(1)`.
 - **Hiding no type keeps the whole budget**: Rust `Hide::Types { node: None, edge: None }` split a numeric budget as if relayouts followed; the run now spends all of it, as with `Hide::None`. The bindings already mapped an empty `hide` to none.
 - **A run done at create expects no iterations**: on `classic` and `multilevel`, a graph of under two nodes or without edges reports `expected_iterations` 0 (WASM `expectedIterations`) instead of its plan.

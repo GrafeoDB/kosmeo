@@ -41,7 +41,7 @@ The force engine plans the budget across its levels, coarse levels first and few
 
 `result().chosen.budget` reports `BudgetUse { units, planned, auto, cut }`: the units spent (exact), the units planned, whether the budget was `auto`, and whether the budget, not convergence, ended the run; `None` on the layered presets. The 2.5D mode sums its runs. `Engine::budget()` gives the same at any time. The WASM result has `chosen.budget` as `{ units, planned, auto, cut } | null`, Python `chosen["budget"]` as a dict or `None`.
 
-The layered presets and `circle` are placed at create, so their fraction is 1 from the start. The chunks you step in never change the final result, on every preset. The positions in between may differ: on the energy engine `step(1)` n times is `step(n)`, but on `classic` and `multilevel` a call runs whole iterations (at least one), and with `hide` a call ends where one of its runs finishes. Pin hashes on the final result, not on a frame mid-run.
+The layered presets and `circle` are placed at create, so their fraction is 1 from the start. The chunks you step in never change the final result, on every preset. The positions in between may differ: on the energy engine `step(1)` n times is `step(n)`, but on `classic` and `multilevel` a call runs whole iterations (at least one), and with `hide` a call ends where one of its runs finishes. Pin hashes on the final result, not on a frame mid-run. On `classic` and `multilevel`, a frame on a coarse level shows each node at its coarse node's spot, at the scale where the input edges have a mean length of `edgeLength` and centred as the finest level's frames, so a level change keeps the drawing's scale and centre; nodes merged on that level share a spot until it ends.
 
 ## Errors
 

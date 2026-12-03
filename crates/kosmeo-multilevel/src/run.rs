@@ -194,6 +194,8 @@ pub struct Run<const D: usize> {
     level: usize,
     /// Per input node, its node on the current level.
     ancestor: Vec<u32>,
+    /// On a coarse level, the level's edges with the input edges each stands for, built when a frame first asks.
+    framing: std::cell::OnceCell<Vec<([u32; 2], u32)>>,
     p: Vec<[f64; D]>,
     forces: Forces<D>,
     edge_length: f64,
@@ -310,6 +312,7 @@ impl<const D: usize> Run<D> {
             levels: Vec::new(),
             level: 0,
             ancestor: Vec::new(),
+            framing: std::cell::OnceCell::new(),
             p: Vec::new(),
             forces: Forces::Spring(Spring::new(0, 0.0)),
             edge_length,
@@ -666,6 +669,28 @@ impl<const D: usize> Run<D> {
                     .fold(index(v), |at, level| level.parent[at as usize])
             })
             .collect();
+        self.framing = std::cell::OnceCell::new();
+    }
+
+    /// The input edges counted per pair of their ends' nodes on the current level.
+    fn framing(&self) -> Vec<([u32; 2], u32)> {
+        let n = self.graph.node_count();
+        let mut pairs: Vec<[u32; 2]> = Vec::new();
+        for v in 0..n {
+            for &u in self.graph.neighbours(v).iter().filter(|&&u| u as usize > v) {
+                let (a, b) = (self.ancestor[v], self.ancestor[u as usize]);
+                pairs.push([a.min(b), a.max(b)]);
+            }
+        }
+        pairs.sort_unstable();
+        let mut links: Vec<([u32; 2], u32)> = Vec::new();
+        for pair in pairs {
+            match links.last_mut() {
+                Some((last, count)) if *last == pair => *count += 1,
+                _ => links.push((pair, 1)),
+            }
+        }
+        links
     }
 
     /// One iteration on the current level, then the convergence test; a level the plan gives no iterations ends
@@ -755,6 +780,8 @@ impl<const D: usize> Run<D> {
             self.finish_candidate();
             return;
         }
+        #[cfg(test)]
+        let before = self.coarse_frame();
         let level = &self.levels[self.level - 1];
         // The spread grows with the nodes per area, or per volume in space
         let ratio = level.parent.len() as f64 / self.p.len() as f64;
@@ -777,6 +804,20 @@ impl<const D: usize> Run<D> {
         self.forces = self.forces_at(crate::FINER_STEP);
         self.trace();
         self.replan();
+        #[cfg(test)]
+        {
+            let after = if self.level == 0 {
+                self.output()
+            } else {
+                self.coarse_frame()
+            };
+            let jump = before
+                .iter()
+                .zip(&after)
+                .map(|(p, q)| length(&sub(p, q)))
+                .fold(0.0, f64::max);
+            FRAME_JUMPS.with_borrow_mut(|jumps| jumps.push(jump / self.edge_length));
+        }
     }
 
     /// Keeps the candidate if it crosses least so far, ties going to the fewest nodes on edges (as drawn, with a
@@ -881,7 +922,7 @@ impl<const D: usize> Run<D> {
             }
         }
         let centre = centre.map(|sum| sum / count);
-        let mut p: Vec<[f64; D]> = self
+        let p: Vec<[f64; D]> = self
             .ancestor
             .iter()
             .map(|&at| {
@@ -889,6 +930,46 @@ impl<const D: usize> Run<D> {
                 std::array::from_fn(|axis| (q[axis] - centre[axis]) * scale)
             })
             .collect();
+        self.packed(p)
+    }
+
+    /// A coarse level's frame: each input node at its node's spot, scaled so the input edges between those spots have the edge length as their mean and centred on the input nodes, as the
+    /// finest level's frames are: a level change keeps the scale and the centre.
+    fn coarse_frame(&self) -> Vec<[f64; D]> {
+        let n = self.graph.node_count();
+        let at = |v: usize| &self.p[self.ancestor[v] as usize];
+        let links = self.framing.get_or_init(|| self.framing());
+        let (mut sum, mut total) = (0.0, 0);
+        for &([a, b], count) in links {
+            sum += f64::from(count) * length(&sub(&self.p[a as usize], &self.p[b as usize]));
+            total += count;
+        }
+        // Every input edge within one node: the level's own scale
+        let scale = if sum > 0.0 {
+            self.edge_length * f64::from(total) / sum
+        } else {
+            self.scale()
+        };
+        let mut centre = [0.0; D];
+        for v in 0..n {
+            for axis in 0..D {
+                centre[axis] += at(v)[axis];
+            }
+        }
+        let centre = centre.map(|sum| sum / n.max(1) as f64);
+        let p = self
+            .ancestor
+            .iter()
+            .map(|&up| {
+                let q = &self.p[up as usize];
+                std::array::from_fn(|axis| (q[axis] - centre[axis]) * scale)
+            })
+            .collect();
+        self.packed(p)
+    }
+
+    /// The smaller components packed near the main body.
+    fn packed(&self, mut p: Vec<[f64; D]>) -> Vec<[f64; D]> {
         // A few far pieces would set a fit's scale (FA2's gravity keeps them close; spring forces have none)
         if D == 2 {
             let mut flat: Vec<Point> = p.iter().map(cast).collect();
@@ -900,7 +981,12 @@ impl<const D: usize> Run<D> {
     }
 
     fn flatten(&self) -> Vec<f32> {
-        self.output().iter().flatten().map(|&x| narrow(x)).collect()
+        let p = if self.level == 0 {
+            self.output()
+        } else {
+            self.coarse_frame()
+        };
+        p.iter().flatten().map(|&x| narrow(x)).collect()
     }
 
     /// The result in space: no frame; grown for room (not around pins), then overlapping spheres pushed apart, the
@@ -1008,6 +1094,13 @@ pub(crate) fn separate_new(p: &mut [Point], boxes: &Boxes, old: &[bool], budget:
 /// `place: "new"`: how far a new node may end from its origin, in edge lengths. The relax alone puts leaves of a node at
 /// the kept graph's edge 14 to 71 L out (its whole repulsion against one edge); ForceAtlas2 in grafeo-ui, 4 to 21 L.
 pub const PLACE_REACH: f64 = 2.0;
+
+#[cfg(test)]
+thread_local! {
+    /// Per level change, the most a node moves between the frames of the same state before and after prolongation, in
+    /// edge lengths: what the frames add at a level change, apart from the iterations' own moves.
+    pub(crate) static FRAME_JUMPS: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// Candidate checks one in-loop collision pass may spend.
 const COLLIDE_CHECKS: u64 = 20_000_000;

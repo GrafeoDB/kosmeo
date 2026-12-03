@@ -557,6 +557,54 @@ fn frames(input: &GraphInput, options: &LayoutOptions, mut look: impl FnMut(&[f3
 }
 
 #[test]
+fn a_level_change_moves_no_node_in_the_frames_further_than_a_frame_does_on_average() {
+    // Above SMALL, so one candidate: no restart
+    let input = ringed(400);
+    for dimensions in [Dimensions::Two, Dimensions::Three] {
+        let options = LayoutOptions {
+            dimensions,
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let d = if dimensions == Dimensions::Two { 2 } else { 3 };
+        crate::run::FRAME_JUMPS.with_borrow_mut(Vec::clear);
+        let mut engine = create(&input, &options).expect("built");
+        let mut last = engine.positions().to_vec();
+        let mut moves = Vec::new();
+        while !engine.step(1).done {
+            let frame = engine.positions().to_vec();
+            assert!(frame.iter().all(|x| x.is_finite()));
+            let largest = frame
+                .chunks(d)
+                .zip(last.chunks(d))
+                .map(|(p, q)| {
+                    let away: Vec<f64> = p.iter().zip(q).map(|(a, b)| f64::from(a - b)).collect();
+                    math::hypot(
+                        math::hypot(away[0], away[1]),
+                        away.get(2).copied().unwrap_or(0.0),
+                    )
+                })
+                .fold(0.0, f64::max);
+            moves.push(largest / f64::from(options.edge_length));
+            last = frame;
+        }
+        let mean = moves.iter().sum::<f64>() / moves.len() as f64;
+        // The frame of one state before and after prolongation: the jump the frames add, apart from the layout's moves
+        let jumps = crate::run::FRAME_JUMPS.take();
+        assert!(
+            jumps.len() > 1,
+            "{dimensions:?}: {} level changes",
+            jumps.len()
+        );
+        for jump in jumps {
+            assert!(
+                jump <= mean,
+                "{dimensions:?}: a level change moved a node {jump} L in the frames, the mean frame {mean} L"
+            );
+        }
+    }
+}
+
+#[test]
 fn place_new_keeps_every_kept_node_bit_identical_in_every_frame_and_the_result() {
     let input = ringed(120);
     let (first, grown, previous) = expansion(&input, 7, 30);

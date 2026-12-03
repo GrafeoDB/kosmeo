@@ -30,6 +30,7 @@ Feature complete (for now) and initial polish
 ### Changed
 
 - **`shape: "triangle"` points its apex up**: positions use y-up axes on every preset, and the triangle was defined for a y-down screen, so it drew apex-down. Runs with `shape: "triangle"` give new positions; other shapes are unchanged.
+- **Coarse-level frames keep the drawing's scale**: on `classic` and `multilevel`, frames drawn on a coarse level use the finest level's scale and centre, so the largest jump at a level change drops from 0.3 to 0.5 edge lengths to 0.01. `result()` is unchanged; nodes merged on a coarse level share a spot in its frames.
 - **Python takes edges as any pairs**: `edges`, `captions` and a `start` of points accept lists (as JSON loads them) and numpy rows as well as tuples. Before, `kosmeo.layout(3, [[0, 1], [1, 2]])` raised a `TypeError`.
 - **Rust `LayoutOptions` gains `atlas`**: `classic`'s ForceAtlas2 settings sit in one `Atlas` field (`options.atlas.theta`, `options.atlas.hubs`). A struct literal without `..Default::default()` must name it.
 - **The Rust `Engine` trait gains `progress()` and `Step` gains `fraction`**: an `Engine` implemented outside kosmeo, or a `Step` built by hand, no longer compiles until it adds them.

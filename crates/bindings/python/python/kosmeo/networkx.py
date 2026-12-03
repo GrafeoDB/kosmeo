@@ -33,7 +33,7 @@ def layout(graph, *, size=None, weight=None, edge_type=None, **options):
     weights = None
     if weight is not None:
         weights = _adapt.sizes(
-            [(a, b, value) for a, b, value in graph.edges(data=weight)],
+            graph.edges(data=weight),
             weight,
             lambda edge, _: edge[2],
             kind="edge",

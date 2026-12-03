@@ -290,6 +290,8 @@ expect(
   expect("an array from plain numbers still fits a typed field", caught(make("tree", (o) => (o.size = [1, 2, 3, 4]))) === null);
   if (typeof kosmeo.isKosmeoError === "function") {
     expect("isKosmeoError tells kosmeo's errors from others", kosmeo.isKosmeoError(unknown) && !kosmeo.isKosmeoError(new Error("x")));
+    const bare = Object.assign(new Error("x"), { name: "KosmeoError", code: "InvalidOption" });
+    expect("isKosmeoError needs a detail object", !kosmeo.isKosmeoError(bare) && !kosmeo.isKosmeoError({ ...bare, detail: null }));
   }
 }
 

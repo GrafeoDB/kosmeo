@@ -173,6 +173,16 @@ for (const [what, n, edges, preset, resumeFrom, code] of [
   );
   expect(`b. ${what}: the caller's options keep no previous`, o.previous === undefined);
 }
+// A sliceMs that would never yield is refused before a run is created
+for (const sliceMs of [Number.NaN, Number.POSITIVE_INFINITY]) {
+  const before = stepped.size;
+  const outcome = await settle(runLayout(30, graph(30), options("classic"), { sliceMs }));
+  expect(
+    `b. sliceMs ${sliceMs} rejects with an InvalidOption KosmeoError, creating no run`,
+    isKosmeoError(outcome.error) && outcome.error.code === "InvalidOption" && outcome.error.detail.option === "sliceMs" &&
+      stepped.size === before,
+  );
+}
 // An error thrown by onFrame rejects with it, the run freed
 {
   const boom = new Error("boom");
@@ -272,6 +282,9 @@ for (const [what, n, edges, preset, resumeFrom, code] of [
     shown.length > 0 && shown.every((p) => still(p) && atAnchor(p)),
   );
   expect('e. the result keeps the kept nodes and places the new ones', still(result.positions) && !atAnchor(result.positions));
+  const nulled = await settle(runLayout(n + 30, grown, o, { resumeFrom: null }));
+  expect("e. resumeFrom null is no resume: the caller's previous applies, the same bytes", nulled.value && print(nulled.value) === print(result));
+  nulled.value?.free();
   result.free();
   expect("e. both runs freed", live() === 0);
 }

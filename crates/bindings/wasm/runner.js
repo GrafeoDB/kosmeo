@@ -34,7 +34,7 @@ function pause() {
 // A Layout with resumeFrom as its `previous` and no pins. The constructor copies the options, so they are set on the
 // caller's object only for the call and put back after it: the caller's Options ends as it came.
 function create(Layout, nodeCount, edges, options, resumeFrom) {
-  if (resumeFrom === undefined) return new Layout(nodeCount, edges, options);
+  if (resumeFrom == null) return new Layout(nodeCount, edges, options);
   const { previous, pinned } = options;
   try {
     options.previous = resumeFrom;
@@ -54,6 +54,14 @@ function create(Layout, nodeCount, edges, options, resumeFrom) {
 export function runner(classes) {
   return async function runLayout(nodeCount, edges, options, run = {}) {
     const { sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, resumeFrom } = run;
+    // NaN or Infinity would never yield, so nothing outside the loop, an abort included, would get a turn
+    if (!Number.isFinite(sliceMs)) {
+      throw Object.assign(new Error(`invalid option sliceMs: expected a finite number, got ${sliceMs}`), {
+        name: "KosmeoError",
+        code: "InvalidOption",
+        detail: { option: "sliceMs", expected: "finite number" },
+      });
+    }
     if (signal?.aborted) throw aborted();
     const layout = create(classes(), nodeCount, edges, options, resumeFrom);
     try {

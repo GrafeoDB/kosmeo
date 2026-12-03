@@ -82,12 +82,10 @@ fn start(given: Option<&Bound<'_, PyAny>>) -> PyResult<Start> {
             "spectral" => Ok(Start::Spectral),
             "planar" => Ok(Start::Planar),
             "pivot" => Ok(Start::Pivot),
-            other => Err(invalid(
-                "start",
-                format!(
-                    "unknown start {other:?}; use \"spectral\", \"pivot\", \"planar\" or a list of (x, y)"
-                ),
-            )),
+            other => Err(to_py(LayoutError::UnknownName {
+                option: "start",
+                name: other.to_owned(),
+            })),
         };
     }
     Ok(Start::Given(pairs::<f32>(given, "start")?.concat()))
@@ -101,14 +99,16 @@ where
     given
         .try_iter()?
         .map(|item| {
-            let item = item?;
-            let mut two = item.try_iter()?;
-            match (two.next(), two.next(), two.next()) {
-                (Some(a), Some(b), None) => Ok([a?.extract()?, b?.extract()?]),
-                _ => Err(invalid(
+            let not_a_pair = || {
+                invalid(
                     option,
                     format!("each item of {option} must be a pair of two values"),
-                )),
+                )
+            };
+            let mut two = item?.try_iter().map_err(|_| not_a_pair())?;
+            match (two.next(), two.next(), two.next()) {
+                (Some(a), Some(b), None) => Ok([a?.extract()?, b?.extract()?]),
+                _ => Err(not_a_pair()),
             }
         })
         .collect()

@@ -11,8 +11,9 @@ def sizes(nodes, attribute, read, kind="node", option="size"):
     for item in nodes:
         value = read(item, attribute)
         if value is None:
-            raise ValueError(
-                f"{kind} {item!r} has no {attribute!r}; give every {kind} one, or leave `{option}` out"
+            raise refused(
+                f"{kind} {item!r} has no {attribute!r}; give every {kind} one, or leave `{option}` out",
+                option,
             )
         out.append(float(value))
     return out
@@ -24,9 +25,19 @@ def kinds(values):
     return [index.setdefault(value, len(index)) for value in values]
 
 
+def refused(message, option):
+    """A `ValueError` with the `code` and `detail` the engine's own errors carry."""
+    error = ValueError(message)
+    vars(error).update(code="InvalidOption", detail={"option": option})
+    return error
+
+
 def run(count, edges, size, edge_types, options, edge_weights=None):
-    """The engine's positions for `count` nodes and index `edges`, as `(x, y)` tuples."""
-    result = _layout(
-        count, edges, size=size, edge_types=edge_types, edge_weights=edge_weights, **options
-    )
+    """The engine's positions for `count` nodes and index `edges`, as `(x, y)` tuples. `edge_types` and
+    `edge_weights` may come in `options` instead of from an attribute, not both."""
+    adapted = {"size": size, "edge_types": edge_types, "edge_weights": edge_weights}
+    for key, own in [("edge_types", "edge_type"), ("edge_weights", "weight")]:
+        if key in options and adapted[key] is not None:
+            raise refused(f"give `{key}` or `{own}`, not both", key)
+    result = _layout(count, edges, **(adapted | options))
     return [tuple(p) for p in result["positions"]]

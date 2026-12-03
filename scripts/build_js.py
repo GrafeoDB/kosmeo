@@ -59,7 +59,10 @@ for leftover in ["kosmeo_bg.wasm", "kosmeo_bg.wasm.d.ts", "stripped.wasm"]:
 IS_KOSMEO_ERROR = """
 /** Whether `e` is an error kosmeo threw: named "KosmeoError", with a string `code` and a `detail` object. */
 export function isKosmeoError(e) {
-  return typeof e === "object" && e !== null && e.name === "KosmeoError" && typeof e.code === "string";
+  return (
+    typeof e === "object" && e !== null && e.name === "KosmeoError" && typeof e.code === "string" &&
+    typeof e.detail === "object" && e.detail !== null
+  );
 }
 """
 CODES = [
@@ -183,7 +186,7 @@ export interface Frame {
 }
 /** How runLayout runs a layout. */
 export interface RunOptions {
-  /** Milliseconds of work between yields to the event loop; 6 unless set. */
+  /** Milliseconds of work between yields to the event loop, a finite number; 6 unless set. */
   sliceMs?: number;
   /** Called with a frame at most every `frameMs` and always at a level change. */
   onFrame?: (frame: Frame) => void;
@@ -194,12 +197,12 @@ export interface RunOptions {
   /** Aborting stops the run at the next chunk and rejects with a DOMException named "AbortError". */
   signal?: AbortSignal;
   /** The positions to start from, passed as `previous` with no pins (`classic`); other presets refuse it. */
-  resumeFrom?: Float32Array | number[];
+  resumeFrom?: Float32Array | number[] | null;
 }
 /**
  * Lays out a graph in slices, yielding to the event loop between them: the constructor's arguments, then how to run.
  * Resolves to the same result as `new Layout(...)`, stepped to done, `result()`; the caller frees it. Rejects with the
- * constructor's KosmeoError, or with an AbortError.
+ * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite), or with an AbortError.
  */
 export function runLayout(
   nodeCount: number,

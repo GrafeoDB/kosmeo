@@ -286,4 +286,21 @@ def test_edges_captions_and_start_take_any_pairs():
 def test_an_edge_of_three_values_is_refused():
     with pytest.raises(ValueError) as raised:
         kosmeo.layout(3, [[0, 1, 2]], "classic")
-    assert raised.value.code == "InvalidOption"
+    assert coded(raised) == ("InvalidOption", {"option": "edges"})
+
+
+def test_an_item_that_is_not_a_pair_is_refused():
+    for option, edges, given in [
+        ("edges", [0], {}),
+        ("captions", [(0, 1)], {"captions": [1.0] * 3}),
+        ("start", [(0, 1)], {"start": [0.0, 1.0, 2.0]}),
+    ]:
+        with pytest.raises(ValueError) as raised:
+            kosmeo.layout(3, edges, "classic", **given)
+        assert coded(raised) == ("InvalidOption", {"option": option})
+
+
+def test_an_unknown_start_is_an_unknown_name():
+    with pytest.raises(ValueError) as raised:
+        kosmeo.layout(3, [(0, 1)], "classic", start="random")
+    assert coded(raised) == ("UnknownName", {"option": "start", "name": "random"})

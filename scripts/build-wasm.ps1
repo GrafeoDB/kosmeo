@@ -42,12 +42,12 @@ Write-Host "  wasm-bindgen..."
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 wasm-bindgen --target web --out-dir $OutDir --out-name kosmeo $WasmFile
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # -Os after wasm-bindgen: 18 KB less gzipped and 45 % less raw (most of the inlined text); it keeps IEEE semantics,
 # and the identical check proves the bytes. Features come from the module's own target_features section
 Write-Host "  wasm-opt -Os..."
 $Bg = Join-Path $OutDir "kosmeo_bg.wasm"
 npx -y -p $Binaryen wasm-opt $Bg -Os -o $Bg
-if ($LASTEXITCODE -ne 0) { throw "wasm-opt failed" }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $Wasm = Join-Path $OutDir "kosmeo_bg.wasm"

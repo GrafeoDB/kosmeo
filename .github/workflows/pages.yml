@@ -24,6 +24,21 @@ jobs:
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v7
+      # The home page lays out graphs live with kosmeo's own WebAssembly package, built from this commit as
+      # ci.yml's WASM job builds it, and served from the site (nothing from a CDN)
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100.0"
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: bash scripts/build-wasm.sh
+      - name: Copy the package into the site
+        run: |
+          mkdir -p docs/assets/kosmeo
+          cp -r crates/bindings/wasm/pkg/asset crates/bindings/wasm/pkg/js crates/bindings/wasm/pkg/runner.js docs/assets/kosmeo/
       # zensical writes to the configured site dir (default: site/), which upload-pages-artifact expects
       - run: uvx zensical build
       - uses: actions/configure-pages@v6

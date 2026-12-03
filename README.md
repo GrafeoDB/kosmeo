@@ -1,16 +1,30 @@
-# kosmeo
+<picture>
+  <source media="(max-width: 556px) and (prefers-color-scheme: dark), (min-width: 768px) and (max-width: 844px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-narrow-dark.svg">
+  <source media="(max-width: 556px), (min-width: 768px) and (max-width: 844px)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-dark.svg">
+  <img alt="kosmeo: Graph layout for node-link views, in Rust, WebAssembly and Python." src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-light.svg" width="100%">
+</picture>
 
-Graph layout for node-link views: one call lays out your graph, given as flat arrays, with a named preset and options that override it, in 2D or 3D. Written in Rust, for the browser (WebAssembly), Python and native use.
+[![CI](https://github.com/GrafeoDB/kosmeo/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/GrafeoDB/kosmeo/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+[![docs](https://github.com/GrafeoDB/kosmeo/actions/workflows/pages.yml/badge.svg?branch=main)](https://kosmeo.dev/)
+[![Crates.io](https://img.shields.io/crates/v/kosmeo.svg)](https://crates.io/crates/kosmeo)
+[![PyPI](https://img.shields.io/pypi/v/kosmeo.svg)](https://pypi.org/project/kosmeo/)
+[![npm](https://img.shields.io/npm/v/kosmeo.svg)](https://www.npmjs.com/package/kosmeo)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+kosmeo lays out a graph for a node-link view. One call takes the graph as flat arrays, a named preset and any options that override it, and returns positions in 2D or 3D. The same engine runs in Rust, in the browser (WebAssembly, or plain JavaScript where WebAssembly is refused) and in Python, and gives the same positions in each. Documentation: [kosmeo.dev](https://kosmeo.dev).
 
 ## Install
 
 ```bash
 cargo add kosmeo          # Rust
-npm install kosmeo        # browser, WebAssembly
+npm install kosmeo        # browser and Node, WebAssembly
 uv pip install kosmeo     # Python
 ```
 
 ## Example
+
+Rust:
 
 ```rust
 use kosmeo::{GraphInput, LayoutOptions, Preset};
@@ -20,42 +34,84 @@ let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Spectral))?;
 let [x, y] = [result.positions[0], result.positions[1]];
 ```
 
-In the browser, your worker drives the layout in steps and posts positions:
+JavaScript: `runLayout` lays out in slices without blocking the page, with a frame to draw while it runs:
 
 ```js
-import init, { Layout, Options } from "kosmeo";
+import init, { Options, runLayout } from "kosmeo";
+
 await init();
 const options = new Options();
-options.preset = "spectral";
-const run = new Layout(3, new Uint32Array([0, 1, 1, 2]), options);
-while (!run.step(100)) postMessage(run.positions());
+options.preset = "classic";
+const result = await runLayout(3, new Uint32Array([0, 1, 1, 2]), options, {
+  onFrame: ({ positions }) => draw(positions),
+});
+draw(result.positions);
+result.free();
+options.free();
 ```
 
-## Screenshots
+Python:
 
-The lab's home sample graph (34 nodes, 67 edges) as three presets draw it, nodes coloured by type:
+```python
+import kosmeo
 
-**`kosmeo`**
+result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="spectral")
+```
 
-![kosmeo layout](assets/layout-kosmeo.png)
+Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up as in sigma.js; on a canvas or in SVG, where y points down, draw node `i` at `(x, -y)`.
 
-**`spectral`**
+## Gallery
 
-![spectral layout](assets/layout-spectral.png)
+Each layout on a graph it is made for, drawn by kosmeo from `scripts/gallery.mjs`.
 
-**`classic`** (parameters similar to forceatlas2)
-
-![classic layout](assets/layout-classic.png)
+<table>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/kosmeo-dark.svg"><img alt="kosmeo: the home sample, 34 nodes" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/kosmeo-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>kosmeo</code></a>: the home sample, 34 nodes</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/classic-dark.svg"><img alt="classic: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/classic-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>classic</code></a>: the home sample</td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/spectral-dark.svg"><img alt="spectral: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/spectral-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>spectral</code></a>: the home sample</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/stress-dark.svg"><img alt="stress: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/stress-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>stress</code></a>: the home sample</td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/compact-dark.svg"><img alt="compact: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/compact-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>compact</code></a>: the home sample</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/multilevel-dark.svg"><img alt="multilevel: a clustered graph, 1,000 nodes" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/multilevel-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>multilevel</code></a>: a clustered graph, 1,000 nodes</td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/layered-dark.svg"><img alt="layered: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/layered-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#structured-layouts"><code>layered</code></a>: the home sample</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/tree-dark.svg"><img alt="tree: grafeo's folder tree, 380 nodes" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/tree-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#structured-layouts"><code>tree</code></a>: grafeo's folder tree, 380 nodes</td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/radial-dark.svg"><img alt="radial: grafeo's folder tree" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/radial-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#structured-layouts"><code>radial</code></a>: grafeo's folder tree</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/balloon-dark.svg"><img alt="balloon: grafeo's folder tree" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/balloon-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#structured-layouts"><code>balloon</code></a>: grafeo's folder tree</td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/circle-dark.svg"><img alt="circle: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/circle-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#structured-layouts"><code>circle</code></a>: the home sample</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/focus-dark.svg"><img alt="focus: the home sample, around Richard" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/focus-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#structured-layouts"><code>focus</code></a>: the home sample, around Richard</td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/grouped-dark.svg"><img alt="grouped: the home sample, a region per type" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/grouped-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#structured-layouts"><code>grouped</code></a>: the home sample, a region per type</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/hide-dark.svg"><img alt="hide: one type on a lower layer (2.5D)" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/hide-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/api/#options-worth-knowing"><code>hide</code></a>: one type on a lower layer (2.5D)</td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/classic-3d-dark.svg"><img alt="classic in 3D: the clustered graph, projected" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/classic-3d-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#3d"><code>classic in 3D</code></a>: the clustered graph, projected</td>
+<td></td>
+</tr>
+</table>
 
 ## Features
 
 - **Presets:** `kosmeo`, `classic` (parameters similar to ForceAtlas2), `tight`, `spectral` (short edges), `compact`, `smooth`, `stress` (similar to Graphviz neato) and `multilevel` (similar to sfdp).
 - **Structured layouts:** `layered` (as Graphviz dot), `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group) in 2D below 1,000 nodes, slow above a few hundred nodes. `springs` is named but not built yet.
 - **Sizes:** the energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one.
-- **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered; each a Cargo feature.
+- **Runs without blocking:** `runLayout` steps a layout in slices on the main thread, in a Worker or in Node, with frames, abort and resume, and gives the same result bytes as a direct run.
+- **A work budget:** `budget` ("auto", or a count of force evaluations) bounds the work the same way on every machine; large force layouts stop at it, coarse levels first.
+- **Adding nodes:** `place: "new"` adds nodes to a drawn layout without moving the others; each new node lands within 2 edge lengths of its anchor.
 - **Modes:** 2D; 3D on `classic` and `multilevel`; a node or edge type hidden on a lower layer (2.5D).
-- **Deterministic:** the same input and seed give the same positions.
+- **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered; each a Cargo feature.
+- **Deterministic:** the same input and seed give the same positions, in every binding.
 - **Steppable:** `step(n)` for animated layouts and caller-side time caps; no engine reads a clock.
+- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly.
 
 ## Crates
 

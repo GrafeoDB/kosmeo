@@ -1,12 +1,45 @@
-# kosmeo
+---
+template: home.html
+title: Graph layout that settles
+hide:
+  - navigation
+  - toc
+---
 
-Graph layout for node-link views: one call lays out your graph, given as flat arrays, with a named preset and options that override it, in 2D or 3D. Written in Rust, for the browser (WebAssembly), Python and native use.
+<div class="kosmeo-facts">
+<div><strong>Deterministic</strong>Same input, same seed, same bytes, in Rust, WebAssembly and Python.</div>
+<div><strong>Fast</strong>Barnes-Hut forces on a multilevel hierarchy, with a work budget that is the same on every machine.</div>
+<div><strong>Steppable</strong>Frames while it runs, abort and resume; no clock inside.</div>
+<div><strong>Everywhere</strong>A Rust crate, an npm package (WebAssembly, or JavaScript where it is refused) and a Python wheel.</div>
+</div>
+
+## Gallery
+
+Each layout on a graph it is made for, drawn by kosmeo; the same images open the README.
+
+<div class="kosmeo-gallery">
+<a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/kosmeo-dark.svg" alt="kosmeo: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/kosmeo-light.svg" alt="kosmeo: home sample" loading="lazy"><span><code>kosmeo</code> home sample</span></a>
+<a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/classic-dark.svg" alt="classic: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/classic-light.svg" alt="classic: home sample" loading="lazy"><span><code>classic</code> home sample</span></a>
+<a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/spectral-dark.svg" alt="spectral: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/spectral-light.svg" alt="spectral: home sample" loading="lazy"><span><code>spectral</code> home sample</span></a>
+<a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/stress-dark.svg" alt="stress: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/stress-light.svg" alt="stress: home sample" loading="lazy"><span><code>stress</code> home sample</span></a>
+<a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/compact-dark.svg" alt="compact: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/compact-light.svg" alt="compact: home sample" loading="lazy"><span><code>compact</code> home sample</span></a>
+<a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/multilevel-dark.svg" alt="multilevel: clustered, 1,000 nodes" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/multilevel-light.svg" alt="multilevel: clustered, 1,000 nodes" loading="lazy"><span><code>multilevel</code> clustered, 1,000 nodes</span></a>
+<a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/layered-dark.svg" alt="layered: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/layered-light.svg" alt="layered: home sample" loading="lazy"><span><code>layered</code> home sample</span></a>
+<a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/tree-dark.svg" alt="tree: folder tree, 380 nodes" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/tree-light.svg" alt="tree: folder tree, 380 nodes" loading="lazy"><span><code>tree</code> folder tree, 380 nodes</span></a>
+<a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/radial-dark.svg" alt="radial: folder tree" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/radial-light.svg" alt="radial: folder tree" loading="lazy"><span><code>radial</code> folder tree</span></a>
+<a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/balloon-dark.svg" alt="balloon: folder tree" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/balloon-light.svg" alt="balloon: folder tree" loading="lazy"><span><code>balloon</code> folder tree</span></a>
+<a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/circle-dark.svg" alt="circle: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/circle-light.svg" alt="circle: home sample" loading="lazy"><span><code>circle</code> home sample</span></a>
+<a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/focus-dark.svg" alt="focus: home sample, around Richard" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/focus-light.svg" alt="focus: home sample, around Richard" loading="lazy"><span><code>focus</code> home sample, around Richard</span></a>
+<a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/grouped-dark.svg" alt="grouped: home sample, a region per type" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/grouped-light.svg" alt="grouped: home sample, a region per type" loading="lazy"><span><code>grouped</code> home sample, a region per type</span></a>
+<a class="kosmeo-tile" href="api.md#options-worth-knowing"><img class="kosmeo-only-dark" src="assets/gallery/hide-dark.svg" alt="hide: one type on a lower layer (2.5D)" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/hide-light.svg" alt="hide: one type on a lower layer (2.5D)" loading="lazy"><span><code>hide</code> one type on a lower layer (2.5D)</span></a>
+<a class="kosmeo-tile" href="presets.md#3d"><img class="kosmeo-only-dark" src="assets/gallery/classic-3d-dark.svg" alt="classic in 3D: clustered, projected" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/classic-3d-light.svg" alt="classic in 3D: clustered, projected" loading="lazy"><span><code>classic in 3D</code> clustered, projected</span></a>
+</div>
 
 ## Install
 
 ```bash
 cargo add kosmeo          # Rust
-npm install kosmeo        # browser, WebAssembly
+npm install kosmeo        # browser and Node, WebAssembly
 uv pip install kosmeo     # Python
 ```
 
@@ -22,15 +55,18 @@ uv pip install kosmeo     # Python
     let [x, y] = [result.positions[0], result.positions[1]];
     ```
 
-=== "JavaScript (WASM)"
+=== "JavaScript"
 
     ```js
-    import init, { Layout, Options } from "kosmeo";
+    import init, { Options, runLayout } from "kosmeo";
+
     await init();
     const options = new Options();
-    options.preset = "spectral";
-    const run = new Layout(3, new Uint32Array([0, 1, 1, 2]), options);
-    while (!run.step(100)) postMessage(run.positions());
+    options.preset = "classic";
+    const result = await runLayout(3, new Uint32Array([0, 1, 1, 2]), options, {
+      onFrame: ({ positions }) => draw(positions),
+    });
+    draw(result.positions);
     ```
 
 === "Python"
@@ -41,11 +77,4 @@ uv pip install kosmeo     # Python
     result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="spectral")
     ```
 
-## Highlights
-
-- **Deterministic:** the same input and seed give the same positions; native, WASM and Python produce byte-identical layouts.
-- **Steppable:** `step(n)` for animated layouts and caller-side time caps; no engine reads a clock.
-- **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered, each a Cargo feature.
-- **Modes:** 2D; 3D on `classic` and `multilevel`; a node or edge type hidden on a lower layer (2.5D).
-
-See the [quickstart](quickstart.md) for all three bindings, and [presets & engines](presets.md) for the presets and layouts.
+See the [quickstart](quickstart.md) for all three bindings, and [presets & engines](presets.md) for every preset and layout.

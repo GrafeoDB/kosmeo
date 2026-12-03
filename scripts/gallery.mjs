@@ -1,0 +1,181 @@
+// Draws the README and site gallery: each layout on a graph that suits it, light and dark, as SVG files laid out by
+// the built package (run scripts/build-wasm first). Graphs come from docs/assets/graphs (lab/export_graphs.py),
+// colours from docs/assets/tokens.json (the design tokens' kosmeo build). Same package, same bytes.
+//   node scripts/gallery.mjs        writes docs/assets/gallery/<tile>-{light,dark}.svg and gallery.json
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const GRAPHS = join(ROOT, "docs", "assets", "graphs");
+const OUT = join(ROOT, "docs", "assets", "gallery");
+const SEED = 7;
+const W = 480, H = 360, PAD = 16, TOP = 40;
+
+/** @typedef {{ id: string, preset: string, graph: "sample" | "clustered-1000" | "folders", options?: Record<string, unknown>, main?: string }} Tile */
+/** @type {Tile[]} */
+export const TILES = [
+  { id: "kosmeo", preset: "kosmeo", graph: "sample" },
+  { id: "classic", preset: "classic", graph: "sample" },
+  { id: "spectral", preset: "spectral", graph: "sample" },
+  { id: "stress", preset: "stress", graph: "sample" },
+  { id: "compact", preset: "compact", graph: "sample" },
+  { id: "circle", preset: "circle", graph: "sample" },
+  { id: "layered", preset: "layered", graph: "sample" },
+  { id: "focus", preset: "focus", graph: "sample", main: "Richard" },
+  { id: "grouped", preset: "grouped", graph: "sample" },
+  { id: "multilevel", preset: "multilevel", graph: "clustered-1000" },
+  // fitted to the tile, subtrees wrapped into rows: one row of this tree is twelve times wider than tall
+  { id: "tree", preset: "tree", graph: "folders", main: "root", options: { frameWidth: W - 2 * PAD - 12, frameHeight: H - TOP - PAD - 12, subtreeRows: "auto" } },
+  { id: "radial", preset: "radial", graph: "folders", main: "root" },
+  { id: "balloon", preset: "balloon", graph: "folders", main: "root" },
+  { id: "classic-3d", preset: "classic", graph: "clustered-1000", options: { dimensions: 3 } },
+  { id: "hide", preset: "kosmeo", graph: "sample", options: { hide: "auto" } },
+];
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+// one decimal, or whole pixels on large graphs, where a tenth of a pixel only costs bytes
+let f1 = (v) => (Math.round(v * 10) / 10).toString();
+const tenth = f1, whole = (v) => Math.round(v).toString();
+
+// sRGB mix of two #rrggbb token colours, for the node fill (the ring's colour at 38 % on the surface).
+const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, t) => "#" + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * t).toString(16).padStart(2, "0")).join("");
+
+let kosmeo;
+async function engine() {
+  if (!kosmeo) {
+    kosmeo = await import(pathToFileURL(join(ROOT, "crates", "bindings", "wasm", "pkg", "index.js")).href);
+    await kosmeo.default();
+  }
+  return kosmeo;
+}
+
+/** Lays one tile out; throws the package's error for a preset or option it refuses. */
+async function layout(tile, g) {
+  const k = await engine();
+  const n = g.nodeType.length;
+  const o = new k.Options();
+  try {
+    o.preset = tile.preset;
+    o.seed = SEED;
+    o.measures = true;
+    o.types = g.types;
+    o.nodeType = new Uint32Array(g.nodeType);
+    if (tile.main === "root") o.mainNode = g.root;
+    else if (tile.main) o.mainNode = g.labels.indexOf(tile.main);
+    for (const [key, value] of Object.entries(tile.options ?? {})) o[key] = value;
+    const t0 = performance.now();
+    const r = await k.runLayout(n, new Uint32Array(g.edges), o, { frames: false });
+    const ms = performance.now() - t0;
+    try {
+      return {
+        ms, dims: tile.options?.dimensions ?? 2, positions: Float32Array.from(r.positions), opacity: Float32Array.from(r.opacity),
+        derived: Uint32Array.from(r.derived), groupBounds: Float32Array.from(r.groupBounds),
+        crossings: r.crossings, overlaps: r.clash, drawnAs: r.drawnAs,
+      };
+    } finally { r.free(); }
+  } finally { o.free(); }
+}
+
+// Screen coordinates inside the frame, aspect kept; 3D projects x, y and keeps z for depth. kosmeo's y points up and
+// SVG's down, so y is flipped: the largest y is drawn at the top.
+function fit(pos, dims, n) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const x = pos[i * dims], y = pos[i * dims + 1];
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    if (dims === 3) { z0 = Math.min(z0, pos[i * 3 + 2]); z1 = Math.max(z1, pos[i * 3 + 2]); }
+  }
+  const w = W - 2 * PAD - 12, h = H - TOP - PAD - 12;
+  const s = Math.min(w / (x1 - x0 || 1), h / (y1 - y0 || 1));
+  const ox = PAD + 6 + (w - (x1 - x0) * s) / 2, oy = TOP + 6 + (h - (y1 - y0) * s) / 2;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const depth = dims === 3 ? (pos[i * 3 + 2] - z0) / (z1 - z0 || 1) : 1; // 0 far, 1 near
+    out.push({ x: ox + (pos[i * dims] - x0) * s, y: oy + (y1 - pos[i * dims + 1]) * s, depth });
+  }
+  return { pts: out, scale: s, ox, oy, x0, y1 };
+}
+
+function draw(tile, g, res, t) {
+  const n = g.nodeType.length, at = fit(res.positions, res.dims, n);
+  f1 = n > 500 ? whole : tenth;
+  const hidden = (i) => res.opacity[i] < 1;
+  // 2.5D: the hidden type sits on a lower layer, drawn a little lower and faded
+  const p = (i) => (hidden(i) ? { x: at.pts[i].x, y: at.pts[i].y + 6 } : at.pts[i]);
+  const radius = n <= 100 ? 5 : n <= 500 ? 3.2 : 2.2, ring = n <= 100 ? 2 : 1.1;
+  const parts = [];
+  parts.push(`<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="3" fill="${t.background}" stroke="${t.border}"/>`);
+  const label = `${tile.preset}${res.dims === 3 ? " · 3D" : ""}${tile.options?.hide ? " · hide" : ""} · ${n.toLocaleString("en-US")} nodes`;
+  parts.push(`<text x="${PAD}" y="26" fill="${t["muted-foreground"]}" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12">${label}</text>`);
+  // grouped: each group's region as a hairline box
+  for (let b = 0; b + 3 < res.groupBounds.length; b += 2 * res.dims) {
+    const [ax, ay] = [at.ox + (res.groupBounds[b] - at.x0) * at.scale, at.oy + (at.y1 - res.groupBounds[b + res.dims + 1]) * at.scale];
+    const [bx, by] = [at.ox + (res.groupBounds[b + res.dims] - at.x0) * at.scale, at.oy + (at.y1 - res.groupBounds[b + 1]) * at.scale];
+    parts.push(`<rect x="${f1(ax - 6)}" y="${f1(ay - 6)}" width="${f1(bx - ax + 12)}" height="${f1(by - ay + 12)}" rx="3" fill="none" stroke="${t["border-strong"]}"/>`);
+  }
+  let near = "", far = "";
+  for (let e = 0; e < g.edges.length; e += 2) {
+    const a = g.edges[e], b = g.edges[e + 1], pa = p(a), pb = p(b);
+    const seg = `M${f1(pa.x)} ${f1(pa.y)}L${f1(pb.x)} ${f1(pb.y)}`;
+    if (hidden(a) || hidden(b) || (res.dims === 3 && Math.min(at.pts[a].depth, at.pts[b].depth) < 0.5)) far += seg; else near += seg;
+  }
+  const edgeOpacity = n > 500 ? 0.28 : 0.5;
+  if (far) parts.push(`<path d="${far}" stroke="${t["edge-strong"]}" stroke-opacity="${edgeOpacity / 2.5}" fill="none"/>`);
+  if (near) parts.push(`<path d="${near}" stroke="${t["edge-strong"]}" stroke-opacity="${edgeOpacity}" fill="none"/>`);
+  let dashed = "";
+  for (let d = 0; d + 2 < res.derived.length; d += 3) { const pa = p(res.derived[d]), pb = p(res.derived[d + 1]); dashed += `M${f1(pa.x)} ${f1(pa.y)}L${f1(pb.x)} ${f1(pb.y)}`; }
+  if (dashed) parts.push(`<path d="${dashed}" stroke="${t["edge-strong"]}" stroke-dasharray="3 3" fill="none"/>`);
+  // nodes, far to near, grouped by colour and fade
+  const order = [...Array(n).keys()].sort((a, b) => at.pts[a].depth - at.pts[b].depth || a - b);
+  let open = "", run = "";
+  const flush = () => { if (run) parts.push(open + run + "</g>"); run = ""; };
+  for (const i of order) {
+    const c = t[`data-${(g.nodeType[i] % 8) + 1}`];
+    const fade = hidden(i) ? 0.35 : res.dims === 3 ? 0.35 + 0.65 * at.pts[i].depth : 1;
+    const r = res.dims === 3 ? radius * (0.7 + 0.5 * at.pts[i].depth) : radius;
+    const head = `<g fill="${mix(t.surface, c, 0.38)}" stroke="${c}" stroke-width="${ring}"${fade < 1 ? ` opacity="${f1(fade)}"` : ""}>`;
+    if (head !== open) { flush(); open = head; }
+    const q = p(i);
+    run += `<circle cx="${f1(q.x)}" cy="${f1(q.y)}" r="${f1(r)}"/>`;
+  }
+  flush();
+  const title = `${tile.preset} on ${g.name}, laid out by kosmeo`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img"><title>${title}</title>${parts.join("")}</svg>\n`;
+}
+
+/**
+ * Draws the tiles into outDir.
+ * @param {{ outDir?: string, tiles?: Tile[] }} [opts]
+ * @returns {Promise<{ written: string[], skipped: { tile: string, reason: string }[] }>}
+ */
+export async function buildGallery({ outDir = OUT, tiles = TILES } = {}) {
+  const tokens = readJson(join(ROOT, "docs", "assets", "tokens.json"));
+  const graphs = {};
+  const written = [], skipped = [], rows = [];
+  mkdirSync(outDir, { recursive: true });
+  for (const tile of tiles) {
+    const g = (graphs[tile.graph] ??= readJson(join(GRAPHS, `${tile.graph}.json`)));
+    let res;
+    try { res = await layout(tile, g); } catch (e) {
+      skipped.push({ tile: tile.id, reason: `${e?.code ?? e?.name ?? "Error"}: ${e?.message ?? e}` });
+      continue;
+    }
+    for (const mode of ["light", "dark"]) {
+      const name = `${tile.id}-${mode}.svg`;
+      writeFileSync(join(outDir, name), draw(tile, g, res, tokens[mode]));
+      written.push(name);
+    }
+    rows.push({ tile: tile.id, preset: tile.preset, drawnAs: res.drawnAs, graph: g.name, nodes: g.nodeType.length, edges: g.edges.length / 2,
+      crossings: res.crossings, overlaps: res.overlaps, ms: Math.round(res.ms) });
+  }
+  writeFileSync(join(outDir, "gallery.json"), JSON.stringify(rows, null, 2) + "\n");
+  return { written, skipped };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const { written, skipped } = await buildGallery();
+  for (const s of skipped) console.log(`skipped ${s.tile}: ${s.reason}`);
+  console.log(`wrote ${written.length} files to ${OUT}`);
+}

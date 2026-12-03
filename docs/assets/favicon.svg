@@ -1,9 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="6" fill="#0d111b"/>
-  <line x1="9" y1="22" x2="16" y2="10" stroke="#93abeb" stroke-width="2"/>
-  <line x1="16" y1="10" x2="24" y2="18" stroke="#93abeb" stroke-width="2"/>
-  <line x1="9" y1="22" x2="24" y2="18" stroke="#93abeb" stroke-width="2"/>
-  <circle cx="16" cy="10" r="4" fill="#e0702a"/>
-  <circle cx="9" cy="22" r="3.2" fill="#93abeb"/>
-  <circle cx="24" cy="18" r="3.2" fill="#93abeb"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 100 100" fill="none"><style>svg{--ink:#0c1a1b;--bg:#f1f8f8;--mesh:#52676d}@media (prefers-color-scheme:dark){svg{--ink:#e2ebec;--bg:#0a1314;--mesh:#8ea4a6}}</style><defs><filter id="gl8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="0.8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><filter id="gl8s" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="0.80"/></filter><filter id="gl8k" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter></defs><path d="M36 24 L36 76 M36 50 L66 24 M36 50 L66 76" stroke="var(--ink)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="36" cy="50" r="8.5" fill="var(--bg)" stroke="var(--ink)" stroke-width="5.60"/><circle cx="36" cy="50" r="2.55" fill="var(--ink)"/><circle cx="36" cy="24" r="8.5" fill="var(--bg)" stroke="var(--ink)" stroke-width="5.60"/><circle cx="36" cy="24" r="2.55" fill="var(--ink)"/></svg>

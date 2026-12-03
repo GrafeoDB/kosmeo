@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{#- The stage script loads on every page, so it is ready when instant navigation reaches the home page. -#}
+{% block scripts %}
+  {{ super() }}
+  <script type="module" src="{{ 'assets/home.js' | url }}"></script>
+{% endblock %}

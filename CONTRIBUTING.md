@@ -23,4 +23,6 @@ Run `./scripts/ci-local.sh` (or `.\scripts\ci-local.ps1`) before you open a PR; 
 
 ## License
 
+To see the home page's live layout locally, build the WebAssembly package (`scripts/build-wasm.sh`), copy `asset/`, `js/` and `runner.js` from `crates/bindings/wasm/pkg/` into `docs/assets/kosmeo/` (ignored by git), then run `uvx zensical serve`.
+
 By contributing, you agree that your contributions are licensed under Apache-2.0.

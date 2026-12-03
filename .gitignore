@@ -32,3 +32,6 @@ lab/start-*.pkl
 .idea/
 *.swp
 .DS_Store
+
+# The site's copy of the WebAssembly package (pages.yml copies it from crates/bindings/wasm/pkg)
+docs/assets/kosmeo/

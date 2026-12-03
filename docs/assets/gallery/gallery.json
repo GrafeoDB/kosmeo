@@ -1,0 +1,167 @@
+[
+  {
+    "tile": "kosmeo",
+    "preset": "kosmeo",
+    "drawnAs": "kosmeo",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 8,
+    "overlaps": 0,
+    "ms": 1798
+  },
+  {
+    "tile": "classic",
+    "preset": "classic",
+    "drawnAs": "classic",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 24,
+    "overlaps": 0,
+    "ms": 8
+  },
+  {
+    "tile": "spectral",
+    "preset": "spectral",
+    "drawnAs": "spectral",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 15,
+    "overlaps": 0,
+    "ms": 876
+  },
+  {
+    "tile": "stress",
+    "preset": "stress",
+    "drawnAs": "stress",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 28,
+    "overlaps": 0,
+    "ms": 62
+  },
+  {
+    "tile": "compact",
+    "preset": "compact",
+    "drawnAs": "compact",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 12,
+    "overlaps": 0,
+    "ms": 975
+  },
+  {
+    "tile": "circle",
+    "preset": "circle",
+    "drawnAs": "circle",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 60,
+    "overlaps": 0,
+    "ms": 3
+  },
+  {
+    "tile": "layered",
+    "preset": "layered",
+    "drawnAs": "layered",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 76,
+    "overlaps": 0,
+    "ms": 5
+  },
+  {
+    "tile": "focus",
+    "preset": "focus",
+    "drawnAs": "focus",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 25,
+    "overlaps": 0,
+    "ms": 840
+  },
+  {
+    "tile": "grouped",
+    "preset": "grouped",
+    "drawnAs": "grouped",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 117,
+    "overlaps": 0,
+    "ms": 3565
+  },
+  {
+    "tile": "multilevel",
+    "preset": "multilevel",
+    "drawnAs": "multilevel",
+    "graph": "clustered-1000",
+    "nodes": 1000,
+    "edges": 4000,
+    "crossings": 194670,
+    "overlaps": 413,
+    "ms": 202
+  },
+  {
+    "tile": "tree",
+    "preset": "tree",
+    "drawnAs": "tree",
+    "graph": "folders",
+    "nodes": 380,
+    "edges": 379,
+    "crossings": 0,
+    "overlaps": 0,
+    "ms": 59
+  },
+  {
+    "tile": "radial",
+    "preset": "radial",
+    "drawnAs": "radial",
+    "graph": "folders",
+    "nodes": 380,
+    "edges": 379,
+    "crossings": 0,
+    "overlaps": 1,
+    "ms": 4
+  },
+  {
+    "tile": "balloon",
+    "preset": "balloon",
+    "drawnAs": "balloon",
+    "graph": "folders",
+    "nodes": 380,
+    "edges": 379,
+    "crossings": 0,
+    "overlaps": 0,
+    "ms": 13
+  },
+  {
+    "tile": "classic-3d",
+    "preset": "classic",
+    "drawnAs": "classic",
+    "graph": "clustered-1000",
+    "nodes": 1000,
+    "edges": 4000,
+    "crossings": 0,
+    "overlaps": 0,
+    "ms": 737
+  },
+  {
+    "tile": "hide",
+    "preset": "kosmeo",
+    "drawnAs": "kosmeo",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 0,
+    "overlaps": 0,
+    "ms": 2093
+  }
+]

@@ -55,8 +55,8 @@ impl GroupTerm {
     }
 }
 
-/// Node `v`'s distance past its own region, squared, in the layout's unit, plus the clearance penalty against every
-/// other group's region grown by the gap.
+/// Node `v`'s squared relative excess past its own region's radius, `(apart / reach - 1)^2` when outside it, plus the
+/// clearance penalty against every other group's region grown by the gap.
 pub fn group(scene: &Scene, term: &GroupTerm, v: usize) -> f64 {
     let at = scene.p[v];
     let own = term.groups.of[v] as usize;

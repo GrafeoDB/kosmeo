@@ -219,7 +219,8 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
                 f64::from(options.most_hidden_edges),
             )
             .is_empty(),
-            Hide::Types { .. } => true,
+            // No type hidden: no relayout follows
+            Hide::Types { node, edge } => node.is_some() || edge.is_some(),
             Hide::None => false,
         };
     let runs = 1 + if cold { relayouts(&base, n) } else { 0 };
@@ -781,7 +782,12 @@ impl Engine for HideRun {
             } else {
                 (self.base + self.span * inner.fraction).min(0.999_999)
             },
-            iterations: self.earlier.saturating_add(inner.iterations),
+            // A winner brought back ran before: its iterations are in `earlier` already
+            iterations: if self.counted {
+                self.earlier
+            } else {
+                self.earlier.saturating_add(inner.iterations)
+            },
             // The relayouts that follow depend on what the first run scores
             expected_iterations: None,
             ..inner
@@ -1214,6 +1220,41 @@ mod tests {
             assert!(still, "{}", result.drawn_reason);
             assert_eq!(result.drawn_reason, NOT_BETTER);
         }
+    }
+
+    #[test]
+    fn hiding_no_type_keeps_the_whole_budget() {
+        // No type hidden means no relayout follows, so the one run spends the call's budget as without hide
+        let input = typed();
+        let budget = |hide| LayoutOptions {
+            budget: kosmeo_core::WorkBudget::Units(20_000),
+            ..classic(hide)
+        };
+        let none = crate::layout(&input, &budget(Hide::None)).unwrap();
+        let empty = Hide::Types {
+            node: None,
+            edge: None,
+        };
+        let typed_none = crate::layout(&input, &budget(empty)).unwrap();
+        assert_eq!(typed_none.positions, none.positions);
+        assert_eq!(typed_none.chosen.budget, none.chosen.budget);
+    }
+
+    #[test]
+    fn a_winner_brought_back_counts_its_iterations_once() {
+        // On `typed()` the cold relayout wins and the warm one after it loses, so the cold one is brought back
+        let mut run = crate::create_layout(&typed(), &classic(Hide::Auto)).unwrap();
+        let mut last = run.progress().iterations;
+        loop {
+            let done = run.step(1).done;
+            let iterations = run.progress().iterations;
+            assert!(iterations <= last + 1, "{last} to {iterations}");
+            last = iterations;
+            if done {
+                break;
+            }
+        }
+        assert_eq!(run.result().drawn_reason, RELAID_COLD);
     }
 
     #[test]

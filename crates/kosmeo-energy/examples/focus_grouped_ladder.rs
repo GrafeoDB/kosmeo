@@ -169,11 +169,22 @@ fn graphviz(program: &str, n: u32, dot: &str, tag: &str) -> Option<(Vec<Point>, 
     let path = std::env::temp_dir().join(format!("kosmeo-{tag}-{n}.dot"));
     std::fs::write(&path, dot).ok()?;
     let clock = Instant::now();
-    let out = Command::new(program)
-        .arg("-Tplain")
-        .arg(&path)
-        .output()
-        .ok()?;
+    // A missing or failing reference is said out loud, so a run without its rows isn't read as a full comparison
+    let out = match Command::new(program).arg("-Tplain").arg(&path).output() {
+        Ok(out) if out.status.success() => out,
+        Ok(out) => {
+            eprintln!(
+                "{program} failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            return None;
+        }
+        Err(error) => {
+            eprintln!("{program} did not run: {error}");
+            return None;
+        }
+    };
     let seconds = clock.elapsed().as_secs_f64();
     let mut p = vec![[0.0; 2]; n as usize];
     for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -435,7 +446,8 @@ fn main() {
         .position(|a| a == "--seeds")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok())
-        .unwrap_or(5);
+        .unwrap_or(5)
+        .max(1);
     let sizes: Vec<u32> = args
         .iter()
         .skip(1)

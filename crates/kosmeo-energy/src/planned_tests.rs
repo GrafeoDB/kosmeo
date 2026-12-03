@@ -289,6 +289,42 @@ fn focus_and_grouped_refuse_3d_and_large_graphs() {
             })
         );
     }
+    // The rings or groups set on another preset are refused the same
+    let mut settings = crate::presets::settings(Preset::Kosmeo).unwrap();
+    settings.grouped = Some(GroupSettings::default());
+    assert_eq!(
+        crate::create_with(&large, &LayoutOptions::preset(Preset::Kosmeo), settings).err(),
+        Some(LayoutError::TooLarge {
+            layout: "kosmeo",
+            node_count: 1_000,
+            limit: 999
+        })
+    );
+}
+
+#[test]
+fn grouped_refuses_a_region_not_above_zero_and_a_negative_gap() {
+    let input = GraphInput::new(2, vec![[0, 1]]);
+    for (region, gap, option) in [
+        (0.0, 1.0, "region"),
+        (f64::NAN, 1.0, "region"),
+        (0.6, -1.0, "gap"),
+    ] {
+        let mut settings = crate::presets::settings(Preset::Grouped).unwrap();
+        settings.grouped = Some(GroupSettings {
+            region,
+            gap,
+            ..GroupSettings::default()
+        });
+        let refused = crate::create_with(&input, &options(Preset::Grouped), settings).err();
+        assert!(
+            matches!(
+                refused,
+                Some(LayoutError::OptionOutOfRange { option: o, .. }) if o == option
+            ),
+            "{option}: {refused:?}"
+        );
+    }
 }
 
 #[test]
@@ -334,6 +370,7 @@ fn the_presets_settings_through_create_with_give_the_presets_bytes_and_each_knob
     });
     let options = options(Preset::Grouped);
     let by_communities = run_with(&input, &options, settings);
+    assert_eq!(by_communities.chosen.group_source, Some("communities"));
     let communities = grouped::groups(
         &GraphInput {
             node_type: None,

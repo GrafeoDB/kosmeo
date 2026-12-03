@@ -34,7 +34,8 @@ pub struct Settings {
     pub compactness: f32,
     /// The start.
     pub start: PresetStart,
-    /// `focus`: its rings and the `ring` term; `None` elsewhere.
+    /// `focus`: its ring settings and the `ring` term's weight (the rings come from the graph at creation); `None`
+    /// elsewhere.
     pub focus: Option<FocusSettings>,
     /// `grouped`: its groups, start and `group` term; `None` elsewhere.
     pub grouped: Option<GroupSettings>,

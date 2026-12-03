@@ -1380,7 +1380,12 @@ impl<const D: usize> Engine for Run<D> {
         Progress {
             fraction: self.shown,
             iterations: self.total_iterations,
-            expected_iterations: Some(expected),
+            // A finished run's plan is what it ran, none for a run done at create
+            expected_iterations: Some(if self.done {
+                self.total_iterations
+            } else {
+                expected
+            }),
             level: u32::try_from(self.levels.len() - self.level).unwrap_or(u32::MAX),
             levels: u32::try_from(levels).unwrap_or(u32::MAX),
         }

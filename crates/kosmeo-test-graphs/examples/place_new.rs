@@ -10,7 +10,7 @@
 //!   from `classic` with B hidden): `place: "new"` against today's warm start with `hide` (`previous`, the kept nodes
 //!   `pinned`, `anchor`), each scored on the visible part: the largest move of a kept node (visible or hidden), and
 //!   the crossings and overlaps that involve a new visible node.
-//! - Given a directory, each case is written there (`case-I.txt`: edges, radii, previous positions, the seeds and
+//! - Given a directory, each case is written there (`case-I.txt`: edges, previous positions, the seeds and
 //!   kosmeo's result) for `fa2_expand.mjs` (graph-ui's ForceAtlas2 job from the same previous positions and seeds),
 //!   and once its `fa2-I.txt` files are there, both are scored with the same counters.
 //!
@@ -146,6 +146,7 @@ fn run(
     let n = input.node_count as usize;
     let clock = Instant::now();
     let mut engine = kosmeo::create_layout(input, options).unwrap();
+    let mut native = clock.elapsed();
     let mut kept_move = 0.0_f64;
     let mut kept = |frame: &[f32]| {
         for v in 0..base {
@@ -171,12 +172,15 @@ fn run(
                 .any(|v| [f64::from(frame[2 * v]), f64::from(frame[2 * v + 1])] != origin[v]);
             off_origin += u32::from(off);
         }
-        if engine.step(1).done {
+        let clock = Instant::now();
+        let done = engine.step(1).done;
+        native += clock.elapsed();
+        if done {
             break;
         }
     }
     kept(engine.positions());
-    let millis = clock.elapsed().as_secs_f64() * 1e3;
+    let millis = native.as_secs_f64() * 1e3;
     let result = engine.result();
     kept(&result.positions);
     Run {
@@ -456,10 +460,9 @@ fn main() {
         return;
     }
     let leaves = std::env::var("PLACE_NEW_LEAVES").is_ok();
-    let mut cases = fourteen(leaves);
+    let mut cases = Vec::new();
     // `-- DIR seeds`: gnm 1000 +20 and +50 on five graph seeds (4,000 to 4,004 edges), for the spread
     if std::env::args().nth(2).as_deref() == Some("seeds") {
-        cases.clear();
         for k in [20, 50] {
             for edges in 4_000..4_005 {
                 let plain = gnm(1_000, edges);
@@ -470,6 +473,8 @@ fn main() {
                 ));
             }
         }
+    } else {
+        cases = fourteen(leaves);
     }
 
     println!(

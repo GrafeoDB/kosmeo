@@ -192,6 +192,19 @@ fn tiny_graphs_lay_out() {
 }
 
 #[test]
+fn a_run_done_at_create_expects_no_iterations() {
+    for preset in PRESETS {
+        for input in [
+            GraphInput::new(1, Vec::new()),
+            GraphInput::new(5, Vec::new()),
+        ] {
+            let engine = create(&input, &LayoutOptions::preset(preset)).expect("built");
+            assert_eq!(engine.progress().expected_iterations, Some(0), "{preset:?}");
+        }
+    }
+}
+
+#[test]
 fn a_given_start_is_honoured() {
     let input = ringed(90);
     for preset in PRESETS {
@@ -730,6 +743,7 @@ fn place_new_keeps_leaves_near_the_anchor_of_a_kept_graph_drawn_on_a_circle() {
         .collect();
     let input = GraphInput {
         size: Some(numbers(lines[2])),
+        caption: Some(numbers(lines[3]).as_chunks::<2>().0.to_vec()),
         ..GraphInput::new(
             lines[0].parse().expect("a count"),
             ends.as_chunks::<2>().0.to_vec(),

@@ -59,8 +59,10 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// # Errors
 ///
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
-/// for a `main_node` past the node count; [`LayoutError::TooLarge`] for `focus` and `grouped` from the exact limit up
-/// (1,000 nodes), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group source the input lacks.
+/// for a `main_node` past the node count, and for a `grouped` region that isn't above 0 or a gap below 0;
+/// [`LayoutError::TooLarge`] for `focus` and `grouped`, or any preset with `settings.focus` or `settings.grouped`,
+/// from the exact limit up (1,000 nodes), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
+/// source the input lacks.
 pub fn create_with(
     input: &GraphInput,
     options: &LayoutOptions,
@@ -72,8 +74,10 @@ pub fn create_with(
     }
     // focus and grouped count every crossing exactly; above the exact limit a run would take minutes to hours, and
     // the scale work (multilevel annealing) isn't built, so they say so instead of drawing something else
-    if matches!(options.preset, Preset::Focus | Preset::Grouped) && input.node_count > PLANNED_LIMIT
-    {
+    let planned = matches!(options.preset, Preset::Focus | Preset::Grouped)
+        || settings.focus.is_some()
+        || settings.grouped.is_some();
+    if planned && input.node_count > PLANNED_LIMIT {
         return Err(LayoutError::TooLarge {
             layout,
             node_count: input.node_count,
@@ -86,6 +90,20 @@ pub fn create_with(
             node_count: input.node_count,
             limit: NODE_LIMIT,
         });
+    }
+    if let Some(grouped) = &settings.grouped {
+        // A region of 0 puts every node off its group's centre infinitely far out
+        let out = |option, value, range| LayoutError::OptionOutOfRange {
+            option,
+            value,
+            range,
+        };
+        if !(grouped.region.is_finite() && grouped.region > 0.0) {
+            return Err(out("region", grouped.region, "a finite number above 0"));
+        }
+        if !(grouped.gap.is_finite() && grouped.gap >= 0.0) {
+            return Err(out("gap", grouped.gap, "a finite number, 0 or more"));
+        }
     }
     let exact_below = options.exact_below as usize;
     let prepared = Prepared::exact_below(input, exact_below);

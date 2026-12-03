@@ -117,6 +117,26 @@ pub enum LayoutError {
     },
 }
 
+/// The double nearest the fewest decimals that round back to `value`, with no float parser (it adds 15 KB gzipped to the
+/// WASM module). A decimal rounds back to `value` when it lies strictly between the midpoints to its f32 neighbours.
+fn decimal(value: f32) -> f64 {
+    let wide = f64::from(value);
+    if !wide.is_finite() {
+        return wide;
+    }
+    let below = f64::midpoint(wide, f64::from(value.next_down()));
+    let above = f64::midpoint(wide, f64::from(value.next_up()));
+    let mut scale = 1.0;
+    for _ in 0..=12 {
+        let near = (wide * scale).round() / scale;
+        if below < near && near < above {
+            return near;
+        }
+        scale *= 10.0;
+    }
+    wide
+}
+
 impl LayoutError {
     /// The variant's name, a stable code for the bindings to match on (`"TooLarge"`, `"Unsupported"`, ...); the
     /// message may change wording, the code doesn't.
@@ -168,10 +188,13 @@ impl LayoutError {
                 ("expected", size(*expected)),
                 ("got", size(*got)),
             ],
-            Self::DialOutOfRange { term, value } => vec![
-                ("term", text(term)),
-                ("value", Field::Number(f64::from(*value))),
-            ],
+            // The f32's shortest decimal, so a dial of 1.9 reads 1.9 as in the message, not 1.899999976158142
+            Self::DialOutOfRange { term, value } => {
+                vec![
+                    ("term", text(term)),
+                    ("value", Field::Number(decimal(*value))),
+                ]
+            }
             Self::OptionOutOfRange {
                 option,
                 value,
@@ -302,15 +325,44 @@ mod tests {
             // The code is the variant's name, as Debug spells it
             let name = format!("{error:?}");
             assert!(name.starts_with(error.code()), "{name}");
-            assert!(!error.fields().is_empty(), "{error:?}");
         }
-        assert_eq!(
-            all[5].fields(),
-            [
-                ("layout", Field::Text("focus".into())),
-                ("limit", Field::Number(999.0)),
-                ("node_count", Field::Number(1988.0)),
-            ]
-        );
+        // The fields become the bindings' `detail` keys and values
+        let text = |s: &str| Field::Text(s.into());
+        let number = Field::Number;
+        let expected: [&[(&str, Field)]; 12] = [
+            &[
+                ("edge", number(3.0)),
+                ("node", number(19.0)),
+                ("node_count", number(3.0)),
+            ],
+            &[
+                ("what", text("size")),
+                ("per", text("node")),
+                ("expected", number(3.0)),
+                ("got", number(19.0)),
+            ],
+            &[("term", text("cross")), ("value", number(1.9))],
+            &[
+                ("option", text("compactness")),
+                ("value", number(3.0)),
+                ("range", text("from 0 to 1")),
+            ],
+            &[("option", text("hide")), ("layout", text("spectral"))],
+            &[
+                ("layout", text("focus")),
+                ("limit", number(999.0)),
+                ("node_count", number(1988.0)),
+            ],
+            &[("option", text("motion")), ("name", text("slow"))],
+            &[("option", text("pinned")), ("node", number(3.0))],
+            &[("name", text("bloom"))],
+            &[("name", text("glow"))],
+            &[("layout", text("springs"))],
+            &[("layout", text("tree")), ("feature", text("layered"))],
+        ];
+        assert_eq!(all.len(), expected.len());
+        for (error, fields) in all.iter().zip(expected) {
+            assert_eq!(error.fields(), fields, "{error:?}");
+        }
     }
 }

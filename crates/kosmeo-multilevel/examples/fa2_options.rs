@@ -94,7 +94,12 @@ fn thousands(n: u32) -> String {
 
 fn median(mut values: Vec<f64>) -> f64 {
     values.sort_by(f64::total_cmp);
-    values[values.len() / 2]
+    let half = values.len() / 2;
+    if values.len().is_multiple_of(2) {
+        f64::midpoint(values[half - 1], values[half])
+    } else {
+        values[half]
+    }
 }
 
 /// graph-ui's ForceAtlas2 medians for `family` at `size` ("1,000 / 4,000"): crossings, overlaps, hits, stress,
@@ -175,8 +180,18 @@ fn main() {
             .position(|a| a == name)
             .and_then(|i| args.get(i + 1))
     };
-    let seeds: u64 = flag("--seeds").and_then(|s| s.parse().ok()).unwrap_or(5);
-    let only: Option<u32> = flag("--only").and_then(|n| n.parse().ok());
+    let seeds: u64 = flag("--seeds").map_or(5, |s| {
+        s.parse()
+            .ok()
+            .filter(|&s| s > 0)
+            .expect("--seeds takes a count above 0")
+    });
+    let only: Option<u32> = flag("--only").map(|n| {
+        n.parse()
+            .ok()
+            .filter(|n| [1_000, 9_001].contains(n))
+            .expect("--only takes 1000 or 9001")
+    });
     let fa2 = flag("--fa2").and_then(|path| std::fs::read_to_string(path).ok());
     println!(
         "| row | family | nodes / edges | crossings | overlaps | hits | stress | aspect | time s |"

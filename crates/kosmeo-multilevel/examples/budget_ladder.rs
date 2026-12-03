@@ -1,4 +1,4 @@
-//! The work budget on the shared ladder (docs/test-graphs.md), `classic` on both families. Four tables:
+//! The work budget on the shared ladder (docs/test-graphs.md), `classic` on both families. Five tables:
 //!
 //! - `--spend`: what the schedule without a budget spends (units and plan), the base of `AUTO_UNITS`.
 //! - `--time` (the default): the native time per size at `budget: auto`, create and steps to done, then `result()`

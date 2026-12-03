@@ -231,8 +231,9 @@ impl<const D: usize> Tree<D> {
     /// below `theta`, so the test is at least as strict as each node's own; each node then sums the leaf's list, the
     /// far cells first, then the near nodes one by one. A cell holding the leaf never counts as one body for it,
     /// whatever `theta` (above 1 / sqrt(2) in 2D its centre can be far enough from the leaf's box to pass the test).
-    /// Returns the node-body pairs it summed (each node against each body on its leaf's lists): the work units of the
-    /// force budget, the same count on every platform.
+    /// Returns the node-body pairs on its leaf's lists (each node against each body there, the node itself and nodes on
+    /// its spot included, though they add no force): the work units of the force budget, the same count on every
+    /// platform.
     pub fn repulsions(
         &self,
         p: &[[f64; D]],

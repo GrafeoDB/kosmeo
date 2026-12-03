@@ -181,6 +181,11 @@ for (const b of document.querySelectorAll('#modes button')) b.onclick = () => {
   for (const o of document.querySelectorAll('#modes button')) o.setAttribute('aria-pressed', String(o === b));
   draw(current);
 };
+// One pair of window listeners for every figure: a press released outside the svg before the capture still ends
+// the drag, and redraws add no listeners
+let endDrag = null;
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { endDrag?.(); endDrag = null; });
+
 function draw(graph) {
   current = graph;
   const { nodes, edges, frame, layouts } = graph;
@@ -254,7 +259,10 @@ function draw(graph) {
       svg.classList.add('orbit');
       let drag = null;
       // capture only once the pointer moves, so a plain click still reaches the node under it (2.5D click-to-raise)
-      svg.addEventListener('pointerdown', (e) => { spin.auto = false; drag = [e.clientX, e.clientY]; });
+      svg.addEventListener('pointerdown', (e) => {
+        spin.auto = false; drag = [e.clientX, e.clientY];
+        endDrag = () => { drag = null; };
+      });
       svg.addEventListener('pointermove', (e) => {
         if (!drag) return;
         if (!svg.hasPointerCapture(e.pointerId)) {
@@ -267,8 +275,6 @@ function draw(graph) {
         drag = [e.clientX, e.clientY];
         for (const v of views) v();
       });
-      // on window: a press released outside the svg before the capture still ends the drag
-      for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { drag = null; });
     }
     fig.append(svg);
     const note = document.createElement('p'); note.className = 'modenote';

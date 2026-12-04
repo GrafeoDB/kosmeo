@@ -11,7 +11,7 @@ use kosmeo_core::measure::{crossings, hard_overlaps, measure};
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::project::{
     fill_frame, frame_turn, missed, project, project_in_frame, project_until, pull_outliers,
-    stretch, turn,
+    pull_tail, stretch, turn,
 };
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{BudgetUse, Engine, Progress, Step};
@@ -735,6 +735,10 @@ impl Annealing {
                 }
             }
             (true, None) => {
+                // Not on rings: there the distance from the focus is what the drawing says
+                if self.scene.rings.is_none() {
+                    pull_tail(&mut p, &prepared.edges, boxes);
+                }
                 project(&mut p, graph, boxes, None, &vec![false; n], &mut moving);
             }
             (false, None) => {}

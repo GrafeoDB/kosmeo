@@ -1,4 +1,4 @@
-spectral-gnm-60.txt afdd9ad9d48492c6
+spectral-gnm-60.txt 1f5569a7063bb382
 springs-gnm-200.txt cdc373f3a60a598e
 classic-gnm-1000.txt f6bcd31c48cb1d8f
 classic-clustered-1000.txt 84ae68af36e9ecc0
@@ -24,7 +24,7 @@ classic-hide-auto-300.txt cd4115685da37b71
 classic-hide-warm-300.txt ed3878aacbd6a84d
 tree-hide-still-300.txt ed3878aacbd6a84d
 kosmeo-planar-gnm-60.txt 6db79a9d9b4c9d83
-compact-planar-gnm-60.txt 3eb2fe6250aae8f1
+compact-planar-gnm-60.txt 8b3a599d71bc1e64
 smooth-planar-gnm-60.txt c8c38cf9825da893
 classic-3d-gnm-1000.txt 451c14161e5e3a36
 classic-3d-clustered-1000.txt 45c403bee0279a2f

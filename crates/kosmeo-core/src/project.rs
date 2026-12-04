@@ -6,7 +6,7 @@
 
 use crate::boxes::Boxes;
 use crate::budget::Budget;
-use crate::geometry::{Point, point_segment};
+use crate::geometry::{Point, cross, point_segment};
 use crate::graph::Graph;
 use crate::grid::{Grid, Rect, grow, segment_rect};
 use crate::math;
@@ -208,13 +208,12 @@ pub const OUTLIER_SHARE: f64 = 0.01;
 /// How far past that circle, as a share of its radius, an outlier is pulled in to.
 pub const OUTLIER_MARGIN: f64 = 0.1;
 
-/// Pulls the few far nodes in, so they don't set the fit and shrink everything else: nodes beyond the circle around the
-/// median that holds all but [`OUTLIER_SHARE`] of them are moved straight towards its centre, to [`OUTLIER_MARGIN`] of
-/// its radius past it. Radial, not per axis, so the outline stays round instead of growing corners.
-pub fn pull_outliers(p: &mut [Point]) {
+/// The circle around the per-axis median that holds all but [`OUTLIER_SHARE`] of the nodes, [`OUTLIER_MARGIN`] wider:
+/// its centre and radius. `None` below 20 nodes, where a share of them is no tail.
+fn outlier_circle(p: &[Point]) -> Option<(Point, f64)> {
     let n = p.len();
     if n < 20 {
-        return;
+        return None;
     }
     #[allow(
         clippy::cast_possible_truncation,
@@ -234,7 +233,16 @@ pub fn pull_outliers(p: &mut [Point]) {
         .map(|q| math::hypot(q[0] - centre[0], q[1] - centre[1]))
         .collect();
     reach.sort_by(f64::total_cmp);
-    let limit = reach[n - 1 - cut] * (1.0 + OUTLIER_MARGIN);
+    Some((centre, reach[n - 1 - cut] * (1.0 + OUTLIER_MARGIN)))
+}
+
+/// Pulls the few far nodes in, so they don't set the fit and shrink everything else: nodes beyond the circle around the
+/// median that holds all but [`OUTLIER_SHARE`] of them are moved straight towards its centre, to [`OUTLIER_MARGIN`] of
+/// its radius past it. Radial, not per axis, so the outline stays round instead of growing corners.
+pub fn pull_outliers(p: &mut [Point]) {
+    let Some((centre, limit)) = outlier_circle(p) else {
+        return;
+    };
     for q in p.iter_mut() {
         let r = math::hypot(q[0] - centre[0], q[1] - centre[1]);
         if r > limit {
@@ -245,6 +253,117 @@ pub fn pull_outliers(p: &mut [Point]) {
             ];
         }
     }
+}
+
+/// How far along the way to a spot a far node tries to go, nearest the spot first.
+const TAIL_STEPS: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
+
+/// The tail fix: the far nodes [`pull_outliers`] would move are pulled in only as far as they go without a new
+/// crossing, a box on another box or a node on an edge. Each tries spots on the way to the circle's edge (radially)
+/// and to its neighbours' centre, and takes the one nearest the centre that passes; farthest first. The crossing
+/// count never rises: only a moved node's own edges change, and a spot is kept only when they cross no more edges
+/// than before.
+pub fn pull_tail(p: &mut [Point], edges: &[[u32; 2]], boxes: &Boxes) {
+    let Some((centre, limit)) = outlier_circle(p) else {
+        return;
+    };
+    let reach = |q: Point| math::hypot(q[0] - centre[0], q[1] - centre[1]);
+    let mut far: Vec<usize> = (0..p.len()).filter(|&v| reach(p[v]) > limit).collect();
+    let mut ends = vec![Vec::new(); p.len()];
+    for &[a, b] in edges {
+        ends[a as usize].push(b as usize);
+        ends[b as usize].push(a as usize);
+    }
+    // Farthest first, the first of equals first; picked each round, as a sort would add a sort's code for a few nodes
+    while let Some(next) =
+        (0..far.len()).min_by(|&a, &b| reach(p[far[b]]).total_cmp(&reach(p[far[a]])))
+    {
+        let v = far.remove(next);
+        let (at, own) = (p[v], &ends[v]);
+        let before = tail_crossings(p, edges, own, v, at);
+        let out = reach(at);
+        let mut spots = vec![[
+            centre[0] + (at[0] - centre[0]) * limit / out,
+            centre[1] + (at[1] - centre[1]) * limit / out,
+        ]];
+        if !own.is_empty() {
+            #[allow(clippy::cast_precision_loss, reason = "a node's degree")]
+            let degree = own.len() as f64;
+            spots.push([
+                own.iter().map(|&u| p[u][0]).sum::<f64>() / degree,
+                own.iter().map(|&u| p[u][1]).sum::<f64>() / degree,
+            ]);
+        }
+        // The first spot nearest the centre that passes
+        let mut best: Option<(Point, f64)> = None;
+        for spot in spots {
+            for t in TAIL_STEPS {
+                let q = [at[0] + (spot[0] - at[0]) * t, at[1] + (spot[1] - at[1]) * t];
+                let near = reach(q);
+                if near < best.map_or(out, |(_, near)| near)
+                    && tail_clear(p, edges, boxes, own, v, q)
+                    && tail_crossings(p, edges, own, v, q) <= before
+                {
+                    best = Some((q, near));
+                }
+            }
+        }
+        if let Some((q, _)) = best {
+            p[v] = q;
+        }
+    }
+}
+
+/// The crossings node `v`'s own edges (to `ends`) make with the others, with `v` at `q`.
+fn tail_crossings(p: &[Point], edges: &[[u32; 2]], ends: &[usize], v: usize, q: Point) -> usize {
+    let mut count = 0;
+    for &u in ends {
+        for &[from, to] in edges {
+            let (from, to) = (from as usize, to as usize);
+            if from != v && to != v && cross(q, p[u], p[from], p[to]) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// Whether node `v` at `q` keeps its box off the others, off every edge not its own, and its own edges (to `ends`)
+/// off every other node.
+fn tail_clear(
+    p: &[Point],
+    edges: &[[u32; 2]],
+    boxes: &Boxes,
+    ends: &[usize],
+    v: usize,
+    q: Point,
+) -> bool {
+    let own = boxes.extent(v, q);
+    for (u, &at) in p.iter().enumerate() {
+        let other = boxes.extent(u, at);
+        if u != v
+            && own[0] < other[1]
+            && other[0] < own[1]
+            && own[2] < other[3]
+            && other[2] < own[3]
+        {
+            return false;
+        }
+    }
+    for &[from, to] in edges {
+        let (from, to) = (from as usize, to as usize);
+        if from != v && to != v && point_segment(q, p[from], p[to]) <= boxes.radius[v] {
+            return false;
+        }
+    }
+    for &w in ends {
+        for (u, &at) in p.iter().enumerate() {
+            if u != v && u != w && point_segment(at, q, p[w]) <= boxes.radius[u] {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// How far outside the main body's circle the other components are packed, in edge lengths.
@@ -889,6 +1008,28 @@ mod tests {
         let [x, y] = p[98];
         assert!((x - y).abs() < 1e-12, "the direction is kept: {x}, {y}");
         assert!(math::hypot(x, y) <= 1.0 + OUTLIER_MARGIN + 1e-9, "{x}, {y}");
+    }
+
+    #[test]
+    fn the_tail_pull_stops_short_of_a_new_crossing() {
+        // 34 nodes on the left half of a ring, an edge across x = 60, and a far node whose one edge goes to the ring's
+        // bottom: pulled straight in, that edge would cross the one at x = 60, so it stops on the way to its neighbour
+        let mut p: Vec<Point> = (0..34)
+            .map(|i| {
+                let a = (100.0 + 160.0 * f64::from(i) / 33.0).to_radians();
+                [100.0 * math::cos(a), 100.0 * math::sin(a)]
+            })
+            .collect();
+        p.extend([[60.0, -70.0], [60.0, -20.0], [0.0, -100.0], [1000.0, 0.0]]);
+        let edges = [[34, 35], [36, 37]];
+        let boxes = Boxes::new(&GraphInput::new(38, edges.to_vec()));
+        let count = |p: &[Point]| crossings(p, &edges, &mut Budget::new(u64::MAX)).unwrap();
+        assert_eq!(count(&p), 0);
+        let before = p.clone();
+        pull_tail(&mut p, &edges, &boxes);
+        assert_eq!(&p[..37], &before[..37], "only the far node moves");
+        assert!(p[37][0] < 500.0, "pulled in: {:?}", p[37]);
+        assert_eq!(count(&p), 0, "no new crossing: {:?}", p[37]);
     }
 
     #[test]

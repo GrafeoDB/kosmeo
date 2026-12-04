@@ -110,7 +110,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 - **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered; each a Cargo feature.
 - **Deterministic:** the same input and seed give the same positions, in every binding.
 - **Steppable:** `step(n)` for animated layouts, and `finish()` to end a run early with a clean result on the caller's own time limit; no engine reads a clock.
-- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` hold one engine each, in the same forms: 273, 184 and 233 KB gzipped, against 367 KB for every engine.
+- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` hold one engine each, in the same forms: 275, 184 and 233 KB gzipped, against 368 KB for every engine.
 
 > Note: above 500 nodes the default can take a while; use `classic` for speed.
 

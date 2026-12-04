@@ -2,7 +2,7 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
-## [0.2.0] - 2026-12-04
+## [0.2.0] - 2026-12-05
 
 Feature complete (for now) and initial polish
 

@@ -630,8 +630,9 @@ impl Engine for Annealing {
                 break;
             }
             self.anneal_one();
+            // After every move, not once a call, so the turn is taken at the same move however the run is stepped
+            self.fix_turn();
         }
-        self.fix_turn();
         self.flatten();
         Step {
             energy: narrow(self.energy),

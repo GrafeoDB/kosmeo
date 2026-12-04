@@ -1,7 +1,8 @@
 // Checks that WASM gives byte-identical layouts to native (design section 11): every case written by
 //   cargo run --release -p kosmeo-test-graphs --example identical -- DIR
 // is laid out again through the WASM package, and the FNV-1a 64 hash of its result positions (each f32 as its
-// little-endian bytes) must equal the native one. Warm cases carry `previous` (f32 bits in hex) and `pinned` sections,
+// little-endian bytes) must equal the native one, whatever chunks the run is stepped in: native steps by 1000, and each
+// case here by the next of CHUNKS. Warm cases carry `previous` (f32 bits in hex) and `pinned` sections,
 // and `key=value` options on their index line (JSON objects and comma lists included, for `hide`, `types` and the
 // type arrays). Run: node scripts/check-identical.ts DIR [ENTRY], ENTRY the build
 // to check (the WASM build `crates/bindings/wasm/pkg/kosmeo.js` unless given; `.../pkg/js/index.js` for the
@@ -55,8 +56,12 @@ const fnv1a = (bytes: Uint8Array): string => {
   for (const byte of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
   return hash.toString(16).padStart(16, "0");
 };
+// Chunk sizes taken in turn by case, so the check also holds a run to the same bytes however it is stepped
+const CHUNKS = [1000, 512, 4096, 7, 0xffffffff];
 const failures: string[] = [];
-for (const line of cases.filter((_, i) => i % shards === shard)) {
+for (const [index, line] of cases.entries()) {
+  if (index % shards !== shard) continue;
+  const chunk = CHUNKS[index % CHUNKS.length];
   const [file, preset, nodes, expected, ...extras] = line.split(" ");
   if (!drawn.has(preset)) {
     console.log(`skipped  ${file}  ${preset} is drawn by another entry`);
@@ -92,11 +97,11 @@ for (const line of cases.filter((_, i) => i % shards === shard)) {
   }
   const run = new Layout(Number(nodes), new Uint32Array(edgeText.trim().split(/\s+/).map(Number)), options);
   let done = false;
-  for (let steps = 0; steps < 10000 && !done; steps++) done = run.step(1000);
+  for (let calls = 0; calls < 10_000_000 && !done; calls++) done = run.step(chunk);
   if (!done) throw new Error(`${file} never finished`);
   const positions = run.result().positions;
   const got = fnv1a(new Uint8Array(new Float32Array(positions).buffer));
-  console.log(`${got === expected ? "same" : "DIFFERENT"}  ${file}  native ${expected}  ${entry} ${got}`);
+  console.log(`${got === expected ? "same" : "DIFFERENT"}  ${file}  native ${expected}  ${entry} ${got} by step(${chunk})`);
   if (got !== expected) failures.push(file);
 }
 if (failures.length) {

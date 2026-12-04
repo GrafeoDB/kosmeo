@@ -39,5 +39,5 @@ classic-budget-cut-1000.txt d6bca6c9745ad403
 classic-place-new-320.txt 04c25d139ab0701a
 classic-place-new-hide-320.txt 7ff227be3f5d1d53
 classic-home-framed-34.txt 6045cfd89fe48049
-kosmeo-home-framed-34.txt ffaac29d9a767389
+kosmeo-home-framed-34.txt 761013af94c2fc32
 classic-home-hide-auto-34.txt fd73d28cacb953d0

@@ -99,8 +99,9 @@ def test_focus_and_grouped_lay_out_below_1000_nodes_and_report_what_they_chose()
     for preset in ("focus", "grouped"):
         with pytest.raises(ValueError, match="999"):
             kosmeo.layout(1000, ring, preset)
-        with pytest.raises(NotImplementedError, match="dimensions"):
-            kosmeo.layout(4, EDGES, preset, dimensions=3)
+    # In 3D they are drawn by their 3D forms
+    assert kosmeo.layout(4, EDGES, "focus", dimensions=3)["drawn_as"] == "orbit"
+    assert kosmeo.layout(4, EDGES, "grouped", dimensions=3)["drawn_as"] == "islands"
 
 
 def coded(raised):
@@ -115,8 +116,8 @@ def test_errors_carry_a_code_and_their_values():
         kosmeo.layout(1000, ring, "focus")
     assert coded(too_large) == ("TooLarge", {"layout": "focus", "limit": 999, "node_count": 1000})
     with pytest.raises(NotImplementedError) as unsupported:
-        kosmeo.layout(4, EDGES, "focus", dimensions=3)
-    assert coded(unsupported) == ("Unsupported", {"option": "dimensions", "layout": "focus"})
+        kosmeo.layout(4, EDGES, "kosmeo", dimensions=3)
+    assert coded(unsupported) == ("Unsupported", {"option": "dimensions", "layout": "kosmeo"})
     with pytest.raises(ValueError) as unknown:
         kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
     assert coded(unknown) == ("UnknownName", {"option": "hide_relayout", "name": "sometimes"})
@@ -222,7 +223,7 @@ def test_place_new_with_hide_keeps_the_hidden_nodes_and_reports_no_relayout():
     assert out["hidden"]["type"] == "B"
 
 
-def test_forceatlas2_options_on_classic_and_their_refusals():
+def test_classic_force_options_and_their_refusals():
     ring = [(v, (v + 1) % 40) for v in range(40)] + [(0, 20), (5, 25)]
     plain = kosmeo.layout(40, ring, "classic")
     assert plain["chosen"]["gravity"] == {"value": 0.05, "auto": True}
@@ -233,7 +234,7 @@ def test_forceatlas2_options_on_classic_and_their_refusals():
         ("hubs", "outside"),
         ("cluster_separation", 1.0),
         ("gravity", 0.5),
-        ("strong_gravity", False),
+        ("gravity_grows", False),
         ("theta", 0.5),
     ]:
         out = kosmeo.layout(40, ring, "classic", **{option: value})
@@ -250,8 +251,8 @@ def test_forceatlas2_options_on_classic_and_their_refusals():
         ("edge_weights", [1.0, -1.0, 1.0, 1.0]),
         ("cluster_separation", 2.0),
         ("gravity", -1.0),
-        ("edge_weight_influence", float("nan")),
-        ("pack_gap", float("inf")),
+        ("edge_weight_power", float("nan")),
+        ("pack", float("inf")),
         ("theta", -0.5),
     ]:
         with pytest.raises(ValueError) as refused:

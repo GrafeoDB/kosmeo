@@ -44,7 +44,7 @@ ig.plot(g, layout=layout)
 
 ## Presets
 
-Without `preset`, the layout is `kosmeo`. `classic` has parameters similar to forceatlas2. A 3D name such as `ball` is an alias for its 2D preset (`circle`) in 3D. `kosmeo.PRESETS` lists every name.
+Without `preset`, the layout is `kosmeo`. `classic` is the classic force-directed look. A 3D name such as `ball` is an alias for its 2D preset (`circle`) in 3D. `kosmeo.PRESETS` lists every name.
 
 `spectral` and `stress` lay out on their own; the planar-start presets (`kosmeo` and others) need `start=` positions until the planar start is ported, and the other engines raise `NotImplementedError` for now.
 

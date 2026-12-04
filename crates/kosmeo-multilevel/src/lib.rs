@@ -2,8 +2,8 @@
 //!
 //! The multilevel force engine (design section 6.4): the graph is coarsened by matching until a handful of nodes are
 //! left, laid out, then refined a level at a time with forces whose all-pairs part is approximated by Barnes-Hut, each
-//! level until it stops moving. It draws `classic` (ForceAtlas2 as grafeo-ui runs it, graphology's inferred settings,
-//! from grafeo-ui's seed spiral) and `multilevel` (spring-electrical like Graphviz sfdp, from a seeded random start).
+//! level until it stops moving. It draws `classic` (the classic force-directed look, from grafeo-ui's seed spiral) and
+//! `multilevel` (spring-electrical forces after Hu 2005, from a seeded random start).
 //! Small graphs are laid out a few times and the layout with the fewest crossings is kept. You probably want the
 //! `kosmeo` crate.
 //!
@@ -11,7 +11,7 @@
 //!
 //! - [`coarsen`]: the levels, by matching
 //! - [`barnes_hut`]: the quadtree, and the octree for 3D
-//! - [`forces`]: ForceAtlas2 and spring-electrical forces
+//! - [`forces`]: `classic`'s and the spring-electrical forces
 //! - [`run`]: the engine: levels, the convergence test and the result
 //! - [`space`]: points in 2 or 3 dimensions
 
@@ -29,7 +29,7 @@ use kosmeo_core::{
     Dimensions, Engine, GraphInput, LayoutError, LayoutOptions, Place, Preset, Result, Start,
 };
 
-use crate::forces::fa2::{Motion, Settings};
+use crate::forces::classic::{Motion, Settings};
 use crate::run::{Begin, Finish, Held, Model, Plan, Run, Space, Stop};
 
 /// `classic`: a level ends when nodes move less than this many edge lengths per iteration on average. At 1,000 nodes /
@@ -39,7 +39,7 @@ pub const CLASSIC_TOLERANCE: f64 = 0.002;
 pub const CLASSIC_CAP: u32 = 3000;
 /// `classic`: node updates per level at most, unless `max_iterations` is set: a level of n nodes ends after at most
 /// max(`CLASSIC_FLOOR`, `CLASSIC_WORK` / n) iterations, 200 at 1,000 nodes and 50 at 5,000. The stand-in for
-/// grafeo-ui's 3 s cap, in which graphology's ForceAtlas2 runs about 150 iterations at 5,000 nodes.
+/// grafeo-ui's 3 s cap, in which grafeo-ui's layout runs about 150 iterations at 5,000 nodes.
 pub const CLASSIC_WORK: u64 = 100_000;
 /// See [`CLASSIC_WORK`].
 pub const CLASSIC_FLOOR: u32 = 30;
@@ -65,7 +65,7 @@ pub use kosmeo_core::options::AUTO_UNITS;
 /// stopping sooner when their mean move falls below [`CLASSIC_TOLERANCE`]; a numeric `budget` caps it too.
 pub const PLACE_CAP: u32 = 100;
 
-/// ForceAtlas2's typical edge length at scaling 10, in its own units (18 to 35 on the lab graphs): a given start's mean
+/// `classic`'s typical edge length at scaling 10, in its own units (18 to 35 on the lab graphs): a given start's mean
 /// edge length is read as this, and it is the unit of a graph without edges.
 pub const CLASSIC_UNIT: f64 = 25.0;
 /// Graphs up to this many nodes are laid out [`CANDIDATES`] times, from different coarsenings (and, for
@@ -90,7 +90,7 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// from grafeo-ui's ball start), `edge_length` (the mean edge length of the result before the room growth), `seed`,
 /// `start` (given positions are read up to scale and run once, without coarsening), `max_iterations` (per level and
 /// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area). On
-/// `classic` it also honours the edge weights of the input and the ForceAtlas2 options in `atlas`; `multilevel` ignores those options and refuses edge weights. It ignores `shape`,
+/// `classic` it also honours the edge weights of the input and its force options (`hubs`, `gravity` and the rest); `multilevel` ignores those options and refuses edge weights. It ignores `shape`,
 /// `compactness`, `dials`, `weights`, `steps_per_node` and `move_cap`.
 ///
 /// In 3D, `previous` and `pinned` are a start: nodes with a previous position start there and pinned ones stay there
@@ -255,21 +255,20 @@ fn start<const D: usize>(
     };
     let plan = match options.preset {
         Preset::Classic => Plan {
-            model: Model::Atlas(Settings {
+            model: Model::Classic(Settings {
                 motion: match options.motion {
                     Some(kosmeo_core::Motion::Fast) => Motion::Fast,
                     Some(kosmeo_core::Motion::Smooth) => Motion::Smooth,
                     None => Motion::Fast,
                 },
-                hubs: options.atlas.hubs,
-                cluster_separation: options.atlas.cluster_separation,
+                hubs: options.hubs,
+                cluster_separation: options.cluster_separation,
                 gravity: options
-                    .atlas
                     .gravity
                     .unwrap_or(kosmeo_core::options::AUTO_GRAVITY),
-                strong_gravity: options.atlas.strong_gravity,
-                edge_weight_influence: options.atlas.edge_weight_influence,
-                theta: options.atlas.theta,
+                gravity_grows: options.gravity_grows,
+                edge_weight_power: options.edge_weight_power,
+                theta: options.theta,
                 ..Settings::inferred(n)
             }),
             begin,
@@ -326,12 +325,9 @@ fn start<const D: usize>(
             frame: options.frame.map(|frame| frame.map(f64::from)),
             push_cap: options.push_cap.map(f64::from),
             measures: options.measures.unwrap_or(options.frame.is_none()),
-            // The ForceAtlas2 options are `classic`'s; `multilevel` always packs at the default gap
+            // The force options are `classic`'s; `multilevel` always packs at the default gap
             pack: match options.preset {
-                Preset::Classic => options
-                    .atlas
-                    .pack_components
-                    .then_some(options.atlas.pack_gap),
+                Preset::Classic => options.pack,
                 _ => Some(PACK_GAP),
             },
         },

@@ -1,6 +1,6 @@
-//! ForceAtlas2 (Jacomy et al. 2014) as graphology-layout-forceatlas2 0.10 runs it, for `classic`: repulsion
+//! The force model of `classic` (Jacomy et al. 2014), as grafeo-ui runs it: repulsion
 //! `scaling (deg a + 1)(deg b + 1) / d` by Barnes-Hut, linear attraction along edges, gravity towards the origin, and
-//! graphology's per-node adaptive speed. With graphology's inferred settings (`inferSettings`: scaling 10, gravity
+//! a per-node adaptive speed. With the inferred settings (scaling 10, gravity
 //! 0.05, strong gravity, slow-down 1 + ln n) it is the layout grafeo-ui draws today. The options of design section
 //! 18.1 set the fields of [`Settings`].
 
@@ -15,66 +15,65 @@ pub use kosmeo_core::Hubs;
 /// How a node's step is set from its force.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Motion {
-    /// graphology's per-node speed: each node's own convergence factor, damped by its swinging. Slow and steady.
+    /// A speed per node: each node's own convergence factor, damped by its swinging. Slow and steady.
     #[default]
     Smooth,
-    /// Gephi's global speed with jitter tolerance 1 (networkx's port too): faster early, more jitter.
+    /// One speed for the whole layout, jitter tolerance 1: faster early, more jitter.
     Fast,
 }
 
-/// The settings of a ForceAtlas2 run.
+/// The settings of a `classic` run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
-    /// The repulsion coefficient (FA2's scaling ratio).
+    /// The repulsion coefficient (the scaling ratio).
     pub scaling: f64,
     /// The pull towards the origin.
     pub gravity: f64,
-    /// Gravity growing with distance (FA2's strong gravity) instead of constant.
-    pub strong_gravity: bool,
-    /// Divides every move (graphology's slow-down); Gephi's motion ignores it.
+    /// Gravity growing with distance instead of constant.
+    pub gravity_grows: bool,
+    /// Divides every move; fast motion ignores it.
     pub slow_down: f64,
     /// Barnes-Hut accuracy (design section 18.1): a cell counts as one body when its side over its distance is below
     /// it.
     pub theta: f64,
-    /// 0 to 1: a blend from linear attraction (0) towards LinLog attraction `ln(1 + d)` (1).
+    /// 0 to 1: a blend from linear attraction (0) towards logarithmic attraction `ln(1 + d)` (1).
     pub cluster_separation: f64,
     /// Where hubs go.
     pub hubs: Hubs,
     /// Attraction is scaled by each edge's weight to this power.
-    pub edge_weight_influence: f64,
+    pub edge_weight_power: f64,
     /// How steps are set.
     pub motion: Motion,
 }
 
 impl Settings {
-    /// graphology's `inferSettings` for `n` nodes, with Barnes-Hut at theta 0.9 always, where graphology sums every
-    /// pair below 2,000 nodes and above uses its own test at 0.5, a quarter side over distance. Theta is tested per
-    /// leaf against the leaf's box (`Tree::repulsions`), stricter than per node, so 0.9 holds the quality of 0.7 per
-    /// node: 0.7 cut 20 to 25 % of the time against 0.5 (experiment 16), 0.9 under the per-leaf test another 18 to
-    /// 22 % (experiment 28), as good against ForceAtlas2 both times.
+    /// The inferred settings for `n` nodes, with Barnes-Hut at theta 0.9 always rather than summing every pair below
+    /// 2,000 nodes. Theta is tested per leaf against the leaf's box (`Tree::repulsions`), stricter than per node, so
+    /// 0.9 holds the quality of 0.7 per node: 0.7 cut 20 to 25 % of the time against 0.5 (experiment 16), 0.9 under
+    /// the per-leaf test another 18 to 22 % (experiment 28), as good against grafeo-ui's layout both times.
     /// The options of design section 18.1 at grafeo-ui's values: linear attraction, neutral hubs, smooth motion.
     pub fn inferred(n: usize) -> Self {
         Self {
             scaling: 10.0,
             gravity: kosmeo_core::options::AUTO_GRAVITY,
-            strong_gravity: true,
+            gravity_grows: true,
             slow_down: 1.0 + math::ln(n.max(1) as f64),
             theta: 0.9,
             cluster_separation: 0.0,
             hubs: Hubs::Neutral,
-            edge_weight_influence: 1.0,
+            edge_weight_power: 1.0,
             motion: Motion::Smooth,
         }
     }
 }
 
-/// A ForceAtlas2 run's state between iterations, in `D` dimensions (2 or 3): the same forces in space, with a
+/// A `classic` run's state between iterations, in `D` dimensions (2 or 3): the same forces in space, with a
 /// quadtree (2D) or an octree (3D) for the repulsion.
 #[derive(Debug, Clone)]
-pub struct ForceAtlas2<const D: usize> {
+pub struct ClassicForces<const D: usize> {
     settings: Settings,
     edges: Vec<[u32; 2]>,
-    /// Per edge, its weight to the influence.
+    /// Per edge, its weight to the power `edge_weight_power`.
     pull: Vec<f64>,
     /// Per node, 1 plus its weighted degree.
     mass: Vec<f64>,
@@ -95,7 +94,7 @@ pub struct ForceAtlas2<const D: usize> {
     evaluations: u64,
 }
 
-impl<const D: usize> ForceAtlas2<D> {
+impl<const D: usize> ClassicForces<D> {
     /// A run over `graph`, each edge weighing `weight` (1 when `None`), one entry per edge of `graph.edges()`.
     pub fn new(graph: &Graph, weight: Option<&[f64]>, settings: Settings) -> Self {
         let n = graph.node_count();
@@ -107,7 +106,7 @@ impl<const D: usize> ForceAtlas2<D> {
             mass[b as usize] += weight_of(e);
         }
         let pull = (0..edges.len())
-            .map(|e| math::powf(weight_of(e), settings.edge_weight_influence))
+            .map(|e| math::powf(weight_of(e), settings.edge_weight_power))
             .collect();
         Self {
             settings,
@@ -198,7 +197,7 @@ impl<const D: usize> ForceAtlas2<D> {
             }
             let push = self.pushes[v];
             let repel = settings.scaling * self.mass[v];
-            let pull = if settings.strong_gravity {
+            let pull = if settings.gravity_grows {
                 settings.gravity * self.mass[v]
             } else {
                 let d = length(&p[v]);
@@ -333,9 +332,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inferred_settings_follow_graphology() {
+    fn inferred_settings_are_the_classic_values() {
         let s = Settings::inferred(100);
-        assert_eq!((s.scaling, s.gravity, s.strong_gravity), (10.0, 0.05, true));
+        assert_eq!((s.scaling, s.gravity, s.gravity_grows), (10.0, 0.05, true));
         assert!((s.slow_down - (1.0 + math::ln(100_f64))).abs() < 1e-12);
     }
 
@@ -349,7 +348,7 @@ mod tests {
             ..Settings::inferred(2)
         };
         for motion in [Motion::Smooth, Motion::Fast] {
-            let mut run = ForceAtlas2::new(&graph, None, Settings { motion, ..settings });
+            let mut run = ClassicForces::new(&graph, None, Settings { motion, ..settings });
             let mut p = vec![[0.0, 0.0], [1.0, 0.5]];
             for _ in 0..2000 {
                 run.iterate(&mut p);
@@ -374,7 +373,7 @@ mod tests {
         let graph = Graph::new(&GraphInput::new(8, edges));
         let base = Settings::inferred(8);
         let settle = |settings: Settings, weight: Option<&[f64]>| {
-            let mut run = ForceAtlas2::new(&graph, weight, settings);
+            let mut run = ClassicForces::new(&graph, weight, settings);
             let mut p = crate::spiral(8);
             for _ in 0..300 {
                 run.iterate(&mut p);
@@ -413,7 +412,7 @@ mod tests {
             ),
             settle(
                 Settings {
-                    strong_gravity: false,
+                    gravity_grows: false,
                     ..base
                 },
                 None,

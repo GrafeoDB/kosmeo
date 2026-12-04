@@ -6,7 +6,7 @@
 //! loads the plain-JavaScript build of the same engine (planned, design section 13).
 //!
 //! The preset is named on every `Layout`; `"kosmeo"` is the library's default and `"classic"` has parameters
-//! similar to forceatlas2. A 3D name such as `"ball"` is an alias for its 2D preset in 3D.
+//! the classic force-directed look. A 3D name such as `"ball"` is an alias for its 2D preset in 3D.
 //!
 //! ```js
 //! import init, { Layout } from "kosmeo";
@@ -26,8 +26,8 @@
 use std::fmt::Write as _;
 
 use kosmeo::{
-    Atlas, Chosen, Dimensions, Engine, Field, GraphInput, HiddenType, Hide, LayoutError,
-    LayoutOptions, Switch, WorkBudget,
+    Chosen, Dimensions, Engine, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
+    Switch, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -172,7 +172,7 @@ pub struct Options {
     /// has a previous position exactly still and places only the others. Frames show the new nodes at their origin
     /// (the anchor, else their first kept neighbour, else their seed) until the relax is done.
     pub place: Option<String>,
-    /// `tree` only: `"compact"` (the default: as dot packs it, narrower on irregular trees) or `"tidy"` (parents
+    /// `tree` only: `"compact"` (the default: each node aligned with a median neighbour, rows packed, narrower on irregular trees) or `"tidy"` (parents
     /// centred, mirrored subtrees mirrored).
     #[wasm_bindgen(js_name = treeStyle)]
     pub tree_style: Option<String>,
@@ -217,7 +217,7 @@ pub struct Options {
     /// `layered`: the most nodes the ordering swaps neighbours with equal crossings for; 1,000 when unset.
     #[wasm_bindgen(js_name = equalSwapsUpTo)]
     pub equal_swaps_up_to: Option<u32>,
-    /// `tree` compact and `layered`: the most nodes plus edges dot-style coordinates run on; 4,000 when unset.
+    /// `tree` compact and `layered`: the most nodes plus edges network-simplex coordinates run on; 4,000 when unset.
     #[wasm_bindgen(js_name = xSimplexUpTo)]
     pub x_simplex_up_to: Option<u32>,
     /// `circle`: the most nodes the ring order is sifted for; 2,000 when unset.
@@ -250,27 +250,23 @@ pub struct Options {
     /// `edge_weights`, as its `weights` are the energy terms' weights.
     pub weights: Option<Vec<f32>>,
     /// `classic`: each edge's attraction is scaled by its weight to this power, at least 0; 1 when unset.
-    #[wasm_bindgen(js_name = edgeWeightInfluence)]
-    pub edge_weight_influence: Option<f64>,
-    /// `classic`: `"neutral"` (the default, ForceAtlas2's attraction), `"outside"` (ForceAtlas2's dissuade hubs) or
+    #[wasm_bindgen(js_name = edgeWeightPower)]
+    pub edge_weight_power: Option<f64>,
+    /// `classic`: `"neutral"` (the default, plain attraction), `"outside"` (hubs pushed outward) or
     /// `"centre"` (kosmeo's own: hubs drawn inwards).
     pub hubs: Option<String>,
-    /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards LinLog (1).
+    /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards logarithmic attraction (1).
     #[wasm_bindgen(js_name = clusterSeparation)]
     pub cluster_separation: Option<f64>,
-    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05 as graphology's `inferSettings`) or a
+    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05) or a
     /// number at least 0; `result().chosen.gravity` reports it.
     pub gravity: JsValue,
-    /// `classic`: gravity growing with distance (ForceAtlas2's strong gravity); `true` when unset.
-    #[wasm_bindgen(js_name = strongGravity)]
-    pub strong_gravity: Option<bool>,
-    /// `classic`: the smaller components packed in near the main body; `true` when unset.
-    #[wasm_bindgen(js_name = packComponents)]
-    pub pack_components: Option<bool>,
-    /// `classic`, with `packComponents`: how far outside the main body the other components sit, in edge lengths;
-    /// 1 when unset.
-    #[wasm_bindgen(js_name = packGap)]
-    pub pack_gap: Option<f64>,
+    /// `classic`: gravity growing with distance; `true` when unset.
+    #[wasm_bindgen(js_name = gravityGrows)]
+    pub gravity_grows: Option<bool>,
+    /// `classic`: the smaller components packed in near the main body, this far outside it in edge lengths (at
+    /// least 0); `null` leaves them where gravity holds them. 1 when unset.
+    pub pack: JsValue,
     /// `classic`: the Barnes-Hut accuracy, tested per leaf, at least 0 (0 sums every pair); 0.9 when unset.
     pub theta: Option<f64>,
     /// The type to put on a lower layer (2.5D): `null` or unset for none, `"auto"`, or `{ node?, edge? }` with type
@@ -332,6 +328,22 @@ fn gravity_of(value: &JsValue) -> Result<Option<f64>, KosmeoError> {
     }
     value.as_f64().map(Some).ok_or_else(|| {
         KosmeoError::invalid("gravity", "gravity is \"auto\" or a number at least 0")
+    })
+}
+
+/// `classic`'s packing gap from a number or `null` (no packing); unset is the default, 1.
+fn pack_of(value: &JsValue) -> Result<Option<f64>, KosmeoError> {
+    if value.is_undefined() {
+        return Ok(Some(1.0));
+    }
+    if value.is_null() {
+        return Ok(None);
+    }
+    value.as_f64().map(Some).ok_or_else(|| {
+        KosmeoError::invalid(
+            "pack",
+            "pack is a number at least 0, or null for no packing",
+        )
     })
 }
 
@@ -590,29 +602,22 @@ impl Layout {
             project: given.project.unwrap_or(defaults.project),
             push_cap: given.push_cap,
             measures: given.measures,
-            atlas: Atlas {
-                hubs: given
-                    .hubs
-                    .as_deref()
-                    .map(str::parse)
-                    .transpose()?
-                    .unwrap_or(defaults.atlas.hubs),
-                cluster_separation: given
-                    .cluster_separation
-                    .unwrap_or(defaults.atlas.cluster_separation),
-                gravity: gravity_of(&given.gravity)?,
-                strong_gravity: given
-                    .strong_gravity
-                    .unwrap_or(defaults.atlas.strong_gravity),
-                edge_weight_influence: given
-                    .edge_weight_influence
-                    .unwrap_or(defaults.atlas.edge_weight_influence),
-                pack_components: given
-                    .pack_components
-                    .unwrap_or(defaults.atlas.pack_components),
-                pack_gap: given.pack_gap.unwrap_or(defaults.atlas.pack_gap),
-                theta: given.theta.unwrap_or(defaults.atlas.theta),
-            },
+            hubs: given
+                .hubs
+                .as_deref()
+                .map(str::parse)
+                .transpose()?
+                .unwrap_or(defaults.hubs),
+            cluster_separation: given
+                .cluster_separation
+                .unwrap_or(defaults.cluster_separation),
+            gravity: gravity_of(&given.gravity)?,
+            gravity_grows: given.gravity_grows.unwrap_or(defaults.gravity_grows),
+            edge_weight_power: given
+                .edge_weight_power
+                .unwrap_or(defaults.edge_weight_power),
+            pack: pack_of(&given.pack)?,
+            theta: given.theta.unwrap_or(defaults.theta),
             previous: given.previous,
             pinned: given
                 .pinned

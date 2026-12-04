@@ -18,10 +18,10 @@
 //!
 //! ## Presets
 //!
-//! A layout with no preset named uses `kosmeo`; `classic` has parameters similar to forceatlas2. Layouts with a
+//! A layout with no preset named uses `kosmeo`; `classic` is the classic force-directed look. Layouts with a
 //! 3D form of their own also answer to a 3D name, an alias for the 2D preset in 3D (`ball` is `circle` with
 //! `dimensions: 3`); a caller may use either. The energy presets (`kosmeo`, `tight`, `spectral`, `compact`,
-//! `smooth`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the
+//! `smooth`, `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the
 //! force engine with `classic`'s forces, so above that size these presets give `classic`'s layout. `focus` and
 //! `grouped` stay on the energy engine at every size: it draws them below 1,000 nodes and refuses them from there
 //! (`TooLarge`), since `classic` would draw neither rings nor groups.
@@ -46,10 +46,10 @@ mod hide;
 pub use kosmeo_core::options::AUTO_GRAVITY;
 pub use kosmeo_core::options::AUTO_UNITS;
 pub use kosmeo_core::{
-    Atlas, BudgetUse, Chosen, CircleStart, Detail, Dimensions, Engine, EngineKind, Field,
-    FocusRings, Goal, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs, LayoutError,
-    LayoutOptions, LayoutResult, Measures, MissedGoal, Motion, MoveCap, MoveKind, Place, Preset,
-    Progress, Result, Shape, Start, Step, Switch, Term, TreeDirection, TreeStyle, WorkBudget,
+    BudgetUse, Chosen, CircleStart, Detail, Dimensions, Engine, EngineKind, Field, FocusRings,
+    Goal, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs, LayoutError, LayoutOptions,
+    LayoutResult, Measures, MissedGoal, Motion, MoveCap, MoveKind, Place, Preset, Progress, Result,
+    Shape, Start, Step, Switch, Term, TreeDirection, TreeStyle, WorkBudget,
 };
 
 /// Starts a layout: checks the input and options, then hands the graph to the preset's engine.
@@ -62,7 +62,7 @@ pub use kosmeo_core::{
 /// for layouts not built yet. `place: "new"` is refused with [`LayoutError::Unsupported`] on a preset not drawn by
 /// `classic` in 2D, and with [`LayoutError::OptionOutOfRange`] without `previous`. Edge weights
 /// (`GraphInput::weight`) are refused with [`LayoutError::Unsupported`] on a preset not drawn by `classic`; the other
-/// ForceAtlas2 options (`hubs`, `gravity` and the rest) are ignored there. Every refusal
+/// force options (`hubs`, `gravity` and the rest) are ignored there. Every refusal
 /// happens here: `step` and `result` of a run that started never fail.
 ///
 /// A graph of 0 or 1 node, and on the energy and force engines a graph without edges, is placed here: the run is done
@@ -77,7 +77,7 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             range: "a node index below the node count",
         });
     }
-    let (drawn, kind) = route(options, input.node_count as usize);
+    let (drawn, _) = route(options, input.node_count as usize);
     // Only `classic`'s warm start keeps nodes still and places the rest (with `hide`, on the visible part)
     if options.place == Place::New && drawn != Preset::Classic {
         return Err(LayoutError::Unsupported {
@@ -112,11 +112,11 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
     Ok(Box::new(Drawn {
         inner,
         name: drawn.name_in(options.dimensions),
-        engine: feature_of(kind),
+        engine: engine_of(options, input.node_count),
         place: options.place.name(),
         gravity: (drawn == Preset::Classic).then(|| GravityUse {
-            value: options.atlas.gravity.unwrap_or(AUTO_GRAVITY),
-            auto: options.atlas.gravity.is_none(),
+            value: options.gravity.unwrap_or(AUTO_GRAVITY),
+            auto: options.gravity.is_none(),
         }),
         reason,
     }))
@@ -227,7 +227,8 @@ pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResul
 /// The preset and engine that draw `options.preset` on a graph of `n` nodes. With `detail: Auto` the energy presets
 /// stay on the energy engine below `exact_below` nodes, until their multilevel annealing exists (design section 6.3).
 /// From `exact_below` up a graph goes to the force engine with `classic`'s forces, so it lays out in seconds instead of running for
-/// minutes. `detail: Full` keeps the energy engine at any size. `focus` and `grouped` stay on the energy engine at
+/// minutes. `detail: Full` keeps the energy engine at any size, but for `springs`, which it refuses from `exact_below`
+/// up (`TooLarge`: its repel term compares every pair). `focus` and `grouped` stay on the energy engine at
 /// every size, which refuses them from 1,000 nodes up (`TooLarge`): `classic` would silently draw neither rings nor
 /// groups.
 pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
@@ -249,6 +250,10 @@ pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
 /// `"energy"`, `"multilevel"` or `"layered"`. Known before the run, for a caller that sizes its steps by engine (an
 /// iteration on the force engine, an annealing move on the energy engine).
 pub fn engine_of(options: &LayoutOptions, node_count: u32) -> &'static str {
+    // `islands` is built by the energy crate but steps `classic` 3D runs, so it reports the force engine
+    if options.preset == Preset::Grouped && options.dimensions == Dimensions::Three {
+        return "multilevel";
+    }
     feature_of(route(options, node_count as usize).1)
 }
 
@@ -292,6 +297,14 @@ mod tests {
             route(&LayoutOptions::preset(Preset::Spectral), 9_001),
             (Preset::Classic, EngineKind::Multilevel)
         );
+        assert_eq!(
+            route(&LayoutOptions::preset(Preset::Springs), 999),
+            (Preset::Springs, EngineKind::Energy)
+        );
+        assert_eq!(
+            route(&LayoutOptions::preset(Preset::Springs), 1_000),
+            (Preset::Classic, EngineKind::Multilevel)
+        );
         // The force and layered presets, focus and grouped keep their own engine at any size
         assert_eq!(
             route(&LayoutOptions::preset(Preset::Multilevel), 9_001),
@@ -307,6 +320,23 @@ mod tests {
                 (preset, EngineKind::Energy)
             );
         }
+    }
+
+    #[test]
+    #[cfg(feature = "energy")]
+    fn springs_with_detail_full_is_refused_from_exact_below_up() {
+        let options = LayoutOptions {
+            detail: Detail::Full,
+            ..LayoutOptions::preset(Preset::Springs)
+        };
+        assert_eq!(
+            create_layout(&GraphInput::new(1_000, Vec::new()), &options).err(),
+            Some(LayoutError::TooLarge {
+                layout: "springs",
+                node_count: 1_000,
+                limit: 999,
+            })
+        );
     }
 
     #[test]
@@ -329,6 +359,8 @@ mod tests {
         for (preset, n, engine) in [
             (Preset::Kosmeo, 30, "energy"),
             (Preset::Kosmeo, 1_000, "multilevel"),
+            (Preset::Springs, 30, "energy"),
+            (Preset::Springs, 1_000, "multilevel"),
             (Preset::Classic, 30, "multilevel"),
             (Preset::Multilevel, 30, "multilevel"),
             (Preset::Tree, 30, "layered"),
@@ -438,10 +470,7 @@ mod tests {
             })
         );
         let pinned = LayoutOptions {
-            atlas: kosmeo_core::Atlas {
-                gravity: Some(0.2),
-                ..kosmeo_core::Atlas::default()
-            },
+            gravity: Some(0.2),
             ..quick(Preset::Classic)
         };
         assert_eq!(
@@ -474,7 +503,7 @@ mod tests {
 
     #[test]
     #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
-    fn every_preset_lays_out_or_says_what_it_still_needs() {
+    fn every_preset_lays_out() {
         let graph = GraphInput::new(3, vec![[0, 1], [1, 2]]);
         for &preset in Preset::ALL {
             let options = LayoutOptions {
@@ -483,10 +512,7 @@ mod tests {
             };
             match layout(&graph, &options) {
                 Ok(result) => assert_eq!(result.positions.len(), 6, "{preset:?}"),
-                Err(LayoutError::NotImplemented { layout }) => {
-                    assert_eq!(layout, preset.name(), "{preset:?}");
-                }
-                Err(other) => panic!("{preset:?}: {other}"),
+                Err(error) => panic!("{preset:?}: {error}"),
             }
         }
     }

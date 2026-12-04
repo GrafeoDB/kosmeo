@@ -54,8 +54,8 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | `DialOutOfRange` | A dial is outside 0 to 1 |
 | `OptionOutOfRange` | A numeric option is outside its range, including a `main_node` past the last node |
 | `Unsupported` | An option the preset's engine doesn't honour yet |
-| `TooLarge` | More nodes than the preset's engine takes |
-| `NotImplemented` | A layout not built yet (`springs`) |
+| `TooLarge` | More nodes than the preset's engine takes: `focus` and `grouped` from 1,000, `springs` with `detail: "full"` from `exactBelow`, any preset past 20,000 |
+| `NotImplemented` | A layout not built yet |
 | `EngineNotEnabled` | The preset's engine is compiled out |
 | `NoPrevious` | A pinned or anchor node without a `previous` position |
 | `UnknownName`, `UnknownPreset`, `UnknownTerm` | A name nobody knows |
@@ -86,23 +86,22 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 - **`main_node`** (WASM `mainNode`): the middle of `focus`, the root of the tree layouts; the top node by PageRank when unset.
 - **`ring_weight`, `group_weight`** (WASM `ringWeight`, `groupWeight`): the weights of the terms that hold `focus`'s nodes on their ring (50,000) and `grouped`'s groups in their region (10,000,000), per node.
 
-## ForceAtlas2 options (`classic`)
+## Force options (`classic`)
 
-`classic` is ForceAtlas2 as graphology-layout-forceatlas2 runs it with `inferSettings`; these options set what that layout lets a caller set. In Rust they are the fields of `LayoutOptions::atlas` (an `Atlas`). Every default is today's value, so a layout without them is byte for byte the one before. They apply wherever `classic` draws: in 2D and 3D, with `previous`, `place: "new"` and `hide`, and for the energy presets drawn as `classic` from `exactBelow` nodes. The other presets ignore them, except the edge weights, which they refuse.
+`classic` is the classic force-directed look, with the settings grafeo-ui's layout infers; these options set what that layout lets a caller set. In Rust they are fields of `LayoutOptions`. Every default is today's value, so a layout without them is byte for byte the one before. They apply wherever `classic` draws: in 2D and 3D, with `previous`, `place: "new"` and `hide`, and for the energy presets drawn as `classic` from `exactBelow` nodes. The other presets ignore them, except the edge weights, which they refuse.
 
 | Rust (WASM, Python) | Default | Meaning |
 | --- | --- | --- |
-| `GraphInput::weight` (`weights`, `edge_weights=`) | none: every edge 1 | Per edge, its weight, finite and at least 0: attraction is scaled by `weight^edgeWeightInfluence` and each node's mass is 1 plus its weighted degree. Parallel and reversed edges are drawn as one with the mean of their weights; on coarse levels an edge weighs the mean of the input edges it stands for, so all weights 1 is the unweighted layout. Refused with `Unsupported` (option `weight`) on a preset not drawn as `classic`, until the energy engine takes weights. Python names it `edge_weights` because its `weights=` are the energy terms' weights; the networkx and igraph adapters take `weight="attr"`, an edge attribute every edge must have |
-| `atlas.edge_weight_influence` (`edgeWeightInfluence`, `edge_weight_influence=`) | 1 | The power of the weights in the attraction, finite, at least 0; 0 leaves the attraction unweighted (the masses still count the weights) |
-| `atlas.hubs` (`hubs`) | `"neutral"` | `"neutral"`: ForceAtlas2's attraction. `"outside"`: ForceAtlas2's dissuade hubs (outbound attraction distribution), attraction at a node times the mean mass over its mass, which pushes hubs out. `"centre"`: kosmeo's own mode, not ForceAtlas2's, the attraction times the node's mass over the mean mass, which draws hubs in. Another name is `UnknownName` |
-| `atlas.cluster_separation` (`clusterSeparation`, `cluster_separation=`) | 0 | 0 to 1: a blend from linear attraction towards LinLog's `ln(1 + d)`, which separates clusters |
-| `atlas.gravity` (`gravity`), `None` for auto | `"auto"` (0.05) | The pull towards the centre, `"auto"` or a finite number at least 0 (WASM: another type is `InvalidOption`). `chosen.gravity` reports `{ value, auto }` on `classic` (Python `chosen["gravity"]`, Rust `Chosen::gravity`), `null` on the other presets |
-| `atlas.strong_gravity` (`strongGravity`, `strong_gravity=`) | `true` | Gravity growing with the distance from the centre (ForceAtlas2's strong gravity); `false` pulls with the same force at any distance |
-| `atlas.pack_components` (`packComponents`, `pack_components=`) | `true` | The smaller components and isolated nodes packed in near the main body; `false` leaves them where gravity holds them |
-| `atlas.pack_gap` (`packGap`, `pack_gap=`) | 1 | With packing: how far outside the main body's circle the other components sit, in edge lengths, finite, at least 0 |
-| `atlas.theta` (`theta`) | 0.9 | The Barnes-Hut accuracy, finite, at least 0, 0 summing every pair: a cell counts as one body for a leaf's nodes when its side over its distance to the leaf's box is below it. graphology's `barnesHutTheta` 0.5 compares twice the side per node, about 0.25 here. `multilevel` keeps its own 0.6 |
+| `GraphInput::weight` (`weights`, `edge_weights=`) | none: every edge 1 | Per edge, its weight, finite and at least 0: attraction is scaled by `weight^edgeWeightPower` and each node's mass is 1 plus its weighted degree. Parallel and reversed edges are drawn as one with the mean of their weights; on coarse levels an edge weighs the mean of the input edges it stands for, so all weights 1 is the unweighted layout. Refused with `Unsupported` (option `weight`) on a preset not drawn as `classic`, until the energy engine takes weights. Python names it `edge_weights` because its `weights=` are the energy terms' weights; the networkx and igraph adapters take `weight="attr"`, an edge attribute every edge must have |
+| `edge_weight_power` (`edgeWeightPower`, `edge_weight_power=`) | 1 | The power of the weights in the attraction, finite, at least 0; 0 leaves the attraction unweighted (the masses still count the weights) |
+| `hubs` | `"neutral"` | `"neutral"`: plain attraction. `"outside"`: hubs pushed outward, the attraction at a node times the mean mass over its mass. `"centre"`: hubs drawn in, the attraction times the node's mass over the mean mass. Another name is `UnknownName` |
+| `cluster_separation` (`clusterSeparation`, `cluster_separation=`) | 0 | 0 to 1: a blend from linear attraction towards logarithmic attraction, `ln(1 + d)`, which separates clusters |
+| `gravity`, `None` for auto | `"auto"` (0.05) | The pull towards the centre, `"auto"` or a finite number at least 0 (WASM: another type is `InvalidOption`). `chosen.gravity` reports `{ value, auto }` on `classic` (Python `chosen["gravity"]`, Rust `Chosen::gravity`), `null` on the other presets |
+| `gravity_grows` (`gravityGrows`, `gravity_grows=`) | `true` | Gravity growing with the distance from the centre; `false` pulls with the same force at any distance |
+| `pack` (`pack`, `pack=`) | 1 | The smaller components and isolated nodes packed in near the main body, this many edge lengths outside its circle, finite, at least 0; `null` (Python and Rust `None`) leaves them where gravity holds them |
+| `theta` | 0.9 | The Barnes-Hut accuracy, finite, at least 0, 0 summing every pair: a cell counts as one body for a leaf's nodes when its side over its distance to the leaf's box is below it. `multilevel` keeps its own 0.6 |
 
-Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_influence`, `cluster_separation`, `gravity`, `pack_gap`, `theta`).
+Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_power`, `cluster_separation`, `gravity`, `pack`, `theta`).
 
 ## WASM package
 

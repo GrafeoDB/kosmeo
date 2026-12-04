@@ -49,7 +49,7 @@ macro_rules! named_enum {
 named_enum! {
     /// A named layout: the presets chosen on the lab page and the layouts built after them (design section 10).
     Preset {
-        /// Parameters similar to forceatlas2. Not the default preset: that is [`Preset::Kosmeo`].
+        /// The classic force-directed look. Not the default preset: that is [`Preset::Kosmeo`].
         Classic = "classic",
         /// The two-phase energy at the default weights, compactness 0.5. The default preset.
         Kosmeo = "kosmeo",
@@ -61,11 +61,12 @@ named_enum! {
         Compact = "compact",
         /// As compact, with stronger angle and sibling terms, compactness 0.41.
         Smooth = "smooth",
-        /// Stress only, like Graphviz neato.
+        /// Stress only: drawn distances follow hop distances.
         Stress = "stress",
-        /// Spring-electrical forces with coarsening, like Graphviz sfdp.
+        /// Spring-electrical forces on a coarsened hierarchy.
         Multilevel = "multilevel",
-        /// Planned: spring forces from the spectral start (Pivot MDS on large graphs), the lab's spectral+springs.
+        /// Spring forces (the `repel` term, no stress) with the energy's crossing and clearance terms, from the
+        /// spectral start (Pivot MDS on large graphs): the lab's spectral+springs.
         Springs = "springs",
         /// A focus node in the middle (`main_node`, else the top node by PageRank), every other node on a ring by
         /// its hops or rank (`focus_rings`). Energy engine, 2D, below 1,000 nodes; slow from a few hundred nodes.
@@ -96,9 +97,10 @@ impl Preset {
             | Self::Compact
             | Self::Smooth
             | Self::Stress
+            | Self::Springs
             | Self::Focus
             | Self::Grouped => EngineKind::Energy,
-            Self::Classic | Self::Multilevel | Self::Springs => EngineKind::Multilevel,
+            Self::Classic | Self::Multilevel => EngineKind::Multilevel,
             Self::Layered | Self::Tree | Self::Radial | Self::Balloon => EngineKind::Layered,
             Self::Circle => EngineKind::Composite,
         }
@@ -205,9 +207,9 @@ impl FromStr for Term {
 named_enum! {
     /// How a force layout sets its steps (design section 18.1).
     Motion {
-        /// Gephi's global speed: settles in fewer iterations, with fewer crossings on the ladder. The default.
+        /// One speed for the whole layout: settles in fewer iterations, with fewer crossings on the ladder. The default.
         Fast = "fast",
-        /// graphology's per-node speed: steadier frames for animated settling.
+        /// A speed per node: steadier frames for animated settling.
         Smooth = "smooth",
     }
 }
@@ -233,13 +235,11 @@ named_enum! {
     /// Where `classic` puts hubs (design section 18.1): its attraction at each end of an edge scaled by that node's
     /// mass (1 plus its weighted degree).
     Hubs {
-        /// Attraction times the node's mass over the mean mass, which draws hubs inwards: kosmeo's own mode, not
-        /// ForceAtlas2's.
+        /// Attraction times the node's mass over the mean mass, which draws hubs inwards.
         Centre = "centre",
-        /// ForceAtlas2's plain attraction. The default.
+        /// Plain attraction. The default.
         Neutral = "neutral",
-        /// ForceAtlas2's dissuade hubs (outbound attraction distribution): attraction times the mean mass over the
-        /// node's mass, which pushes hubs to the outside.
+        /// Attraction times the mean mass over the node's mass, which pushes hubs to the outside.
         Outside = "outside",
     }
 }
@@ -266,7 +266,7 @@ named_enum! {
     TreeStyle {
         /// Parents centred over their children, mirrored subtrees mirrored (Buchheim, Jünger and Leipert).
         Tidy = "tidy",
-        /// As dot: each node aligned with a median neighbour and the rows packed (Brandes and Köpf); narrower on
+        /// Each node aligned with a median neighbour and the rows packed (Brandes and Köpf); narrower on
         /// irregular trees.
         Compact = "compact",
     }
@@ -518,47 +518,8 @@ impl FromStr for FocusRings {
 /// grafeo-ui's Chrome calibration against the 900 ms target sets the final number.
 pub const AUTO_UNITS: u64 = 92_000_000;
 
-/// `classic`'s gravity with `gravity: None` ("auto"): graphology's `inferSettings`, the same at every size.
+/// `classic`'s gravity with `gravity: None` ("auto"), the same at every size.
 pub const AUTO_GRAVITY: f64 = 0.05;
-
-/// `classic`'s ForceAtlas2 options (design section 18.1), each today's value by default.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Atlas {
-    /// Where hubs go (ForceAtlas2's dissuade hubs is [`Hubs::Outside`]).
-    pub hubs: Hubs,
-    /// 0 to 1: a blend from linear attraction (0, the default) towards LinLog's `ln(1 + d)` (1).
-    pub cluster_separation: f64,
-    /// The pull towards the centre, at least 0; `None` ("auto") is [`AUTO_GRAVITY`].
-    pub gravity: Option<f64>,
-    /// Gravity growing with distance (ForceAtlas2's strong gravity) rather than constant; on by default.
-    pub strong_gravity: bool,
-    /// Each edge's attraction is scaled by its weight (`GraphInput::weight`) to this power, at least 0; 1
-    /// by default, 0 ignores the weights in the attraction.
-    pub edge_weight_influence: f64,
-    /// The smaller components and isolated nodes packed in near the main body; on by default.
-    pub pack_components: bool,
-    /// With `pack_components`: how far outside the main body's circle the other components sit, in L, at
-    /// least 0; 1 by default.
-    pub pack_gap: f64,
-    /// The Barnes-Hut accuracy, tested per leaf: a cell counts as one body when its side over its distance
-    /// is below it; 0 sums every pair. 0.9 by default (graphology's 0.5 is 0.25 on this scale, tested per node).
-    pub theta: f64,
-}
-
-impl Default for Atlas {
-    fn default() -> Self {
-        Self {
-            hubs: Hubs::Neutral,
-            cluster_separation: 0.0,
-            gravity: None,
-            strong_gravity: true,
-            edge_weight_influence: 1.0,
-            pack_components: true,
-            pack_gap: 1.0,
-            theta: 0.9,
-        }
-    }
-}
 
 /// How much work an iterative layout may do (design section 2.4): a count of work units, the same on every machine,
 /// never a time. A force run counts its force evaluations, each iteration: the Barnes-Hut node-body pairs, plus one
@@ -651,7 +612,7 @@ pub struct LayoutOptions {
     /// With `previous`: [`Place::New`] keeps every node that has a previous position exactly still and places only
     /// the others (incremental placement, `classic` in 2D).
     pub place: Place,
-    /// How `tree` places nodes in a row: compact (as dot) unless tidy is asked for (design section 10).
+    /// How `tree` places nodes in a row: compact unless tidy is asked for (design section 10).
     pub tree_style: TreeStyle,
     /// `tree` and `radial`: a node's leaf children in a block of short rows under it (fan rows, no nodes on edges).
     /// `Auto` (the default) searches the block width for the frame's aspect (4:3 without a frame; `radial`: the
@@ -687,7 +648,7 @@ pub struct LayoutOptions {
     pub simplex_up_to: u32,
     /// `layered`: the most nodes the ordering swaps neighbours with equal crossings for.
     pub equal_swaps_up_to: u32,
-    /// `tree` compact and `layered`: the most nodes plus edges dot-style coordinates run on; Brandes and Kopf above.
+    /// `tree` compact and `layered`: the most nodes plus edges network-simplex coordinates run on; Brandes and Kopf above.
     pub x_simplex_up_to: u32,
     /// `circle`: the most nodes the ring order is sifted for; the start order alone above.
     pub sift_up_to: u32,
@@ -721,8 +682,23 @@ pub struct LayoutOptions {
     pub project: bool,
     /// How a force layout sets its steps; `None` is `fast`.
     pub motion: Option<Motion>,
-    /// `classic`'s ForceAtlas2 options; the other presets ignore them.
-    pub atlas: Atlas,
+    /// `classic`: where hubs go ([`Hubs::Outside`] pushes them outward); the other presets ignore it.
+    pub hubs: Hubs,
+    /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards logarithmic attraction, `ln(1 + d)` (1).
+    pub cluster_separation: f64,
+    /// `classic`: the pull towards the centre, at least 0; `None` ("auto") is [`AUTO_GRAVITY`].
+    pub gravity: Option<f64>,
+    /// `classic`: gravity growing with distance rather than constant; on by default.
+    pub gravity_grows: bool,
+    /// `classic`: each edge's attraction is scaled by its weight (`GraphInput::weight`) to this power, at least 0;
+    /// 1 by default, 0 ignores the weights in the attraction.
+    pub edge_weight_power: f64,
+    /// `classic`: the smaller components and isolated nodes packed in near the main body, this far outside its circle,
+    /// in L, at least 0; `None` leaves them where gravity holds them. 1 by default.
+    pub pack: Option<f64>,
+    /// `classic`: the Barnes-Hut accuracy, tested per leaf: a cell counts as one body when its side over its
+    /// distance is below it; 0 sums every pair. 0.9 by default.
+    pub theta: f64,
     /// The stage the layout will be fitted to, `[width, height]` in drawn units (pixels), when the renderer fits it:
     /// node sizes and captions are then in those units, and the result is projected and measured as drawn.
     pub frame: Option<[f32; 2]>,
@@ -787,7 +763,13 @@ impl Default for LayoutOptions {
             floor_cap: 8.0,
             project: true,
             motion: None,
-            atlas: Atlas::default(),
+            hubs: Hubs::Neutral,
+            cluster_separation: 0.0,
+            gravity: None,
+            gravity_grows: true,
+            edge_weight_power: 1.0,
+            pack: Some(1.0),
+            theta: 0.9,
             frame: None,
             push_cap: None,
             measures: None,
@@ -877,18 +859,14 @@ impl LayoutOptions {
         {
             return refuse("frame", f64::from(w.min(h)), "finite, above 0, both sides");
         }
-        if !(0.0..=1.0).contains(&self.atlas.cluster_separation) {
-            return refuse(
-                "cluster_separation",
-                self.atlas.cluster_separation,
-                "from 0 to 1",
-            );
+        if !(0.0..=1.0).contains(&self.cluster_separation) {
+            return refuse("cluster_separation", self.cluster_separation, "from 0 to 1");
         }
         for (option, value) in [
-            ("gravity", self.atlas.gravity.unwrap_or(AUTO_GRAVITY)),
-            ("edge_weight_influence", self.atlas.edge_weight_influence),
-            ("pack_gap", self.atlas.pack_gap),
-            ("theta", self.atlas.theta),
+            ("gravity", self.gravity.unwrap_or(AUTO_GRAVITY)),
+            ("edge_weight_power", self.edge_weight_power),
+            ("pack", self.pack.unwrap_or(0.0)),
+            ("theta", self.theta),
         ] {
             if !(value >= 0.0 && value.is_finite()) {
                 return refuse(option, value, "finite, at least 0");
@@ -1117,50 +1095,35 @@ mod tests {
             ),
             (
                 LayoutOptions {
-                    atlas: Atlas {
-                        cluster_separation: 1.5,
-                        ..Atlas::default()
-                    },
+                    cluster_separation: 1.5,
                     ..base()
                 },
                 "cluster_separation",
             ),
             (
                 LayoutOptions {
-                    atlas: Atlas {
-                        gravity: Some(-0.1),
-                        ..Atlas::default()
-                    },
+                    gravity: Some(-0.1),
                     ..base()
                 },
                 "gravity",
             ),
             (
                 LayoutOptions {
-                    atlas: Atlas {
-                        edge_weight_influence: f64::NAN,
-                        ..Atlas::default()
-                    },
+                    edge_weight_power: f64::NAN,
                     ..base()
                 },
-                "edge_weight_influence",
+                "edge_weight_power",
             ),
             (
                 LayoutOptions {
-                    atlas: Atlas {
-                        pack_gap: f64::INFINITY,
-                        ..Atlas::default()
-                    },
+                    pack: Some(f64::INFINITY),
                     ..base()
                 },
-                "pack_gap",
+                "pack",
             ),
             (
                 LayoutOptions {
-                    atlas: Atlas {
-                        theta: -1.0,
-                        ..Atlas::default()
-                    },
+                    theta: -1.0,
                     ..base()
                 },
                 "theta",

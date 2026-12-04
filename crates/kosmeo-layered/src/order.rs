@@ -1,4 +1,4 @@
-//! Crossing reduction within layers, as dot's mincross: long edges become chains of virtual nodes, one per layer
+//! Crossing reduction within layers (after Gansner et al. 1993): long edges become chains of virtual nodes, one per layer
 //! they cross. Two starting orders, breadth first from the sources and from the sinks, each get a few iterations; the
 //! better one then gets up to [`ITERATIONS`], stopping after [`QUIT`] without real gain. An iteration sweeps down or
 //! up, placing each layer's nodes at the weighted median of their neighbours in the layer before, then swaps
@@ -6,11 +6,11 @@
 //! both ways. The order with the fewest crossings is kept (a tie moves to the newer). Crossings between two layers are
 //! counted exactly in O(E log V) (Barth, Jünger and Mutzel 2004).
 
-/// Iterations from each starting order (dot: `MIN(4, MaxIter)`).
+/// Iterations from each starting order.
 pub const START_ITERATIONS: usize = 4;
-/// Iterations from the better start at most (dot's `MaxIter`, `mclimit` 1).
+/// Iterations from the better start at most.
 pub const ITERATIONS: usize = 24;
-/// Iterations without real gain before stopping (dot's `MinQuit`).
+/// Iterations without real gain before stopping.
 pub const QUIT: usize = 8;
 /// A gain counts as real below this share of the best so far (dot's `Convergence`).
 const CONVERGENCE: f64 = 0.995;

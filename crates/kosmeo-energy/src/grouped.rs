@@ -320,30 +320,27 @@ pub fn start(groups: &Groups, mut p: Vec<Point>, settings: &GroupSettings) -> Ve
     p
 }
 
-/// Per group in increasing group number, the box around its nodes' circles: `[min x, min y, max x, max y]`.
-pub fn bounds(groups: &Groups, p: &[Point], radius: &[f64]) -> Vec<f32> {
-    let mut boxes = vec![
-        [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY
-        ];
-        groups.count()
-    ];
+/// Per group in increasing group number, the box around its nodes' circles (spheres in 3D): the `D` low coordinates,
+/// then the `D` high ones (`[min x, min y, max x, max y]` in the plane).
+pub fn bounds<const D: usize>(groups: &Groups, p: &[[f64; D]], radius: &[f64]) -> Vec<f32> {
+    let mut boxes = vec![([f64::INFINITY; D], [f64::NEG_INFINITY; D]); groups.count()];
     for (v, &g) in groups.of.iter().enumerate() {
-        let b = &mut boxes[g as usize];
+        let (low, high) = &mut boxes[g as usize];
         let r = radius[v];
-        b[0] = b[0].min(p[v][0] - r);
-        b[1] = b[1].min(p[v][1] - r);
-        b[2] = b[2].max(p[v][0] + r);
-        b[3] = b[3].max(p[v][1] + r);
+        for axis in 0..D {
+            low[axis] = low[axis].min(p[v][axis] - r);
+            high[axis] = high[axis].max(p[v][axis] + r);
+        }
     }
     #[allow(
         clippy::cast_possible_truncation,
         reason = "positions are reported in f32; layouts stay far inside its range"
     )]
-    boxes.iter().flatten().map(|&x| x as f32).collect()
+    boxes
+        .iter()
+        .flat_map(|(low, high)| low.iter().chain(high))
+        .map(|&x| x as f32)
+        .collect()
 }
 
 #[cfg(test)]

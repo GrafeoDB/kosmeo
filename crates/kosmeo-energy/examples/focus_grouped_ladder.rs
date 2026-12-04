@@ -9,12 +9,19 @@
 //! - grouped: separation, the share of nodes nearer another group's centre than their own, and the pairs of group
 //!   boxes (around the node circles) that overlap. fdp runs with each group a `cluster` subgraph, `K` = L / 72, its
 //!   seed `start`; `classic` with the same seeds, its nodes taken in the same groups.
+//! - springs: against fdp without clusters (`K` = L / 72, seed `start`), with `spectral` and `multilevel` beside it;
+//!   plus shallowness and mean edge over node spacing (the root of the area per node), as the engine measures them.
+//!   `springs-lab` runs the lab graphs with their captions at seed 7 against `lab/lab2.json` (its `spectral+springs`,
+//!   and neato's and sfdp's numbers for design 14.2's bar); `springs-large` runs `detail: "full"` on gnm, one size
+//!   per call, for its time.
 //!
 //! Each row is the mean and standard deviation over the seeds; a measure is better or worse only when the means
 //! differ by more than `sqrt(sd_a^2 + sd_b^2)`, as design 18.2 judges.
 //!
 //! ```text
-//! cargo run --release -p kosmeo-energy --example focus_grouped_ladder -- focus|grouped [SIZES...] [--seeds N] [--no-lab]
+//! cargo run --release -p kosmeo-energy --example focus_grouped_ladder -- focus|grouped|springs [SIZES...] [--seeds N] [--no-lab]
+//! cargo run --release -p kosmeo-energy --example focus_grouped_ladder -- springs-lab
+//! cargo run --release -p kosmeo-energy --example focus_grouped_ladder -- springs-large SIZE
 //! cargo run --release -p kosmeo-energy --example focus_grouped_ladder -- scaling
 //! ```
 
@@ -22,10 +29,12 @@ use std::fmt::Write as _;
 use std::process::Command;
 use std::time::Instant;
 
+use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
 use kosmeo_core::geometry::Point;
-use kosmeo_core::measure::{crossings, drawn_overlaps};
-use kosmeo_core::{Graph, GraphInput, LayoutOptions, Preset, math};
+use kosmeo_core::measure::{crossings, drawn_overlaps, measure};
+use kosmeo_core::pairs::Pairs;
+use kosmeo_core::{Detail, EngineKind, Graph, GraphInput, LayoutOptions, Preset, Shape, math};
 use kosmeo_energy::focus::{self, FocusSettings};
 use kosmeo_energy::grouped::{self, GroupSettings, Groups};
 
@@ -216,26 +225,42 @@ fn twopi(n: u32, edges: &[[u32; 2]], root: usize) -> Option<(Vec<Point>, f64)> {
     graphviz("twopi", n, &dot, "focus")
 }
 
-fn fdp(n: u32, edges: &[[u32; 2]], groups: &Groups, seed: u64) -> Option<(Vec<Point>, f64)> {
+/// fdp with each group a cluster, or without clusters.
+fn fdp(
+    n: u32,
+    edges: &[[u32; 2]],
+    groups: Option<&Groups>,
+    seed: u64,
+) -> Option<(Vec<Point>, f64)> {
     let mut dot = format!(
         "graph {{ K={}; start={seed}; node [shape=circle, fixedsize=true, width={}, label=\"\"];\n",
         LENGTH / 72.0,
         2.0 * RADIUS / 72.0
     );
-    for g in 0..groups.count() {
+    for g in 0..groups.map_or(0, Groups::count) {
         _ = write!(dot, "subgraph cluster_{g} {{");
-        for (v, &of) in groups.of.iter().enumerate() {
+        for (v, &of) in groups
+            .iter()
+            .flat_map(|groups| groups.of.iter())
+            .enumerate()
+        {
             if of as usize == g {
                 _ = write!(dot, " {v};");
             }
         }
         dot.push_str(" }\n");
     }
+    // Without clusters every node is named, so isolated nodes are placed too
+    if groups.is_none() {
+        for v in 0..n {
+            _ = writeln!(dot, "{v};");
+        }
+    }
     for [a, b] in edges {
         _ = writeln!(dot, "{a} -- {b};");
     }
     dot.push('}');
-    graphviz("fdp", n, &dot, "grouped")
+    graphviz("fdp", n, &dot, "fdp")
 }
 
 fn kosmeo(input: &GraphInput, preset: Preset, seed: u64) -> (Vec<Point>, f64) {
@@ -245,7 +270,7 @@ fn kosmeo(input: &GraphInput, preset: Preset, seed: u64) -> (Vec<Point>, f64) {
         ..LayoutOptions::preset(preset)
     };
     let clock = Instant::now();
-    let mut run = if preset == Preset::Classic {
+    let mut run = if preset.engine() == EngineKind::Multilevel {
         kosmeo_multilevel::create(input, &options)
     } else {
         kosmeo_energy::create(input, &options)
@@ -434,13 +459,156 @@ fn scaling() {
     }
 }
 
+/// The lab graphs with their captions and edge types, from `planar_lab.txt` (the lab's `graphs()`).
+#[allow(clippy::cast_possible_truncation, reason = "caption sizes are small")]
+fn lab_graphs_with_captions() -> Vec<(String, GraphInput)> {
+    let mut graphs: Vec<(String, GraphInput)> = Vec::new();
+    for line in include_str!("planar_lab.txt").lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let number = |k: usize| -> f64 { words[k].parse().expect("a number") };
+        let whole = |k: usize| -> u32 { words[k].parse().expect("a whole number") };
+        if words.first() == Some(&"graph") {
+            graphs.push((words[1].to_owned(), GraphInput::new(whole(2), Vec::new())));
+            continue;
+        }
+        let Some((_, input)) = graphs.last_mut() else {
+            continue;
+        };
+        match words.first().copied() {
+            Some("caption") => input
+                .caption
+                .get_or_insert_default()
+                .push([number(1) as f32, number(2) as f32]),
+            Some("edge") => {
+                input.edges.push([whole(1), whole(2)]);
+                input.edge_type.get_or_insert_default().push(whole(3));
+            }
+            _ => {}
+        }
+    }
+    graphs
+}
+
+/// From `lab/lab2.json`, seed 7, 1,000 steps per node: `spectral+springs` (crossings, stress, mean edge over node
+/// spacing, shallowness), neato (the lab's `stress`: crossings, shallowness) and sfdp (the lab's `multilevel`:
+/// crossings).
+const LAB: [(&str, [f64; 4], [f64; 2], f64); 7] = [
+    ("sample", [21.0, 0.114, 1.02, 2.1], [29.0, 4.36], 32.0),
+    ("grid", [0.0, 0.069, 1.04, 0.0], [0.0, 0.0], 2.0),
+    ("tree", [0.0, 0.082, 0.56, 0.0], [0.0, 0.0], 0.0),
+    ("clustered", [0.0, 0.131, 0.77, 0.0], [5.0, 0.09], 3.0),
+    ("sparse", [24.0, 0.173, 1.34, 3.41], [41.0, 7.76], 52.0),
+    ("florentine", [0.0, 0.071, 0.89, 0.0], [0.0, 0.0], 0.0),
+    ("karate", [35.0, 0.182, 1.76, 6.59], [87.0, 23.96], 76.0),
+];
+
+/// S1 and S2: `springs` at seed 7 on the lab graphs with captions, by the engine's own measures, against the lab's
+/// `spectral+springs`, then against design 14.2's bar (crossings at or below the lower of neato and sfdp, shallowness
+/// at or below neato's, stress at most 0.5, no overlaps or nodes on edges).
+fn springs_lab() {
+    println!(
+        "| graph | lab: crossings / stress / edge over spacing / shallowness | Rust | overlaps / nodes on edges | s |"
+    );
+    println!("| --- | --- | --- | --- | ---: |");
+    let mut bar = Vec::new();
+    for ((name, input), (lab_name, lab, neato, sfdp)) in lab_graphs_with_captions().iter().zip(LAB)
+    {
+        assert_eq!(name, lab_name);
+        let clock = Instant::now();
+        let mut run =
+            kosmeo_energy::create(input, &LayoutOptions::preset(Preset::Springs)).expect("built");
+        while !run.step(1_000).done {}
+        let m = run.result().measures;
+        let seconds = clock.elapsed().as_secs_f64();
+        let edge = f64::from(m.length_mean) / f64::from(m.area).sqrt();
+        println!(
+            "| {name} | {} / {:.3} / {:.2} / {:.2} | {} / {:.3} / {edge:.2} / {:.2} | {} / {} | {seconds:.2} |",
+            lab[0],
+            lab[1],
+            lab[2],
+            lab[3],
+            m.crossings,
+            m.stress,
+            m.shallowness,
+            m.node_overlaps,
+            m.node_edge
+        );
+        let passes = f64::from(m.crossings) <= neato[0].min(sfdp)
+            && f64::from(m.shallowness) <= neato[1]
+            && m.stress <= 0.5
+            && m.node_overlaps == 0
+            && m.node_edge == 0;
+        bar.push(format!(
+            "| {name} | {} / {:.2} / {:.3} | {} / {:.2} | {sfdp} | {} |",
+            m.crossings,
+            m.shallowness,
+            m.stress,
+            neato[0],
+            neato[1],
+            if passes { "pass" } else { "FAIL" }
+        ));
+    }
+    println!(
+        "\n| graph | springs: crossings / shallowness / stress | neato: crossings / shallowness | sfdp crossings | 14.2 |"
+    );
+    println!("| --- | --- | --- | ---: | --- |");
+    for row in bar {
+        println!("{row}");
+    }
+}
+
+/// `springs` with `detail: "full"` on gnm with two edges per node, seed 1: time, steps and whether the budget cut it.
+/// Peak memory is read from outside (the process's peak working set).
+fn springs_large(n: u32) {
+    let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, 2 * n));
+    let options = LayoutOptions {
+        detail: Detail::Full,
+        seed: 1,
+        ..LayoutOptions::preset(Preset::Springs)
+    };
+    let clock = Instant::now();
+    let mut run = kosmeo_energy::create(&input, &options).expect("built");
+    let created = clock.elapsed().as_secs_f64();
+    let mut last = 0.0;
+    loop {
+        let step = run.step(10_000);
+        let seconds = clock.elapsed().as_secs_f64();
+        if seconds - last > 30.0 {
+            eprintln!("{seconds:.0} s: {:.3} done", step.fraction);
+            last = seconds;
+        }
+        if step.done {
+            break;
+        }
+    }
+    let stepped = clock.elapsed().as_secs_f64();
+    let result = run.result();
+    let m = &result.measures;
+    println!(
+        "| gnm {n} | create {created:.2} s | steps {:.2} s | result {:.2} s | steps {} | budget {:?} | crossings {} | overlaps {} / nodes on edges {} | partial {} |",
+        stepped - created,
+        clock.elapsed().as_secs_f64() - stepped,
+        m.steps,
+        result.chosen.budget,
+        m.crossings,
+        m.node_overlaps,
+        m.node_edge,
+        m.partial
+    );
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "scaling") {
-        scaling();
-        return;
+    match args.first().map(String::as_str) {
+        Some("scaling") => return scaling(),
+        Some("springs-lab") => return springs_lab(),
+        Some("springs-large") => {
+            return springs_large(args.get(1).and_then(|a| a.parse().ok()).unwrap_or(5_001));
+        }
+        _ => {}
     }
     let grouped = args.first().is_some_and(|a| a == "grouped");
+    let springs = args.first().is_some_and(|a| a == "springs");
     let seeds: u64 = args
         .iter()
         .position(|a| a == "--seeds")
@@ -459,7 +627,17 @@ fn main() {
     } else {
         sizes
     };
-    let names = if grouped {
+    let names = if springs {
+        [
+            "crossings",
+            "overlaps",
+            "nodes on edges",
+            "stress",
+            "shallowness",
+            "edge / spacing",
+            "time s",
+        ]
+    } else if grouped {
         [
             "crossings",
             "overlaps",
@@ -484,11 +662,49 @@ fn main() {
     println!("| graph | layout | {} |", names.join(" | "));
     println!("| --- | --- |{}", " ---: |".repeat(names.len()));
     let mut tally = std::collections::BTreeMap::<String, [u32; 3]>::new();
-    for (name, input) in cases(&sizes, grouped, !args.iter().any(|a| a == "--no-lab")) {
+    for (name, input) in cases(
+        &sizes,
+        grouped || springs,
+        !args.iter().any(|a| a == "--no-lab"),
+    ) {
         let graph = Graph::new(&input);
         let edges = graph.edges();
         let mut rows: Vec<(String, Vec<(f64, f64)>)> = Vec::new();
-        if grouped {
+        if springs {
+            let (boxes, pairs) = (Boxes::new(&input), Pairs::of(&graph));
+            for (label, preset) in [
+                ("springs", Some(Preset::Springs)),
+                ("fdp", None),
+                ("spectral", Some(Preset::Spectral)),
+                ("multilevel", Some(Preset::Multilevel)),
+            ] {
+                let runs: Vec<Vec<f64>> = (1..=seeds)
+                    .filter_map(|seed| {
+                        let (p, seconds) = match preset {
+                            Some(preset) => kosmeo(&input, preset, seed),
+                            None => fdp(input.node_count, &edges, None, seed)?,
+                        };
+                        let m = measure(
+                            &p,
+                            &graph,
+                            &pairs,
+                            &boxes,
+                            Shape::default(),
+                            LENGTH,
+                            &mut Budget::unlimited(),
+                        );
+                        let mut row = common(&p, &graph, &edges).to_vec();
+                        row.push(f64::from(m.shallowness));
+                        row.push(f64::from(m.length_mean) / f64::from(m.area).sqrt());
+                        row.push(seconds);
+                        Some(row)
+                    })
+                    .collect();
+                if !runs.is_empty() {
+                    rows.push((label.to_owned(), spread(&runs)));
+                }
+            }
+        } else if grouped {
             let groups = grouped::groups(&input, &graph, &GroupSettings::default())
                 .expect("auto always finds groups");
             for (label, which) in [("grouped", 0), ("fdp clusters", 1), ("classic", 2)] {
@@ -496,7 +712,7 @@ fn main() {
                     .filter_map(|seed| {
                         let (p, seconds) = match which {
                             0 => kosmeo(&input, Preset::Grouped, seed),
-                            1 => fdp(input.node_count, &edges, &groups, seed)?,
+                            1 => fdp(input.node_count, &edges, Some(&groups), seed)?,
                             _ => kosmeo(&input, Preset::Classic, seed),
                         };
                         let mut row = common(&p, &graph, &edges).to_vec();

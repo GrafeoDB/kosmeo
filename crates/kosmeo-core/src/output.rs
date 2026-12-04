@@ -88,7 +88,7 @@ pub struct Measures {
     pub view_crossings: u32,
     /// 3D: of those, the ones whose edges are apart in depth by at least a node's diameter.
     pub depth_separated: u32,
-    /// 3D: the extent along the smallest principal axis over that along the largest.
+    /// 3D: the shortest extent along the three principal axes over the longest, from 0 (flat) to 1.
     pub thickness: f32,
 }
 

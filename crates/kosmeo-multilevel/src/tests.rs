@@ -4,7 +4,7 @@ use kosmeo_core::boxes::Boxes;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::hard_overlaps;
-use kosmeo_core::{Atlas, Dimensions, Graph, Hide, Hubs, LayoutResult};
+use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult};
 
 use super::*;
 
@@ -36,7 +36,7 @@ fn ringed(n: u32) -> GraphInput {
     }
 }
 
-/// The lab's seven graphs with their captions, and the crossings of the lab's ForceAtlas2 (networkx, grafeo-ui's
+/// The lab's seven graphs with their captions, and the crossings of the lab's reference force layout (networkx, grafeo-ui's
 /// settings) and of Graphviz sfdp.
 fn lab_graphs() -> Vec<(String, GraphInput, u32, u32)> {
     let text = include_str!("../tests/fixtures/lab.txt");
@@ -371,9 +371,12 @@ fn another_engines_preset_is_not_drawn_here() {
 }
 
 #[test]
-fn the_lab_graphs_cross_about_as_often_as_forceatlas2_and_sfdp() {
-    for (name, input, atlas, sfdp) in lab_graphs() {
-        for (preset, reference) in [(Preset::Classic, atlas), (Preset::Multilevel, sfdp)] {
+fn the_lab_graphs_cross_about_as_often_as_their_references() {
+    for (name, input, reference_classic, sfdp) in lab_graphs() {
+        for (preset, reference) in [
+            (Preset::Classic, reference_classic),
+            (Preset::Multilevel, sfdp),
+        ] {
             let result = run(&input, &LayoutOptions::preset(preset));
             let m = &result.measures;
             println!(
@@ -381,7 +384,7 @@ fn the_lab_graphs_cross_about_as_often_as_forceatlas2_and_sfdp() {
                 m.crossings, m.node_overlaps, m.node_edge, m.stress
             );
             assert_eq!(m.node_overlaps + m.node_edge, 0, "{name} {preset:?}");
-            // Design 14.2 holds multilevel to 1.1 times sfdp's crossings; classic is held to the same against FA2
+            // Design 14.2 holds multilevel to 1.1 times sfdp's crossings; classic is held to the same against its reference
             assert!(
                 f64::from(m.crossings) <= 1.1 * f64::from(reference),
                 "{name} {preset:?}: {} against {reference}",
@@ -1188,21 +1191,18 @@ fn weights_of_one_are_the_unweighted_layout_and_heavier_edges_are_shorter() {
 }
 
 #[test]
-fn the_forceatlas2_options_at_their_defaults_change_nothing_and_each_other_value_does() {
+fn the_classic_force_options_at_their_defaults_change_nothing_and_each_other_value_does() {
     let input = ringed(120);
     let base = LayoutOptions::preset(Preset::Classic);
     let plain = run(&input, &base);
     let explicit = LayoutOptions {
-        atlas: Atlas {
-            hubs: Hubs::Neutral,
-            cluster_separation: 0.0,
-            gravity: Some(kosmeo_core::options::AUTO_GRAVITY),
-            strong_gravity: true,
-            edge_weight_influence: 1.0,
-            pack_components: true,
-            pack_gap: 1.0,
-            theta: 0.9,
-        },
+        hubs: Hubs::Neutral,
+        cluster_separation: 0.0,
+        gravity: Some(kosmeo_core::options::AUTO_GRAVITY),
+        gravity_grows: true,
+        edge_weight_power: 1.0,
+        pack: Some(1.0),
+        theta: 0.9,
         ..base.clone()
     };
     assert_eq!(run(&input, &explicit).positions, plain.positions);
@@ -1214,9 +1214,9 @@ fn the_forceatlas2_options_at_their_defaults_change_nothing_and_each_other_value
         ),
         ..input.clone()
     };
-    let with = |set: fn(&mut Atlas)| {
+    let with = |set: fn(&mut LayoutOptions)| {
         let mut options = base.clone();
-        set(&mut options.atlas);
+        set(&mut options);
         options
     };
     let variants = [
@@ -1224,7 +1224,7 @@ fn the_forceatlas2_options_at_their_defaults_change_nothing_and_each_other_value
         with(|a| a.hubs = Hubs::Centre),
         with(|a| a.cluster_separation = 1.0),
         with(|a| a.gravity = Some(1.0)),
-        with(|a| a.strong_gravity = false),
+        with(|a| a.gravity_grows = false),
         with(|a| a.theta = 0.3),
     ];
     for (i, options) in variants.iter().enumerate() {
@@ -1232,22 +1232,19 @@ fn the_forceatlas2_options_at_their_defaults_change_nothing_and_each_other_value
         assert!(out.positions.iter().all(|x| x.is_finite()), "variant {i}");
         assert_ne!(out.positions, plain.positions, "variant {i}");
     }
-    let influence = |edge_weight_influence| {
+    let power = |edge_weight_power| {
         run(
             &weighted,
             &LayoutOptions {
-                atlas: Atlas {
-                    edge_weight_influence,
-                    ..Atlas::default()
-                },
+                edge_weight_power,
                 ..base.clone()
             },
         )
         .positions
     };
-    assert_ne!(influence(2.0), influence(1.0));
+    assert_ne!(power(2.0), power(1.0));
     // Influence 0: weight^0 is 1 for the attraction, but the masses still count the weights
-    assert_ne!(influence(0.0), plain.positions);
+    assert_ne!(power(0.0), plain.positions);
 }
 
 #[test]
@@ -1256,14 +1253,10 @@ fn packing_brings_the_components_in_by_the_gap() {
     let mut edges: Vec<[u32; 2]> = (0..30).map(|v| [v, (v + 1) % 30]).collect();
     edges.extend((30..70).map(|v| [v, if v == 69 { 30 } else { v + 1 }]));
     let input = GraphInput::new(75, edges);
-    let span = |pack_components, pack_gap| {
+    let span = |pack| {
         let options = LayoutOptions {
-            atlas: Atlas {
-                gravity: Some(0.0),
-                pack_components,
-                pack_gap,
-                ..Atlas::default()
-            },
+            gravity: Some(0.0),
+            pack,
             project: false,
             ..LayoutOptions::preset(Preset::Classic)
         };
@@ -1278,22 +1271,19 @@ fn packing_brings_the_components_in_by_the_gap() {
         let (small, large) = (centre(0..30), centre(30..70));
         math::hypot(small[0] - large[0], small[1] - large[1])
     };
-    let (packed, wide, loose) = (span(true, 1.0), span(true, 4.0), span(false, 1.0));
+    let (packed, wide, loose) = (span(Some(1.0)), span(Some(4.0)), span(None));
     assert!(packed < wide, "gap 1: {packed}, gap 4: {wide}");
     assert!(wide < loose, "gap 4: {wide}, unpacked: {loose}");
 }
 
 #[test]
-fn the_forceatlas2_options_work_in_space() {
+fn the_classic_force_options_work_in_space() {
     let input = ringed(60);
     let options = LayoutOptions {
         dimensions: Dimensions::Three,
-        atlas: Atlas {
-            hubs: Hubs::Outside,
-            cluster_separation: 0.5,
-            theta: 0.5,
-            ..Atlas::default()
-        },
+        hubs: Hubs::Outside,
+        cluster_separation: 0.5,
+        theta: 0.5,
         ..LayoutOptions::preset(Preset::Classic)
     };
     let weighted = GraphInput {
@@ -1303,4 +1293,95 @@ fn the_forceatlas2_options_work_in_space() {
     let out = run(&weighted, &options);
     assert_eq!(out.positions.len(), 180);
     assert!(out.positions.iter().all(|x| x.is_finite()));
+}
+
+/// The turn that best carries `a` onto `b` about their centres, in degrees (2D frames of the same nodes).
+fn turn_between(a: &[f32], b: &[f32]) -> f64 {
+    let centre = |p: &[f32]| {
+        let n = (p.len() / 2) as f64;
+        p.as_chunks::<2>().0.iter().fold([0.0, 0.0], |sum, q| {
+            [sum[0] + f64::from(q[0]) / n, sum[1] + f64::from(q[1]) / n]
+        })
+    };
+    let (ca, cb) = (centre(a), centre(b));
+    let (mut cross, mut dot) = (0.0, 0.0);
+    for (p, q) in a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0) {
+        let from = [f64::from(p[0]) - ca[0], f64::from(p[1]) - ca[1]];
+        let to = [f64::from(q[0]) - cb[0], f64::from(q[1]) - cb[1]];
+        cross += from[0] * to[1] - from[1] * to[0];
+        dot += from[0] * to[0] + from[1] * to[1];
+    }
+    math::atan2(cross, dot).abs().to_degrees()
+}
+
+#[test]
+fn a_framed_runs_last_frame_is_turned_as_its_result_and_the_done_frame_is_the_result() {
+    let clustered = kosmeo_test_graphs::clustered(1_000, 2_000);
+    let cases = [
+        // Coarser levels, one candidate
+        ("clustered 1000", GraphInput::new(1_000, clustered.edges)),
+        (
+            "gnm 1000",
+            GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 2_000)),
+        ),
+        // One level and several candidates: the best is kept at done, so only the done frame is checked
+        (
+            "path 8",
+            GraphInput::new(8, (0..7).map(|v| [v, v + 1]).collect()),
+        ),
+    ];
+    for (name, input) in &cases {
+        for preset in [Preset::Classic, Preset::Multilevel] {
+            let options = LayoutOptions {
+                frame: Some([1280.0, 800.0]),
+                ..LayoutOptions::preset(preset)
+            };
+            let mut engine = create(input, &options).expect("built");
+            let mut before = engine.positions().to_vec();
+            while !engine.step(1).done {
+                before = engine.positions().to_vec();
+            }
+            let done = engine.positions().to_vec();
+            let result = engine.result().positions;
+            assert_eq!(
+                done, result,
+                "{name} {preset:?}: the done frame is the result"
+            );
+            if input.node_count as usize > crate::SMALL {
+                let angle = turn_between(&before, &result);
+                assert!(
+                    angle < 1.0,
+                    "{name} {preset:?}: the last frame is {angle} degrees off the result"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_framed_ring_does_not_flip_between_frames_once_turned() {
+    // A ring's main axis is near undefined: taken afresh it would swing between frames
+    let n = 400;
+    let input = GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
+    let options = LayoutOptions {
+        frame: Some([1280.0, 800.0]),
+        ..LayoutOptions::preset(Preset::Classic)
+    };
+    let mut engine = create(&input, &options).expect("built");
+    let mut last = engine.positions().to_vec();
+    let mut largest: f64 = 0.0;
+    while !engine.step(1).done {
+        let frame = engine.positions().to_vec();
+        let progress = engine.progress();
+        // The finest level's frames, where the turn is fixed and eased into
+        if progress.level + 1 == progress.levels {
+            largest = largest.max(turn_between(&last, &frame));
+        }
+        last = frame;
+    }
+    eprintln!("the largest turn between finest-level frames: {largest} degrees");
+    assert!(
+        largest < 10.0,
+        "a frame turned {largest} degrees from the one before"
+    );
 }

@@ -62,6 +62,45 @@ pub fn focus_node(graph: &Graph, main_node: Option<u32>) -> usize {
 /// the other nodes ranked highest first (ties by lowest index) and dealt out in that order, ring k taking as many as
 /// fit on it, `floor(2 pi k / on_ring)`.
 pub fn rings(graph: &Graph, focus: usize, by: FocusRings, on_ring: f64) -> Rings {
+    let ring = assign(graph, focus, by, |k| capacity(k, on_ring));
+    let rings = ring.iter().max().map_or(1, |&k| k as usize + 1);
+    let mut count = vec![0_usize; rings];
+    for &k in &ring {
+        count[k as usize] += 1;
+    }
+    let mut radius = vec![0.0_f64; rings];
+    for k in 1..rings {
+        radius[k] = (radius[k - 1] + 1.0).max(count[k] as f64 * on_ring / std::f64::consts::TAU);
+    }
+    Rings {
+        focus,
+        ring,
+        radius,
+    }
+}
+
+/// Each node's shell around `focus` in 3D (`orbit`): as [`rings`], but a shell filled by rank holds as many as fit on
+/// its sphere, `floor(4 pi k^2 / on_shell^2)`.
+pub fn shells(graph: &Graph, focus: usize, by: FocusRings, on_shell: f64) -> Vec<u32> {
+    assign(graph, focus, by, |k| {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a positive count far inside usize"
+        )]
+        let fits =
+            (2.0 * std::f64::consts::TAU * math::powi(f64::from(k) / on_shell, 2)).floor() as usize;
+        fits.max(1)
+    })
+}
+
+/// Per node, its ring by `by`: hops, or the rank on a score dealt out to rings of `capacity(k)` nodes.
+fn assign(
+    graph: &Graph,
+    focus: usize,
+    by: FocusRings,
+    capacity: impl Fn(u32) -> usize,
+) -> Vec<u32> {
     let n = graph.node_count();
     let mut ring = vec![0_u32; n];
     match by {
@@ -88,27 +127,14 @@ pub fn rings(graph: &Graph, focus: usize, by: FocusRings, on_ring: f64) -> Rings
             for v in order {
                 if room == 0 {
                     k += 1;
-                    room = capacity(k, on_ring);
+                    room = capacity(k);
                 }
                 ring[v] = k;
                 room -= 1;
             }
         }
     }
-    let rings = ring.iter().max().map_or(1, |&k| k as usize + 1);
-    let mut count = vec![0_usize; rings];
-    for &k in &ring {
-        count[k as usize] += 1;
-    }
-    let mut radius = vec![0.0_f64; rings];
-    for k in 1..rings {
-        radius[k] = (radius[k - 1] + 1.0).max(count[k] as f64 * on_ring / std::f64::consts::TAU);
-    }
-    Rings {
-        focus,
-        ring,
-        radius,
-    }
+    ring
 }
 
 /// How many nodes ring `k` holds when rings are filled by rank: its circumference at radius `k` over `on_ring`.
@@ -144,34 +170,7 @@ fn bfs(graph: &Graph, from: usize) -> Vec<u32> {
 /// proportion to the leaves below it, as a radial tree layout, so no two tree edges cross. O(n + m).
 pub fn start(graph: &Graph, rings: &Rings) -> Vec<Point> {
     let n = graph.node_count();
-    // The breadth-first forest: parents by hops from the focus node first, then from each unreached node
-    let mut parent = vec![usize::MAX; n];
-    let mut seen = vec![false; n];
-    let mut roots = Vec::new();
-    for root in std::iter::once(rings.focus).chain(0..n) {
-        if seen[root] {
-            continue;
-        }
-        seen[root] = true;
-        roots.push(root);
-        let mut queue = VecDeque::from([root]);
-        while let Some(v) = queue.pop_front() {
-            for &u in graph.neighbours(v) {
-                let u = u as usize;
-                if !seen[u] {
-                    seen[u] = true;
-                    parent[u] = v;
-                    queue.push_back(u);
-                }
-            }
-        }
-    }
-    let mut children = vec![Vec::new(); n];
-    for v in 0..n {
-        if parent[v] != usize::MAX {
-            children[parent[v]].push(v);
-        }
-    }
+    let (roots, children) = forest(graph, rings.focus);
     // Depth-first preorder, children in index order (pushed in reverse onto the stack)
     let mut order = Vec::with_capacity(n);
     for &root in &roots {
@@ -214,6 +213,41 @@ pub fn start(graph: &Graph, rings: &Rings) -> Vec<Point> {
         p[v] = [r * math::cos(turn[v]), r * math::sin(turn[v])];
     }
     p
+}
+
+/// The breadth-first forest from `focus`, then from each node it doesn't reach in index order: the roots in that
+/// order, and per node its children in index order.
+pub(crate) fn forest(graph: &Graph, focus: usize) -> (Vec<usize>, Vec<Vec<usize>>) {
+    let n = graph.node_count();
+    // Parents by hops from the focus node first, then from each unreached node
+    let mut parent = vec![usize::MAX; n];
+    let mut seen = vec![false; n];
+    let mut roots = Vec::new();
+    for root in std::iter::once(focus).chain(0..n) {
+        if seen[root] {
+            continue;
+        }
+        seen[root] = true;
+        roots.push(root);
+        let mut queue = VecDeque::from([root]);
+        while let Some(v) = queue.pop_front() {
+            for &u in graph.neighbours(v) {
+                let u = u as usize;
+                if !seen[u] {
+                    seen[u] = true;
+                    parent[u] = v;
+                    queue.push_back(u);
+                }
+            }
+        }
+    }
+    let mut children = vec![Vec::new(); n];
+    for v in 0..n {
+        if parent[v] != usize::MAX {
+            children[parent[v]].push(v);
+        }
+    }
+    (roots, children)
 }
 
 #[cfg(test)]

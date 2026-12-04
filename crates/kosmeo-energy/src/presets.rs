@@ -85,7 +85,17 @@ pub fn settings(preset: Preset) -> Result<Settings> {
         },
         Preset::Compact => picked(&[], 0.67),
         Preset::Smooth => picked(&[(Term::Angle, 850.0), (Term::Sibling, 223.53)], 0.41),
-        // Stress with light node clearance, from Pivot MDS, as neato
+        // Spring-electrical: repel all pairs, pull edges short, no stress; from the spectral start (the lab's
+        // spectral+springs)
+        Preset::Springs => Settings {
+            dials: vec![(Term::Stress, 0.0), (Term::Length, 1.0)],
+            weights: vec![(Term::Repel, 2380.0)],
+            compactness: 0.3,
+            start: PresetStart::Spectral,
+            focus: None,
+            grouped: None,
+        },
+        // Stress with light node clearance, from Pivot MDS (after neato)
         Preset::Stress => Settings {
             dials: Vec::new(),
             weights: Term::ALL

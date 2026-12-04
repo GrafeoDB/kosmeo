@@ -51,18 +51,36 @@ pub fn project(
     if let Some((shape, area)) = push {
         done.pushed = into_shape(p, shape, area, fixed);
     }
+    // Kept for box-only passes: a pass moves nodes off edges after it separates boxes, and those moves push nodes into
+    // each other, so passes cut short by the budget (or still cycling at the last) can leave more overlaps than they
+    // found (999 nodes: 6 became 44); the box-only passes end with none
+    let mut finish = budget.split(FINISH_SHARE);
+    let mut moved = 0;
     for pass in 1..=MAX_PASSES {
         done.passes = pass;
         let escape = pass >= CYCLE_FROM;
-        let moved = separate_boxes(p, boxes, fixed, budget)
+        moved = separate_boxes(p, boxes, fixed, budget)
             + clear_edges(p, &edges, boxes, fixed, escape, budget);
         if moved == 0 || budget.ran_out() {
             break;
         }
     }
     done.cut_short = budget.ran_out();
+    if moved > 0 {
+        // At most as many passes as the projection's: an unlimited budget must still end
+        for _ in 0..MAX_PASSES {
+            if separate_boxes(p, boxes, fixed, &mut finish) == 0 || finish.ran_out() {
+                break;
+            }
+        }
+        done.cut_short |= finish.ran_out();
+    }
+    budget.reclaim(&finish);
     done
 }
+
+/// The share of [`project`]'s budget kept for its box-only passes.
+const FINISH_SHARE: f64 = 0.2;
 
 /// How many times the frame projection fits and projects again at most: each projection widens the extent, so the
 /// fit shrinks and the boxes grow in layout units.
@@ -266,16 +284,30 @@ pub const FRAME_STRETCH: f64 = 1.09;
 /// the frame's long side, which changes no distance, angle or crossing; then a stretch towards the frame's aspect that
 /// keeps the area, at most `FRAME_STRETCH` along an axis, which keeps every crossing.
 pub fn fill_frame(p: &mut [Point], frame: [f64; 2]) {
+    let angle = frame_turn(p, frame);
+    turn(p, angle, 1.0);
+    stretch(p, frame, 1.0);
+}
+
+/// The centre (mean) of `p`, which holds at least one point.
+fn centre_of(p: &[Point]) -> Point {
     let n = p.len() as f64;
-    if p.len() < 2 {
-        return;
-    }
-    let centre = [
+    [
         p.iter().map(|q| q[0]).sum::<f64>() / n,
         p.iter().map(|q| q[1]).sum::<f64>() / n,
-    ];
+    ]
+}
+
+/// The angle [`fill_frame`] turns `p` by: its main axis onto the frame's long side (0 under two points). A run that
+/// draws frames takes it once and keeps it, so its frames and its result turn alike: taken afresh, the axis of a
+/// near-square layout swings by up to 90 degrees between frames.
+pub fn frame_turn(p: &[Point], frame: [f64; 2]) -> f64 {
+    if p.len() < 2 {
+        return 0.0;
+    }
+    let centre = centre_of(p);
     let (mut xx, mut yy, mut xy) = (0.0, 0.0, 0.0);
-    for q in p.iter() {
+    for q in p {
         let (x, y) = (q[0] - centre[0], q[1] - centre[1]);
         xx += x * x;
         yy += y * y;
@@ -283,16 +315,40 @@ pub fn fill_frame(p: &mut [Point], frame: [f64; 2]) {
     }
     // The main axis's angle, turned onto x (or y, for a frame taller than wide)
     let axis = 0.5 * math::atan2(2.0 * xy, xx - yy);
-    let turn = if frame[0] >= frame[1] {
+    if frame[0] >= frame[1] {
         -axis
     } else {
         std::f64::consts::FRAC_PI_2 - axis
-    };
-    let (cos, sin) = (math::cos(turn), math::sin(turn));
-    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    }
+}
+
+/// Turns `p` by `share` of `angle` about its centre, and moves the centre `share` of the way to the origin: at a share
+/// of 1, the turn [`fill_frame`] makes, centred as it centres; below 1, a frame easing into it.
+pub fn turn(p: &mut [Point], angle: f64, share: f64) {
+    if p.len() < 2 {
+        return;
+    }
+    let centre = centre_of(p);
+    let (cos, sin) = (math::cos(angle * share), math::sin(angle * share));
+    let keep = [centre[0] * (1.0 - share), centre[1] * (1.0 - share)];
     for q in p.iter_mut() {
         let (x, y) = (q[0] - centre[0], q[1] - centre[1]);
         *q = [x * cos - y * sin, x * sin + y * cos];
+        // At a share of 1 nothing is added, so the result is the full turn's to the bit
+        if share < 1.0 {
+            *q = [q[0] + keep[0], q[1] + keep[1]];
+        }
+    }
+}
+
+/// Stretches `p` towards `frame`'s aspect about the origin, keeping the area, by `share` of [`fill_frame`]'s stretch
+/// (at most `FRAME_STRETCH` along an axis).
+pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64) {
+    if p.len() < 2 {
+        return;
+    }
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for q in p.iter() {
         for axis in 0..2 {
             lo[axis] = lo[axis].min(q[axis]);
             hi[axis] = hi[axis].max(q[axis]);
@@ -300,9 +356,14 @@ pub fn fill_frame(p: &mut [Point], frame: [f64; 2]) {
     }
     let (width, height) = (hi[0] - lo[0], hi[1] - lo[1]);
     if width > 0.0 && height > 0.0 {
-        let stretch = ((frame[0] / frame[1]) / (width / height))
+        let full = ((frame[0] / frame[1]) / (width / height))
             .sqrt()
             .clamp(1.0 / FRAME_STRETCH, FRAME_STRETCH);
+        let stretch = if share < 1.0 {
+            1.0 + (full - 1.0) * share
+        } else {
+            full
+        };
         for q in p.iter_mut() {
             *q = [q[0] * stretch, q[1] / stretch];
         }

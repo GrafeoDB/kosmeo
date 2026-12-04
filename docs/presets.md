@@ -1,25 +1,26 @@
 # Presets & engines
 
-A layout with no preset named uses `kosmeo`. Every preset is a name you pass in the options; options you set override the preset's own values.
+Every layout here is a preset: a named set of predefined options on the same API, not a separate algorithm with its own interface. Pass the name in the options, then set any other option on top to tune it; options you set override the preset's own values. A layout with no preset named uses `kosmeo`.
 
 ## Force-directed and energy presets
 
 | Preset | What it does |
 | --- | --- |
 | `kosmeo` | The default energy layout: weighted terms for crossings, clearances, angles, siblings, centre and shape |
-| `classic` | Parameters similar to ForceAtlas2 |
+| `classic` | The classic force-directed look |
 | `tight` | Energy preset tuned for tight drawings |
 | `spectral` | Short edges; lays out on its own from a spectral start |
 | `compact` | Energy preset tuned for compact drawings |
 | `smooth` | Energy preset tuned for smooth drawings |
-| `stress` | Similar to Graphviz neato |
-| `multilevel` | Similar to Graphviz sfdp: coarsening by matching with Barnes-Hut forces |
+| `stress` | Stress only: drawn distances follow hop distances |
+| `springs` | Spring-electrical: every pair repels and edges pull short, from a spectral start |
+| `multilevel` | Spring-electrical forces on a coarsened hierarchy: coarsening by matching with Barnes-Hut forces |
 
 ## Structured layouts
 
 | Layout | What it does |
 | --- | --- |
-| `layered` | Edges flowing one way in layers, as Graphviz dot draws them |
+| `layered` | Edges flowing one way in layers |
 | `tree` | A tree from a root, each depth a row; compact by default, `treeStyle: "tidy"` for the tidy tree |
 | `radial` | The same depths as rings around the root |
 | `balloon` | Each subtree on a small circle around its parent |
@@ -31,15 +32,27 @@ A layout with no preset named uses `kosmeo`. Every preset is a name you pass in 
 
 `focus` and `grouped` run on the energy engine, in 2D, below 1,000 nodes. They count every crossing exactly, so they're slow from a few hundred nodes (a 300-node graph takes one to five minutes natively); from 1,000 nodes up they return `LayoutError::TooLarge` instead of handing the graph to `classic`, which would draw neither rings nor groups. The result's `chosen` reports the focus node and the number of rings, or the group source and the number of groups.
 
-`springs` is named but not built yet: it returns `LayoutError::NotImplemented`.
+`springs` repels every pair at every size, so with `detail: "full"` it returns `LayoutError::TooLarge` from `exact_below` nodes up (at most 5,000); a run of 5,001 nodes took 7,973 s of steps.
 
 ## 3D
 
-`classic` and `multilevel` lay out in 3D with `dimensions: 3`. The other built presets and layouts (`focus` and `grouped` among them) return `LayoutError::Unsupported` for 3D for now, and `springs` `LayoutError::NotImplemented` in any dimension. Layouts with a 3D form of their own also answer to a 3D name, an alias for the preset with `dimensions: 3`: `orbit` (`focus`), `stack` (`layered`), `cone` (`tree`), `onion` (`radial`), `bubble` (`balloon`), `islands` (`grouped`) and `ball` (`circle`). The names are accepted today; the 3D layouts behind them aren't built yet.
+`classic`, `multilevel` and the 3D forms lay out in 3D. Each form takes its 2D preset with `dimensions: 3`, or its 3D name:
+
+| 3D name | 2D preset | What it does |
+| --- | --- | --- |
+| `ball` | `circle` | Every node on one sphere, along a spiral in the circle's ring order |
+| `cone` | `tree` | Each depth one edge length below the last, its nodes on a ring around the root's axis, spaced as `radial` spaces its rings |
+| `stack` | `layered` | Each layer on a plane one edge length below the last, its order folded into a square grid |
+| `onion` | `radial` | Each depth on a sphere around the root, each subtree in a patch of its parent's |
+| `bubble` | `balloon` | Each node's children on a sphere around it, facing away from its parent |
+| `orbit` | `focus` | The focus node at the centre, every other node on a shell by hops, degree or PageRank (`focusRings`) |
+| `islands` | `grouped` | Each group in a ball of its own, the balls placed by how the groups link; `groupBounds` holds 6 floats per group |
+
+In 3D, `edgeLength` is the edge length and `size` the sphere radius. Captions are ignored. `orbit` and `islands` run up to the 20,000-node limit, where `focus` and `grouped` in 2D stop at 1,000. The forms refuse `frame`, `previous`, `pinned`, `anchor`, `place`, `hide` and a numeric `budget` (`LayoutError::Unsupported`, naming the 3D form). The energy presets return `LayoutError::Unsupported` in 3D.
 
 ## Sizes
 
-The energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit.
+The energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`, `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit (`springs` below `exact_below`, see above).
 
 Inside the energy engine `exact_below` also ends the exact mode: from there up stress compares each node's edges plus 50 pivots instead of every pair, and the presets start from Pivot MDS (a `start: "planar"` the caller chose stays planar). Raising `exact_below` above 1,000 keeps larger graphs on the energy engine in exact mode, with a hop table of 2 n² bytes (18 MB at 3,000 nodes).
 

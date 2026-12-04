@@ -561,6 +561,11 @@ fn main() {
         .iter()
         .any(|f| args.iter().any(|a| a == f));
     let against = flag("--against");
+    // grafeo-ui's files hold seeds 1 to 5
+    assert!(
+        against.is_none() || seeds <= 5,
+        "--seeds with --against takes at most 5, the seeds grafeo-ui's files hold"
+    );
     let natural = match flag("--set").map(String::as_str) {
         None | Some("capped") => false,
         Some("natural") => true,

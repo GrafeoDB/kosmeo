@@ -13,7 +13,7 @@ disallowed-methods = [
     { path = "f64::atan", reason = "use kosmeo_core::math::atan: the same bits on every platform" },
     { path = "f64::atan2", reason = "use kosmeo_core::math::atan2: the same bits on every platform" },
     { path = "f64::acos", reason = "use kosmeo_core::math::acos: the same bits on every platform" },
-    { path = "f64::asin", reason = "not in kosmeo_core::math yet: add it there first" },
+    { path = "f64::asin", reason = "use kosmeo_core::math::asin: the same bits on every platform" },
     { path = "f64::hypot", reason = "use kosmeo_core::math::hypot: the same bits on every platform" },
     { path = "f64::cbrt", reason = "not in kosmeo_core::math yet: add it there first" },
     { path = "f64::exp2", reason = "not in kosmeo_core::math yet: add it there first" },

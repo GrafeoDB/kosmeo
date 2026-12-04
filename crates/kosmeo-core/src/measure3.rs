@@ -149,7 +149,7 @@ fn eigen(mut m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
     ([m[0][0], m[1][1], m[2][2]], vectors)
 }
 
-/// The extent along the smallest principal axis over the extent along the largest: 1 for a ball or cube, 0 for a
+/// The shortest extent along the three principal axes over the longest, from 0 to 1: 1 for a ball or cube, 0 for a
 /// flat layout, and 0 for a single spot.
 pub fn thickness(p: &[Point3]) -> f64 {
     let n = p.len() as f64;
@@ -171,16 +171,7 @@ pub fn thickness(p: &[Point3]) -> f64 {
             }
         }
     }
-    let (values, vectors) = eigen(covariance);
-    let (mut small, mut large) = (0, 0);
-    for k in 1..3 {
-        if values[k] < values[small] {
-            small = k;
-        }
-        if values[k] > values[large] {
-            large = k;
-        }
-    }
+    let (_, vectors) = eigen(covariance);
     let extent = |axis: usize| {
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for q in p {
@@ -190,9 +181,12 @@ pub fn thickness(p: &[Point3]) -> f64 {
         }
         hi - lo
     };
-    let widest = extent(large);
+    // The extents are compared, not the variances: the axis of least variance can reach further end to end than the
+    // axis of most (1.047 on the 3D gate)
+    let extents = [extent(0), extent(1), extent(2)];
+    let widest = extents.iter().copied().fold(0.0, f64::max);
     if widest > 0.0 {
-        extent(small) / widest
+        extents.iter().copied().fold(f64::INFINITY, f64::min) / widest
     } else {
         0.0
     }
@@ -467,6 +461,22 @@ mod tests {
             thickness(&slab)
         );
         assert_eq!(thickness(&[[1.0, 2.0, 3.0]; 4]), 0.0);
+        // Two outliers along y: y has the least variance but the longest reach (3 against x's 2), which read 1.5
+        let mut reach: Vec<Point3> = (0..20)
+            .map(|i| {
+                [
+                    f64::from(i & 1) * 2.0 - 1.0,
+                    0.0,
+                    f64::from((i >> 1) & 1) - 0.5,
+                ]
+            })
+            .collect();
+        reach.extend([[0.0, 1.5, 0.0], [0.0, -1.5, 0.0]]);
+        assert!(
+            (thickness(&reach) - 1.0 / 3.0).abs() < 1e-9,
+            "{}",
+            thickness(&reach)
+        );
     }
 
     #[test]

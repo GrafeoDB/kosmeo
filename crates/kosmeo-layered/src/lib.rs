@@ -2,7 +2,8 @@
 //!
 //! The layered engine (design section 6.4): cycles removed, nodes assigned to layers, the order within each layer
 //! chosen for few crossings, then coordinates. It draws the planned layered layout and the three trees (tidy, radial
-//! and balloon), and gives the circle its order around the rim. You probably want the `kosmeo` crate.
+//! and balloon), and gives the circle its order around the rim; in 3D, their forms `ball`, `cone`, `stack`, `onion`
+//! and `bubble`. You probably want the `kosmeo` crate.
 //!
 //! ## Modules
 //!
@@ -20,12 +21,14 @@ pub mod cycles;
 pub mod layers;
 pub mod order;
 pub mod ring;
+mod space;
 pub mod trees;
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::measure;
+use kosmeo_core::measure3::{self, Point3};
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
@@ -34,23 +37,37 @@ use kosmeo_core::{
     Result, Shape, Step, Switch, TreeStyle, math,
 };
 
-/// Between two nodes in a row, beyond their boxes, in edge lengths (as dot's `nodesep` is half its `ranksep`).
+/// Between two nodes in a row, beyond their boxes, in edge lengths (half the row gap).
 pub const NODE_GAP: f64 = 0.5;
 /// Between two trees of a forest, in edge lengths.
 pub const TREE_GAP: f64 = 1.0;
 /// Beside a virtual node (a long edge passing through a layer), in edge lengths.
 pub const EDGE_GAP: f64 = 0.25;
 
-/// Starts a layout of `input` with the layered engine.
+/// Starts a layout of `input` with the layered engine. With `dimensions: 3` it draws the 3D forms: `ball`
+/// (`circle`), `cone` (`tree`), `stack` (`layered`), `onion` (`radial`) and `bubble` (`balloon`).
 ///
 /// # Errors
 ///
-/// [`LayoutError::Unsupported`] for an option this engine doesn't honour yet, and [`LayoutError::NotImplemented`]
-/// for the presets of another engine.
+/// [`LayoutError::Unsupported`] for an option this engine doesn't honour yet (in 3D: a frame, `previous`, `pinned`,
+/// `anchor`, `hide`, a numeric budget, the plane's leaf and subtree packing set on, `circle_lift` and
+/// `tree_direction: Right`, named by the 3D name), and [`LayoutError::NotImplemented`] for the presets of another
+/// engine.
 pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
+    if options.dimensions == Dimensions::Three {
+        let layout = options.preset.name_in(options.dimensions);
+        if let Some(option) = space::refused(options) {
+            return Err(LayoutError::Unsupported { option, layout });
+        }
+        return match options.preset {
+            Preset::Tree | Preset::Layered | Preset::Radial | Preset::Balloon | Preset::Circle => {
+                Ok(Box::new(Placed::new(input, options)))
+            }
+            _ => Err(LayoutError::NotImplemented { layout }),
+        };
+    }
     let layout = options.preset.name();
     if let Some(option) = [
-        ("dimensions", options.dimensions != Dimensions::Two),
         ("previous", options.previous.is_some()),
         ("pinned", options.pinned.is_some()),
         ("anchor", options.anchor.is_some()),
@@ -76,6 +93,8 @@ struct Placed {
     graph: Graph,
     boxes: Boxes,
     p: Vec<Point>,
+    /// The positions of a 3D form; `p` is empty then.
+    space: Option<Vec<Point3>>,
     flat: Vec<f32>,
     edge_length: f64,
     result_budget: u64,
@@ -97,6 +116,25 @@ impl Placed {
         let boxes = Boxes::new(input);
         let n = graph.node_count();
         let length = f64::from(options.edge_length);
+        if options.dimensions == Dimensions::Three {
+            let (p, start) = space::place(input, &graph, &boxes.radius, length, options);
+            let flat = p.iter().flatten().map(|&x| narrow(x)).collect();
+            return Self {
+                graph,
+                boxes,
+                p: Vec::new(),
+                space: Some(p),
+                flat,
+                edge_length: length,
+                result_budget: options.result_budget,
+                measures: options.measures.unwrap_or(true),
+                chosen: kosmeo_core::Chosen {
+                    engine: "layered",
+                    circle_start: start,
+                    ..kosmeo_core::Chosen::default()
+                },
+            };
+        }
         let half: Vec<f64> = (0..n)
             .map(|v| boxes.radius[v].max(boxes.caption[v][0] / 2.0))
             .collect();
@@ -138,6 +176,7 @@ impl Placed {
             graph,
             boxes,
             p,
+            space: None,
             flat,
             edge_length: length,
             result_budget: options.result_budget,
@@ -777,7 +816,7 @@ fn rows_once(
     (p, overflow)
 }
 
-/// The tree under `root` placed as dot would: its depths as layers, each in depth-first order (so no edges cross),
+/// The tree under `root` placed after dot's layout: its depths as layers, each in depth-first order (so no edges cross),
 /// then Brandes and Köpf.
 fn compact(
     forest: &trees::Forest,
@@ -857,7 +896,7 @@ fn centre_parents(layers: &[Vec<u32>], edges: &[[u32; 2]], half: &[f64], gap: f6
     }
 }
 
-/// The most nodes of the auxiliary graph (nodes, virtual ones included, plus edges) that dot's x-positioning runs on;
+/// The most nodes of the auxiliary graph (nodes, virtual ones included, plus edges) that network-simplex coordinates run on;
 /// above, Brandes and Köpf. Set from measurement (experiment 33): a tree of 2,000 nodes takes 54 ms natively, 3,000
 /// 119 ms, 10,000 1.8 s.
 pub const X_SIMPLEX_UP_TO: usize = 4_000;
@@ -1092,7 +1131,16 @@ impl Engine for Placed {
 
     fn result(&self) -> LayoutResult {
         let n = self.graph.node_count();
-        let m = if self.measures && n > 0 {
+        let m = if let Some(p) = self.space.as_ref().filter(|_| self.measures && n > 0) {
+            measure3::measure(
+                p,
+                &self.graph,
+                &Pairs::of(&self.graph),
+                &self.boxes.radius,
+                self.edge_length,
+                &mut Budget::new(self.result_budget),
+            )
+        } else if self.measures && n > 0 && self.space.is_none() {
             measure(
                 &self.p,
                 &self.graph,

@@ -15,6 +15,7 @@
 //! - [`shape`]: the shape gauges and the target area
 //! - [`grid`], [`project`], [`measure`], [`warm`]: the spatial grid, the hard projection, the measures and the warm
 //!   start (planned)
+//! - [`sphere`]: the spiral and the equal-area treemap of the 3D forms
 //! - [`error`]: [`LayoutError`] and [`Result`]
 
 #![forbid(unsafe_code)]
@@ -38,6 +39,7 @@ pub mod planar;
 pub mod project;
 pub mod rng;
 pub mod shape;
+pub mod sphere;
 pub mod warm;
 
 pub use engine::{Engine, Progress, Step};
@@ -45,9 +47,8 @@ pub use error::{Field, LayoutError, Result};
 pub use graph::Graph;
 pub use input::GraphInput;
 pub use options::{
-    Atlas, CircleStart, Detail, Dimensions, EngineKind, FocusRings, Hide, Hubs, LayoutOptions,
-    Motion, MoveCap, MoveKind, Place, Preset, Start, Switch, Term, TreeDirection, TreeStyle,
-    WorkBudget,
+    CircleStart, Detail, Dimensions, EngineKind, FocusRings, Hide, Hubs, LayoutOptions, Motion,
+    MoveCap, MoveKind, Place, Preset, Start, Switch, Term, TreeDirection, TreeStyle, WorkBudget,
 };
 pub use output::{
     BudgetUse, Chosen, Goal, GravityUse, HiddenType, LayoutResult, Measures, MissedGoal,

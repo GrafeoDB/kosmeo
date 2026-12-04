@@ -11,11 +11,11 @@
 //!   `pinned`, `anchor`), each scored on the visible part: the largest move of a kept node (visible or hidden), and
 //!   the crossings and overlaps that involve a new visible node.
 //! - Given a directory, each case is written there (`case-I.txt`: edges, previous positions, the seeds and
-//!   kosmeo's result) for `fa2_expand.mjs` (graph-ui's ForceAtlas2 job from the same previous positions and seeds),
-//!   and once its `fa2-I.txt` files are there, both are scored with the same counters.
+//!   kosmeo's result) for graph-ui's `ref_expand.mjs` (its force layout job from the same previous positions and seeds),
+//!   and once its `ref-I.txt` files are there, both are scored with the same counters.
 //!
 //! ```text
-//! cargo run --release -p kosmeo-test-graphs --example place_new [-- DIR [seeds]]
+//! cargo run --release -p kosmeo-test-graphs --example place_new [-- DIR [seeds]]   # DIR: .claude/ref
 //! ```
 //!
 //! With `PLACE_NEW_LEAVES` set, every new node is a leaf on the anchor only (grafeo-ui's expansion shape).
@@ -277,7 +277,7 @@ fn hidden_case(c: &Case, edges: &[[u32; 2]]) -> (GraphInput, Vec<f32>, Vec<bool>
     (input, previous, shown)
 }
 
-/// Writes `c` and kosmeo's `result` for the ForceAtlas2 script: a header, then sections of one entry per line.
+/// Writes `c` and kosmeo's `result` for the reference script: a header, then sections of one entry per line.
 fn export(dir: &str, i: usize, c: &Case, result: &[f32]) {
     let mut text = format!("{} {} 0\nedges\n", c.input.node_count, c.base);
     for [a, b] in &c.input.edges {
@@ -298,8 +298,8 @@ fn export(dir: &str, i: usize, c: &Case, result: &[f32]) {
     std::fs::write(format!("{dir}/case-{i}.txt"), text).expect("the directory exists");
 }
 
-/// ForceAtlas2's positions for case `i`, if the script has written them: a line of iterations, then `x y` per node.
-fn read_fa2(path: &str) -> Option<(String, Vec<Point>)> {
+/// The reference positions for case `i`, if the script has written them: a line of iterations, then `x y` per node.
+fn read_reference(path: &str) -> Option<(String, Vec<Point>)> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut lines = text.lines();
     let head = lines.next()?.to_owned();
@@ -570,11 +570,11 @@ fn main() {
     let Some(dir) = dir else { return };
     let mut rows = String::new();
     for (i, (c, _)) in cases.iter().enumerate() {
-        let Some((head, fa2)) = read_fa2(&format!("{dir}/fa2-{i}.txt")) else {
+        let Some((head, reference)) = read_reference(&format!("{dir}/ref-{i}.txt")) else {
             continue;
         };
         let all = vec![true; c.input.node_count as usize];
-        let theirs = involving_new(&fa2, &c.input.edges, &c.radius, c.base as usize, &all);
+        let theirs = involving_new(&reference, &c.input.edges, &c.radius, c.base as usize, &all);
         let (ours, kept) = results[i];
         _ = writeln!(
             rows,
@@ -584,7 +584,7 @@ fn main() {
     }
     if !rows.is_empty() {
         println!(
-            "\n| case | crossings / overlaps of new nodes, kosmeo | ForceAtlas2 | kept move, kosmeo | ForceAtlas2: iterations, kept move |"
+            "\n| case | crossings / overlaps of new nodes, kosmeo | reference | kept move, kosmeo | reference: iterations, kept move |"
         );
         println!("|---|---|---|---|---|");
         print!("{rows}");

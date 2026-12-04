@@ -9,7 +9,9 @@ use kosmeo_core::budget::{Budget, ROOM_BUDGET};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
 use kosmeo_core::output::{LayoutResult, Measures};
-use kosmeo_core::project::{fill_frame, missed, project, project_in_frame, pull_outliers};
+use kosmeo_core::project::{
+    fill_frame, frame_turn, missed, project, project_in_frame, pull_outliers, stretch, turn,
+};
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{BudgetUse, Engine, Progress, Step};
 
@@ -110,6 +112,20 @@ pub struct Annealing {
     full: u64,
     energy: f64,
     flat: Vec<f32>,
+    /// A framed run's turn onto the frame's long side, fixed halfway through the main phase, so its frames and its
+    /// result turn alike (see [`Turned`]).
+    turned: Option<Turned>,
+    /// The result of a done run, built once: a done run's frame is its result.
+    finished: std::cell::OnceCell<LayoutResult>,
+}
+
+/// The turn a framed run's result makes, fixed once the main phase has run half its moves: the frames ease into it
+/// over the next quarter, from move `from` over `over` moves.
+#[derive(Debug, Clone, Copy)]
+struct Turned {
+    angle: f64,
+    from: usize,
+    over: usize,
 }
 
 impl Annealing {
@@ -158,6 +174,8 @@ impl Annealing {
             full: 0,
             energy: 0.0,
             flat: Vec::new(),
+            turned: None,
+            finished: std::cell::OnceCell::new(),
         };
         run.planned = run.schedule();
         run.full = run.planned;
@@ -392,12 +410,44 @@ impl Annealing {
     }
 
     fn flatten(&mut self) {
-        self.flat = self
-            .scene
-            .p
+        // Done: the frame is the result, so a caller's last frame jumps to nothing
+        if self.phase == Phase::Done {
+            self.flat = self.finished().positions.clone();
+            return;
+        }
+        let mut p = self.scene.p.clone();
+        if let (Some(turned), Some(frame)) = (self.turned, self.frame) {
+            let ease = (self.step.saturating_sub(turned.from) as f64 / turned.over as f64).min(1.0);
+            turn(&mut p, turned.angle, ease);
+            stretch(&mut p, frame, ease);
+        }
+        self.flat = p
             .iter()
             .flat_map(|q| [narrow(q[0]), narrow(q[1])])
             .collect();
+    }
+
+    /// Fixes a framed run's turn once its main phase has run half its moves: [`frame_turn`] after the outliers are
+    /// pulled in, as `result()` takes it. The floor phase starts over, so its shape does not count.
+    fn fix_turn(&mut self) {
+        let Some(frame) = self.frame else {
+            return;
+        };
+        if self.turned.is_some() || self.phase != Phase::Main || self.step < self.steps / 2 {
+            return;
+        }
+        let mut p = self.scene.p.clone();
+        pull_outliers(&mut p);
+        self.turned = Some(Turned {
+            angle: frame_turn(&p, frame),
+            from: self.step,
+            over: (self.steps / 4).max(1),
+        });
+    }
+
+    /// The result of a done run, built once.
+    fn finished(&self) -> &LayoutResult {
+        self.finished.get_or_init(|| self.build_result())
     }
 }
 
@@ -453,6 +503,7 @@ impl Engine for Annealing {
             }
             self.anneal_one();
         }
+        self.fix_turn();
         self.flatten();
         Step {
             energy: narrow(self.energy),
@@ -497,6 +548,15 @@ impl Engine for Annealing {
     }
 
     fn result(&self) -> LayoutResult {
+        if self.phase == Phase::Done {
+            return self.finished().clone();
+        }
+        self.build_result()
+    }
+}
+
+impl Annealing {
+    fn build_result(&self) -> LayoutResult {
         let prepared = &self.scene.prepared;
         let (graph, boxes) = (&prepared.graph, &prepared.boxes);
         let n = self.scene.p.len();
@@ -507,7 +567,12 @@ impl Engine for Annealing {
         match (self.project, self.frame) {
             (project, Some(frame)) => {
                 pull_outliers(&mut p);
-                fill_frame(&mut p, frame);
+                if let Some(turned) = self.turned {
+                    turn(&mut p, turned.angle, 1.0);
+                    stretch(&mut p, frame, 1.0);
+                } else {
+                    fill_frame(&mut p, frame);
+                }
                 if let (true, Some(cap)) = (project, self.push_cap) {
                     project_in_frame(&mut p, boxes, frame, &vec![false; n], cap, &mut moving);
                 }
@@ -749,5 +814,52 @@ mod tests {
         assert_eq!(run(kosmeo_core::WorkBudget::Units(10)).units, 10);
         let more = run(kosmeo_core::WorkBudget::Units(auto.units * 2));
         assert_eq!((more.units, more.cut), (auto.units, false));
+    }
+
+    /// The best-fit turn between two frames about their centres (Procrustes), in degrees.
+    fn turn_between(a: &[f32], b: &[f32]) -> f64 {
+        let centre = |p: &[f32]| {
+            let n = (p.len() / 2) as f64;
+            p.as_chunks::<2>().0.iter().fold([0.0, 0.0], |sum, q| {
+                [sum[0] + f64::from(q[0]) / n, sum[1] + f64::from(q[1]) / n]
+            })
+        };
+        let (ca, cb) = (centre(a), centre(b));
+        let (mut cross, mut dot) = (0.0, 0.0);
+        for (p, q) in a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0) {
+            let from = [f64::from(p[0]) - ca[0], f64::from(p[1]) - ca[1]];
+            let to = [f64::from(q[0]) - cb[0], f64::from(q[1]) - cb[1]];
+            cross += from[0] * to[1] - from[1] * to[0];
+            dot += from[0] * to[0] + from[1] * to[1];
+        }
+        kosmeo_core::math::atan2(cross, dot).abs().to_degrees()
+    }
+
+    #[test]
+    fn a_framed_runs_last_frame_is_turned_as_its_result_and_the_done_frame_is_the_result() {
+        let input = GraphInput::new(120, kosmeo_test_graphs::gnm(120, 240));
+        for preset in [Preset::Kosmeo, Preset::Springs] {
+            let options = LayoutOptions {
+                frame: Some([1280.0, 800.0]),
+                steps_per_node: 30,
+                ..LayoutOptions::preset(preset)
+            };
+            let mut engine = create(&input, &options).expect("built");
+            let mut before = engine.positions().to_vec();
+            while !engine.step(50).done {
+                before = engine.positions().to_vec();
+            }
+            let result = engine.result().positions;
+            assert_eq!(
+                engine.positions(),
+                result.as_slice(),
+                "{preset:?}: the done frame is the result"
+            );
+            let angle = turn_between(&before, &result);
+            assert!(
+                angle < 1.0,
+                "{preset:?}: the last frame is {angle} degrees off the result"
+            );
+        }
     }
 }

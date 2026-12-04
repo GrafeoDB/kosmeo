@@ -1,4 +1,4 @@
-//! Coarsening by matching (Hu 2005, as Graphviz sfdp): each round pairs nodes along edges, visited in a seeded random
+//! Coarsening by matching (Hu 2005): each round pairs nodes along edges, visited in a seeded random
 //! order, each with its lightest free neighbour, and merges every pair into one node of the next level. It stops at
 //! a handful of nodes, or when a round barely shrinks the graph (a star, or nodes without edges).
 

@@ -118,14 +118,17 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   expect("hiddenTypes lists the hidden type", Array.isArray(auto.hiddenTypes) && auto.hiddenTypes.length === 1);
   expect("without hide, hideCandidates and hiddenTypes are empty", result.hideCandidates.length === 0 && result.hiddenTypes.length === 0);
 }
-expect(
-  '"springs" is a known preset, not built yet',
-  throws(() => {
-    const options = new Options();
-    options.preset = "springs";
-    new Layout(4, edges, options);
-  }, /springs/),
-);
+{
+  const options = new Options();
+  options.preset = "springs";
+  const run = new Layout(4, edges, options);
+  while (!run.step(1000)) {}
+  const springs = run.result();
+  expect(
+    "springs lays out on the energy engine",
+    springs.positions.length === 8 && springs.drawnAs === "springs" && springs.chosen.engine === "energy",
+  );
+}
 
 {
   // What auto chose, in one shape: { engine, leafStacking, hide, circle }
@@ -413,7 +416,7 @@ expect(
 }
 
 {
-  // ForceAtlas2's options on classic: today's values by default, chosen.gravity reported, wrong values refused
+  // classic's force options: today's values by default, chosen.gravity reported, wrong values refused
   const caught = (build: () => unknown): any => {
     try {
       build();
@@ -443,7 +446,7 @@ expect(
   expect(
     "the defaults set by hand are the default layout",
     same(
-      draw((o) => Object.assign(o, { hubs: "neutral", clusterSeparation: 0, gravity: "auto", strongGravity: true, edgeWeightInfluence: 1, packComponents: true, packGap: 1, theta: 0.9 })).positions,
+      draw((o) => Object.assign(o, { hubs: "neutral", clusterSeparation: 0, gravity: "auto", gravityGrows: true, edgeWeightPower: 1, pack: 1, theta: 0.9 })).positions,
       plain.positions,
     ),
   );
@@ -461,11 +464,11 @@ expect(
   expect("weights of the wrong length are LengthMismatch", short?.code === "LengthMismatch" && short.detail.what === "weight");
   for (const [option, value, name] of [
     ["weights", new Float32Array(40).fill(-1), "weight"],
-    ["edgeWeightInfluence", -1, "edge_weight_influence"],
+    ["edgeWeightPower", -1, "edge_weight_power"],
     ["clusterSeparation", 1.5, "cluster_separation"],
     ["gravity", -0.5, "gravity"],
     ["gravity", Number.POSITIVE_INFINITY, "gravity"],
-    ["packGap", Number.NaN, "pack_gap"],
+    ["pack", Number.NaN, "pack"],
     ["theta", -0.1, "theta"],
   ] as const) {
     const refused = caught(make("classic", (o) => (o[option] = value)));
@@ -541,8 +544,8 @@ expect(
     { maxIterations: 1, motion: "smooth" },
     { detail: "full", exactBelow: 3 },
     { budget: 300 },
-    { hubs: "outside", clusterSeparation: 1, gravity: 0, strongGravity: false, packComponents: false, theta: 0 },
-    { weights: "weights", edgeWeightInfluence: 2, packGap: 3, gravity: "auto" },
+    { hubs: "outside", clusterSeparation: 1, gravity: 0, gravityGrows: false, pack: null, theta: 0 },
+    { weights: "weights", edgeWeightPower: 2, pack: 3, gravity: "auto" },
   ];
   const graphs: [string, number, Uint32Array][] = [
     ["four nodes", 4, edges],

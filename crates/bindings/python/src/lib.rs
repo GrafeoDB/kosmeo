@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use layout::{
-    Atlas, Dimensions, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, Measures,
-    Preset, Start, Switch, Term, WorkBudget,
+    Dimensions, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, Measures, Preset,
+    Start, Switch, Term, WorkBudget,
 };
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
@@ -156,7 +156,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 }
 
 /// Lays out `node_count` nodes and `edges` as `(source, target)` pairs. Without `preset`, the layout is
-/// `kosmeo`; `classic` has parameters similar to forceatlas2, and a 3D name (`ball`) is an alias in 3D. Options set here win over the
+/// `kosmeo`; `classic` is the classic force-directed look, and a 3D name (`ball`) is an alias in 3D. Options set here win over the
 /// preset's: `dials` and `weights` by term name, `compactness`, and `start` (`"spectral"`, `"planar"` or a list of
 /// `(x, y)`). Returns a dict: `positions`
 /// (a list of `(x, y)`), `measures`, `target` and `floor` (L² per node) and `missed` (a list of `(goal, count)`).
@@ -170,7 +170,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
 /// lengths, or `"hide"`, 1.5). `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
 /// a previous position exactly still and places only the others; `chosen["place"]` reports it, and with `hide`
-/// `chosen["hide"]["relayout"]` is `None` (no relayout contest ran). `tree_style` (`tree` only): `"compact"` (the default, as dot packs it) or `"tidy"`.
+/// `chosen["hide"]["relayout"]` is `None` (no relayout contest ran). `tree_style` (`tree` only): `"compact"` (the default: each node aligned with a median neighbour, rows packed) or `"tidy"`.
 /// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
 /// into them), `group` (per node, for `grouped`). `hide` (2.5D): `None`, `"auto"` or `{"node": name, "edge": name}`;
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
@@ -183,12 +183,12 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// root of the tree layouts. `ring_weight` (`focus`) and `group_weight` (`grouped`): the weights of the terms that hold
 /// nodes on their ring and groups in their region. `group` in the dict: `grouped`'s group number per node (its box's
 /// index in `group_bounds`), else `None`. `on_progress`: called with the run's fraction done (0 to 1, exactly 1 at the
-/// end) after every batch of steps. ForceAtlas2's options on `classic` (ignored by the other presets):
+/// end) after every batch of steps. `classic`'s force options (ignored by the other presets):
 /// `edge_weights` (per edge, finite and at least 0; named so because `weights` are the energy terms'; the other
-/// presets refuse it) with `edge_weight_influence` (1), `hubs` (`"neutral"`, `"outside"` for dissuade hubs, or
-/// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards LinLog), `gravity` (`"auto"`, 0.05, or a number;
-/// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `strong_gravity` (`True`), `pack_components`
-/// (`True`) with `pack_gap` (1, in edge lengths) and `theta` (0.9). Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
+/// presets refuse it) with `edge_weight_power` (1), `hubs` (`"neutral"`, `"outside"` for hubs pushed outward, or
+/// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards logarithmic attraction), `gravity` (`"auto"`, 0.05, or a number;
+/// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `gravity_grows` (`True`), `pack` (1: the other
+/// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9). Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
 #[pyfunction(name = "layout")]
 #[pyo3(signature = (
     node_count, edges, preset = "kosmeo", seed = 7, *, captions = None, edge_types = None, start = None,
@@ -200,8 +200,8 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
     most_hidden_edges = None, hide_relayout = None, hide_score_budget = None, simplex_up_to = None,
     equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
-    edge_weights = None, edge_weight_influence = None, hubs = None, cluster_separation = None, gravity = None,
-    strong_gravity = None, pack_components = None, pack_gap = None, theta = None,
+    edge_weights = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
+    gravity_grows = None, pack = Some(1.0), theta = None,
     on_progress = None
 ))]
 #[allow(
@@ -265,13 +265,12 @@ fn layout_graph<'py>(
     ring_weight: Option<f32>,
     group_weight: Option<f32>,
     edge_weights: Option<Vec<f32>>,
-    edge_weight_influence: Option<f64>,
+    edge_weight_power: Option<f64>,
     hubs: Option<&str>,
     cluster_separation: Option<f64>,
     gravity: Option<&Bound<'py, PyAny>>,
-    strong_gravity: Option<bool>,
-    pack_components: Option<bool>,
-    pack_gap: Option<f64>,
+    gravity_grows: Option<bool>,
+    pack: Option<f64>,
     theta: Option<f64>,
     on_progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -300,21 +299,17 @@ fn layout_graph<'py>(
         frame: frame.map(|(width, height)| [width, height]),
         push_cap,
         measures,
-        atlas: Atlas {
-            hubs: hubs
-                .map(str::parse)
-                .transpose()
-                .map_err(to_py)?
-                .unwrap_or(defaults.atlas.hubs),
-            cluster_separation: cluster_separation.unwrap_or(defaults.atlas.cluster_separation),
-            gravity: gravity_of(gravity)?,
-            strong_gravity: strong_gravity.unwrap_or(defaults.atlas.strong_gravity),
-            edge_weight_influence: edge_weight_influence
-                .unwrap_or(defaults.atlas.edge_weight_influence),
-            pack_components: pack_components.unwrap_or(defaults.atlas.pack_components),
-            pack_gap: pack_gap.unwrap_or(defaults.atlas.pack_gap),
-            theta: theta.unwrap_or(defaults.atlas.theta),
-        },
+        hubs: hubs
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.hubs),
+        cluster_separation: cluster_separation.unwrap_or(defaults.cluster_separation),
+        gravity: gravity_of(gravity)?,
+        gravity_grows: gravity_grows.unwrap_or(defaults.gravity_grows),
+        edge_weight_power: edge_weight_power.unwrap_or(defaults.edge_weight_power),
+        pack,
+        theta: theta.unwrap_or(defaults.theta),
         previous: previous.map(|p| p.into_iter().flat_map(|(x, y)| [x, y]).collect()),
         pinned,
         anchor,

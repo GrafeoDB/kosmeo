@@ -2,8 +2,8 @@
 //!
 //! The energy engine (design sections 4 to 6): every criterion of a good drawing is a weighted term of one energy,
 //! started from a planar drawing or Pivot MDS and minimised by annealing (the lab's reference) or by SGD and Adam
-//! (the interactive path). It draws the two-phase presets, `stress`, `focus` and `grouped` (below 1,000 nodes), and
-//! the 2.5D and 3D modes. You probably want the `kosmeo` crate, which picks the engine for a preset.
+//! (the interactive path). It draws the two-phase presets, `stress`, `springs`, `focus` and `grouped` (below 1,000
+//! nodes), and the 2.5D and 3D modes. You probably want the `kosmeo` crate, which picks the engine for a preset.
 //!
 //! ## Modules
 //!
@@ -19,8 +19,10 @@
 mod fixture;
 pub mod focus;
 pub mod grouped;
+mod islands;
 pub mod modes;
 pub mod optimise;
+mod orbit;
 #[cfg(test)]
 mod planned_tests;
 pub mod prepared;
@@ -61,24 +63,26 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
 /// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
 /// isn't a finite number of 0 or more;
-/// [`LayoutError::TooLarge`] for `focus` and `grouped`, or any preset with `settings.focus` or `settings.grouped`,
-/// from the exact limit up (1,000 nodes), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
+/// [`LayoutError::TooLarge`] for `focus` and `grouped` in 2D, or any preset with `settings.focus` or
+/// `settings.grouped`, from the exact limit up (1,000 nodes), for `springs` from the lower of `exact_below` and [`EXACT_CAP`] up (its
+/// repel term compares every pair), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
 /// source the input lacks.
 pub fn create_with(
     input: &GraphInput,
     options: &LayoutOptions,
     mut settings: presets::Settings,
 ) -> Result<Box<dyn Engine>> {
-    let layout = options.preset.name();
+    let layout = options.preset.name_in(options.dimensions);
     if let Some(option) = unsupported(options) {
         return Err(LayoutError::Unsupported { option, layout });
     }
+    let space = options.dimensions == kosmeo_core::Dimensions::Three;
     // focus and grouped count every crossing exactly; above the exact limit a run would take minutes to hours, and
     // the scale work (multilevel annealing) isn't built, so they say so instead of drawing something else
     let planned = matches!(options.preset, Preset::Focus | Preset::Grouped)
         || settings.focus.is_some()
         || settings.grouped.is_some();
-    if planned && input.node_count > PLANNED_LIMIT {
+    if planned && !space && input.node_count > PLANNED_LIMIT {
         return Err(LayoutError::TooLarge {
             layout,
             node_count: input.node_count,
@@ -91,6 +95,23 @@ pub fn create_with(
             node_count: input.node_count,
             limit: NODE_LIMIT,
         });
+    }
+    // springs repels every pair at every size, so it ends with the exact mode (5,001 nodes ran 7,973 s of steps)
+    let exact = options.exact_below.min(EXACT_CAP);
+    if options.preset == Preset::Springs && input.node_count >= exact {
+        return Err(LayoutError::TooLarge {
+            layout,
+            node_count: input.node_count,
+            limit: exact.saturating_sub(1),
+        });
+    }
+    // The 3D forms place no term: `orbit` is placed at create, `islands` steps `classic` 3D runs (spec 3b, 2.7, 2.8)
+    if space {
+        return if options.preset == Preset::Focus {
+            orbit::create(input, options, &settings.focus.unwrap_or_default())
+        } else {
+            islands::create(input, options, &settings.grouped.unwrap_or_default())
+        };
     }
     if let Some(grouped) = &settings.grouped {
         // The group term divides by the region (a region of 0 makes its energy infinite or NaN), and a gap must be a
@@ -256,11 +277,17 @@ fn weights(settings: &presets::Settings, options: &LayoutOptions) -> Weights {
         .raw(&options.weights)
 }
 
-/// The first option set that this engine doesn't honour yet.
+/// The first option set that this engine doesn't honour yet. In 3D only `focus` and `grouped` run, and their forms
+/// also refuse what has no meaning there (spec 3b, 2.1): a frame, a given start, a numeric budget (several runs share
+/// it, or none steps), the term weights and the plane's packing options.
 fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
-    use kosmeo_core::{Dimensions, Hide};
+    use kosmeo_core::{Dimensions, Hide, Place, Switch, WorkBudget};
+    let space = options.dimensions == Dimensions::Three;
     [
-        ("dimensions", options.dimensions != Dimensions::Two),
+        (
+            "dimensions",
+            space && !matches!(options.preset, Preset::Focus | Preset::Grouped),
+        ),
         ("previous", options.previous.is_some()),
         ("pinned", options.pinned.is_some()),
         ("anchor", options.anchor.is_some()),
@@ -271,6 +298,19 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
         ),
         ("hide", options.hide != Hide::None),
         ("max_iterations", options.max_iterations.is_some()),
+        ("frame", space && options.frame.is_some()),
+        ("place", space && options.place == Place::New),
+        ("start", space && options.start != Start::Preset),
+        ("budget", space && options.budget != WorkBudget::Auto),
+        ("ring_weight", space && options.ring_weight.is_some()),
+        ("group_weight", space && options.group_weight.is_some()),
+        (
+            "leaf_stacking",
+            space && options.leaf_stacking == Switch::On,
+        ),
+        ("block_width", space && options.block_width.is_some()),
+        ("subtree_rows", space && options.subtree_rows == Switch::On),
+        ("band_width", space && options.band_width.is_some()),
     ]
     .into_iter()
     .find_map(|(option, set)| set.then_some(option))
@@ -298,6 +338,24 @@ mod tests {
         let spectral = presets::settings(Preset::Spectral).unwrap();
         let own = weights(&spectral, &LayoutOptions::preset(Preset::Spectral));
         assert!((dial(Preset::Spectral, Term::Cross) - own.get(Term::Cross)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn springs_resolves_to_the_labs_spectral_springs_weights() {
+        let settings = presets::settings(Preset::Springs).unwrap();
+        assert_eq!(settings.start, presets::PresetStart::Spectral);
+        assert_eq!(settings.compactness, 0.3);
+        let w = weights(&settings, &LayoutOptions::preset(Preset::Springs));
+        assert_eq!(w.get(Term::Stress), 0.0);
+        assert!((w.get(Term::Length) - 335.0).abs() < 1e-6);
+        assert_eq!(w.get(Term::Repel), 2380.0);
+        assert_eq!(w.get(Term::Cross), 10720.0);
+        // A stress dial leaves it off; a raw stress weight turns it on
+        let dialled = LayoutOptions {
+            dials: vec![(Term::Stress, 0.5)],
+            ..LayoutOptions::preset(Preset::Springs)
+        };
+        assert_eq!(weights(&settings, &dialled).get(Term::Stress), 0.0);
     }
 
     #[test]
@@ -374,6 +432,33 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn springs_is_refused_from_the_exact_limit_up() {
+        let options = |exact_below| LayoutOptions {
+            exact_below,
+            ..LayoutOptions::preset(Preset::Springs)
+        };
+        let too_large = |node_count, limit| {
+            Some(LayoutError::TooLarge {
+                layout: "springs",
+                node_count,
+                limit,
+            })
+        };
+        let at = |n| GraphInput::new(n, Vec::new());
+        assert_eq!(
+            create(&at(1_000), &options(1_000)).err(),
+            too_large(1_000, 999)
+        );
+        // The exact mode's cap holds whatever exact_below says
+        assert_eq!(
+            create(&at(EXACT_CAP), &options(20_000)).err(),
+            too_large(EXACT_CAP, EXACT_CAP - 1)
+        );
+        assert!(create(&at(20), &options(21)).is_ok());
+        assert_eq!(create(&at(21), &options(21)).err(), too_large(21, 20));
     }
 
     #[test]

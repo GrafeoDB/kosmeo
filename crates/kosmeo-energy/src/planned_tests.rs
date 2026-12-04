@@ -1,4 +1,4 @@
-//! Whole runs of `focus` and `grouped`: what each promises, and that it is the same every run.
+//! Whole runs of `focus`, `grouped` and `springs`: what each promises, and that it is the same every run.
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::{
@@ -10,7 +10,7 @@ use crate::focus::{self, FocusSettings, Rings};
 use crate::grouped::{self, GroupSettings};
 
 fn run(input: &GraphInput, options: &LayoutOptions) -> LayoutResult {
-    let mut engine = create(input, options).expect("focus and grouped are built");
+    let mut engine = create(input, options).expect("built");
     while !engine.step(1_000).done {}
     engine.result()
 }
@@ -265,21 +265,15 @@ fn grouped_falls_back_to_communities_without_groups_or_types() {
 }
 
 #[test]
-fn focus_and_grouped_refuse_3d_and_large_graphs() {
-    let small = GraphInput::new(2, vec![[0, 1]]);
+fn focus_and_grouped_refuse_large_graphs_in_2d_only() {
     let large = GraphInput::new(1_000, (0..1_000).map(|v| [v, (v + 1) % 1_000]).collect());
     for preset in [Preset::Focus, Preset::Grouped] {
+        // Their 3D forms count no crossings, so they run up to the node limit
         let three = LayoutOptions {
             dimensions: kosmeo_core::Dimensions::Three,
             ..LayoutOptions::preset(preset)
         };
-        assert_eq!(
-            create(&small, &three).err(),
-            Some(LayoutError::Unsupported {
-                option: "dimensions",
-                layout: preset.name()
-            })
-        );
+        assert!(create(&large, &three).is_ok(), "{preset:?}");
         assert_eq!(
             create(&large, &LayoutOptions::preset(preset)).err(),
             Some(LayoutError::TooLarge {
@@ -391,4 +385,15 @@ fn run_with(
     let mut engine = crate::create_with(input, options, settings).expect("built");
     while !engine.step(1_000).done {}
     engine.result()
+}
+
+#[test]
+fn springs_gives_the_same_bytes_every_run_and_no_overlaps() {
+    let input = GraphInput::new(40, tree_and_chords(40, 12, 5));
+    let options = options(Preset::Springs);
+    let (a, b) = (run(&input, &options), run(&input, &options));
+    let bits = |r: &LayoutResult| r.positions.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&a), bits(&b));
+    assert_eq!(a.measures.node_overlaps, 0);
+    assert_eq!(a.measures.node_edge, 0);
 }

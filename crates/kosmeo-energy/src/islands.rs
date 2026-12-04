@@ -1,0 +1,513 @@
+//! `islands`: `grouped` in 3D (spec 3b, section 2.8). Each group's induced subgraph is laid out on its own with
+//! `classic` 3D, then the group graph (one node per group, an edge where groups link) for the centres. The centres are
+//! scaled uniformly to the least scale at which every two group balls are at least L apart, and each group is placed
+//! at its centre, so groups sit next to the groups they link to. The runs are stepped in turn, the groups in group
+//! order and then the group graph, and progress counts them all.
+
+use std::cell::OnceCell;
+use std::collections::BTreeSet;
+
+use kosmeo_core::boxes::Boxes;
+use kosmeo_core::budget::Budget;
+use kosmeo_core::measure3::{self, Point3};
+use kosmeo_core::pairs::Pairs;
+use kosmeo_core::project::missed;
+use kosmeo_core::{
+    BudgetUse, Chosen, Dimensions, Engine, Graph, GraphInput, LayoutOptions, LayoutResult, Preset,
+    Progress, Result, Step,
+};
+
+use crate::grouped::{self, GroupSettings, Groups};
+
+/// Starts `islands` on `input`: the groups from `settings.source`, one `classic` 3D run per group and one for the
+/// group graph, all made here so a refusal comes before the first step.
+///
+/// # Errors
+///
+/// As [`grouped::groups`].
+pub(crate) fn create(
+    input: &GraphInput,
+    options: &LayoutOptions,
+    settings: &GroupSettings,
+) -> Result<Box<dyn Engine>> {
+    let graph = Graph::new(input);
+    let groups = grouped::groups(input, &graph, settings)?;
+    let count = groups.count();
+    let mut members = vec![Vec::new(); count];
+    let mut local = vec![0_u32; groups.of.len()];
+    for (v, &g) in groups.of.iter().enumerate() {
+        let nodes: &mut Vec<usize> = &mut members[g as usize];
+        local[v] = u32::try_from(nodes.len()).expect("a group holds at most the nodes");
+        nodes.push(v);
+    }
+    let mut inner = vec![Vec::new(); count];
+    let mut links = BTreeSet::new();
+    for &[a, b] in &input.edges {
+        let (ga, gb) = (groups.of[a as usize], groups.of[b as usize]);
+        if ga == gb {
+            inner[ga as usize].push([local[a as usize], local[b as usize]]);
+        } else {
+            links.insert([ga.min(gb), ga.max(gb)]);
+        }
+    }
+    let classic = LayoutOptions {
+        preset: Preset::Classic,
+        dimensions: Dimensions::Three,
+        measures: Some(false),
+        ..options.clone()
+    };
+    let mut runs = Vec::with_capacity(count + 1);
+    for (nodes, edges) in members.iter().zip(inner) {
+        let part = GraphInput {
+            size: input
+                .size
+                .as_ref()
+                .map(|size| nodes.iter().map(|&v| size[v]).collect()),
+            ..GraphInput::new(index(nodes.len()), edges)
+        };
+        runs.push(kosmeo_multilevel::create(&part, &classic)?);
+    }
+    let group_graph = GraphInput::new(index(count), links.into_iter().collect());
+    runs.push(kosmeo_multilevel::create(&group_graph, &classic)?);
+    let weight = members
+        .iter()
+        .map(|nodes| nodes.len() as f64)
+        .chain([count as f64])
+        .collect();
+    let mut islands = Islands {
+        radius: Boxes::new(input).radius,
+        graph,
+        groups,
+        members,
+        runs,
+        weight,
+        at: 0,
+        flat: OnceCell::new(),
+        edge_length: f64::from(options.edge_length),
+        result_budget: options.result_budget,
+        measures: options.measures.unwrap_or(true),
+    };
+    islands.skip_done();
+    Ok(Box::new(islands))
+}
+
+fn index(count: usize) -> u32 {
+    u32::try_from(count).expect("node and group counts fit in u32")
+}
+
+/// An `islands` run: the group runs and the group graph's, stepped in turn.
+struct Islands {
+    graph: Graph,
+    groups: Groups,
+    /// Per group, its nodes in node order (a run's node i is `members[g][i]`).
+    members: Vec<Vec<usize>>,
+    /// Per node, its sphere radius.
+    radius: Vec<f64>,
+    /// The group runs in group order, then the group graph's.
+    runs: Vec<Box<dyn Engine>>,
+    /// Per run, its share of the progress: its node count.
+    weight: Vec<f64>,
+    /// The run being stepped; `runs.len()` once all are done.
+    at: usize,
+    flat: OnceCell<Vec<f32>>,
+    edge_length: f64,
+    result_budget: u64,
+    measures: bool,
+}
+
+impl Islands {
+    /// Moves past the runs that are done (a group without edges is placed at its create), so the whole run is done
+    /// exactly when its progress reaches 1.
+    fn skip_done(&mut self) {
+        while self
+            .runs
+            .get(self.at)
+            .is_some_and(|run| run.progress().fraction >= 1.0)
+        {
+            self.at += 1;
+        }
+    }
+
+    /// The groups placed from the runs' current positions: per node its position, per group its ball's centre and
+    /// radius. Each ball is centred on its group's mean, its radius the farthest node's distance plus that node's
+    /// radius; the group graph's centres are scaled by the least factor that keeps every two balls L apart (O(G^2)
+    /// for G groups). Centred on the bounding box.
+    fn place(&self) -> (Vec<Point3>, Vec<(Point3, f64)>) {
+        let count = self.members.len();
+        let mut p = vec![[0.0; 3]; self.radius.len()];
+        let mut balls = Vec::with_capacity(count);
+        for (g, nodes) in self.members.iter().enumerate() {
+            let at = self.runs[g].positions().as_chunks::<3>().0;
+            let size = nodes.len() as f64;
+            let mut centre = [0.0; 3];
+            for q in at {
+                for axis in 0..3 {
+                    centre[axis] += f64::from(q[axis]) / size;
+                }
+            }
+            let mut reach = 0.0_f64;
+            for (q, &v) in at.iter().zip(nodes) {
+                p[v] = std::array::from_fn(|axis| f64::from(q[axis]) - centre[axis]);
+                reach = reach.max(norm(&p[v]) + self.radius[v]);
+            }
+            balls.push(reach);
+        }
+        let centres: Vec<Point3> = self.runs[count]
+            .positions()
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| q.map(f64::from))
+            .collect();
+        // shortcut: every pair of groups, O(G^2); a grid would serve thousands of groups, if a caller ever has them
+        let mut scale = 1.0_f64;
+        let mut first = true;
+        for a in 0..count {
+            for b in a + 1..count {
+                let apart = norm(&sub(&centres[a], &centres[b])).max(1e-9);
+                let need = (balls[a] + balls[b] + self.edge_length) / apart;
+                scale = if first { need } else { scale.max(need) };
+                first = false;
+            }
+        }
+        let placed: Vec<Point3> = centres.iter().map(|c| c.map(|x| x * scale)).collect();
+        for (v, &g) in self.groups.of.iter().enumerate() {
+            let c = placed[g as usize];
+            p[v] = std::array::from_fn(|axis| p[v][axis] + c[axis]);
+        }
+        let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for q in &p {
+            for axis in 0..3 {
+                low[axis] = low[axis].min(q[axis]);
+                high[axis] = high[axis].max(q[axis]);
+            }
+        }
+        let mid: Point3 = std::array::from_fn(|axis| {
+            if p.is_empty() {
+                0.0
+            } else {
+                f64::midpoint(low[axis], high[axis])
+            }
+        });
+        for q in &mut p {
+            *q = std::array::from_fn(|axis| q[axis] - mid[axis]);
+        }
+        let balls = placed
+            .iter()
+            .zip(balls)
+            .map(|(c, r)| (std::array::from_fn(|axis| c[axis] - mid[axis]), r))
+            .collect();
+        (p, balls)
+    }
+}
+
+fn sub(a: &Point3, b: &Point3) -> Point3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn norm(v: &Point3) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "positions are reported in f32; layouts stay far inside its range"
+)]
+fn narrow(x: f64) -> f32 {
+    x as f32
+}
+
+impl Engine for Islands {
+    fn step(&mut self, n: u32) -> Step {
+        let mut energy = 0.0;
+        if let Some(run) = self.runs.get_mut(self.at) {
+            let step = run.step(n);
+            energy = step.energy;
+        }
+        self.skip_done();
+        self.flat = OnceCell::new();
+        Step {
+            energy,
+            done: self.at == self.runs.len(),
+            fraction: self.progress().fraction,
+        }
+    }
+
+    fn positions(&self) -> &[f32] {
+        self.flat.get_or_init(|| {
+            self.place()
+                .0
+                .iter()
+                .flatten()
+                .map(|&x| narrow(x))
+                .collect()
+        })
+    }
+
+    /// The runs' fractions weighted by their node counts; iterations and plans summed.
+    fn progress(&self) -> Progress {
+        let total: f64 = self.weight.iter().sum();
+        let done: f64 = self
+            .runs
+            .iter()
+            .zip(&self.weight)
+            .map(|(run, w)| f64::from(run.progress().fraction) * w)
+            .sum();
+        let fraction = if self.at == self.runs.len() {
+            1.0
+        } else {
+            // Below 1 until the last run is done, whatever the rounding
+            narrow(done / total.max(1.0)).min(1.0 - f32::EPSILON)
+        };
+        let iterations = self.runs.iter().fold(0_u32, |sum, run| {
+            sum.saturating_add(run.progress().iterations)
+        });
+        let expected_iterations = self.runs.iter().try_fold(0_u32, |sum, run| {
+            Some(sum.saturating_add(run.progress().expected_iterations?))
+        });
+        Progress {
+            fraction,
+            iterations,
+            expected_iterations,
+            level: 0,
+            levels: 1,
+        }
+    }
+
+    fn budget(&self) -> Option<BudgetUse> {
+        self.runs
+            .iter()
+            .filter_map(|run| run.budget())
+            .reduce(BudgetUse::and)
+    }
+
+    fn result(&self) -> LayoutResult {
+        let n = self.radius.len();
+        let (p, _) = self.place();
+        let mut m = if self.measures {
+            measure3::measure(
+                &p,
+                &self.graph,
+                &Pairs::of(&self.graph),
+                &self.radius,
+                self.edge_length,
+                &mut Budget::new(self.result_budget),
+            )
+        } else {
+            kosmeo_core::Measures::default()
+        };
+        m.steps = self.progress().iterations;
+        LayoutResult {
+            positions: p.iter().flatten().map(|&x| narrow(x)).collect(),
+            layer: vec![0; n],
+            opacity: vec![1.0; n],
+            group_bounds: grouped::bounds(&self.groups, &p, &self.radius),
+            group: Some(self.groups.of.clone()),
+            missed: missed(&m, 0),
+            measures: m,
+            chosen: Chosen {
+                engine: "multilevel",
+                group_source: Some(self.groups.source.name()),
+                groups: u32::try_from(self.groups.count()).ok(),
+                budget: self.budget(),
+                ..Chosen::default()
+            },
+            ..LayoutResult::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kosmeo_core::{LayoutError, Place, Start, WorkBudget};
+
+    use super::*;
+
+    fn islands() -> LayoutOptions {
+        LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..LayoutOptions::preset(Preset::Grouped)
+        }
+    }
+
+    /// The clustered graph of 120 nodes with its labels as groups.
+    fn clustered() -> GraphInput {
+        let graph = kosmeo_test_graphs::clustered(120, 300);
+        GraphInput {
+            group: Some(graph.labels.iter().map(|&l| u32::from(l)).collect()),
+            ..GraphInput::new(120, graph.edges)
+        }
+    }
+
+    fn run(input: &GraphInput, options: &LayoutOptions) -> (LayoutResult, Vec<(Point3, f64)>) {
+        let mut engine = create(input, options, &GroupSettings::default()).expect("built");
+        let mut last = 0.0;
+        while !engine.step(319).done {
+            let fraction = engine.progress().fraction;
+            assert!(fraction >= last, "progress fell from {last} to {fraction}");
+            last = fraction;
+        }
+        assert_eq!(engine.progress().fraction, 1.0);
+        let result = engine.result();
+        assert_eq!(engine.positions(), result.positions.as_slice());
+        let balls = balls_of(&result, input);
+        (result, balls)
+    }
+
+    /// Per group, the ball around its nodes' spheres as `place` builds it, from the result.
+    fn balls_of(result: &LayoutResult, input: &GraphInput) -> Vec<(Point3, f64)> {
+        let p: Vec<Point3> = result
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| q.map(f64::from))
+            .collect();
+        let of = result.group.as_ref().expect("islands reports groups");
+        let count = result.chosen.groups.expect("islands reports a count") as usize;
+        let radius = Boxes::new(input).radius;
+        let mut centre = vec![[0.0; 3]; count];
+        let mut size = vec![0.0; count];
+        for (v, &g) in of.iter().enumerate() {
+            size[g as usize] += 1.0;
+            for axis in 0..3 {
+                centre[g as usize][axis] += p[v][axis];
+            }
+        }
+        let centre: Vec<Point3> = centre
+            .iter()
+            .zip(&size)
+            .map(|(c, s)| c.map(|x| x / s))
+            .collect();
+        let mut reach = vec![0.0_f64; count];
+        for (v, &g) in of.iter().enumerate() {
+            let g = g as usize;
+            reach[g] = reach[g].max(norm(&sub(&p[v], &centre[g])) + radius[v]);
+        }
+        centre.into_iter().zip(reach).collect()
+    }
+
+    #[test]
+    fn groups_sit_in_balls_at_least_one_edge_length_apart() {
+        let input = clustered();
+        let (result, balls) = run(&input, &islands());
+        assert_eq!(result.positions.len(), 3 * 120);
+        assert!(result.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(result.chosen.engine, "multilevel");
+        assert_eq!(result.chosen.group_source, Some("group"));
+        assert_eq!(result.group_bounds.len(), 6 * balls.len());
+        assert_eq!(result.measures.node_overlaps, 0);
+        let length = f64::from(islands().edge_length);
+        for a in 0..balls.len() {
+            for b in a + 1..balls.len() {
+                let apart = norm(&sub(&balls[a].0, &balls[b].0));
+                // f32 positions: a hair under the exact L
+                assert!(
+                    apart >= balls[a].1 + balls[b].1 + length - 1e-3,
+                    "groups {a} and {b}: {apart} for {} + {} + {length}",
+                    balls[a].1,
+                    balls[b].1
+                );
+            }
+        }
+        // Every node inside its group's box (the ball holds it by construction)
+        let boxes = result.group_bounds.as_chunks::<6>().0;
+        let of = result.group.as_ref().unwrap();
+        for (v, q) in result.positions.as_chunks::<3>().0.iter().enumerate() {
+            let b = boxes[of[v] as usize];
+            assert!((0..3).all(|axis| b[axis] <= q[axis] && q[axis] <= b[axis + 3]));
+        }
+    }
+
+    #[test]
+    fn islands_is_the_same_every_run() {
+        let input = clustered();
+        assert_eq!(run(&input, &islands()).0, run(&input, &islands()).0);
+    }
+
+    #[test]
+    fn trivial_graphs_are_placed() {
+        for input in [
+            GraphInput::new(0, Vec::new()),
+            GraphInput::new(1, Vec::new()),
+            GraphInput::new(19, Vec::new()),
+        ] {
+            let (result, _) = run(&input, &islands());
+            assert_eq!(result.positions.len(), 3 * input.node_count as usize);
+            assert!(result.positions.iter().all(|x| x.is_finite()));
+            assert_eq!(result.measures.node_overlaps, 0);
+        }
+    }
+
+    #[test]
+    fn islands_refuses_what_it_has_no_use_for() {
+        let input = GraphInput::new(2, vec![[0, 1]]);
+        for (options, option) in [
+            (
+                LayoutOptions {
+                    group_weight: Some(3.0),
+                    ..islands()
+                },
+                "group_weight",
+            ),
+            (
+                LayoutOptions {
+                    budget: WorkBudget::Units(319),
+                    ..islands()
+                },
+                "budget",
+            ),
+            (
+                LayoutOptions {
+                    frame: Some([319.0, 88.0]),
+                    ..islands()
+                },
+                "frame",
+            ),
+            (
+                LayoutOptions {
+                    previous: Some(vec![0.0; 6]),
+                    ..islands()
+                },
+                "previous",
+            ),
+            (
+                LayoutOptions {
+                    hide: kosmeo_core::Hide::Auto,
+                    ..islands()
+                },
+                "hide",
+            ),
+            (
+                LayoutOptions {
+                    place: Place::New,
+                    ..islands()
+                },
+                "place",
+            ),
+            (
+                LayoutOptions {
+                    start: Start::Given(vec![0.0; 6]),
+                    ..islands()
+                },
+                "start",
+            ),
+            (
+                LayoutOptions {
+                    block_width: Some(3),
+                    ..islands()
+                },
+                "block_width",
+            ),
+        ] {
+            assert_eq!(
+                crate::create(&input, &options).err(),
+                Some(LayoutError::Unsupported {
+                    option,
+                    layout: "islands"
+                }),
+                "{option}"
+            );
+        }
+    }
+}

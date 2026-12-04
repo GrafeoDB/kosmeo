@@ -61,8 +61,9 @@ fn main() {
     let dir = std::env::args()
         .nth(1)
         .expect("the directory to write the cases into");
-    let cases: [(&str, &str, u32, Vec<[u32; 2]>); 4] = [
+    let cases: [(&str, &str, u32, Vec<[u32; 2]>); 5] = [
         ("spectral", "gnm", 60, gnm(60, 150)),
+        ("springs", "gnm", 200, gnm(200, 500)),
         ("classic", "gnm", 1_000, gnm(1_000, 4_000)),
         ("classic", "clustered", 1_000, clustered(1_000, 4_000).edges),
         ("multilevel", "gnm", 1_000, gnm(1_000, 4_000)),
@@ -186,6 +187,12 @@ fn main() {
         ("balloon-300.txt", "balloon", &tree, None),
         ("circle-tree-300.txt", "circle", &tree, None),
         ("circle-dag-300.txt", "circle", &dag, None),
+        // The 3D forms, on their 2D counterpart's graph
+        ("ball-tree-300.txt", "ball", &tree, None),
+        ("cone-300.txt", "cone", &tree, None),
+        ("stack-dag-300.txt", "stack", &dag, None),
+        ("onion-300.txt", "onion", &tree, None),
+        ("bubble-300.txt", "bubble", &tree, None),
     ] {
         let captions = captions_of(300);
         write_case(&format!("{dir}/{name}"), edges, &captions, None, None);
@@ -455,7 +462,13 @@ fn main() {
             planned.push([a, b].map(|x| u32::try_from(x).expect("small")));
         }
     }
-    for (name, preset) in [("focus-200.txt", "focus"), ("grouped-200.txt", "grouped")] {
+    // The 3D forms on the same graph: `islands` is `grouped` in 3D, `orbit` is `focus`
+    for (name, preset) in [
+        ("focus-200.txt", "focus"),
+        ("grouped-200.txt", "grouped"),
+        ("islands-200.txt", "islands"),
+        ("orbit-200.txt", "orbit"),
+    ] {
         let captions = captions_of(200);
         write_case(&format!("{dir}/{name}"), &planned, &captions, None, None);
         let input = GraphInput {

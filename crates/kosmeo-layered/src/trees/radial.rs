@@ -1,4 +1,4 @@
-//! The radial tree: each depth a ring around the root (as Graphviz twopi). Each node needs the angle its own circle
+//! The radial tree: each depth a ring around the root. Each node needs the angle its own circle
 //! and a gap take on its ring, and a subtree the larger of that and its children's needs together; the rings start
 //! the edge length apart and all grow by one factor until the root's need fits the full circle. Each subtree then gets
 //! a wedge in proportion to its need, a child's inside its parent's, each node in the middle of its own. So

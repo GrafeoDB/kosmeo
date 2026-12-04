@@ -39,30 +39,10 @@ fn ringed(n: u32) -> GraphInput {
 /// The lab's seven graphs with their captions, and the crossings of the lab's reference force layout (networkx, grafeo-ui's
 /// settings) and of Graphviz sfdp.
 fn lab_graphs() -> Vec<(String, GraphInput, u32, u32)> {
-    let text = include_str!("../tests/fixtures/lab.txt");
-    let mut graphs = Vec::new();
-    let mut lines = text.lines().peekable();
-    while let Some(head) = lines.next() {
-        let words: Vec<&str> = head.split(' ').collect();
-        let number = |i: usize| words[i].parse::<u32>().expect("a count");
-        let widths: Vec<[f32; 2]> = lines
-            .next()
-            .expect("captions follow the head")
-            .split(' ')
-            .map(|w| [w.parse().expect("a width"), 12.0])
-            .collect();
-        let mut edges = Vec::new();
-        while let Some(line) = lines.next_if(|line| !line.starts_with("graph")) {
-            let (a, b) = line.split_once(' ').expect("an edge");
-            edges.push([a.parse().expect("a node"), b.parse().expect("a node")]);
-        }
-        let input = GraphInput {
-            caption: Some(widths),
-            ..GraphInput::new(number(2), edges)
-        };
-        graphs.push((words[1].to_owned(), input, number(3), number(4)));
-    }
-    graphs
+    kosmeo_test_graphs::lab()
+        .into_iter()
+        .map(|graph| (graph.name, graph.input, graph.reference, graph.sfdp))
+        .collect()
 }
 
 #[test]

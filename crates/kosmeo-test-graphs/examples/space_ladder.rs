@@ -471,23 +471,18 @@ fn random_dag(n: u32, seed: u64) -> Vec<[u32; 2]> {
     edges
 }
 
-/// The lab graphs, as the multilevel tests read them.
+/// The lab graphs.
 fn lab_graphs() -> Vec<(String, u32, Vec<[u32; 2]>)> {
-    let text = include_str!("../../kosmeo-multilevel/tests/fixtures/lab.txt");
-    let mut graphs = Vec::new();
-    let mut lines = text.lines().peekable();
-    while let Some(head) = lines.next() {
-        let words: Vec<&str> = head.split(' ').collect();
-        lines.next();
-        let mut edges = Vec::new();
-        while let Some(line) = lines.next_if(|line| !line.starts_with("graph")) {
-            let (a, b) = line.split_once(' ').expect("an edge");
-            edges.push([a.parse().expect("a node"), b.parse().expect("a node")]);
-        }
-        let n = words[2].parse().expect("a count");
-        graphs.push((format!("lab {}", words[1]), n, edges));
-    }
-    graphs
+    kosmeo_test_graphs::lab()
+        .into_iter()
+        .map(|graph| {
+            (
+                format!("lab {}", graph.name),
+                graph.input.node_count,
+                graph.input.edges,
+            )
+        })
+        .collect()
 }
 
 /// One graph of the gate: its row name, family (ladder only), size and edges, and its reference files' stem.

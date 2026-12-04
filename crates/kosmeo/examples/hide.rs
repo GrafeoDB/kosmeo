@@ -12,12 +12,6 @@
 //! ```
 
 // The generators of kosmeo-test-graphs, which kosmeo has no dependency on
-#[path = "../../kosmeo-test-graphs/src/lib.rs"]
-#[allow(
-    dead_code,
-    reason = "the example uses the ladder generators, not the deep tree"
-)]
-mod test_graphs;
 
 use std::time::Instant;
 
@@ -26,7 +20,7 @@ use kosmeo_core::geometry::Point;
 use kosmeo_core::hide;
 use kosmeo_core::math;
 use kosmeo_core::rng::Rng;
-use test_graphs::{LABELS, LADDER, clustered, clustered_hash, gnm, gnm_hash, seed};
+use kosmeo_test_graphs::{LABELS, LADDER, clustered, clustered_hash, gnm, gnm_hash, seed};
 
 fn points(flat: &[f32]) -> Vec<Point> {
     flat.as_chunks::<2>()
@@ -46,54 +40,17 @@ fn generated(mut input: GraphInput) -> GraphInput {
     input
 }
 
-/// The lab's seven graphs (the force engine's fixture), the sample with its own types.
+/// The lab's seven graphs, the sample with its own types.
 fn lab() -> Vec<(String, GraphInput)> {
-    let text = include_str!("../../kosmeo-multilevel/tests/fixtures/lab.txt");
-    let mut graphs = Vec::new();
-    let mut lines = text.lines().peekable();
-    while let Some(head) = lines.next() {
-        let words: Vec<&str> = head.split(' ').collect();
-        let widths: Vec<[f32; 2]> = lines
-            .next()
-            .expect("captions follow the head")
-            .split(' ')
-            .map(|w| [w.parse().expect("a width"), 12.0])
-            .collect();
-        let mut edges = Vec::new();
-        while let Some(line) = lines.next_if(|line| !line.starts_with("graph")) {
-            let (a, b) = line.split_once(' ').expect("an edge");
-            edges.push([a.parse().expect("a node"), b.parse().expect("a node")]);
-        }
-        let input = GraphInput {
-            caption: Some(widths),
-            ..GraphInput::new(words[2].parse().expect("a count"), edges)
-        };
-        if words[1] != "sample" {
-            graphs.push((words[1].to_owned(), generated(input)));
-        }
-    }
-    // The sample with its labels and relationship types
-    let text = include_str!("sample-typed.txt");
-    let rows: Vec<Vec<u32>> = text
-        .lines()
-        .skip(1)
-        .map(|line| {
-            line.split(' ')
-                .map(|x| x.parse().expect("a number"))
-                .collect()
-        })
+    let mut graphs: Vec<(String, GraphInput)> = kosmeo_test_graphs::lab()
+        .into_iter()
+        .filter(|graph| graph.name != "sample")
+        .map(|graph| (graph.name, generated(graph.input)))
         .collect();
-    let (node_type, widths, rows) = (rows[0].clone(), &rows[1], &rows[2..]);
-    let sample = GraphInput {
-        node_type: Some(node_type),
-        edge_type: Some(rows.iter().map(|r| r[2]).collect()),
-        caption: Some(widths.iter().map(|&w| [w as f32, 12.0]).collect()),
-        ..GraphInput::new(
-            u32::try_from(widths.len()).expect("small"),
-            rows.iter().map(|r| [r[0], r[1]]).collect(),
-        )
-    };
-    graphs.insert(0, ("sample".to_owned(), sample));
+    graphs.insert(
+        0,
+        ("sample".to_owned(), kosmeo_test_graphs::lab_sample_typed()),
+    );
     graphs
 }
 
@@ -242,7 +199,7 @@ fn main() {
                 graph
                     .kinds
                     .iter()
-                    .map(|&k| u32::from(k == test_graphs::Kind::Sees))
+                    .map(|&k| u32::from(k == kosmeo_test_graphs::Kind::Sees))
                     .collect(),
             ),
             ..GraphInput::new(nodes, graph.edges.clone())

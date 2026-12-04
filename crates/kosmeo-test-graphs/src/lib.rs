@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use kosmeo_core::math;
+use kosmeo_core::{GraphInput, math};
 use std::fmt::Write;
 
 use kosmeo_core::rng::Rng;
@@ -419,6 +419,85 @@ pub const KARATE: [[u32; 2]; 78] = [
     [31, 33],
     [32, 33],
 ];
+
+/// One of the lab's seven graphs.
+pub struct LabGraph {
+    /// Its name in the lab.
+    pub name: String,
+    /// The graph, with its caption widths (12 high).
+    pub input: GraphInput,
+    /// The crossings of the lab's reference force layout (networkx with grafeo-ui's settings).
+    pub reference: u32,
+    /// The crossings of Graphviz sfdp.
+    pub sfdp: u32,
+}
+
+/// The lab's seven graphs (`data/lab.txt`), in its order: sample, grid, tree, clustered, sparse, florentine, karate.
+/// The lab's sample differs from [`SAMPLE`] in one edge (17-23 for 17-18).
+///
+/// # Panics
+///
+/// If the file is malformed; it is checked in, and the tests read it.
+#[must_use]
+pub fn lab() -> Vec<LabGraph> {
+    let mut graphs = Vec::new();
+    let mut lines = include_str!("../data/lab.txt").lines().peekable();
+    while let Some(head) = lines.next() {
+        let words: Vec<&str> = head.split(' ').collect();
+        let number = |i: usize| words[i].parse::<u32>().expect("a count");
+        let widths = lines
+            .next()
+            .expect("captions follow the head")
+            .split(' ')
+            .map(|w| [w.parse().expect("a width"), 12.0])
+            .collect();
+        let mut edges = Vec::new();
+        while let Some(line) = lines.next_if(|line| !line.starts_with("graph")) {
+            let (a, b) = line.split_once(' ').expect("an edge");
+            edges.push([a.parse().expect("a node"), b.parse().expect("a node")]);
+        }
+        graphs.push(LabGraph {
+            name: words[1].to_owned(),
+            input: GraphInput {
+                caption: Some(widths),
+                ..GraphInput::new(number(2), edges)
+            },
+            reference: number(3),
+            sfdp: number(4),
+        });
+    }
+    graphs
+}
+
+/// The lab's sample with its types (`data/lab-sample-typed.txt`): four kinds of node and six relationship types,
+/// with its caption widths; the edges of [`lab`]'s sample, in another order.
+///
+/// # Panics
+///
+/// If the file is malformed; it is checked in, and the tests read it.
+#[must_use]
+pub fn lab_sample_typed() -> GraphInput {
+    let rows: Vec<Vec<u32>> = include_str!("../data/lab-sample-typed.txt")
+        .lines()
+        .skip(1)
+        .map(|line| {
+            line.split(' ')
+                .map(|x| x.parse().expect("a number"))
+                .collect()
+        })
+        .collect();
+    let (node_type, widths, rows) = (rows[0].clone(), &rows[1], &rows[2..]);
+    GraphInput {
+        node_type: Some(node_type),
+        edge_type: Some(rows.iter().map(|r| r[2]).collect()),
+        #[allow(clippy::cast_precision_loss, reason = "caption widths are small")]
+        caption: Some(widths.iter().map(|&w| [w as f32, 12.0]).collect()),
+        ..GraphInput::new(
+            u32::try_from(widths.len()).expect("small"),
+            rows.iter().map(|r| [r[0], r[1]]).collect(),
+        )
+    }
+}
 
 /// FNV-1a, 64 bits, over `bytes`.
 pub fn fnv1a(bytes: &[u8]) -> u64 {

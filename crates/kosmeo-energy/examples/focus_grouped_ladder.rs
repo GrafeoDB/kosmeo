@@ -41,23 +41,15 @@ use kosmeo_energy::grouped::{self, GroupSettings, Groups};
 const LENGTH: f64 = 55.0;
 const RADIUS: f64 = 7.0;
 
-/// The lab graphs, as the multilevel tests read them; captions dropped, as the references draw none.
+/// The lab graphs; captions dropped, as the references draw none.
 fn lab_graphs() -> Vec<(String, GraphInput)> {
-    let text = include_str!("../../kosmeo-multilevel/tests/fixtures/lab.txt");
-    let mut graphs = Vec::new();
-    let mut lines = text.lines().peekable();
-    while let Some(head) = lines.next() {
-        let words: Vec<&str> = head.split(' ').collect();
-        lines.next();
-        let mut edges = Vec::new();
-        while let Some(line) = lines.next_if(|line| !line.starts_with("graph")) {
-            let (a, b) = line.split_once(' ').expect("an edge");
-            edges.push([a.parse().expect("a node"), b.parse().expect("a node")]);
-        }
-        let n = words[2].parse().expect("a count");
-        graphs.push((format!("lab {}", words[1]), GraphInput::new(n, edges)));
-    }
-    graphs
+    kosmeo_test_graphs::lab()
+        .into_iter()
+        .map(|graph| {
+            let input = GraphInput::new(graph.input.node_count, graph.input.edges);
+            (format!("lab {}", graph.name), input)
+        })
+        .collect()
 }
 
 fn random_tree(n: u32) -> Vec<[u32; 2]> {
@@ -459,34 +451,34 @@ fn scaling() {
     }
 }
 
-/// The lab graphs with their captions and edge types, from `planar_lab.txt` (the lab's `graphs()`).
-#[allow(clippy::cast_possible_truncation, reason = "caption sizes are small")]
+/// The lab graphs with their captions and edge types: the sample's relationship types, type 0 elsewhere.
 fn lab_graphs_with_captions() -> Vec<(String, GraphInput)> {
-    let mut graphs: Vec<(String, GraphInput)> = Vec::new();
-    for line in include_str!("planar_lab.txt").lines() {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let number = |k: usize| -> f64 { words[k].parse().expect("a number") };
-        let whole = |k: usize| -> u32 { words[k].parse().expect("a whole number") };
-        if words.first() == Some(&"graph") {
-            graphs.push((words[1].to_owned(), GraphInput::new(whole(2), Vec::new())));
-            continue;
-        }
-        let Some((_, input)) = graphs.last_mut() else {
-            continue;
-        };
-        match words.first().copied() {
-            Some("caption") => input
-                .caption
-                .get_or_insert_default()
-                .push([number(1) as f32, number(2) as f32]),
-            Some("edge") => {
-                input.edges.push([whole(1), whole(2)]);
-                input.edge_type.get_or_insert_default().push(whole(3));
-            }
-            _ => {}
-        }
-    }
-    graphs
+    let typed = kosmeo_test_graphs::lab_sample_typed();
+    let types = typed.edge_type.as_deref().unwrap_or_default();
+    let type_of = |[a, b]: [u32; 2]| {
+        typed
+            .edges
+            .iter()
+            .position(|&e| e == [a, b] || e == [b, a])
+            .map_or(0, |k| types[k])
+    };
+    kosmeo_test_graphs::lab()
+        .into_iter()
+        .map(|graph| {
+            let sample = graph.name == "sample";
+            let edge_type = graph
+                .input
+                .edges
+                .iter()
+                .map(|&e| if sample { type_of(e) } else { 0 })
+                .collect();
+            let input = GraphInput {
+                edge_type: Some(edge_type),
+                ..graph.input
+            };
+            (graph.name, input)
+        })
+        .collect()
 }
 
 /// From `lab/lab2.json`, seed 7, 1,000 steps per node: `spectral+springs` (crossings, stress, mean edge over node

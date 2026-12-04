@@ -22,5 +22,8 @@ energy = ["dep:kosmeo-energy"]
 multilevel = ["dep:kosmeo-multilevel"]
 layered = ["dep:kosmeo-layered"]
 
+[dev-dependencies]
+kosmeo-test-graphs = { path = "../kosmeo-test-graphs" }
+
 [lints]
 workspace = true

@@ -32,15 +32,15 @@ pub const ONE_PHASE: f64 = 0.6;
 /// Room checks per run, spread evenly (coordinator ruling 2026-11-30): 1.1^24 = 9.8, enough to reach an 8x cap.
 pub const FLOOR_CHECKS: usize = 24;
 /// The start is shrunk to this before the first scale step, so the layout grows into its size.
-const START_SCALE: f64 = 0.6;
+pub(crate) const START_SCALE: f64 = 0.6;
 /// How far a move may jump at the start, in edge lengths; it shrinks to 0.07 over the run.
-const REACH: f64 = 1.6;
+pub(crate) const REACH: f64 = 1.6;
 /// Scale steps per run.
-const ROUNDS: usize = 8;
+pub(crate) const ROUNDS: usize = 8;
 /// Nodes outside the shape by more than this are reported as missing the shape goal.
-const OUTSIDE: f64 = 1.05;
+pub(crate) const OUTSIDE: f64 = 1.05;
 /// A room check's projection spends this share of [`ROOM_BUDGET`] at most.
-const ROOM_SHARE: u64 = 10;
+pub(crate) const ROOM_SHARE: u64 = 10;
 /// A room check counts the crossings its projection added every this many passes, and gives up once they pass the
 /// line.
 const ROOM_EVERY: u32 = 4;

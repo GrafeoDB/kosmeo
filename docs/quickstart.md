@@ -101,10 +101,10 @@ Each engine also has an entry of its own, so a page loads only the engine it dra
 
 | Entry | Draws | Module, gzipped |
 | --- | --- | --- |
-| `kosmeo` | every preset | 378 KB |
-| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"` the others) switch to from 1,000 nodes | 284 KB |
-| `kosmeo/force` | `classic`, `multilevel` | 184 KB |
-| `kosmeo/layered` | `layered`, `tree`, `radial`, `balloon`, `circle` | 233 KB |
+| `kosmeo` | every preset | 385 KB |
+| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"` the others) switch to from 1,000 nodes | 292 KB |
+| `kosmeo/force` | `classic`, `multilevel` | 187 KB |
+| `kosmeo/layered` | `layered`, `tree`, `radial`, `balloon`, `circle` | 237 KB |
 
 The 3D names follow their 2D preset. A preset of another engine throws a `KosmeoError` with code `EngineNotEnabled` whose message names the entry to import, and `presetNames()` lists only the entry's presets. `entryOf(name)` from `kosmeo/entries` (plain JavaScript, no module) gives `"energy"`, `"force"` or `"layered"` for a preset or 3D name, for code that imports an entry per layout.
 

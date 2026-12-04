@@ -130,8 +130,8 @@ def test_errors_carry_a_code_and_their_values():
         kosmeo.layout(1000, ring, "focus")
     assert coded(too_large) == ("TooLarge", {"layout": "focus", "limit": 999, "node_count": 1000})
     with pytest.raises(NotImplementedError) as unsupported:
-        kosmeo.layout(4, EDGES, "stress", dimensions=3)
-    assert coded(unsupported) == ("Unsupported", {"option": "dimensions", "layout": "stress"})
+        kosmeo.layout(4, EDGES, "stress", dimensions=3, frame=(300, 200))
+    assert coded(unsupported) == ("Unsupported", {"option": "frame", "layout": "stress"})
     with pytest.raises(ValueError) as unknown:
         kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
     assert coded(unknown) == ("UnknownName", {"option": "hide_relayout", "name": "sometimes"})
@@ -347,8 +347,7 @@ def test_chosen_goals_and_preset_dials():
         d["value"] is not None and d["status"] == "honoured" for d in dials if d["goal"] == "cross"
     )
     assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("cone")}["node"] == "fixed"
-    with pytest.raises(NotImplementedError, match="dimensions"):
-        kosmeo.preset_dials("stress", dimensions=3)
+    assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("stress", dimensions=3)}["cross"] == "ignored"
     with pytest.raises(ValueError):
         kosmeo.preset_dials("nope")
 

@@ -1,560 +1,889 @@
-//! `kosmeo` in 3D, after the lab's `space3d`: the front view is the 2D drawing, and depth separates its crossings.
-//! Two stages. Facing: the 2D drawing to face, the host's (`start: Given`, two floats per node), else `kosmeo`'s own
-//! below [`FACE_BELOW`] nodes and `classic`'s from there up, stepped like any run. Depth: the nodes keep the drawing's
-//! x and y (the lab's anchor at full weight: a free x and y gave the front view up to 7 times the drawing's
-//! crossings) and take their depth from 3D Pivot MDS turned to face it, then epochs of stress SGD on depth alone
-//! (Zheng, Pawar and Goodman's schedule) over the energy's pairs, each epoch ending with a push apart in depth at the
-//! drawing's crossings, a pass of node clearance and a pull of the important nodes to the middle. Hop units
-//! throughout, drawn at the edge length.
+//! `kosmeo`, `stress` and `springs` in 3D: the plane's energy and annealing with a third free coordinate. The same
+//! start band (below [`AUTO_BAND`] nodes 3D Pivot MDS and one phase, from it `classic`'s 3D result and the floor phase
+//! alone), the same single-node moves under the same falling temperature, scale steps and room checks, `finish()` and
+//! guard, frames at the end's size. Areas become volumes: the target is a ball, and every area ratio of the plane
+//! (the compactness range, the floor's step and cap) is taken to the power 1.5, so a layout grows by the same lengths.
+//! The terms that keep their meaning in space keep their weights: edge length, centre, siblings, stress, repulsion,
+//! node clearance between spheres, node-edge clearance from a sphere's rim and edge-edge clearance between segments.
+//! Edges don't cross in space, so the two clearances carry the plane's goal against clutter at their own weights
+//! (the crossing term's weight added to either drew more clutter, not less: the run froze sooner). Shape, angles,
+//! captions and the crossing terms have no 3D form and are left out.
 
 use std::cell::OnceCell;
+use std::f64::consts::{PI, TAU};
 
-use kosmeo_core::boxes::Boxes;
-use kosmeo_core::budget::Budget;
-use kosmeo_core::geometry::Point;
+use kosmeo_core::budget::{Budget, ROOM_BUDGET};
+use kosmeo_core::geometry::phi;
+use kosmeo_core::grid3::{Grid3, point_segment, segment_segment};
 use kosmeo_core::measure3::{self, Point3};
-use kosmeo_core::pairs::Pairs;
-use kosmeo_core::project::missed;
+use kosmeo_core::output::{LayoutResult, Measures};
+use kosmeo_core::project::{OUTLIER_MARGIN, OUTLIER_SHARE, TAIL_STEPS, missed};
 use kosmeo_core::rng::Rng;
+use kosmeo_core::sphere;
 use kosmeo_core::{
-    BudgetUse, Chosen, Dimensions, Engine, Graph, GraphInput, LayoutError, LayoutOptions,
-    LayoutResult, Measures, Preset, Progress, Result, Start, Step, math,
+    BudgetUse, Chosen, Engine, GraphInput, LayoutOptions, Preset, Progress, Result, Start, Step,
+    Term, math,
 };
 use kosmeo_multilevel::run::{Space as Spheres, separate_spheres};
 
-use crate::FACE_BELOW;
+use crate::optimise::anneal::{
+    FLOOR_CHECKS, FLOOR_PHASE, FLOOR_STEP, ONE_PHASE, OUTSIDE, RANGE, REACH, ROOM_SHARE, ROUNDS,
+    START_SCALE,
+};
+use crate::prepared::Prepared;
+use crate::presets::{PresetStart, Settings};
 use crate::start::pivot_mds::pivot_mds3;
+use crate::terms::{DELTA_EDGE_EDGE, DELTA_NODE, DELTA_NODE_EDGE};
+use crate::weights::Weights;
+use crate::{AUTO_BAND, EXACT_CAP};
 
-/// The epochs of stress SGD.
-const EPOCHS: u32 = 30;
-/// The SGD step at the first epoch and at the last, falling geometrically between: from a start that is already a
-/// drawing, a full correction of neighbours, not of every pair.
-const ETA: [f64; 2] = [1.0, 0.01];
-/// How far apart in depth, in hops, the two edges of a front-view crossing are pushed at the crossing.
-const DEPTH: f64 = 0.6;
-/// The share of the missing depth one push closes.
-const DEPTH_RATE: f64 = 0.5;
-/// Node centres at least twice this apart in hops (the lab's 0.4), or their spheres' radii when larger.
-const CLEARANCE: f64 = 0.2;
-/// Per epoch, the share of its way to the middle a node goes, times its importance.
-const CENTRE: f64 = 0.1;
-/// The facing stage's share of the progress, by what draws it: `kosmeo`'s run takes over 95 % of the time at 100 to
-/// 200 nodes, `classic`'s about half at 500 to 1,000.
-const FACE_SHARE: [f64; 2] = [0.95, 0.5];
-
-/// Starts `kosmeo` in 3D on `input`.
-///
-/// # Errors
-///
-/// [`LayoutError::LengthMismatch`] for a given start of other than two floats per node; as the facing run's create.
-pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
-    let graph = Graph::new(input);
-    let n = graph.node_count();
-    let (face, faced, reason, share) = match &options.start {
-        Start::Given(flat) => {
-            if flat.len() != 2 * n {
-                return Err(LayoutError::LengthMismatch {
-                    what: "start",
-                    per: "coordinate, two per node, the 2D drawing to face",
-                    expected: 2 * n,
-                    got: flat.len(),
-                });
-            }
-            (Face::Done(widen(flat)), "given", None, 0.0)
-        }
-        _ => {
-            let plane = LayoutOptions {
-                dimensions: Dimensions::Two,
-                measures: Some(false),
-                ..options.clone()
-            };
-            if input.node_count < FACE_BELOW {
-                let run = crate::create(input, &plane)?;
-                (Face::Run(run), "kosmeo", Some("size"), FACE_SHARE[0])
-            } else {
-                let classic = LayoutOptions {
-                    seed: options.seed,
-                    measures: Some(false),
-                    ..LayoutOptions::preset(Preset::Classic)
-                };
-                let run = kosmeo_multilevel::create(input, &classic)?;
-                (Face::Run(run), "classic", Some("size"), FACE_SHARE[1])
-            }
-        }
-    };
-    let pairs = Pairs::exact_below(&graph, options.exact_below as usize);
-    let mut list = Vec::new();
-    for v in 0..n {
-        pairs.each(&graph, v, |u, hop| {
-            if u < v {
-                list.push((index(u), index(v), f64::from(hop)));
-            }
-        });
-    }
-    let length = f64::from(options.edge_length);
-    let radius = Boxes::new(input).radius;
-    let mut space = Spaced {
-        clear: radius
-            .iter()
-            .map(|r| (r / length.max(1e-9)).max(CLEARANCE))
-            .collect(),
-        edges: graph.edges(),
-        importance: crate::prepared::importance(&graph, input.edges.len()),
-        block: list.len().div_ceil(n.max(1)).max(1),
-        list,
-        graph,
-        pairs,
-        radius,
-        face,
-        faced,
-        reason,
-        share,
-        x: Vec::new(),
-        front: Vec::new(),
-        crossings: Vec::new(),
-        at: 0,
-        epoch: 0,
-        units: 0,
-        rng: Rng::new(options.seed),
-        length,
-        result_budget: options.result_budget,
-        measures: options.measures.unwrap_or(true),
-        stopped: None,
-        flat: OnceCell::new(),
-    };
-    match &space.face {
-        Face::Done(drawing) => {
-            let drawing = drawing.clone();
-            space.begin(&drawing);
-        }
-        // A trivial graph's drawing is done at create, and so is the run
-        Face::Run(run) if run.progress().fraction >= 1.0 => space.faced_now(),
-        Face::Run(_) => {}
-    }
-    Ok(Box::new(space))
+/// A plane area ratio as a volume ratio: the same growth in length.
+fn cubed(ratio: f64) -> f64 {
+    math::powf(ratio, 1.5)
 }
 
-fn index(v: usize) -> u32 {
-    u32::try_from(v).expect("node indices come from a u32 node count")
+fn sub(a: &Point3, b: &Point3) -> Point3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn widen(flat: &[f32]) -> Vec<Point> {
-    flat.as_chunks::<2>()
-        .0
+fn size(a: &Point3) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+fn mean(p: &[Point3]) -> Point3 {
+    let n = p.len().max(1) as f64;
+    std::array::from_fn(|axis| p.iter().map(|q| q[axis]).sum::<f64>() / n)
+}
+
+/// The volume the nodes fill: the ball whose mean squared radius theirs is (a full ball's is 3/5 of its radius
+/// squared), from 20 nodes up without the farthest [`OUTLIER_SHARE`], so a node that wandered off doesn't shrink the
+/// rest at the next scale step.
+fn volume(p: &[Point3]) -> f64 {
+    let c = mean(p);
+    let mut far: Vec<f64> = p.iter().map(|q| math::powi(size(&sub(q, &c)), 2)).collect();
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a small share of a node count"
+    )]
+    if far.len() >= 20 {
+        far.sort_by(f64::total_cmp);
+        far.truncate(far.len() - (far.len() as f64 * OUTLIER_SHARE).ceil() as usize);
+    }
+    let spread = far.iter().sum::<f64>() / far.len().max(1) as f64;
+    4.0 / 3.0 * PI * math::powf(5.0 / 3.0 * spread, 1.5)
+}
+
+/// The volume the node spheres need, each in a cube its diameter plus the node clearance wide: the size floor's
+/// starting estimate.
+fn min_volume(prepared: &Prepared, edge_length: f64) -> f64 {
+    let gap = DELTA_NODE * edge_length;
+    prepared
+        .boxes
+        .radius
         .iter()
-        .map(|q| [f64::from(q[0]), f64::from(q[1])])
-        .collect()
+        .map(|r| math::powi(2.0 * r + gap, 3))
+        .sum()
+}
+
+/// `p` scaled about its middle by `scale`.
+fn scale_about(p: &mut [Point3], scale: f64) {
+    let c = mean(p);
+    for q in p {
+        *q = std::array::from_fn(|axis| c[axis] + (q[axis] - c[axis]) * scale);
+    }
 }
 
 #[allow(
     clippy::cast_possible_truncation,
-    reason = "positions are reported in f32; layouts stay far inside its range"
+    reason = "positions and measures are reported in f32; layouts stay far inside its range"
 )]
-fn narrow(x: f64) -> f32 {
-    x as f32
+fn narrow(value: f64) -> f32 {
+    value as f32
 }
 
-/// The facing stage: a 2D run in progress, or the drawing faced once it is done (or given).
-enum Face {
-    Run(Box<dyn Engine>),
-    Done(Vec<Point>),
-}
-
-/// A `kosmeo` 3D run.
-struct Spaced {
-    graph: Graph,
-    edges: Vec<[u32; 2]>,
-    pairs: Pairs,
-    /// Every pair SGD compares, `(u, v, hops)`, shuffled each epoch.
-    list: Vec<(u32, u32, f64)>,
-    /// The pairs one step compares: about one node's worth, so an epoch is about a step per node.
-    block: usize,
-    radius: Vec<f64>,
-    /// Per node, the clearance radius in hops.
-    clear: Vec<f64>,
-    /// Per node, PageRank over the top node's, to the fourth: the pull to the middle.
-    importance: Vec<f64>,
-    face: Face,
-    faced: &'static str,
-    reason: Option<&'static str>,
-    /// The facing stage's share of the progress.
-    share: f64,
-    /// The positions in hops; empty while facing.
-    x: Vec<Point3>,
-    /// The faced drawing in hops, centred on the origin.
-    front: Vec<Point>,
-    /// The drawing's crossings: the four ends and where along each edge they cross.
-    crossings: Vec<([usize; 4], [f64; 2])>,
-    /// The next pair of this epoch.
-    at: usize,
-    epoch: u32,
-    /// The spacing steps run.
-    units: u32,
-    rng: Rng,
-    length: f64,
-    result_budget: u64,
-    measures: bool,
-    stopped: Option<f32>,
-    flat: OnceCell<Vec<f32>>,
-}
-
-/// The mean of `p`, the origin for none.
-fn mean<const D: usize>(p: &[[f64; D]]) -> [f64; D] {
-    let size = p.len().max(1) as f64;
-    std::array::from_fn(|axis| p.iter().map(|q| q[axis]).sum::<f64>() / size)
-}
-
-/// `drawing` in hops: centred on its mean and divided by its mean edge length (1 without edges or length).
-fn in_hops(drawing: &[Point], edges: &[[u32; 2]]) -> Vec<Point> {
-    let total: f64 = edges
-        .iter()
-        .map(|&[a, b]| {
-            let (p, q) = (drawing[a as usize], drawing[b as usize]);
-            math::hypot(p[0] - q[0], p[1] - q[1])
-        })
-        .sum();
-    let unit = if total > 0.0 {
-        total / edges.len() as f64
-    } else {
-        1.0
-    };
-    let c = mean(drawing);
-    drawing
-        .iter()
-        .map(|q| [(q[0] - c[0]) / unit, (q[1] - c[1]) / unit])
-        .collect()
-}
-
-fn cross(a: &Point3, b: &Point3) -> Point3 {
+/// The weights of the terms that have a 3D form.
+fn weights_in_space(weights: &Weights) -> [f64; 8] {
     [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
+        weights.get(Term::Length),
+        weights.get(Term::Centre),
+        weights.get(Term::Sibling),
+        weights.get(Term::Stress),
+        weights.get(Term::Node),
+        weights.get(Term::NodeEdge),
+        weights.get(Term::Repel),
+        weights.get(Term::EdgeEdge),
     ]
 }
 
-fn norm(v: &Point3) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+const LENGTH: usize = 0;
+const CENTRE: usize = 1;
+const SIBLING: usize = 2;
+const STRESS: usize = 3;
+const NODE: usize = 4;
+const NODE_EDGE: usize = 5;
+const REPEL: usize = 6;
+const EDGE_EDGE: usize = 7;
+
+/// The energy's state in space: [`crate::scene::Scene`]'s, with spheres for boxes and cubes for cells.
+struct Scene3 {
+    prepared: Prepared,
+    p: Vec<Point3>,
+    /// The weights by the slots above.
+    w: [f64; 8],
+    edge_length: f64,
+    centre: Point3,
+    /// The layout's own unit: the slope of drawn distance on hops (as the plane's).
+    unit: f64,
+    /// How far the queries reach: a node's sphere to another's, past the node clearance; a node's sphere to an edge,
+    /// past the node-edge clearance; an edge to another, the edge-edge clearance.
+    reach: [f64; 3],
+    nodes: Grid3,
+    lines: Grid3,
 }
 
-/// The rotation (or reflection) that turns the centred `shape` to face the centred `front` best, as `shape turn`
-/// (orthogonal Procrustes on x and y): `U Vᵀ` from the SVD of `shapeᵀ [front, 0]`, through the eigenvectors of its
-/// square.
-fn facing(shape: &[Point3], front: &[Point]) -> [[f64; 3]; 3] {
-    let mut product = [[0.0; 3]; 3];
-    for (q, f) in shape.iter().zip(front) {
-        for i in 0..3 {
-            product[i][0] += q[i] * f[0];
-            product[i][1] += q[i] * f[1];
-        }
-    }
-    let square: [[f64; 3]; 3] = std::array::from_fn(|i| {
-        std::array::from_fn(|j| (0..3).map(|k| product[k][i] * product[k][j]).sum())
-    });
-    let (values, vectors) = measure3::eigen(square);
-    // Largest first, without a sort (a sort's code costs the WASM module more than these lines)
-    let top = usize::from(values[0] < values[1]);
-    let top = if values[2] > values[top] { 2 } else { top };
-    let (second, third) = ((top + 1) % 3, (top + 2) % 3);
-    let order = if values[second] >= values[third] {
-        [top, second, third]
-    } else {
-        [top, third, second]
-    };
-    let right: [Point3; 3] = order.map(|k| std::array::from_fn(|i| vectors[i][k]));
-    let image = |k: usize| -> Option<Point3> {
-        let u: Point3 = std::array::from_fn(|i| (0..3).map(|j| product[i][j] * right[k][j]).sum());
-        let size = norm(&u);
-        (size > 1e-9 * (1.0 + values[order[0]].abs().sqrt())).then(|| u.map(|x| x / size))
-    };
-    let Some(u0) = image(0) else {
-        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    };
-    let u1 = image(1).unwrap_or_else(|| {
-        // A line faces a line: any direction square to it serves
-        let axis = if u0[0].abs() < 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 1.0, 0.0]
+impl Scene3 {
+    fn new(prepared: Prepared, p: Vec<Point3>, w: [f64; 8], edge_length: f64) -> Self {
+        let largest = prepared.boxes.radius.iter().copied().fold(0.0, f64::max);
+        let reach = [
+            2.0 * largest + DELTA_NODE * edge_length,
+            largest + DELTA_NODE_EDGE * edge_length,
+            DELTA_EDGE_EDGE * edge_length,
+        ];
+        let mut scene = Self {
+            prepared,
+            p: Vec::new(),
+            w,
+            edge_length,
+            centre: [0.0; 3],
+            unit: edge_length,
+            reach,
+            nodes: Grid3::default(),
+            lines: Grid3::default(),
         };
-        let w = cross(&u0, &axis);
-        w.map(|x| x / norm(&w))
-    });
-    let left = [u0, u1, cross(&u0, &u1)];
-    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| left[k][i] * right[k][j]).sum()))
+        scene.reset(p);
+        scene
+    }
+
+    fn ends(&self, e: usize) -> [Point3; 2] {
+        self.prepared.edges[e].map(|end| self.p[end as usize])
+    }
+
+    fn distance(&self, a: usize, b: usize) -> f64 {
+        size(&sub(&self.p[a], &self.p[b]))
+    }
+
+    /// Moves the scene to positions `p`: the centre, the unit and the grids follow.
+    fn reset(&mut self, p: Vec<Point3>) {
+        self.centre = mean(&p);
+        self.p = p;
+        self.unit = self.regress();
+        // Cubes as wide as the node query's reach, and twice the edge query's (so it searches one cube around)
+        self.nodes = Grid3::new(self.reach[0], self.p.len());
+        self.lines = Grid3::new(2.0 * self.reach[2], self.prepared.edges.len());
+        for (v, q) in (0..).zip(&self.p) {
+            self.nodes.insert(v, q, q);
+        }
+        for e in 0..self.prepared.edges.len() {
+            let [a, b] = self.ends(e);
+            self.lines.insert(index(e), &a, &b);
+        }
+    }
+
+    /// The scale step: the uniform scale about the middle that brings the volume to `target`, held between `low` and
+    /// `high`.
+    fn rescale(&mut self, target: f64, low: f64, high: f64) {
+        let mut p = self.p.clone();
+        let scale = math::powf(target / volume(&p).max(1e-9), 1.0 / 3.0).clamp(low, high);
+        scale_about(&mut p, scale);
+        self.reset(p);
+    }
+
+    /// Node `v` moved from `old` to where it is now, and the move is kept: it and its edges move in the grids.
+    fn moved(&mut self, v: usize, old: Point3) {
+        let new = self.p[v];
+        self.nodes.remove(index(v), &old, &old);
+        self.nodes.insert(index(v), &new, &new);
+        for &e in &self.prepared.incident[v] {
+            let [a, b] = self.prepared.edges[e as usize].map(|end| end as usize);
+            let other = self.p[if a == v { b } else { a }];
+            let (from, to) = if a == v { (old, other) } else { (other, old) };
+            self.lines.remove(e, &from, &to);
+            let [a, b] = self.ends(e as usize);
+            self.lines.insert(e, &a, &b);
+        }
+    }
+
+    /// As [`crate::scene::Scene::regress`].
+    fn regress(&self) -> f64 {
+        let (mut above, mut below) = (0.0, 0.0);
+        for a in 0..self.prepared.n() {
+            self.prepared.pairs.each(&self.prepared.graph, a, |b, hop| {
+                if b > a {
+                    above += self.distance(a, b) / f64::from(hop);
+                    below += 1.0;
+                }
+            });
+        }
+        let unit = above / below;
+        if below > 0.0 && unit > 0.0 {
+            unit
+        } else {
+            self.edge_length
+        }
+    }
+
+    /// Node `v`'s local energy where it is now, the terms in the plane's order; `None` once `stop` says so.
+    fn score(&self, v: usize, stop: impl Fn(f64) -> bool) -> Option<f64> {
+        let (weight, prepared) = (&self.w, &self.prepared);
+        let norm = &prepared.norm;
+        let radius = &prepared.boxes.radius;
+        let mut energy = 0.0;
+        macro_rules! add {
+            ($value:expr) => {{
+                energy += $value;
+                if stop(energy) {
+                    return None;
+                }
+            }};
+        }
+        let at = self.p[v];
+        let unit2 = self.unit * self.unit;
+        if weight[LENGTH] != 0.0 {
+            let total: f64 = prepared.incident[v]
+                .iter()
+                .map(|&edge| {
+                    let [a, b] = prepared.edges[edge as usize];
+                    self.distance(a as usize, b as usize)
+                })
+                .sum();
+            add!(weight[LENGTH] * total / self.edge_length / norm.edges);
+        }
+        if weight[CENTRE] != 0.0 {
+            let far = math::powi(size(&sub(&at, &self.centre)), 2);
+            add!(weight[CENTRE] * prepared.importance[v] * far / unit2 / norm.importance);
+        }
+        if weight[SIBLING] != 0.0 {
+            let sum: f64 = prepared.siblings[v]
+                .iter()
+                .map(|&(u, alike)| {
+                    alike * math::powi((self.distance(v, u as usize) / self.unit - 1.0).max(0.0), 2)
+                })
+                .sum();
+            add!(weight[SIBLING] * sum / norm.sibling);
+        }
+        if weight[STRESS] != 0.0 {
+            let mut sum = 0.0;
+            prepared.pairs.each(&prepared.graph, v, |u, hop| {
+                let want = self.unit * f64::from(hop);
+                sum += math::powi((self.distance(v, u) - want) / want, 2);
+            });
+            add!(weight[STRESS] * sum / norm.pairs);
+        }
+        let mut near = Vec::new();
+        if weight[NODE] != 0.0 {
+            let delta = DELTA_NODE * self.edge_length;
+            self.nodes.near(&at, &at, self.reach[0], &mut near);
+            let sum: f64 = near
+                .iter()
+                .map(|&u| u as usize)
+                .filter(|&u| u != v)
+                .map(|u| {
+                    phi(
+                        (self.distance(v, u) - radius[v] - radius[u]).max(0.0),
+                        delta,
+                    )
+                })
+                .sum();
+            add!(weight[NODE] * sum / norm.nodes);
+        }
+        if weight[NODE_EDGE] != 0.0 {
+            let delta = DELTA_NODE_EDGE * self.edge_length;
+            let rim = |u: usize, a: &Point3, b: &Point3| {
+                phi(
+                    (point_segment(&self.p[u], a, b) - radius[u]).max(0.0),
+                    delta,
+                )
+            };
+            let mut sum = 0.0;
+            self.lines.near(&at, &at, self.reach[1], &mut near);
+            for &edge in &near {
+                let [a, b] = prepared.edges[edge as usize].map(|end| end as usize);
+                if a != v && b != v {
+                    sum += rim(v, &self.p[a], &self.p[b]);
+                }
+            }
+            for &edge in &prepared.incident[v] {
+                let [a, b] = prepared.edges[edge as usize].map(|end| end as usize);
+                self.nodes
+                    .near(&self.p[a], &self.p[b], self.reach[1], &mut near);
+                for &u in &near {
+                    let u = u as usize;
+                    if u != a && u != b {
+                        sum += rim(u, &self.p[a], &self.p[b]);
+                    }
+                }
+            }
+            add!(weight[NODE_EDGE] * sum / norm.nodes);
+        }
+        if weight[REPEL] != 0.0 {
+            let floor = 0.1 * self.unit;
+            let sum: f64 = (0..prepared.n())
+                .filter(|&u| u != v)
+                .map(|u| self.unit / self.distance(v, u).max(floor))
+                .sum();
+            add!(weight[REPEL] * sum / norm.all_pairs);
+        }
+        if weight[EDGE_EDGE] != 0.0 {
+            let delta = DELTA_EDGE_EDGE * self.edge_length;
+            let mut sum = 0.0;
+            for &edge in &prepared.incident[v] {
+                let [a, b] = prepared.edges[edge as usize];
+                let (pa, pb) = (self.p[a as usize], self.p[b as usize]);
+                self.lines.near(&pa, &pb, self.reach[2], &mut near);
+                for &other in &near {
+                    let [from, to] = prepared.edges[other as usize];
+                    if from != a && from != b && to != a && to != b {
+                        sum += phi(
+                            segment_segment(&pa, &pb, &self.p[from as usize], &self.p[to as usize]),
+                            delta,
+                        );
+                    }
+                }
+            }
+            add!(weight[EDGE_EDGE] * sum / norm.edges);
+        }
+        Some(energy)
+    }
+
+    /// The clutter the room check and the guard count: nodes near edges and edges near edges, at the clearances.
+    fn clutter(&self, p: &[Point3]) -> u32 {
+        let gaps = [
+            DELTA_NODE_EDGE * self.edge_length,
+            DELTA_EDGE_EDGE * self.edge_length,
+        ];
+        let [nodes, edges] = measure3::clutter(
+            p,
+            &self.prepared.edges,
+            &self.prepared.boxes.radius,
+            gaps,
+            &mut Budget::unlimited(),
+        );
+        nodes + edges
+    }
 }
 
-impl Spaced {
-    /// The spacing start from the faced `drawing`: per component, 3D Pivot MDS turned to face it, its depth kept
-    /// under the drawing's x and y.
-    fn begin(&mut self, drawing: &[Point]) {
-        self.front = in_hops(drawing, &self.edges);
-        let mds = pivot_mds3(&self.graph);
-        let mut x = vec![[0.0; 3]; self.front.len()];
-        for nodes in self.graph.components() {
-            let part: Vec<Point3> = nodes.iter().map(|&v| mds[v]).collect();
-            let front: Vec<Point> = nodes.iter().map(|&v| self.front[v]).collect();
-            let c = mean(&front);
-            let centred: Vec<Point> = front.iter().map(|f| [f[0] - c[0], f[1] - c[1]]).collect();
-            let r = facing(&part, &centred);
-            for (&v, q) in nodes.iter().zip(&part) {
-                let depth = (0..3).map(|i| q[i] * r[i][2]).sum();
-                x[v] = [self.front[v][0], self.front[v][1], depth];
-            }
-        }
-        self.x = x;
-        self.recount();
-        if self.edges.is_empty() {
-            // Nothing to give depth to: no pairs, no crossings
-            self.epoch = EPOCHS;
+fn index(v: usize) -> u32 {
+    u32::try_from(v).expect("node and edge indices come from u32 counts")
+}
+
+/// Where a run is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Floor,
+    Main,
+    Done,
+}
+
+/// How a run reaches its volume, as [`crate::optimise::anneal::Area`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Area {
+    Schedule,
+    One,
+    Floor,
+}
+
+impl Area {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::One => "one",
+            Self::Floor => "floor",
         }
     }
+}
 
-    /// The drawing's crossings, found once: x and y don't move.
-    fn recount(&mut self) {
-        let mut found = Vec::new();
-        measure3::view_crossings(
-            &self.x,
-            &self.edges,
-            &mut Budget::new(self.result_budget),
-            &mut |e, f, along, _| {
-                found.push(([e[0], e[1], f[0], f[1]].map(|v| v as usize), along));
-            },
-        );
-        self.crossings = found;
-    }
+/// A layout in space annealed in steps: [`crate::optimise::anneal::Annealing`] without frames and crossings.
+struct Annealing3 {
+    scene: Scene3,
+    start: Vec<Point3>,
+    seed: u64,
+    rng: Rng,
+    phase: Phase,
+    compactness: f64,
+    steps_per_node: usize,
+    steps: usize,
+    step: usize,
+    every: usize,
+    check_every: usize,
+    floor: f64,
+    grew: Option<(f64, usize)>,
+    cap: f64,
+    sized: bool,
+    area: Area,
+    started: (&'static str, Option<&'static str>),
+    result_budget: u64,
+    measures: bool,
+    ran: u64,
+    planned: u64,
+    energy: f64,
+    flat: Vec<f32>,
+    finished: OnceCell<LayoutResult>,
+    stopped: Option<f32>,
+}
 
-    fn units_per_epoch(&self) -> u32 {
-        u32::try_from(self.list.len().div_ceil(self.block).max(1)).unwrap_or(u32::MAX)
-    }
-
-    fn planned(&self) -> u32 {
-        self.units_per_epoch().saturating_mul(EPOCHS)
-    }
-
-    fn spaced(&self) -> bool {
-        self.epoch >= EPOCHS || self.stopped.is_some()
-    }
-
-    /// One step of spacing: a block of pairs, and the epoch's end when the block ends it.
-    fn unit(&mut self) {
-        let eta = ETA[0]
-            * math::powf(
-                ETA[1] / ETA[0],
-                f64::from(self.epoch) / f64::from(EPOCHS - 1),
-            );
-        let end = (self.at + self.block).min(self.list.len());
-        for k in self.at..end {
-            let (i, j, d) = self.list[k];
-            let (i, j) = (i as usize, j as usize);
-            let mu = (eta / (d * d)).min(1.0);
-            let mut delta: Point3 = std::array::from_fn(|axis| self.x[i][axis] - self.x[j][axis]);
-            let size = norm(&delta);
-            let shift = if size < 1e-9 {
-                // On one spot: apart in depth
-                delta = [0.0, 0.0, 1.0];
-                -mu * d / 2.0
-            } else {
-                mu * (size - d) / 2.0 / size
-            };
-            self.x[i][2] -= shift * delta[2];
-            self.x[j][2] += shift * delta[2];
-        }
-        self.at = end;
-        self.units += 1;
-        if self.at >= self.list.len() {
-            self.end_epoch();
-        }
-    }
-
-    /// The epoch's end: depth at the drawing's crossings, clearance, the pull to the middle, the next order.
-    fn end_epoch(&mut self) {
-        for &(ends, [s, t]) in &self.crossings {
-            let coef = [1.0 - s, s, t - 1.0, -t];
-            let dz: f64 = (0..4).map(|k| coef[k] * self.x[ends[k]][2]).sum();
-            if dz.abs() >= DEPTH {
-                continue;
-            }
-            let want = if dz >= 0.0 { DEPTH } else { -DEPTH };
-            let square: f64 = coef.iter().map(|c| c * c).sum();
-            let push = DEPTH_RATE * (want - dz) / square;
-            for k in 0..4 {
-                self.x[ends[k]][2] += push * coef[k];
-            }
-        }
-        let fixed = vec![false; self.x.len()];
-        separate_spheres(
-            &mut self.x,
-            &self.clear,
-            &fixed,
-            Spheres {
-                sphere_passes: 1,
-                ..Spheres::default()
-            },
-            &mut Budget::new(self.result_budget),
-        );
-        // The clearance moves x and y too; they go back to the drawing's
-        let middle = mean(&self.x)[2];
-        for ((q, f), &weight) in self.x.iter_mut().zip(&self.front).zip(&self.importance) {
-            *q = [f[0], f[1], q[2] - CENTRE * weight * (q[2] - middle)];
-        }
-        self.epoch += 1;
-        self.at = 0;
-        for k in (1..self.list.len()).rev() {
-            self.list.swap(k, self.rng.below(k + 1));
-        }
-    }
-
-    /// The positions drawn: in hops times the edge length, centred on the origin, the spheres pushed apart once the
-    /// run is done (so its last frame is its result). While facing, the 2D run's frame in the plane z = 0, in the
-    /// same units.
-    fn drawn(&self) -> Vec<Point3> {
-        if let Face::Run(run) = &self.face
-            && self.x.is_empty()
-        {
-            return in_hops(&widen(run.positions()), &self.edges)
-                .iter()
-                .map(|q| [q[0] * self.length, q[1] * self.length, 0.0])
-                .collect();
-        }
-        let c = mean(&self.x);
-        let mut p: Vec<Point3> = self
-            .x
-            .iter()
-            .map(|q| std::array::from_fn(|axis| (q[axis] - c[axis]) * self.length))
-            .collect();
-        if self.spaced() {
-            separate_spheres(
-                &mut p,
-                &self.radius,
-                &vec![false; self.x.len()],
-                Spheres::default(),
-                &mut Budget::new(self.result_budget),
-            );
+/// Starts `kosmeo`, `stress` or `springs` in 3D on `input` with `settings`.
+pub(crate) fn create(
+    input: &GraphInput,
+    options: &LayoutOptions,
+    settings: &Settings,
+) -> Result<Box<dyn Engine>> {
+    let exact_below = options.exact_below.min(EXACT_CAP) as usize;
+    let prepared = Prepared::exact_below(input, exact_below);
+    let n = prepared.n();
+    let w = weights_in_space(&crate::weights(settings, options));
+    let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
+    let length = f64::from(options.edge_length);
+    let edgeless = input.edges.is_empty();
+    let auto = matches!(
+        (&options.start, settings.start),
+        (Start::Auto, _) | (Start::Preset, PresetStart::Auto)
+    );
+    // No crossings to hold in space, so forests take the band like any graph
+    let pick = (auto && n >= 2 && !edgeless).then_some(if n < AUTO_BAND as usize {
+        Area::One
+    } else {
+        Area::Floor
+    });
+    // A computed start, grown to the target volume so the run starts at its size
+    let target = min_volume(&prepared, length) * cubed(math::powf(RANGE, 1.0 - compactness));
+    let scaled = |mut p: Vec<Point3>| {
+        let grow = math::powf(target / volume(&p).max(1e-9), 1.0 / 3.0);
+        for q in &mut p {
+            *q = q.map(|x| x * grow);
         }
         p
-    }
-
-    /// Ends the facing stage: the 2D run's result is the drawing faced.
-    fn faced_now(&mut self) {
-        if let Face::Run(run) = &self.face {
-            let drawing = widen(&run.result().positions);
-            self.begin(&drawing);
-        }
-    }
+    };
+    let (start, started) = if n < 2 {
+        (vec![[0.0; 3]; n], "origin")
+    } else if pick == Some(Area::Floor) {
+        // From the band's edge up, classic's 3D result, which the floor phase refines
+        let classic = LayoutOptions {
+            seed: options.seed,
+            dimensions: kosmeo_core::Dimensions::Three,
+            measures: Some(false),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let mut run = kosmeo_multilevel::create(input, &classic)?;
+        while !run.step(1000).done {}
+        let p = run
+            .result()
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| q.map(f64::from))
+            .collect();
+        (p, "classic")
+    } else if edgeless {
+        // The sphere's spiral, each point drawn in to fill the ball
+        let count = n as f64;
+        let p = sphere::spiral(n, -1.0)
+            .iter()
+            .enumerate()
+            .map(|(i, q)| q.map(|x| x * math::powf((i as f64 + 0.5) / count, 1.0 / 3.0)))
+            .collect();
+        (scaled(p), "spiral")
+    } else {
+        // The plane's planar, pivot and spectral starts in one: 3D Pivot MDS, its components side by side
+        (
+            scaled(packed(&prepared, pivot_mds3(&prepared.graph))),
+            "pivot",
+        )
+    };
+    let scene = Scene3::new(prepared, start, w, length);
+    let area = pick.unwrap_or(Area::Schedule);
+    let mut run = Annealing3::new(
+        scene,
+        area,
+        compactness,
+        if edgeless { 0 } else { options.steps_per_node },
+        f64::from(options.floor_cap),
+        options.seed,
+        options.result_budget,
+        options.measures.unwrap_or(true),
+    );
+    run.started = (started, pick.map(|_| "size"));
+    Ok(Box::new(run))
 }
 
-impl Engine for Spaced {
-    fn step(&mut self, n: u32) -> Step {
-        let mut energy = 0.0;
-        if self.x.is_empty() && self.graph.node_count() > 0 {
-            // A call ends where facing does, so the steps after it count from the same place whatever the chunks
-            if let Face::Run(run) = &mut self.face {
-                let step = run.step(n);
-                energy = step.energy;
-                if step.done {
-                    self.faced_now();
-                }
-            }
-        } else {
-            for _ in 0..n {
-                if self.spaced() {
-                    break;
-                }
-                self.unit();
-            }
+/// `p`, centred per component, with the components side by side along x, the first's middle on the origin.
+fn packed(prepared: &Prepared, mut p: Vec<Point3>) -> Vec<Point3> {
+    let mut x = 0.0;
+    for (i, nodes) in prepared.graph.components().into_iter().enumerate() {
+        let (low, high) = nodes
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+                (lo.min(p[v][0]), hi.max(p[v][0]))
+            });
+        let shift = if i == 0 { 0.0 } else { x - low };
+        for &v in &nodes {
+            p[v][0] += shift;
         }
-        self.flat = OnceCell::new();
-        let progress = self.progress();
-        Step {
-            energy,
-            done: progress.fraction >= 1.0,
-            fraction: progress.fraction,
-        }
+        x = high + shift + 1.0;
     }
+    p
+}
 
-    fn positions(&self) -> &[f32] {
-        self.flat
-            .get_or_init(|| self.drawn().iter().flatten().map(|&x| narrow(x)).collect())
-    }
-
-    fn progress(&self) -> Progress {
-        let inner = match &self.face {
-            Face::Run(run) => run.progress(),
-            Face::Done(_) => Progress::DONE,
-        };
-        let share = self.share;
-        let fraction = if self.graph.node_count() == 0 || (!self.x.is_empty() && self.spaced()) {
-            1.0
-        } else if self.x.is_empty() {
-            share * f64::from(inner.fraction)
-        } else {
-            share + (1.0 - share) * f64::from(self.units) / f64::from(self.planned().max(1))
-        };
-        let iterations = inner.iterations.saturating_add(self.units);
-        Progress {
-            fraction: if fraction >= 1.0 {
-                1.0
-            } else {
-                narrow(fraction).min(1.0 - f32::EPSILON)
+impl Annealing3 {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the run's settings, each its own"
+    )]
+    fn new(
+        scene: Scene3,
+        area: Area,
+        compactness: f64,
+        steps_per_node: u32,
+        floor_cap: f64,
+        seed: u64,
+        result_budget: u64,
+        measures: bool,
+    ) -> Self {
+        let estimate = min_volume(&scene.prepared, scene.edge_length);
+        let sized = scene.p.len() > 1;
+        let start = scene.p.clone();
+        let mut run = Self {
+            scene,
+            start,
+            seed,
+            rng: Rng::new(seed),
+            phase: match area {
+                Area::Schedule if sized && compactness < 1.0 => Phase::Floor,
+                Area::Floor if sized => Phase::Floor,
+                _ => Phase::Main,
             },
-            iterations,
-            expected_iterations: inner
-                .expected_iterations
-                .map(|e| e.saturating_add(self.planned())),
-            level: 0,
-            levels: 1,
+            compactness,
+            steps_per_node: steps_per_node as usize,
+            steps: 0,
+            step: 0,
+            every: 1,
+            check_every: 1,
+            floor: estimate,
+            grew: None,
+            cap: cubed(floor_cap) * estimate,
+            sized,
+            area,
+            started: ("given", None),
+            result_budget,
+            measures,
+            ran: 0,
+            planned: 0,
+            energy: 0.0,
+            flat: Vec::new(),
+            finished: OnceCell::new(),
+            stopped: None,
+        };
+        run.planned = run.schedule();
+        run.begin();
+        run.flatten();
+        run
+    }
+
+    fn schedule(&self) -> u64 {
+        let n = self.scene.p.len() as u64;
+        match self.area {
+            Area::Schedule if self.phase == Phase::Floor => {
+                (self.share_steps(FLOOR_PHASE) + self.main_steps()) * n
+            }
+            Area::Schedule => self.main_steps() * n,
+            Area::One | Area::Floor => self.phase_steps() * n,
         }
     }
 
-    fn budget(&self) -> Option<BudgetUse> {
-        match &self.face {
-            Face::Run(run) => run.budget(),
-            Face::Done(_) => None,
+    fn phase_steps(&self) -> u64 {
+        match (self.area, self.phase) {
+            (_, Phase::Floor) => self.share_steps(FLOOR_PHASE),
+            (Area::One, _) if self.main_steps() > 0 => self.share_steps(ONE_PHASE),
+            _ => self.main_steps(),
         }
     }
 
-    fn finish(&mut self) {
-        if self.progress().fraction >= 1.0 {
+    fn share_steps(&self, share: f64) -> u64 {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a small positive step count"
+        )]
+        let steps = (self.steps_per_node as f64 * share).round() as u64;
+        steps.max(1).min(self.steps_per_node as u64)
+    }
+
+    fn main_steps(&self) -> u64 {
+        if self.scene.p.len() < 2 {
+            0
+        } else {
+            self.steps_per_node as u64
+        }
+    }
+
+    /// The volume the run ends at, from `floor`.
+    fn end(&self, floor: f64) -> f64 {
+        floor * cubed(math::powf(RANGE, 1.0 - self.compactness))
+    }
+
+    fn target(&self) -> f64 {
+        if self.phase == Phase::Floor {
+            self.floor
+        } else {
+            self.end(self.floor)
+        }
+    }
+
+    fn begin(&mut self) {
+        let mut p = self.start.clone();
+        if self.sized {
+            scale_about(&mut p, START_SCALE);
+        }
+        self.scene.reset(p);
+        self.rng = Rng::new(self.seed);
+        self.energy = 0.0;
+        self.grew = None;
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a step count per node, at most the u32 steps_per_node"
+        )]
+        let per_node = self.phase_steps() as usize;
+        self.steps = per_node * self.scene.p.len();
+        self.step = 0;
+        self.every = (self.steps / ROUNDS).max(1);
+        self.check_every = (self.steps / FLOOR_CHECKS).max(1);
+        if self.steps == 0 {
+            self.finish_phase();
+        }
+    }
+
+    fn finish_phase(&mut self) {
+        if self.sized {
+            self.grow_floor();
+            let target = self.target();
+            self.scene.rescale(target, 0.0, f64::INFINITY);
+        }
+        match self.phase {
+            Phase::Floor if self.area == Area::Floor => {
+                self.phase = Phase::Main;
+                if self.sized {
+                    let target = self.target();
+                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                }
+                self.phase = Phase::Done;
+            }
+            Phase::Floor => {
+                self.phase = Phase::Main;
+                self.begin();
+            }
+            Phase::Main | Phase::Done => self.phase = Phase::Done,
+        }
+    }
+
+    /// After a round: is there room? The sphere projection, on a copy, must clear every overlap adding at most
+    /// max(2, 10 %) to the clutter; otherwise the floor grows, up to its cap. Returns whether it grew.
+    fn grow_floor(&mut self) -> bool {
+        if self.phase == Phase::Main && self.compactness < 1.0 && self.area != Area::One {
+            return false;
+        }
+        let radius = &self.scene.prepared.boxes.radius;
+        let mut budget = Budget::new(ROOM_BUDGET);
+        if measure3::sphere_overlaps(&self.scene.p, radius, &mut budget).is_empty()
+            && !budget.ran_out()
+        {
+            return false;
+        }
+        let before = self.scene.clutter(&self.scene.p);
+        let line = (0.1 * f64::from(before)).max(2.0);
+        let mut copy = self.scene.p.clone();
+        let mut budget = Budget::new(ROOM_BUDGET / ROOM_SHARE);
+        separate_spheres(
+            &mut copy,
+            radius,
+            &vec![false; radius.len()],
+            Spheres::default(),
+            &mut budget,
+        );
+        let room = measure3::sphere_overlaps(&copy, radius, &mut budget).is_empty()
+            && !budget.ran_out()
+            && f64::from(self.scene.clutter(&copy).saturating_sub(before)) <= line;
+        if room {
+            return false;
+        }
+        let grown = (self.floor * cubed(FLOOR_STEP)).min(self.cap);
+        let changed = grown > self.floor;
+        self.floor = grown;
+        changed
+    }
+
+    /// One move: a node jumps (a leaf sometimes to the far side of its neighbour), kept when the energy falls or by the
+    /// Metropolis rule; a scale step every `every` moves.
+    fn anneal_one(&mut self) {
+        if self.sized && self.step > 0 && self.step.is_multiple_of(self.check_every) {
+            let before = self.floor;
+            if self.grow_floor() {
+                self.grew = Some((before, self.step));
+            }
+        }
+        if self.sized && self.step.is_multiple_of(self.every) {
+            let target = self.target();
+            self.scene.rescale(target, 0.8, 1.25);
+        }
+        let v = self.rng.below(self.scene.p.len());
+        let progress = self.step as f64 / self.steps as f64;
+        let old = self.scene.p[v];
+        let before = self
+            .scene
+            .score(v, |_| false)
+            .expect("a score without a stop is never cut");
+        let unit = self.scene.edge_length;
+        let graph = &self.scene.prepared.graph;
+        if graph.degree(v) == 1 && self.rng.next_f64() < 0.1 {
+            // A leaf away from its neighbour's other edges
+            let hub = graph.neighbours(v)[0] as usize;
+            let at = self.scene.p[hub];
+            let mut away = [0.0; 3];
+            for &u in graph.neighbours(hub) {
+                let along = sub(&self.scene.p[u as usize], &at);
+                let length = size(&along);
+                if u as usize != v && length > 0.0 {
+                    away = std::array::from_fn(|axis| away[axis] - along[axis] / length);
+                }
+            }
+            let length = size(&away);
+            let towards = if length > 1e-9 {
+                away.map(|x| x / length)
+            } else {
+                sphere::direction(self.rng.next_f64() * TAU, 2.0 * self.rng.next_f64() - 1.0)
+            };
+            self.scene.p[v] = std::array::from_fn(|axis| at[axis] + unit * towards[axis]);
+        } else {
+            let jump = unit * (0.07 + REACH * (1.0 - progress));
+            let shift: Point3 = std::array::from_fn(|_| (2.0 * self.rng.next_f64() - 1.0) * jump);
+            self.scene.p[v] = std::array::from_fn(|axis| old[axis] + shift[axis]);
+        }
+        let heat = if progress > 0.8 {
+            0.0
+        } else {
+            4.0 * math::powf(0.005_f64, progress / 0.8)
+        };
+        let u = self.rng.next_f64();
+        let limit = if heat > 0.0 { -heat * math::ln(u) } else { 0.0 };
+        let after = self.scene.score(v, |energy| {
+            let worse = energy - before;
+            worse > 0.0 && worse >= limit
+        });
+        let kept = after.and_then(|after| {
+            let worse = after - before;
+            (worse <= 0.0 || worse < limit).then_some(worse)
+        });
+        if let Some(worse) = kept {
+            self.scene.moved(v, old);
+            self.energy += worse;
+        } else {
+            self.scene.p[v] = old;
+        }
+        self.step += 1;
+        self.ran += 1;
+        if self.step == self.steps {
+            self.finish_phase();
+        }
+    }
+
+    /// The frame: the positions at the volume the run would end at now, so the floor phase and the scale steps don't
+    /// show; a done run's frame is its result.
+    fn flatten(&mut self) {
+        if self.phase == Phase::Done {
+            self.flat = self.finished().positions.clone();
             return;
         }
-        let fraction = self.progress().fraction;
-        if self.x.is_empty() {
-            if let Face::Run(run) = &mut self.face {
-                run.finish();
-            }
-            self.faced_now();
+        let mut p = self.scene.p.clone();
+        if self.sized {
+            let floor = self.grew.map_or(self.floor, |(old, at)| {
+                let ease = (self.step.saturating_sub(at) as f64 / self.check_every as f64).min(1.0);
+                old + (self.floor - old) * ease
+            });
+            let scale = math::powf(self.end(floor) / volume(&p).max(1e-9), 1.0 / 3.0);
+            scale_about(&mut p, scale);
         }
-        self.stopped = Some(fraction);
-        self.flat = OnceCell::new();
+        self.flat = p.iter().flatten().map(|&x| narrow(x)).collect();
     }
 
-    fn result(&self) -> LayoutResult {
-        let n = self.graph.node_count();
-        let p = self.drawn();
+    fn finished(&self) -> &LayoutResult {
+        self.finished.get_or_init(|| self.build_result())
+    }
+
+    fn build_result(&self) -> LayoutResult {
+        let prepared = &self.scene.prepared;
+        let radius = &prepared.boxes.radius;
+        let n = self.scene.p.len();
+        let mut p = self.scene.p.clone();
+        let mut budget = Budget::new(self.result_budget);
+        let mut moving = budget.split(0.6);
+        let gaps = [
+            DELTA_NODE_EDGE * self.scene.edge_length,
+            DELTA_EDGE_EDGE * self.scene.edge_length,
+        ];
+        pull_tail(&mut p, prepared, gaps);
+        separate_spheres(
+            &mut p,
+            radius,
+            &vec![false; n],
+            Spheres::default(),
+            &mut moving,
+        );
+        budget.reclaim(&moving);
+        let length = self.scene.edge_length;
         let mut m = if self.measures {
-            measure3::measure(
+            let mut m = measure3::measure(
                 &p,
-                &self.graph,
-                &self.pairs,
-                &self.radius,
-                self.length,
-                &mut Budget::new(self.result_budget),
-            )
+                &prepared.graph,
+                &prepared.pairs,
+                radius,
+                length,
+                &mut budget,
+            );
+            graph_measures(&mut m, prepared, &p);
+            m
         } else {
             Measures::default()
         };
-        m.steps = self.progress().iterations;
+        let target = if self.sized {
+            self.end(self.floor)
+        } else {
+            0.0
+        };
+        let per_node = |volume: f64| narrow(volume / (n.max(1) as f64) / math::powi(length, 3));
+        m.target = per_node(target);
+        m.floor = per_node(self.floor);
+        m.steps = u32::try_from(self.ran).unwrap_or(u32::MAX);
+        let outside = if target > 0.0 {
+            let c = mean(&p);
+            let ball = math::powf(target * 3.0 / (4.0 * PI), 1.0 / 3.0);
+            let beyond = p
+                .iter()
+                .filter(|q| size(&sub(q, &c)) / ball > OUTSIDE)
+                .count();
+            u32::try_from(beyond).unwrap_or(u32::MAX)
+        } else {
+            0
+        };
         LayoutResult {
             positions: p.iter().flatten().map(|&x| narrow(x)).collect(),
             layer: vec![0; n],
             opacity: vec![1.0; n],
-            missed: missed(&m, 0),
+            missed: missed(&m, outside),
             measures: m,
             chosen: Chosen {
-                engine: "energy",
-                start: Some(self.faced),
-                start_reason: self.reason,
+                start: Some(self.started.0),
+                start_reason: self.started.1,
+                area: Some(self.area.name()),
                 budget: self.budget(),
                 stopped: self.stopped,
                 ..Chosen::default()
@@ -564,102 +893,393 @@ impl Engine for Spaced {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The plane's tail fix in space: the nodes past the ball around the per-axis median that holds all but
+/// [`OUTLIER_SHARE`] of them ([`OUTLIER_MARGIN`] wider) are pulled in, farthest first, only as far as they go without
+/// adding to the overlaps and the clutter at their sphere and edges. Each tries spots on the way to the ball's rim and
+/// to its neighbours' middle, and takes the one nearest the centre that passes. A node with nothing to hold it (no
+/// pair, no centre term) wanders off while a run anneals; this brings it back.
+fn pull_tail(p: &mut [Point3], prepared: &Prepared, [node_gap, edge_gap]: [f64; 2]) {
+    let count_all = p.len();
+    if count_all < 20 {
+        return;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a small share of a node count"
+    )]
+    let cut = ((count_all as f64) * OUTLIER_SHARE).ceil() as usize;
+    let centre: Point3 = std::array::from_fn(|axis| {
+        let mut values: Vec<f64> = p.iter().map(|q| q[axis]).collect();
+        values.sort_by(f64::total_cmp);
+        values[count_all / 2]
+    });
+    let reach = |q: &Point3| size(&sub(q, &centre));
+    let mut sorted: Vec<f64> = p.iter().map(reach).collect();
+    sorted.sort_by(f64::total_cmp);
+    let limit = sorted[count_all - 1 - cut] * (1.0 + OUTLIER_MARGIN);
+    let (graph, edges, radius) = (&prepared.graph, &prepared.edges, &prepared.boxes.radius);
+    // The overlaps and the near pairs node `v` at `q` takes part in
+    let around = |p: &[Point3], v: usize, q: &Point3| -> usize {
+        let mut count = 0;
+        for u in (0..count_all).filter(|&u| u != v) {
+            count += usize::from(size(&sub(q, &p[u])) < radius[u] + radius[v]);
+        }
+        for &[a, b] in edges {
+            let (a, b) = (a as usize, b as usize);
+            if a != v && b != v {
+                count += usize::from(point_segment(q, &p[a], &p[b]) < radius[v] + node_gap);
+            }
+        }
+        for &u in graph.neighbours(v) {
+            let u = u as usize;
+            for other in (0..count_all).filter(|&other| other != u && other != v) {
+                count += usize::from(point_segment(&p[other], q, &p[u]) < radius[other] + node_gap);
+            }
+            for &[a, b] in edges {
+                let (a, b) = (a as usize, b as usize);
+                if a != v && b != v && a != u && b != u {
+                    count += usize::from(segment_segment(q, &p[u], &p[a], &p[b]) < edge_gap);
+                }
+            }
+        }
+        count
+    };
+    let mut far: Vec<usize> = (0..count_all).filter(|&v| reach(&p[v]) > limit).collect();
+    // Farthest first, the first of equals first
+    while let Some(next) =
+        (0..far.len()).min_by(|&a, &b| reach(&p[far[b]]).total_cmp(&reach(&p[far[a]])))
+    {
+        let v = far.remove(next);
+        let at = p[v];
+        let before = around(p, v, &at);
+        let out = reach(&at);
+        let mut spots: Vec<Point3> = vec![std::array::from_fn(|axis| {
+            centre[axis] + (at[axis] - centre[axis]) * limit / out
+        })];
+        let own = graph.neighbours(v);
+        if !own.is_empty() {
+            let degree = own.len() as f64;
+            spots.push(std::array::from_fn(|axis| {
+                own.iter().map(|&u| p[u as usize][axis]).sum::<f64>() / degree
+            }));
+        }
+        let mut best: Option<(Point3, f64)> = None;
+        for spot in spots {
+            for t in TAIL_STEPS {
+                let q: Point3 = std::array::from_fn(|axis| at[axis] + (spot[axis] - at[axis]) * t);
+                let near = reach(&q);
+                if near < best.map_or(out, |(_, near)| near) && around(p, v, &q) <= before {
+                    best = Some((q, near));
+                }
+            }
+        }
+        if let Some((q, _)) = best {
+            p[v] = q;
+        }
+    }
+}
 
-    fn space(start: Start) -> LayoutOptions {
-        LayoutOptions {
-            dimensions: Dimensions::Three,
-            start,
-            ..LayoutOptions::preset(Preset::Kosmeo)
+/// As the plane's: the main node's distance from the middle and the mean sibling distance, in mean edge lengths.
+fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point3]) {
+    if prepared.edges.is_empty() {
+        return;
+    }
+    let distance = |a: usize, b: usize| size(&sub(&p[a], &p[b]));
+    let mean_edge = prepared
+        .edges
+        .iter()
+        .map(|&[a, b]| distance(a as usize, b as usize))
+        .sum::<f64>()
+        / prepared.edges.len() as f64;
+    if mean_edge <= 0.0 {
+        return;
+    }
+    let main = (0..p.len()).fold(0, |best, v| {
+        if prepared.importance[v] > prepared.importance[best] {
+            v
+        } else {
+            best
+        }
+    });
+    m.centre = narrow(size(&sub(&p[main], &mean(p))) / mean_edge);
+    let (mut weighted, mut total) = (0.0, 0.0);
+    for (v, siblings) in prepared.siblings.iter().enumerate() {
+        for &(u, alike) in siblings.iter().filter(|&&(u, _)| u as usize > v) {
+            weighted += alike * distance(v, u as usize) / mean_edge;
+            total += alike;
+        }
+    }
+    if total > 0.0 {
+        m.sibling = narrow(weighted / total);
+    }
+}
+
+impl Engine for Annealing3 {
+    fn step(&mut self, n: u32) -> Step {
+        for _ in 0..n {
+            if self.phase == Phase::Done {
+                break;
+            }
+            self.anneal_one();
+        }
+        self.flatten();
+        Step {
+            energy: narrow(self.energy),
+            done: self.phase == Phase::Done,
+            fraction: self.progress().fraction,
         }
     }
 
-    fn input() -> GraphInput {
-        GraphInput::new(60, kosmeo_test_graphs::gnm(60, 150))
+    fn progress(&self) -> Progress {
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            reason = "a share from 0 to 1"
+        )]
+        let fraction = if self.phase == Phase::Done || self.planned == 0 {
+            1.0
+        } else {
+            ((self.ran as f64 / self.planned as f64) as f32).min(0.999_999)
+        };
+        Progress {
+            fraction,
+            iterations: u32::try_from(self.ran).unwrap_or(u32::MAX),
+            expected_iterations: Some(u32::try_from(self.planned).unwrap_or(u32::MAX)),
+            level: 0,
+            levels: 1,
+        }
     }
 
-    fn to_end(run: &mut Box<dyn Engine>) -> LayoutResult {
+    fn positions(&self) -> &[f32] {
+        &self.flat
+    }
+
+    fn budget(&self) -> Option<BudgetUse> {
+        Some(BudgetUse {
+            units: self.ran,
+            planned: self.planned,
+            auto: true,
+            cut: false,
+        })
+    }
+
+    fn result(&self) -> LayoutResult {
+        if self.phase == Phase::Done {
+            return self.finished().clone();
+        }
+        self.build_result()
+    }
+
+    /// As the plane's: the last scale step, then the guard, with clutter for crossings.
+    fn finish(&mut self) {
+        if self.phase == Phase::Done {
+            return;
+        }
+        self.stopped = Some(self.progress().fraction);
+        if self.sized {
+            self.grow_floor();
+            self.phase = Phase::Main;
+            let target = self.target();
+            self.scene.rescale(target, 0.0, f64::INFINITY);
+        }
+        self.phase = Phase::Done;
+        if self.started.0 == "classic" {
+            // Clutter is counted at the clearances, so both at the run's volume
+            let mut start = self.start.clone();
+            let scale = math::powf(self.target() / volume(&start).max(1e-9), 1.0 / 3.0);
+            scale_about(&mut start, scale);
+            if self.scene.clutter(&start) < self.scene.clutter(&self.scene.p) {
+                self.scene.reset(start);
+            }
+        }
+        self.flatten();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kosmeo_core::{Dimensions, Graph};
+
+    use super::*;
+
+    fn space(preset: Preset) -> LayoutOptions {
+        LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..LayoutOptions::preset(preset)
+        }
+    }
+
+    fn to_end(input: &GraphInput, options: &LayoutOptions) -> LayoutResult {
+        let mut run = crate::create(input, options).unwrap();
         while !run.step(1_000).done {}
         run.result()
     }
 
     #[test]
-    fn the_front_view_is_the_drawing_and_depth_separates_its_crossings() {
-        let input = input();
-        let drawing =
-            to_end(&mut crate::create(&input, &LayoutOptions::preset(Preset::Kosmeo)).unwrap());
-        let given = to_end(
-            &mut crate::create(&input, &space(Start::Given(drawing.positions.clone()))).unwrap(),
-        );
-        let own = to_end(&mut crate::create(&input, &space(Start::Preset)).unwrap());
-        // Facing kosmeo's own drawing is facing it given
-        assert_eq!(own.positions, given.positions);
-        assert_eq!(own.chosen.start, Some("kosmeo"));
-        assert_eq!(given.chosen.start, Some("given"));
-        let m = &own.measures;
-        assert_eq!(m.view_crossings, drawing.measures.crossings);
-        assert!(m.depth_separated * 10 >= m.view_crossings * 9, "{m:?}");
-        assert_eq!(m.node_overlaps, 0);
-        assert!(m.thickness > 0.2, "{m:?}");
-        // x and y are the drawing's, scaled and moved
-        let flat = |p: &[f32], d: usize| -> Vec<Point> {
-            p.chunks(d)
-                .map(|q| [f64::from(q[0]), f64::from(q[1])])
-                .collect()
-        };
-        let edges = Graph::new(&input).edges();
-        let (a, b) = (
-            in_hops(&flat(&drawing.positions, 2), &edges),
-            in_hops(&flat(&own.positions, 3), &edges),
-        );
-        for (p, q) in a.iter().zip(&b) {
-            assert!(math::hypot(p[0] - q[0], p[1] - q[1]) < 1e-3, "{p:?} {q:?}");
+    fn each_preset_lays_out_in_space_without_overlaps_and_with_depth() {
+        let input = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 150));
+        for preset in [Preset::Kosmeo, Preset::Stress, Preset::Springs] {
+            let result = to_end(&input, &space(preset));
+            let m = &result.measures;
+            assert_eq!(result.positions.len(), 180, "{preset:?}");
+            assert_eq!(m.node_overlaps, 0, "{preset:?}");
+            assert!(m.thickness > 0.4, "{preset:?}: {m:?}");
         }
     }
 
     #[test]
-    fn the_drawing_faced_is_classics_from_the_face_limit() {
-        let n = FACE_BELOW;
-        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, 2 * n));
-        let result = to_end(&mut crate::create(&input, &space(Start::Preset)).unwrap());
-        assert_eq!(result.chosen.start, Some("classic"));
-        assert_eq!(result.chosen.start_reason, Some("size"));
-        assert_eq!(result.measures.node_overlaps, 0);
+    fn kosmeo_starts_by_the_band() {
+        let small = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
+        let large = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 150));
+        let chosen = |input| to_end(input, &space(Preset::Kosmeo)).chosen;
+        let (small, large) = (chosen(&small), chosen(&large));
+        assert_eq!((small.start, small.area), (Some("pivot"), Some("one")));
+        assert_eq!((large.start, large.area), (Some("classic"), Some("floor")));
+        assert_eq!(large.start_reason, Some("size"));
     }
 
     #[test]
-    fn a_given_start_of_other_than_two_floats_per_node_is_refused() {
-        assert!(matches!(
-            crate::create(&input(), &space(Start::Given(vec![0.0; 180]))),
-            Err(LayoutError::LengthMismatch {
-                expected: 120,
-                got: 180,
-                ..
+    fn the_clearance_ends_clutter_a_classic_start_leaves() {
+        let input = GraphInput::new(100, kosmeo_test_graphs::gnm(100, 250));
+        let mut classic = kosmeo_multilevel::create(&input, &space(Preset::Classic)).unwrap();
+        while !classic.step(1_000).done {}
+        let (start, own) = (
+            classic.result().measures,
+            to_end(&input, &space(Preset::Kosmeo)).measures,
+        );
+        assert!(
+            own.node_edge * 4 < start.node_edge,
+            "{own:?} against {start:?}"
+        );
+        assert!(
+            own.edge_edge * 4 < start.edge_edge,
+            "{own:?} against {start:?}"
+        );
+    }
+
+    /// A scene of a random graph crowded into a small cube, only the clearance terms on.
+    fn crowded(seed: u64, side: f64) -> Scene3 {
+        let mut rng = Rng::new(seed);
+        let input = GraphInput::new(80, kosmeo_test_graphs::gnm(80, 160));
+        let p = (0..80)
+            .map(|_| std::array::from_fn(|_| rng.next_f64() * side))
+            .collect();
+        let mut w = [0.0; 8];
+        w[NODE] = 1.0;
+        w[NODE_EDGE] = 10.0;
+        w[EDGE_EDGE] = 100.0;
+        Scene3::new(Prepared::new(&input), p, w, 55.0)
+    }
+
+    /// The clearance terms of node `v`, every pair checked.
+    fn every_pair(scene: &Scene3, v: usize) -> f64 {
+        let (prepared, at) = (&scene.prepared, &scene.p);
+        let (radius, norm, length) = (&prepared.boxes.radius, &prepared.norm, scene.edge_length);
+        let node: f64 = (0..at.len())
+            .filter(|&u| u != v)
+            .map(|u| {
+                let gap = size(&sub(&at[v], &at[u])) - radius[v] - radius[u];
+                phi(gap.max(0.0), DELTA_NODE * length)
             })
-        ));
+            .sum();
+        let rim = |u: usize, [a, b]: [u32; 2]| {
+            let gap = point_segment(&at[u], &at[a as usize], &at[b as usize]) - radius[u];
+            phi(gap.max(0.0), DELTA_NODE_EDGE * length)
+        };
+        let mut near_edges = 0.0;
+        let mut edge_pairs = 0.0;
+        for &[a, b] in &prepared.edges {
+            let (a, b) = (a as usize, b as usize);
+            let own = a == v || b == v;
+            for u in (0..at.len()).filter(|&u| u != a && u != b) {
+                if own || u == v {
+                    near_edges += rim(u, [a, b].map(index));
+                }
+            }
+            if !own {
+                continue;
+            }
+            for &[from, to] in &prepared.edges {
+                let (from, to) = (from as usize, to as usize);
+                if from != a && from != b && to != a && to != b {
+                    let gap = segment_segment(&at[a], &at[b], &at[from], &at[to]);
+                    edge_pairs += phi(gap, DELTA_EDGE_EDGE * length);
+                }
+            }
+        }
+        node / norm.nodes + 10.0 * near_edges / norm.nodes + 100.0 * edge_pairs / norm.edges
     }
 
-    #[test]
-    fn a_run_stopped_while_facing_or_in_depth_ends_clean() {
-        let input = input();
-        for at in [0.3_f32, 0.97] {
-            let mut run = crate::create(&input, &space(Start::Preset)).unwrap();
-            while run.progress().fraction < at {
-                run.step(50);
-            }
-            run.finish();
-            assert!(run.step(1).done, "at {at}");
-            let result = run.result();
-            assert_eq!(result.measures.node_overlaps, 0, "at {at}");
-            assert!(result.chosen.stopped.is_some_and(|f| f >= at), "at {at}");
-            assert_eq!(
-                run.positions(),
-                &result.positions[..],
-                "at {at}: the last frame is the result"
+    fn assert_exact(scene: &Scene3) {
+        for v in 0..scene.p.len() {
+            let (grid, all) = (scene.score(v, |_| false).unwrap(), every_pair(scene, v));
+            assert!(
+                (grid - all).abs() <= 1e-9 * all.max(1.0),
+                "node {v}: {grid} against {all}"
             );
         }
+    }
+
+    #[test]
+    fn the_clearance_terms_equal_checking_every_pair_after_moves_and_a_rescale() {
+        for (seed, side) in [(1, 150.0), (2, 400.0), (3, 40.0)] {
+            let mut scene = crowded(seed, side);
+            assert_exact(&scene);
+            let mut rng = Rng::new(seed + 10);
+            for _ in 0..300 {
+                let v = rng.below(scene.p.len());
+                let old = scene.p[v];
+                scene.p[v] = std::array::from_fn(|axis| old[axis] + 60.0 * rng.next_f64() - 30.0);
+                if rng.next_f64() < 0.5 {
+                    scene.moved(v, old);
+                } else {
+                    scene.p[v] = old;
+                }
+            }
+            assert_exact(&scene);
+            scene.rescale(2.0 * volume(&scene.p), 0.0, f64::INFINITY);
+            assert_exact(&scene);
+        }
+    }
+
+    #[test]
+    fn a_node_without_pairs_does_not_wander_off() {
+        // stress has no centre term: node 40 has nothing to hold it while the run anneals
+        let input = GraphInput::new(41, kosmeo_test_graphs::gnm(40, 90));
+        let result = to_end(&input, &space(Preset::Stress));
+        let p: Vec<Point3> = result
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| q.map(f64::from))
+            .collect();
+        let c = mean(&p[..40]);
+        let farthest = p[..40]
+            .iter()
+            .map(|q| size(&sub(q, &c)))
+            .fold(0.0, f64::max);
+        assert!(size(&sub(&p[40], &c)) < 2.0 * farthest, "{:?}", p[40]);
+    }
+
+    #[test]
+    fn a_run_stopped_mid_way_ends_clean() {
+        let input = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 150));
+        let mut run = crate::create(&input, &space(Preset::Kosmeo)).unwrap();
+        while run.progress().fraction < 0.4 {
+            run.step(500);
+        }
+        run.finish();
+        assert!(run.step(1).done);
+        let result = run.result();
+        assert_eq!(result.measures.node_overlaps, 0);
+        assert!(result.chosen.stopped.is_some_and(|f| f >= 0.4));
+        assert_eq!(
+            run.positions(),
+            &result.positions[..],
+            "the last frame is the result"
+        );
     }
 
     #[test]
@@ -669,7 +1289,7 @@ mod tests {
             GraphInput::new(1, Vec::new()),
             GraphInput::new(19, Vec::new()),
         ] {
-            let mut run = crate::create(&input, &space(Start::Preset)).unwrap();
+            let mut run = crate::create(&input, &space(Preset::Kosmeo)).unwrap();
             assert_eq!(run.progress().fraction, 1.0);
             assert!(run.step(1).done);
             let result = run.result();
@@ -677,43 +1297,14 @@ mod tests {
             assert!(result.positions.iter().all(|x| x.is_finite()));
             assert_eq!(result.measures.node_overlaps, 0);
         }
-    }
-
-    #[test]
-    fn the_turn_faces_a_flat_shape_turned_in_space() {
-        // A flat shape tilted out of the plane: the turn found lays it back onto the plane, onto its own x and y
-        let front: Vec<Point> = (0..12)
-            .map(|i| {
-                let t = f64::from(i);
-                [math::cos(t) * 3.0 + t / 5.0, math::sin(t) * 2.0]
-            })
-            .collect();
-        let centre = mean(&front);
-        let front: Vec<Point> = front
-            .iter()
-            .map(|f| [f[0] - centre[0], f[1] - centre[1]])
-            .collect();
-        let (sine, cosine) = (math::sin(0.7), math::cos(0.7));
-        let (sine2, cosine2) = (math::sin(-1.1), math::cos(-1.1));
-        let shape: Vec<Point3> = front
-            .iter()
-            .map(|f| {
-                let tilted = [cosine * f[0], f[1], sine * f[0]];
-                [
-                    cosine2 * tilted[0] - sine2 * tilted[1],
-                    sine2 * tilted[0] + cosine2 * tilted[1],
-                    tilted[2],
-                ]
-            })
-            .collect();
-        let turn = facing(&shape, &front);
-        for (q, f) in shape.iter().zip(&front) {
-            let turned: Point3 = std::array::from_fn(|j| (0..3).map(|i| q[i] * turn[i][j]).sum());
-            assert!(
-                math::hypot(turned[0] - f[0], turned[1] - f[1]) < 1e-9,
-                "{turned:?} {f:?}"
-            );
-            assert!(turned[2].abs() < 1e-9, "{turned:?}");
-        }
+        // The components of a disconnected start sit side by side
+        let input = GraphInput::new(6, vec![[0, 1], [1, 2], [3, 4], [4, 5]]);
+        let prepared = Prepared::new(&input);
+        let p = packed(&prepared, pivot_mds3(&Graph::new(&input)));
+        assert!(
+            p[3..]
+                .iter()
+                .all(|q| q[0] > p[..3].iter().map(|q| q[0]).fold(f64::MIN, f64::max))
+        );
     }
 }

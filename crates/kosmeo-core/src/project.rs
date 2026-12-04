@@ -256,7 +256,7 @@ pub fn pull_outliers(p: &mut [Point]) {
 }
 
 /// How far along the way to a spot a far node tries to go, nearest the spot first.
-const TAIL_STEPS: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
+pub const TAIL_STEPS: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
 
 /// The tail fix: the far nodes [`pull_outliers`] would move are pulled in only as far as they go without a new
 /// crossing, a box on another box or a node on an edge. Each tries spots on the way to the circle's edge (radially)

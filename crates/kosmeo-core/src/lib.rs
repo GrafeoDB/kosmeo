@@ -27,6 +27,7 @@ pub mod error;
 pub mod geometry;
 pub mod graph;
 pub mod grid;
+pub mod grid3;
 pub mod hide;
 pub mod input;
 pub mod math;

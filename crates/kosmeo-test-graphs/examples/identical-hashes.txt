@@ -29,8 +29,11 @@ smooth-planar-gnm-60.txt c8c38cf9825da893
 classic-3d-gnm-1000.txt 451c14161e5e3a36
 classic-3d-clustered-1000.txt 45c403bee0279a2f
 multilevel-3d-clustered-1000.txt f5dff4549ad4cfa0
-kosmeo-3d-gnm-200.txt f2e82f219d9f197c
-kosmeo-3d-gnm-1000.txt b74a3759b4e1f972
+kosmeo-3d-gnm-40.txt b73cae6b69d3dbd2
+kosmeo-3d-gnm-200.txt 4c50f62e05b54380
+kosmeo-3d-gnm-1000.txt 2dc575e4a954f8aa
+stress-3d-gnm-100.txt 6eeedd62bd518ff5
+springs-3d-gnm-100.txt a30fba0243cff549
 tree-right-240.txt 49dcb23c4e881502
 focus-200.txt 752d27c902739e49
 grouped-200.txt ceaf1a802cb8e9fc

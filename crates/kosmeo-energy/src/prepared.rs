@@ -96,7 +96,7 @@ impl Prepared {
 /// PageRank as networkx computes it (damping 0.85, uniform start, dangling mass spread evenly, at most 100 iterations,
 /// stopping once the summed change is below `n * 1e-6`), divided by its maximum and raised to the fourth power. A graph
 /// without edges gets 1 everywhere, as the lab.
-pub(crate) fn importance(graph: &Graph, edge_count: usize) -> Vec<f64> {
+fn importance(graph: &Graph, edge_count: usize) -> Vec<f64> {
     if edge_count == 0 {
         return vec![1.0; graph.node_count()];
     }

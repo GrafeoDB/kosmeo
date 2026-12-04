@@ -6,7 +6,9 @@ use crate::budget::Budget;
 use crate::geometry::{Point, cross};
 use crate::graph::Graph;
 use crate::grid::{Grid, Rect, segment_rect};
+use crate::grid3::{Grid3, point_segment, segment_segment};
 use crate::math;
+use crate::measure::{EDGE_CLEARANCE, EDGE_EDGE_GAP};
 use crate::output::Measures;
 use crate::pairs::Pairs;
 
@@ -50,28 +52,6 @@ pub fn view(
     radius: &[f64],
     budget: &mut Budget,
 ) -> (u32, u32, usize) {
-    let mut separated = 0;
-    let (crossings, done) = view_crossings(p, edges, budget, &mut |first, second, _, depth| {
-        let ends = [first[0], first[1], second[0], second[1]];
-        let diameter = 2.0
-            * ends
-                .map(|v| radius[v as usize])
-                .into_iter()
-                .fold(0.0, f64::max);
-        separated += u32::from((depth[0] - depth[1]).abs() >= diameter);
-    });
-    (crossings, separated, done)
-}
-
-/// The crossings seen from the default camera, as [`view`] finds them, `(crossings, edges done)`: for each, `each`
-/// gets the two edges, per edge the share of the way along it where they cross, and per edge its depth there (one
-/// instance of the code for every caller, which keeps the WASM module small).
-pub fn view_crossings(
-    p: &[Point3],
-    edges: &[[u32; 2]],
-    budget: &mut Budget,
-    each: &mut dyn FnMut([u32; 2], [u32; 2], [f64; 2], [f64; 2]),
-) -> (u32, usize) {
     let rects: Vec<Rect> = edges
         .iter()
         .map(|&[a, b]| segment_rect(plane(&p[a as usize]), plane(&p[b as usize])))
@@ -83,7 +63,7 @@ pub fn view_crossings(
         .sum::<f64>()
         / rects.len().max(1) as f64;
     let grid = Grid::new(&rects, cell.max(1.0));
-    let mut crossings = 0;
+    let (mut crossings, mut separated) = (0, 0);
     let mut near = Vec::new();
     for (i, &rect) in rects.iter().enumerate() {
         near.clear();
@@ -99,7 +79,7 @@ pub fn view_crossings(
             },
         );
         if !budget.spend(seen) {
-            return (crossings, i);
+            return (crossings, separated, i);
         }
         near.sort_unstable();
         let first = edges[i];
@@ -124,23 +104,22 @@ pub fn view_crossings(
             let det = ab[0] * cd[1] - ab[1] * cd[0];
             let on_first = (ac[0] * cd[1] - ac[1] * cd[0]) / det;
             let on_second = (ac[0] * ab[1] - ac[1] * ab[0]) / det;
-            each(
-                first,
-                second,
-                [on_first, on_second],
-                [
-                    pa[2] + on_first * (pb[2] - pa[2]),
-                    pc[2] + on_second * (pd[2] - pc[2]),
-                ],
-            );
+            let depth =
+                (pa[2] + on_first * (pb[2] - pa[2]) - (pc[2] + on_second * (pd[2] - pc[2]))).abs();
+            let diameter = 2.0
+                * ends
+                    .map(|v| radius[v as usize])
+                    .into_iter()
+                    .fold(0.0, f64::max);
+            separated += u32::from(depth >= diameter);
         }
     }
-    (crossings, rects.len())
+    (crossings, separated, rects.len())
 }
 
 /// The eigenvalues and eigenvectors (the columns) of the symmetric 3 by 3 matrix `m`, by Jacobi rotations, largest
 /// off-diagonal entry first; the eigenvalues unordered. Square roots only, so the same bytes on every platform.
-pub fn eigen(mut m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+fn eigen(mut m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
     let mut vectors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     for _ in 0..50 {
         let (mut row, mut col, mut top) = (0, 1, m[0][1].abs());
@@ -285,10 +264,64 @@ pub fn sphere_overlaps_of(
     pairs
 }
 
+/// The clutter of a layout in space, `[nodes near edges, near edge pairs]`: node and edge pairs, the node not an end
+/// of the edge, where the node's sphere comes within `node_gap` of the edge; and edge pairs without a shared end that
+/// come within `edge_gap` of each other. Each candidate spends one check of `budget`; once it runs out, no further
+/// edge starts.
+pub fn clutter(
+    p: &[Point3],
+    edges: &[[u32; 2]],
+    radius: &[f64],
+    [node_gap, edge_gap]: [f64; 2],
+    budget: &mut Budget,
+) -> [u32; 2] {
+    let reach = radius.iter().copied().fold(0.0, f64::max) + node_gap;
+    let (mut nodes, mut lines) = (
+        Grid3::new(reach, p.len()),
+        Grid3::new(edge_gap, edges.len()),
+    );
+    for (v, q) in (0..).zip(p) {
+        nodes.insert(v, q, q);
+    }
+    for (e, &[a, b]) in (0..).zip(edges) {
+        lines.insert(e, &p[a as usize], &p[b as usize]);
+    }
+    let mut count = [0, 0];
+    let mut near = Vec::new();
+    for (i, &[a, b]) in edges.iter().enumerate() {
+        if budget.ran_out() {
+            break;
+        }
+        let (pa, pb) = (&p[a as usize], &p[b as usize]);
+        nodes.near(pa, pb, reach, &mut near);
+        for &v in &near {
+            count[0] += u32::from(
+                budget.spend(1)
+                    && v != a
+                    && v != b
+                    && point_segment(&p[v as usize], pa, pb) < radius[v as usize] + node_gap,
+            );
+        }
+        lines.near(pa, pb, edge_gap, &mut near);
+        for &j in near.iter().filter(|&&j| j as usize > i) {
+            let [c, d] = edges[j as usize];
+            count[1] += u32::from(
+                budget.spend(1)
+                    && a != c
+                    && a != d
+                    && b != c
+                    && b != d
+                    && segment_segment(pa, pb, &p[c as usize], &p[d as usize]) < edge_gap,
+            );
+        }
+    }
+    count
+}
+
 /// Measures a 3D layout at `p`: the view crossings, their separation in depth and the thickness, sphere overlaps (in
-/// `node_overlaps`), stress and the edge lengths as the plane measures take them (lengths in units of `edge_length`).
-/// The plane-only measures (crossings, angles, areas, captions, nodes on edges) stay at their empty values: no edges
-/// cross in space. Spends `budget` on the overlaps and the view; once it runs out the view's counts are extrapolated
+/// `node_overlaps`), the clutter in space at the plane measures' gaps (`node_edge`, `edge_edge`, see [`clutter`]),
+/// stress and the edge lengths as the plane measures take them (lengths in units of `edge_length`). The plane-only
+/// measures (crossings, angles, areas, captions) stay at their empty values: no edges cross in space. Spends `budget` on the overlaps and the view; once it runs out the view's counts are extrapolated
 /// from the share of edge pairs covered and [`Measures::partial`] is set.
 pub fn measure(
     p: &[Point3],
@@ -311,6 +344,15 @@ pub fn measure(
     m.node_overlaps =
         u32::try_from(sphere_overlaps(p, radius, &mut overlaps).len()).unwrap_or(u32::MAX);
     budget.reclaim(&overlaps);
+    let mut near = budget.split(0.5);
+    [m.node_edge, m.edge_edge] = clutter(
+        p,
+        &edges,
+        radius,
+        [EDGE_CLEARANCE, EDGE_EDGE_GAP],
+        &mut near,
+    );
+    budget.reclaim(&near);
     let (crossings, separated, done) = view(p, &edges, radius, budget);
     let covered = if done < edges.len() {
         let left = (edges.len() - done) as f64 / edges.len() as f64;
@@ -320,7 +362,7 @@ pub fn measure(
     };
     m.view_crossings = round_count(f64::from(crossings) / covered);
     m.depth_separated = round_count(f64::from(separated) / covered);
-    m.partial = overlaps.ran_out() || budget.ran_out();
+    m.partial = overlaps.ran_out() || near.ran_out() || budget.ran_out();
     m.thickness = narrow(thickness(p));
     if edges.is_empty() {
         return m;

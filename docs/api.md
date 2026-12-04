@@ -81,7 +81,7 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 - **`seed`**: deterministic, the same input and seed give the same positions.
 - **`dimensions`**: `Two` or `Three` (`classic` and `multilevel` for now); a 3D preset name is the 2D preset with `dimensions: 3`.
 - **`frame`** (WASM `frameWidth` and `frameHeight`): turns the layout's main axis onto the frame's long side and stretches it at most 1.09 towards the frame's aspect, so layouts fit the view as drawn.
-- **`start`**: the energy presets' start, by name in JS and Python: `"preset"` (the default, the preset's own), `"auto"` (`kosmeo`'s own: the start and annealing area by the graph's size, see [presets](presets.md)), `"spectral"`, `"planar"` or `"pivot"` (Pivot MDS refined by stress SGD); positions instead, `[x, y]` per node, as JS `startPositions` and Rust and Python `start` (`Start::Given`). `kosmeo` in 3D keeps them as its front view and gives them depth. A chosen start stays at every size, where a preset's own gives way to the pivot start from `exact_below` nodes up (`"auto"` keeps its pick). `chosen.start` reports `{ name, area, reason }` on the energy presets, `reason` `null` unless the start was `"auto"`.
+- **`start`**: the energy presets' start, by name in JS and Python: `"preset"` (the default, the preset's own), `"auto"` (`kosmeo`'s own: the start and annealing area by the graph's size, see [presets](presets.md)), `"spectral"`, `"planar"` or `"pivot"` (Pivot MDS refined by stress SGD); Rust and Python also take positions (`Start::Given`). A chosen start stays at every size, where a preset's own gives way to the pivot start from `exact_below` nodes up (`"auto"` keeps its pick). `chosen.start` reports `{ name, area, reason }` on the energy presets, `reason` `null` unless the start was `"auto"`.
 - **`previous`, `pinned`, `anchor`, `moveKind`**: a warm start for `classic`: pinned nodes keep their exact positions, new nodes start in rings around the anchor or beside their placed neighbours.
 - **`layering`** (`layered` and `stack`): `"auto"` (the default), `"longest-path"` or `"breadth"`. The longest path keeps every edge pointing down, after reversing the edges that close cycles; breadth puts each node at its hops from its component's root, so every edge stays within a layer or goes to the next. `"auto"` takes breadth when more than a tenth of the edges close cycles (the input carries no real direction), else the longest path; `chosen.layering` reports the one used. Past 20 virtual nodes per node (long edges split per layer), the ordering leaves long edges out and draws them straight. Rust `LayoutOptions::layering`, Python `layering=`.
 - **`place`**: `"all"` (the default) or `"new"`, incremental placement with `previous`: every node that has a previous position stays exactly where it was (bit for bit, in every frame and in `result()`, with `frame` and `pushCap` too), and only the new nodes are placed. They are seeded around the anchor or beside their placed neighbours and relax with `classic`'s forces on the whole graph without coarsening, at most 100 iterations (fewer when they settle, and fewer under a numeric `budget`). Until the relax is done, `positions()` shows each new node at its origin (the anchor, else its first kept neighbour, else its seed); the last frame and `result()` show the relaxed places, so a caller tweens the new nodes out from the origin while nothing else moves. Each new node is placed within 2 L of its origin (L the edge length), then moved apart from overlapping nodes, which can carry it further. Overlaps are cleared as far as the separation can within its pass limit, and the remaining count is reported in `measures` (`clash`, Rust `node_overlaps`). It works whatever layout drew the kept positions: a caller such as grafeo-ui calls `classic` with `place: "new"` after a `tree`, `circle` or any other layout, since the previous positions are only coordinates. `pinned` and `moveKind` change nothing with it. Refused with `Unsupported` on a preset not drawn as `classic` in 2D (in 3D, on `multilevel`, the layered presets, and the energy presets below `exactBelow`); with `OptionOutOfRange` (option `place`) without a `previous` position for any node; an unknown value is `UnknownName`. `chosen.place` (Python `chosen["place"]`) reports it. With `hide`, hidden nodes that have a previous position stay exactly there too, and new hidden nodes are placed at their visible neighbours' centre when the relax is done; `drawnReason` is `"hide: new nodes placed, the others kept (place: new)"` and `chosen.hide.relayout` is `null` (Python `None`), as no relayout contest runs. `hide: { node, edge }` keeps the caller's hidden types, unscored (`score` 0, as on a cold run); with hide `"auto"` and no types, an expansion may change the hidden type; pass the previous `hiddenTypes` to keep it.
@@ -98,26 +98,26 @@ What each layout does with each goal, from `presetDials` (honoured: applied as a
 
 `compactness` has one scale on every engine: 1 is the tightest the layout allows, 0 about nine times the area. The energy engine sets its size target from it, the force engine its room cap, the layered engine its L (from the largest node plus the edge gap at 1 to three times that at 0). Unset, a force layout sits at about 0.05 and a layered one at about 0.38 for nodes without a size, the `value` `presetDials` gives. On `layered`, the `cross` dial sets how long the crossing sweeps run: higher lowers crossings on most graphs, not on every one.
 
-| Goal | `classic`, `multilevel` | `kosmeo`, `stress`, `springs`, `focus`, `grouped` | `layered` | `tree` | `radial`, `balloon` | `circle` | `classic 3D`, `multilevel 3D` | `kosmeo 3D` | `orbit` | `stack`, `ball` | `cone`, `onion`, `bubble` | `islands` |
+| Goal | `classic`, `multilevel` | `kosmeo`, `stress`, `springs`, `focus`, `grouped` | `layered` | `tree` | `radial`, `balloon` | `circle` | `classic 3D`, `multilevel 3D` | `kosmeo 3D`, `stress 3D`, `springs 3D` | `orbit` | `stack`, `ball` | `cone`, `onion`, `bubble` | `islands` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `stress` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
-| `node` | fixed | honoured | fixed | fixed | fixed | fixed | fixed | fixed | fixed | fixed | fixed | fixed |
+| `node` | fixed | honoured | fixed | fixed | fixed | fixed | fixed | honoured | fixed | fixed | fixed | fixed |
 | `node_edge` | fixed | honoured | - | - | - | - | - | honoured | - | - | - | - |
 | `edge_edge` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
-| `label` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
-| `cross` | - | honoured | honoured | - | - | - | - | honoured | - | - | - | - |
-| `cross_angle` | - | honoured | - | - | fixed | - | - | honoured | - | - | - | - |
-| `angle` | - | honoured | - | - | fixed | - | - | honoured | - | - | - | - |
-| `fan` | - | honoured | - | - | fixed | - | - | honoured | - | - | - | - |
+| `label` | - | honoured | - | - | - | - | - | - | - | - | - | - |
+| `cross` | - | honoured | honoured | - | - | - | - | - | - | - | - | - |
+| `cross_angle` | - | honoured | - | - | fixed | - | - | - | - | - | - | - |
+| `angle` | - | honoured | - | - | fixed | - | - | - | - | - | - | - |
+| `fan` | - | honoured | - | - | fixed | - | - | - | - | - | - | - |
 | `length` | fixed | honoured | fixed | fixed | fixed | - | fixed | honoured | fixed | fixed | fixed | fixed |
 | `sibling` | - | honoured | - | fixed | fixed | - | - | honoured | - | - | fixed | - |
 | `centre` | - | honoured | - | fixed | fixed | - | - | honoured | fixed | - | - | - |
-| `shape` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
-| `stability` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
+| `shape` | - | honoured | - | - | - | - | - | - | - | - | - | - |
+| `stability` | - | honoured | - | - | - | - | - | - | - | - | - | - |
 | `depth` | - | - | - | - | - | - | - | - | - | - | - | - |
 | `anchor` | - | - | - | - | - | - | - | - | - | - | - | - |
 | `repel` | fixed | honoured | - | - | - | - | fixed | honoured | - | - | - | - |
-| `compactness` | honoured | honoured | honoured | honoured | honoured | honoured | honoured | - | - | honoured | honoured | - |
+| `compactness` | honoured | honoured | honoured | honoured | honoured | honoured | honoured | honoured | - | honoured | honoured | - |
 
 ## Force options (`classic`)
 

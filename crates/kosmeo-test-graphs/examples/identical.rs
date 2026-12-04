@@ -522,10 +522,14 @@ fn main() {
             index
         }));
     }
-    // `kosmeo` in 3D, the depth stage: facing its own 2D drawing (200 nodes) and `classic`'s (1,000)
-    for (name, nodes, edges) in [
-        ("kosmeo-3d-gnm-200.txt", 200_u32, gnm(200, 500)),
-        ("kosmeo-3d-gnm-1000.txt", 1_000, gnm(1_000, 4_000)),
+    // `kosmeo`, `stress` and `springs` in 3D, their energy annealed in space: `kosmeo` below the band (3D Pivot MDS)
+    // and above it (`classic`'s 3D result), `stress` and `springs` from 3D Pivot MDS
+    for (name, preset, nodes, edges) in [
+        ("kosmeo-3d-gnm-40.txt", "kosmeo", 40_u32, gnm(40, 80)),
+        ("kosmeo-3d-gnm-200.txt", "kosmeo", 200, gnm(200, 500)),
+        ("kosmeo-3d-gnm-1000.txt", "kosmeo", 1_000, gnm(1_000, 4_000)),
+        ("stress-3d-gnm-100.txt", "stress", 100, gnm(100, 250)),
+        ("springs-3d-gnm-100.txt", "springs", 100, gnm(100, 250)),
     ] {
         jobs.push(Box::new(move || {
             let mut index = String::new();
@@ -534,7 +538,7 @@ fn main() {
             let options = LayoutOptions {
                 dimensions: kosmeo::Dimensions::Three,
                 edge_length: 20.0,
-                ..LayoutOptions::named("kosmeo").expect("a known preset")
+                ..LayoutOptions::named(preset).expect("a known preset")
             };
             let input = GraphInput {
                 caption: Some(captions),
@@ -543,7 +547,7 @@ fn main() {
             let result = kosmeo::layout(&input, &options).expect("the case lays out");
             _ = writeln!(
                 index,
-                "{name} kosmeo {nodes} {:016x} dimensions=3 edgeLength=20",
+                "{name} {preset} {nodes} {:016x} dimensions=3 edgeLength=20",
                 hash(&result.positions)
             );
             index

@@ -5,7 +5,8 @@
 // and `key=value` options on their index line (JSON objects and comma lists included, for `hide`, `types` and the
 // type arrays). Run: node scripts/check-identical.ts DIR [ENTRY], ENTRY the build
 // to check (the WASM build `crates/bindings/wasm/pkg/kosmeo.js` unless given; `.../pkg/js/index.js` for the
-// plain-JavaScript build, `.../pkg/asset/index.js` for the entry with the module as a file). The cases run in one
+// plain-JavaScript build, `.../pkg/asset/index.js` for the entry with the module as a file, `.../pkg/energy/kosmeo.js`
+// for an engine entry, which runs only the cases of the presets it draws). The cases run in one
 // child process per core; with `KOSMEO_SHARD=k/n` set, this process runs only cases k, k + n, k + 2n and so on.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import { pathToFileURL } from "node:url";
 
 const [dir, entry = "crates/bindings/wasm/pkg/kosmeo.js"]: [string, string] = process.argv.slice(2);
 const cases = readFileSync(join(dir, "expected.txt"), "utf8").trim().split("\n");
-const verdict = (l: string) => l.startsWith("same") || l.startsWith("DIFFERENT");
+const verdict = (l: string) => l.startsWith("same") || l.startsWith("DIFFERENT") || l.startsWith("skipped");
 if (!process.env.KOSMEO_SHARD) {
   const shards = Math.min(availableParallelism(), cases.length);
   const results = await Promise.all(Array.from({ length: shards }, (_, k) => new Promise<[number, string[]]>((done) => {
@@ -34,7 +35,8 @@ if (!process.env.KOSMEO_SHARD) {
     console.error(`FAIL: ${failed.length} shard(s) failed between native and ${entry}`);
     process.exit(1);
   }
-  console.log(`ok: native and ${entry} give the same bytes`);
+  const skipped = results.flatMap(([, out]) => out).filter((l) => l.startsWith("skipped")).length;
+  console.log(`ok: native and ${entry} give the same bytes${skipped ? `, ${skipped} cases of other engines skipped` : ""}`);
   process.exit(0);
 }
 const [shard, shards] = process.env.KOSMEO_SHARD.split("/").map(Number);
@@ -46,6 +48,8 @@ const served = existsSync(wasmFile) && new Response(readFileSync(wasmFile), { he
 await kosmeo.default(served ? { module_or_path: served } : undefined);
 // Read after init(): the main entry binds its classes then
 const { Layout, Options } = kosmeo;
+// An engine entry runs the cases of the presets it draws, by their 2D or 3D name
+const drawn = new Set(kosmeo.presetNames().flatMap((p: { name: string; name3d: string | null }) => [p.name, p.name3d]));
 const fnv1a = (bytes: Uint8Array): string => {
   let hash = 0xcbf29ce484222325n;
   for (const byte of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
@@ -54,6 +58,10 @@ const fnv1a = (bytes: Uint8Array): string => {
 const failures: string[] = [];
 for (const line of cases.filter((_, i) => i % shards === shard)) {
   const [file, preset, nodes, expected, ...extras] = line.split(" ");
+  if (!drawn.has(preset)) {
+    console.log(`skipped  ${file}  ${preset} is drawn by another entry`);
+    continue;
+  }
   const [edgeText, rest] = readFileSync(join(dir, file), "utf8").split("captions\n");
   const [captionText, warmText = ""] = rest.split("previous\n");
   const [previousText = "", pinnedText = ""] = warmText.split("pinned\n");

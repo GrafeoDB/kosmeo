@@ -110,7 +110,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 - **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered; each a Cargo feature.
 - **Deterministic:** the same input and seed give the same positions, in every binding.
 - **Steppable:** `step(n)` for animated layouts and caller-side time caps; no engine reads a clock.
-- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly.
+- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` hold one engine each, in the same forms: 264, 183 and 232 KB gzipped, against 357 KB for every engine.
 
 ## Crates
 

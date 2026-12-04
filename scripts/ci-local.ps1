@@ -71,6 +71,10 @@ if ($Full) {
         Invoke-Check "node scripts/check-identical.ts target/identical"
         Invoke-Check "node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js"
         Invoke-Check "node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js"
+        # Each engine entry on the cases of the presets it draws
+        foreach ($Engine in @("energy", "force", "layered")) {
+            Invoke-Check "node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$Engine/kosmeo.js"
+        }
     } else {
         Write-Host "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     }

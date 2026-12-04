@@ -33,6 +33,58 @@
     "./asset": {
       "types": "./asset/index.d.ts",
       "default": "./asset/index.js"
+    },
+    "./energy": {
+      "types": "./energy/index.d.ts",
+      "default": "./energy/index.js"
+    },
+    "./energy/js": {
+      "types": "./energy/js/index.d.ts",
+      "default": "./energy/js/index.js"
+    },
+    "./energy/wasm": {
+      "types": "./energy/wasm.d.ts",
+      "default": "./energy/wasm.js"
+    },
+    "./energy/asset": {
+      "types": "./energy/asset/index.d.ts",
+      "default": "./energy/asset/index.js"
+    },
+    "./force": {
+      "types": "./force/index.d.ts",
+      "default": "./force/index.js"
+    },
+    "./force/js": {
+      "types": "./force/js/index.d.ts",
+      "default": "./force/js/index.js"
+    },
+    "./force/wasm": {
+      "types": "./force/wasm.d.ts",
+      "default": "./force/wasm.js"
+    },
+    "./force/asset": {
+      "types": "./force/asset/index.d.ts",
+      "default": "./force/asset/index.js"
+    },
+    "./layered": {
+      "types": "./layered/index.d.ts",
+      "default": "./layered/index.js"
+    },
+    "./layered/js": {
+      "types": "./layered/js/index.d.ts",
+      "default": "./layered/js/index.js"
+    },
+    "./layered/wasm": {
+      "types": "./layered/wasm.d.ts",
+      "default": "./layered/wasm.js"
+    },
+    "./layered/asset": {
+      "types": "./layered/asset/index.d.ts",
+      "default": "./layered/asset/index.js"
+    },
+    "./entries": {
+      "types": "./entries.d.ts",
+      "default": "./entries.js"
     }
   },
   "files": [
@@ -45,10 +97,18 @@
     "runner.js",
     "js/",
     "asset/",
+    "energy/",
+    "force/",
+    "layered/",
+    "entries.js",
+    "entries.d.ts",
     "LICENSE",
     "NOTICE"
   ],
   "sideEffects": [
-    "./js/kosmeo.js"
+    "./js/kosmeo.js",
+    "./energy/js/kosmeo.js",
+    "./force/js/kosmeo.js",
+    "./layered/js/kosmeo.js"
   ]
 }

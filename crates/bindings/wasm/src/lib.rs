@@ -80,7 +80,58 @@ impl KosmeoError {
 
 impl From<LayoutError> for KosmeoError {
     fn from(error: LayoutError) -> Self {
-        Self::new(error.code(), &error.to_string(), &error.fields())
+        let message = match error {
+            LayoutError::EngineNotEnabled { layout, feature } => {
+                format!(
+                    "the {layout} layout is drawn by {}; this is {ENTRY}",
+                    entries_with(feature)
+                )
+            }
+            _ => error.to_string(),
+        };
+        Self::new(error.code(), &message, &error.fields())
+    }
+}
+
+/// This build's entry in the npm package, from the engines it was built with (build-wasm builds each entry with its
+/// own features: `kosmeo/energy` with energy and multilevel).
+const ENTRY: &str = if cfg!(all(feature = "energy", feature = "layered")) {
+    "kosmeo"
+} else if cfg!(feature = "energy") {
+    "kosmeo/energy"
+} else if cfg!(feature = "layered") {
+    "kosmeo/layered"
+} else {
+    "kosmeo/force"
+};
+
+/// The package entries built with a feature of kosmeo.
+fn entries_with(feature: &str) -> &'static str {
+    match feature {
+        "energy" => "kosmeo/energy (or kosmeo, every engine)",
+        "multilevel" => "kosmeo/force, kosmeo/energy (or kosmeo, every engine)",
+        _ => "kosmeo/layered (or kosmeo, every engine)",
+    }
+}
+
+/// The feature of kosmeo whose engine draws `preset`, and whether this build has it.
+fn engine_feature(preset: Preset) -> (&'static str, bool) {
+    match preset.engine() {
+        EngineKind::Energy => ("energy", cfg!(feature = "energy")),
+        EngineKind::Multilevel => ("multilevel", cfg!(feature = "multilevel")),
+        EngineKind::Layered | EngineKind::Composite => ("layered", cfg!(feature = "layered")),
+    }
+}
+
+/// `EngineNotEnabled` for a preset this build doesn't draw.
+fn drawn(preset: Preset) -> Result<(), KosmeoError> {
+    match engine_feature(preset) {
+        (_, true) => Ok(()),
+        (feature, false) => Err(LayoutError::EngineNotEnabled {
+            layout: preset.name(),
+            feature,
+        }
+        .into()),
     }
 }
 
@@ -506,10 +557,11 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
 /// # Errors
 ///
 /// `UnknownPreset` for an unknown name, `InvalidOption` for `dimensions` other than 2 or 3, `Unsupported` for a preset
-/// that refuses the dimensions.
+/// that refuses the dimensions, `EngineNotEnabled` for a preset of an engine this entry doesn't hold.
 #[wasm_bindgen(js_name = presetDials)]
 pub fn preset_dials(name: &str, dimensions: Option<u32>) -> Result<JsValue, KosmeoError> {
     let defaults = LayoutOptions::named(name)?;
+    drawn(defaults.preset)?;
     let dimensions = match dimensions {
         None => defaults.dimensions,
         Some(2) => Dimensions::Two,
@@ -536,7 +588,8 @@ pub fn preset_dials(name: &str, dimensions: Option<u32>) -> Result<JsValue, Kosm
 ///
 /// # Errors
 ///
-/// `UnknownPreset` for an unknown name, `InvalidOption` for `dimensions` other than 2 or 3.
+/// `UnknownPreset` for an unknown name, `InvalidOption` for `dimensions` other than 2 or 3, `EngineNotEnabled` for a
+/// preset of an engine this entry doesn't hold.
 #[wasm_bindgen(js_name = layoutName)]
 pub fn layout_name(name: &str, dimensions: u32) -> Result<String, KosmeoError> {
     let dimensions = match dimensions {
@@ -544,14 +597,17 @@ pub fn layout_name(name: &str, dimensions: u32) -> Result<String, KosmeoError> {
         3 => Dimensions::Three,
         _ => return Err(KosmeoError::invalid("dimensions", "dimensions is 2 or 3")),
     };
-    Ok(Preset::parse(name)?.0.name_in(dimensions).to_owned())
+    let preset = Preset::parse(name)?.0;
+    drawn(preset)?;
+    Ok(preset.name_in(dimensions).to_owned())
 }
 
-/// Every preset as `{ name, name3d }`, `name3d` its 3D name or `null` where it keeps its name in 3D.
+/// Every preset this entry draws as `{ name, name3d }`, `name3d` its 3D name or `null` where it keeps its name in 3D.
 #[wasm_bindgen(js_name = presetNames)]
 pub fn preset_names() -> JsValue {
     let items: Vec<String> = Preset::ALL
         .iter()
+        .filter(|&&p| engine_feature(p).1)
         .map(|p| {
             let name3d = p.name_3d().map_or("null".to_owned(), quoted);
             format!("{{\"name\":{},\"name3d\":{name3d}}}", quoted(p.name()))
@@ -1069,5 +1125,37 @@ impl Finished {
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `kosmeo/entries` (entries.js, plain JavaScript) names the engine entry of every preset and 3D name as
+    /// `Preset::engine` does: `islands` runs classic 3D, but the energy crate builds it, so `kosmeo/energy` draws it.
+    #[test]
+    fn entry_of_follows_the_presets_engines() {
+        let listed: Vec<(&str, &str)> = include_str!("../entries.js")
+            .lines()
+            .filter_map(|line| {
+                let (name, entry) = line.trim().strip_suffix("\",")?.split_once(": \"")?;
+                Some((name, entry))
+            })
+            .collect();
+        let mut expected: Vec<(&str, &str)> = Preset::ALL
+            .iter()
+            .flat_map(|&p| {
+                [Some(p.name()), p.name_3d()]
+                    .into_iter()
+                    .flatten()
+                    .map(move |name| (name, p.engine().name()))
+            })
+            .collect();
+        assert_eq!(Preset::ALL.len(), 12);
+        let mut sorted = listed.clone();
+        sorted.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(sorted, expected);
     }
 }

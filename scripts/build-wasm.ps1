@@ -1,12 +1,13 @@
 # Build the kosmeo package: cargo with the `wasm` profile, wasm-bindgen-cli, a size gate, and the
 # .wasm inlined as base64 so consuming apps resolve no extra asset (design section 13). Then the
 # plain-JavaScript build for pages that refuse WebAssembly (wasm2js, into pkg\js) and the main
-# entry that switches between them.
+# entry that switches between them. Each entry is built so: every engine in the package root (`kosmeo`), and one
+# engine set each in energy\, force\ and layered\ (`kosmeo/energy` and so on), so an app loads only what it draws.
 #
 # Usage:
-#   .\scripts\build-wasm.ps1                      # all engines, into crates\bindings\wasm\pkg
+#   .\scripts\build-wasm.ps1                      # every entry, into crates\bindings\wasm\pkg
 #   .\scripts\build-wasm.ps1 -OutDir path         # another output directory
-#   .\scripts\build-wasm.ps1 -NoSizeGate          # report the size, apply no limit
+#   .\scripts\build-wasm.ps1 -NoSizeGate          # report the sizes, apply no limit
 #
 # Requirements: rustup target wasm32-unknown-unknown, wasm-bindgen-cli 0.2.130 (the version Cargo.toml pins),
 # Node.js with npx (binaryen's wasm2js, pinned below)
@@ -19,10 +20,15 @@ param(
 $ErrorActionPreference = "Stop"
 # A trailing separator would put .building and .old inside the package instead of beside it
 if ($OutDir -notmatch '^[A-Za-z]:[\\/]$') { $OutDir = $OutDir.TrimEnd('\', '/') }
-# Gzipped bytes the module may take: every engine in one module (Steven, 2026-12-01). Release prep splits the build
-# per engine (energy, multilevel, layered as features), so an app loads only what it uses
-# shortcut: raised from 320 KiB (327680) until the per-engine split; then the gate goes back to 320 KiB per entry
-$MaxGzip = 368640
+# The entries: folder in the package (empty for the root), kosmeo-wasm's features, and the gzipped bytes its module
+# may take. 320 KiB per engine entry; `kosmeo/energy` holds the force engine too (the energy crate uses it)
+# shortcut: the all-engines entry is gated at 360 KiB on its own, provisional until Steven rules on it or a lazy loader
+$Entries = @(
+    @{ Dir = ""; Features = "energy,multilevel,layered"; MaxGzip = 368640 },
+    @{ Dir = "energy"; Features = "energy,multilevel"; MaxGzip = 327680 },
+    @{ Dir = "force"; Features = "multilevel"; MaxGzip = 327680 },
+    @{ Dir = "layered"; Features = "layered"; MaxGzip = 327680 }
+)
 # binaryen for wasm2js, from npm so it runs the same on every platform
 $Binaryen = "binaryen@132.0.0"
 $JsFeatures = @("--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals")
@@ -33,76 +39,84 @@ $FinalDir = $OutDir
 $OutDir = "$FinalDir.building"
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 
-Write-Host "Building WASM (profile: wasm)"
-cargo build --target wasm32-unknown-unknown --profile wasm -p kosmeo-wasm
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $Target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
 $WasmFile = Join-Path $Target "wasm32-unknown-unknown\wasm\kosmeo_wasm.wasm"
+$JsTarget = Join-Path $Target "js"
 
-Write-Host "  wasm-bindgen..."
-if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
-New-Item -ItemType Directory -Force $OutDir | Out-Null
-wasm-bindgen --target web --out-dir $OutDir --out-name kosmeo $WasmFile
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-# -Os after wasm-bindgen: 18 KB less gzipped and 45 % less raw (most of the inlined text); it keeps IEEE semantics,
-# and the identical check proves the bytes. Features come from the module's own target_features section
-Write-Host "  wasm-opt -Os..."
-$Bg = Join-Path $OutDir "kosmeo_bg.wasm"
-npx -y -p $Binaryen wasm-opt $Bg -Os -o $Bg
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# One entry into its folder: the WASM build (inlined, and as a file in asset\), the plain-JS build in js\, and the
+# entry files over them
+function Build-Entry([string]$Dest, [string]$Features, [int]$MaxGzip, [string]$Name) {
+    Write-Host "Building WASM: $Name (features $Features, profile wasm)"
+    cargo build --target wasm32-unknown-unknown --profile wasm -p kosmeo-wasm --no-default-features --features $Features
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$Wasm = Join-Path $OutDir "kosmeo_bg.wasm"
-# .NET resolves relative paths against the process folder, not PowerShell's current location
-$Raw = [System.IO.File]::ReadAllBytes((Resolve-Path $Wasm).Path)
-$Buffer = New-Object System.IO.MemoryStream
-# Windows PowerShell 5.1 lacks SmallestSize, so there it reads slightly above gzip -9: the gate is stricter, not looser
-$Level = if ([Enum]::GetNames([System.IO.Compression.CompressionLevel]) -contains "SmallestSize") { "SmallestSize" } else { "Optimal" }
-$Gzip = New-Object System.IO.Compression.GZipStream($Buffer, [System.IO.Compression.CompressionLevel]$Level)
-$Gzip.Write($Raw, 0, $Raw.Length); $Gzip.Close()
-$Bytes = $Buffer.ToArray().Length
-Write-Host "  size: $($Raw.Length) bytes, $Bytes gzipped"
-if (-not $NoSizeGate -and $Bytes -gt $MaxGzip) {
-    Write-Host "Error: $Bytes gzipped bytes is over the $MaxGzip limit"
-    exit 1
+    Write-Host "  wasm-bindgen..."
+    New-Item -ItemType Directory -Force $Dest | Out-Null
+    wasm-bindgen --target web --out-dir $Dest --out-name kosmeo $WasmFile
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    # -Os after wasm-bindgen: 18 KB less gzipped and 45 % less raw (most of the inlined text); it keeps IEEE semantics,
+    # and the identical check proves the bytes. Features come from the module's own target_features section
+    Write-Host "  wasm-opt -Os..."
+    $Wasm = Join-Path $Dest "kosmeo_bg.wasm"
+    npx -y -p $Binaryen wasm-opt $Wasm -Os -o $Wasm
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    # .NET resolves relative paths against the process folder, not PowerShell's current location
+    $Raw = [System.IO.File]::ReadAllBytes((Resolve-Path $Wasm).Path)
+    $Buffer = New-Object System.IO.MemoryStream
+    # Windows PowerShell 5.1 lacks SmallestSize, so there it reads slightly above gzip -9: the gate is stricter, not looser
+    $Level = if ([Enum]::GetNames([System.IO.Compression.CompressionLevel]) -contains "SmallestSize") { "SmallestSize" } else { "Optimal" }
+    $Gzip = New-Object System.IO.Compression.GZipStream($Buffer, [System.IO.Compression.CompressionLevel]$Level)
+    $Gzip.Write($Raw, 0, $Raw.Length); $Gzip.Close()
+    $Bytes = $Buffer.ToArray().Length
+    Write-Host "  size: $($Raw.Length) bytes, $Bytes gzipped (limit $MaxGzip)"
+    if (-not $NoSizeGate -and $Bytes -gt $MaxGzip) {
+        Write-Host "Error: ${Wasm}: $Bytes gzipped bytes is over the $MaxGzip limit"
+        exit 1
+    }
+
+    # The glue as wasm-bindgen wrote it, beside the module, for the asset form (a fetched .wasm instead of the inlined one)
+    $AssetDir = Join-Path $Dest "asset"
+    New-Item -ItemType Directory -Force $AssetDir | Out-Null
+    Copy-Item (Join-Path $Dest "kosmeo.js"), (Join-Path $Dest "kosmeo.d.ts"), $Wasm $AssetDir
+
+    Write-Host "  inlining the module..."
+    python scripts/inline_wasm.py $Dest
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "  the plain-JS build (wasm2js)..."
+    # No SIMD (wasm2js has none) and no later features: RUSTFLAGS replaces the +simd128 of .cargo/config.toml
+    $SavedTarget = $env:CARGO_TARGET_DIR
+    $SavedFlags = $env:RUSTFLAGS
+    $env:RUSTFLAGS = "-C target-cpu=mvp"
+    $env:CARGO_TARGET_DIR = $JsTarget
+    cargo build --target wasm32-unknown-unknown --profile wasm -p kosmeo-wasm --no-default-features --features $Features
+    $Status = $LASTEXITCODE
+    $env:RUSTFLAGS = $SavedFlags
+    $env:CARGO_TARGET_DIR = $SavedTarget
+    if ($Status -ne 0) { exit $Status }
+    $JsDir = Join-Path $Dest "js"
+    New-Item -ItemType Directory -Force $JsDir | Out-Null
+    # The precompiled standard library marks reference types in the feature section, which would make wasm-bindgen
+    # expect an externref table the MVP build doesn't have (and wasm2js takes only one table): drop the section
+    npx -y -p $Binaryen wasm-opt (Join-Path $JsTarget "wasm32-unknown-unknown\wasm\kosmeo_wasm.wasm") @JsFeatures --strip-target-features -o (Join-Path $JsDir "stripped.wasm")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    wasm-bindgen --target bundler --out-dir $JsDir --out-name kosmeo (Join-Path $JsDir "stripped.wasm")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    # The precompiled standard library uses these post-MVP features; wasm2js lowers them
+    npx -y -p $Binaryen wasm2js (Join-Path $JsDir "kosmeo_bg.wasm") -O2 @JsFeatures -o (Join-Path $JsDir "kosmeo_bg.wasm.js")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    python scripts/build_js.py $Dest
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    # Types for the raw module, which is inlined and not shipped
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Dest "kosmeo_bg.wasm.d.ts")
 }
 
-# The glue as wasm-bindgen wrote it, beside the module, for `kosmeo/asset` (a fetched .wasm instead of the inlined one)
-$AssetDir = Join-Path $OutDir "asset"
-New-Item -ItemType Directory -Force $AssetDir | Out-Null
-Copy-Item (Join-Path $OutDir "kosmeo.js"), (Join-Path $OutDir "kosmeo.d.ts"), $Wasm $AssetDir
-
-Write-Host "  inlining the module..."
-python scripts/inline_wasm.py $OutDir
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Write-Host "Building the plain-JS build (wasm2js)"
-# No SIMD (wasm2js has none) and no later features: RUSTFLAGS replaces the +simd128 of .cargo/config.toml
-$JsTarget = Join-Path $Target "js"
-$SavedTarget = $env:CARGO_TARGET_DIR
-$SavedFlags = $env:RUSTFLAGS
-$env:RUSTFLAGS = "-C target-cpu=mvp"
-$env:CARGO_TARGET_DIR = $JsTarget
-cargo build --target wasm32-unknown-unknown --profile wasm -p kosmeo-wasm
-$Status = $LASTEXITCODE
-$env:RUSTFLAGS = $SavedFlags
-$env:CARGO_TARGET_DIR = $SavedTarget
-if ($Status -ne 0) { exit $Status }
-$JsDir = Join-Path $OutDir "js"
-New-Item -ItemType Directory -Force $JsDir | Out-Null
-# The precompiled standard library marks reference types in the feature section, which would make wasm-bindgen
-# expect an externref table the MVP build doesn't have (and wasm2js takes only one table): drop the section
-npx -y -p $Binaryen wasm-opt (Join-Path $JsTarget "wasm32-unknown-unknown\wasm\kosmeo_wasm.wasm") @JsFeatures --strip-target-features -o (Join-Path $JsDir "stripped.wasm")
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-wasm-bindgen --target bundler --out-dir $JsDir --out-name kosmeo (Join-Path $JsDir "stripped.wasm")
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-# The precompiled standard library uses these post-MVP features; wasm2js lowers them
-npx -y -p $Binaryen wasm2js (Join-Path $JsDir "kosmeo_bg.wasm") -O2 @JsFeatures -o (Join-Path $JsDir "kosmeo_bg.wasm.js")
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-python scripts/build_js.py $OutDir
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Copy-Item "crates\bindings\wasm\package.json", "LICENSE", "NOTICE" $OutDir
-# Types for the raw module, which is inlined and not shipped
-Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "kosmeo_bg.wasm.d.ts")
+foreach ($Entry in $Entries) {
+    $Dest = if ($Entry.Dir) { Join-Path $OutDir $Entry.Dir } else { $OutDir }
+    $Name = if ($Entry.Dir) { "kosmeo/$($Entry.Dir)" } else { "kosmeo" }
+    Build-Entry $Dest $Entry.Features $Entry.MaxGzip $Name
+}
+Copy-Item "crates\bindings\wasm\package.json", "crates\bindings\wasm\entries.js", "crates\bindings\wasm\entries.d.ts", "LICENSE", "NOTICE" $OutDir
 
 if (Test-Path "$FinalDir.old") { Remove-Item -Recurse -Force "$FinalDir.old" }
 $Swapped = $false

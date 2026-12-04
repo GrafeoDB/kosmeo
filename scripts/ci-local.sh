@@ -68,11 +68,15 @@ if have cargo-deny; then cargo deny check; else echo "cargo-deny not found; skip
 if [[ $FULL -eq 1 ]]; then
     step "wasm package"
     if node_modern && have wasm-bindgen && rustup target list --installed | grep -q wasm32-unknown-unknown; then
-        if fresh "$PKG" crates/kosmeo* crates/bindings/wasm/src crates/bindings/wasm/Cargo.toml Cargo.toml Cargo.lock             scripts/build-wasm.sh scripts/build_js.py scripts/inline_wasm.py; then
+        if fresh "$PKG" crates/kosmeo* crates/bindings/wasm/src crates/bindings/wasm/Cargo.toml crates/bindings/wasm/*.js crates/bindings/wasm/*.ts crates/bindings/wasm/package.json Cargo.toml Cargo.lock             scripts/build-wasm.sh scripts/build_js.py scripts/inline_wasm.py; then
             echo "package is newer than its sources; build skipped, size gate on the built package"
             ./scripts/build-wasm.sh --size-only
         else
+            # Every entry (four WASM builds and four plain-JS builds): the engine entries share the facade, the
+            # core and the bindings, so a change to one entry's sources alone is rare
+            BUILD_START=$(date +%s)
             ./scripts/build-wasm.sh
+            echo "wasm package built in $(( $(date +%s) - BUILD_START )) s"
         fi
     fi
     if node_modern && fresh target/js-checks.ok crates/bindings/wasm/pkg scripts docs recipes; then
@@ -92,6 +96,10 @@ if [[ $FULL -eq 1 ]]; then
         node scripts/check-identical.ts target/identical
         node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
         node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js
+        # Each engine entry on the cases of the presets it draws
+        for engine in energy force layered; do
+            node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$engine/kosmeo.js
+        done
         # The site's gallery and stage
         node --test scripts/gallery.test.mjs scripts/stage.test.mjs
         touch target/js-checks.ok

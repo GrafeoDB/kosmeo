@@ -89,6 +89,10 @@ jobs:
           node scripts/check-identical.ts target/identical
           node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
           node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js
+          # Each engine entry on the cases of the presets it draws
+          for engine in energy force layered; do
+            node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$engine/kosmeo.js
+          done
 
   python:
     name: Python package (${{ matrix.python }})

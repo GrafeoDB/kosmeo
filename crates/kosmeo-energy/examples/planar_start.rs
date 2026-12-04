@@ -1,5 +1,5 @@
 //! The Rust planar start against the lab's (design section 5). On the seven lab graphs (`planar_lab.txt`, exported
-//! from the lab with its starts and its results) it lays out `kosmeo`, `tight`, `compact` and `smooth` from the Rust
+//! from the lab with its starts and its results) it lays out `kosmeo` (at its own compactness and at 1), `compact` and `smooth` from the Rust
 //! start and, for reference, from the lab's own start, and prints crossings, overlaps, nodes on edges, stress and time
 //! against the lab's. Then the start alone on generated graphs (gnm and clustered, four edges per node) at 100, 300
 //! and 999 nodes: its crossings and time.
@@ -18,11 +18,12 @@ use kosmeo_energy::prepared::Prepared;
 use kosmeo_energy::start::planar::planar;
 use kosmeo_test_graphs::{clustered, gnm};
 
-const PRESETS: [(Preset, bool); 4] = [
-    (Preset::Kosmeo, true),
-    (Preset::Tight, true),
-    (Preset::Compact, false),
-    (Preset::Smooth, false),
+/// Per preset: its compactness when not its own (the lab's `tight` is `kosmeo` at 1), and whether its start is centred.
+const PRESETS: [(Preset, Option<f32>, bool); 4] = [
+    (Preset::Kosmeo, None, true),
+    (Preset::Kosmeo, Some(1.0), true),
+    (Preset::Compact, None, false),
+    (Preset::Smooth, None, false),
 ];
 
 /// One lab graph: the input, the lab's starts (centred, plain) with their crossings, and per preset the lab's
@@ -152,7 +153,11 @@ fn main() {
         println!("| --- | --- | --- | --- | --- | ---: | --- |");
         let mut misses = 0;
         for graph in &graphs {
-            for (k, &(preset, centred)) in PRESETS.iter().enumerate() {
+            for (k, &(preset, compactness, centred)) in PRESETS.iter().enumerate() {
+                let options = LayoutOptions {
+                    compactness: compactness.or(LayoutOptions::preset(preset).compactness),
+                    ..LayoutOptions::preset(preset)
+                };
                 let (x, overlaps, on_edges, stress) = graph.results[k];
                 let lab_start = &graph.starts[usize::from(!centred)].1;
                 let given = LayoutOptions {
@@ -162,10 +167,10 @@ fn main() {
                             .flat_map(|q| [q[0] as f32, q[1] as f32])
                             .collect(),
                     ),
-                    ..LayoutOptions::preset(preset)
+                    ..options.clone()
                 };
                 let (from_lab, _) = run(&graph.input, &given);
-                let (own, seconds) = run(&graph.input, &LayoutOptions::preset(preset));
+                let (own, seconds) = run(&graph.input, &options);
                 let cell = |m: &kosmeo_core::Measures| {
                     format!(
                         "{} / {} / {} / {:.3}",
@@ -177,7 +182,11 @@ fn main() {
                 println!(
                     "| {} | {} | {x} / {overlaps} / {on_edges} / {stress:.3} | {} | {} | {seconds:.2} | {} |",
                     graph.name,
-                    preset.name(),
+                    if compactness.is_some() {
+                        "kosmeo at 1"
+                    } else {
+                        preset.name()
+                    },
                     cell(&from_lab.measures),
                     cell(&own.measures),
                     if ok { "yes" } else { "no" }

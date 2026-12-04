@@ -715,6 +715,19 @@ fn preset_dials<'py>(
         .collect()
 }
 
+/// The name a layout goes by in these dimensions, from its 2D or its 3D name: `layout_name("tree", 3)` is `"cone"`,
+/// `layout_name("cone", 2)` is `"tree"`; a layout without a 3D name keeps its name. Raises `ValueError` for an unknown
+/// name or `dimensions` other than 2 or 3, with `code` and `detail`.
+#[pyfunction(name = "layout_name")]
+fn layout_name(name: &str, dimensions: u32) -> PyResult<&'static str> {
+    let dimensions = match dimensions {
+        2 => Dimensions::Two,
+        3 => Dimensions::Three,
+        _ => return Err(invalid("dimensions", "dimensions is 2 or 3".to_owned())),
+    };
+    Ok(Preset::parse(name).map_err(to_py)?.0.name_in(dimensions))
+}
+
 /// The options of `preset`, or of `engine`'s neutral preset without one; a preset another engine draws is refused.
 fn named(preset: Option<&str>, engine: Option<&str>) -> PyResult<LayoutOptions> {
     let Some(engine) = engine else {
@@ -737,6 +750,7 @@ fn named(preset: Option<&str>, engine: Option<&str>) -> PyResult<LayoutOptions> 
 fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(layout_graph, module)?)?;
     module.add_function(wrap_pyfunction!(preset_dials, module)?)?;
+    module.add_function(wrap_pyfunction!(layout_name, module)?)?;
     module.add(
         "PRESETS",
         Preset::ALL.iter().map(|p| p.name()).collect::<Vec<_>>(),

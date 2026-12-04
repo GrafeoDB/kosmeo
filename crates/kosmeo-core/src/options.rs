@@ -101,8 +101,6 @@ named_enum! {
         Classic = "classic",
         /// The two-phase energy at the default weights, compactness 0.5. The default preset.
         Kosmeo = "kosmeo",
-        /// The two-phase energy at compactness 1.
-        Tight = "tight",
         /// The two-phase energy from the spectral start: short edges, length dial 1, crossing dial 0.35.
         Spectral = "spectral",
         /// Two-phase with lighter crossings and no centre term, compactness 0.67.
@@ -140,7 +138,6 @@ impl Preset {
     pub fn engine(self) -> EngineKind {
         match self {
             Self::Kosmeo
-            | Self::Tight
             | Self::Spectral
             | Self::Compact
             | Self::Smooth
@@ -1038,6 +1035,13 @@ mod tests {
         assert_eq!(
             LayoutOptions::named("bloom"),
             Err(LayoutError::UnknownPreset("bloom".into()))
+        );
+        // A removed preset names what replaces it
+        let gone = LayoutOptions::named("tight").unwrap_err();
+        assert_eq!(gone, LayoutError::UnknownPreset("tight".into()));
+        assert!(
+            gone.to_string()
+                .contains("removed: use kosmeo with compactness 1")
         );
     }
 

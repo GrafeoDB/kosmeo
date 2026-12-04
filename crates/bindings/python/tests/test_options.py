@@ -104,6 +104,14 @@ def test_focus_and_grouped_lay_out_below_1000_nodes_and_report_what_they_chose()
     assert kosmeo.layout(4, EDGES, "grouped", dimensions=3)["drawn_as"] == "islands"
 
 
+def test_layout_name_maps_between_the_2d_and_3d_names():
+    assert kosmeo.layout_name("tree", 3) == "cone"
+    assert kosmeo.layout_name("cone", 2) == "tree"
+    assert kosmeo.layout_name("kosmeo", 3) == "kosmeo"
+    with pytest.raises(ValueError, match="dimensions"):
+        kosmeo.layout_name("tree", 4)
+
+
 def coded(raised):
     """The `code` and `detail` kosmeo sets on the exceptions it raises."""
     attributes = vars(raised.value)
@@ -124,6 +132,9 @@ def test_errors_carry_a_code_and_their_values():
     with pytest.raises(ValueError) as invalid:
         kosmeo.layout(4, EDGES, "classic", hide_relayout=3)
     assert coded(invalid) == ("InvalidOption", {"option": "hide_relayout"})
+    with pytest.raises(ValueError, match="use kosmeo with compactness 1") as removed:
+        kosmeo.layout(4, EDGES, "tight")
+    assert coded(removed) == ("UnknownPreset", {"name": "tight"})
     with pytest.raises(ValueError) as out_of_range:
         kosmeo.layout(4, EDGES, "focus", main_node=19)
     code, detail = coded(out_of_range)

@@ -64,6 +64,10 @@ Feature complete (for now) and initial polish
 - **Large force layouts stop at the work budget**: `classic` and `multilevel` plan `"auto"` across their levels, coarse levels first, so a run that fits the budget keeps its positions (9,001 nodes at 4 edges per node fit) and a 20,000-node graph ends at about 92,000,000 evaluations instead of running every level to its cap. A large numeric `budget` restores the old behaviour.
 - **Every refusal happens at create**: `step` and `result` never fail for a run that started; a sweep of accepted option sets on every preset checks it in the tests and in `check-options.ts`.
 
+### Removed
+
+- **`tight` is gone**: `kosmeo` with `compactness: 1` gives the same look.
+
 ### Fixed
 
 - **Results no longer end with overlapping nodes when the projection runs out of budget**: a cut-short projection finishes with box-only passes within the same budget (springs and spectral at 999 nodes: 7 to 84 overlaps before, 0 now).

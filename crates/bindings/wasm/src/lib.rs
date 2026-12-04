@@ -27,7 +27,7 @@ use std::fmt::Write as _;
 
 use kosmeo::{
     Chosen, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
-    LayoutOptions, Switch, Term, WorkBudget,
+    LayoutOptions, Preset, Switch, Term, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -523,6 +523,35 @@ pub fn preset_dials(name: &str, dimensions: Option<u32>) -> Result<JsValue, Kosm
         })
         .collect();
     Ok(json_parse(&format!("[{}]", items.join(","))))
+}
+
+/// The name a layout goes by in these dimensions, from its 2D or its 3D name: `layoutName("tree", 3)` is `"cone"`,
+/// `layoutName("cone", 2)` is `"tree"`; a layout without a 3D name keeps its name.
+///
+/// # Errors
+///
+/// `UnknownPreset` for an unknown name, `InvalidOption` for `dimensions` other than 2 or 3.
+#[wasm_bindgen(js_name = layoutName)]
+pub fn layout_name(name: &str, dimensions: u32) -> Result<String, KosmeoError> {
+    let dimensions = match dimensions {
+        2 => Dimensions::Two,
+        3 => Dimensions::Three,
+        _ => return Err(KosmeoError::invalid("dimensions", "dimensions is 2 or 3")),
+    };
+    Ok(Preset::parse(name)?.0.name_in(dimensions).to_owned())
+}
+
+/// Every preset as `{ name, name3d }`, `name3d` its 3D name or `null` where it keeps its name in 3D.
+#[wasm_bindgen(js_name = presetNames)]
+pub fn preset_names() -> JsValue {
+    let items: Vec<String> = Preset::ALL
+        .iter()
+        .map(|p| {
+            let name3d = p.name_3d().map_or("null".to_owned(), quoted);
+            format!("{{\"name\":{},\"name3d\":{name3d}}}", quoted(p.name()))
+        })
+        .collect();
+    json_parse(&format!("[{}]", items.join(",")))
 }
 
 /// `hide` as the engine takes it: the names resolved through `types`.

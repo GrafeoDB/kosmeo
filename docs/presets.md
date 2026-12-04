@@ -8,7 +8,6 @@ Every layout here is a preset: a named set of predefined options on the same API
 | --- | --- |
 | `kosmeo` | The default energy layout: weighted terms for crossings, clearances, angles, siblings, centre and shape |
 | `classic` | The classic force-directed look |
-| `tight` | Energy preset tuned for tight drawings |
 | `spectral` | Short edges; lays out on its own from a spectral start |
 | `compact` | Energy preset tuned for compact drawings |
 | `smooth` | Energy preset tuned for smooth drawings |
@@ -52,7 +51,7 @@ In 3D, `edgeLength` is the edge length and `size` the sphere radius. Captions ar
 
 ## Sizes
 
-The energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`, `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit (`springs` below `exact_below`, see above).
+The energy presets (`kosmeo`, `spectral`, `compact`, `smooth`, `stress`, `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit (`springs` below `exact_below`, see above).
 
 Inside the energy engine `exact_below` also ends the exact mode: from there up stress compares each node's edges plus 50 pivots instead of every pair, and the presets start from Pivot MDS (a `start: "planar"` the caller chose stays planar). Raising `exact_below` above 1,000 keeps larger graphs on the energy engine in exact mode, with a hop table of 2 n² bytes (18 MB at 3,000 nodes).
 

@@ -103,9 +103,9 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 
 ## Features
 
-- **Presets:** `kosmeo`, `classic` (the classic force-directed look), `tight`, `spectral` (short edges), `compact`, `smooth`, `stress` (drawn distances follow hop distances), `springs` (spring forces from a spectral start) and `multilevel` (spring-electrical forces on a coarsened hierarchy).
+- **Presets:** `kosmeo`, `classic` (the classic force-directed look), `spectral` (short edges), `compact`, `smooth`, `stress` (drawn distances follow hop distances), `springs` (spring forces from a spectral start) and `multilevel` (spring-electrical forces on a coarsened hierarchy).
 - **Structured layouts:** `layered`, `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group) in 2D below 1,000 nodes, slow above a few hundred nodes.
-- **Sizes:** the energy presets (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one.
+- **Sizes:** the energy presets (`kosmeo`, `spectral`, `compact`, `smooth`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one.
 - **Runs without blocking:** `runLayout` steps a layout in slices on the main thread, in a Worker or in Node, with frames, abort and resume, and gives the same result bytes as a direct run.
 - **A work budget:** `budget` ("auto", or a number of work units: force evaluations on the force presets, annealing moves on the energy ones) bounds the work the same way on every machine; large force layouts stop at it, coarse levels first.
 - **Adding nodes:** `place: "new"` adds nodes to a drawn layout without moving the others; each new node lands within 2 edge lengths of its anchor.

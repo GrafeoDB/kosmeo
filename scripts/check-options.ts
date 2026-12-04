@@ -218,6 +218,10 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   expect("presetDials takes a 3D name, without weights off the energy presets but with the compactness the default equals", cone.slice(0, -1).every((d: { value: unknown }) => d.value === null) && typeof cone.at(-1).value === "number" && cone[1].goal === "node" && cone[1].status === "fixed");
   expect("presetDials refuses an energy preset in 3D", throws(() => kosmeo.presetDials("kosmeo", 3), /dimensions/));
   expect("presetDials refuses an unknown name", throws(() => kosmeo.presetDials("nope"), /nope/));
+  expect("layoutName maps between the 2D and 3D names", kosmeo.layoutName("tree", 3) === "cone" && kosmeo.layoutName("cone", 2) === "tree" && kosmeo.layoutName("cone", 3) === "cone" && kosmeo.layoutName("kosmeo", 3) === "kosmeo");
+  expect("layoutName refuses an unknown name and other dimensions", throws(() => kosmeo.layoutName("nope", 2), /nope/) && throws(() => kosmeo.layoutName("tree", 4), /dimensions/));
+  const names = kosmeo.presetNames();
+  expect("presetNames lists every preset with its 3D name or null", names.length === 15 && names.find((p: { name: string }) => p.name === "circle").name3d === "ball" && names.find((p: { name: string }) => p.name === "kosmeo").name3d === null);
   const full = new Options();
   full.preset = "spectral";
   full.exactBelow = 3;
@@ -341,6 +345,8 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const wrong = caught(make("classic", (o) => (o.hideRelayout = 3)));
   expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "hideRelayout");
   expect("an unknown preset says its name", caught(make("bloom")).detail?.name === "bloom");
+  const tight = caught(make("tight"));
+  expect("the removed tight names its replacement", kosmeoError(tight, "UnknownPreset") && /use kosmeo with compactness 1/.test(tight.message));
   const main = caught(make("focus", (o) => (o.mainNode = 19)));
   expect("mainNode past the last node is refused", kosmeoError(main, "OptionOutOfRange") && main.detail.option === "main_node");
   const weight = caught(make("focus", (o) => (o.ringWeight = -3)));
@@ -603,7 +609,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
 {
   // A sweep: accepted option sets on every preset, to the end and result(), never throw; a refusal comes at create
   const presets = [
-    "classic", "kosmeo", "tight", "spectral", "compact", "smooth", "stress", "multilevel", "springs", "focus", "layered",
+    "classic", "kosmeo", "spectral", "compact", "smooth", "stress", "multilevel", "springs", "focus", "layered",
     "tree", "radial", "balloon", "grouped", "circle", "orbit", "stack", "cone", "onion", "bubble", "islands", "ball",
   ];
   const sets: Record<string, unknown>[] = [

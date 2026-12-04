@@ -34,7 +34,7 @@ Starts a layout and hands back the engine, so the caller drives `step(n)` itself
 | Engine | A unit | `auto` | A number |
 | --- | --- | --- | --- |
 | Force (`classic`, `multilevel`, 2D and 3D) | One force evaluation: each Barnes-Hut node-body pair, plus one per node and one per edge, each iteration | `AUTO_UNITS`, 92,000,000: what 9,001 nodes at 4 edges per node spend, so a run that fits keeps the layout it had without a budget and larger graphs stop at it | Checked between iterations: a run may pass it by the one iteration that crossed it |
-| Energy (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`, `focus`, `grouped`) | One annealing move | The schedule as set (`steps_per_node`) | The schedule shortened to the most moves per node that fit; below one move per node, the run stops at it |
+| Energy (`kosmeo`, `spectral`, `compact`, `smooth`, `stress`, `focus`, `grouped`) | One annealing move | The schedule as set (`steps_per_node`) | The schedule shortened to the most moves per node that fit; below one move per node, the run stops at it |
 | Layered (`tree`, `layered`, `radial`, `balloon`, `circle`) | None: placed at create | Accepted | `Unsupported` |
 
 The force engine plans the budget across its levels, coarse levels first and few iterations on the finest, again at each level's start from the units actually spent, so a cut run is the best layout for that work rather than a converged run stopped halfway. Graphs that converge sooner stop sooner. Small graphs run 4 candidates; each gets an equal share of what is left when it starts. In the 2.5D mode the budget is the whole call's: the whole graph's layout and the relayouts of the visible part share what is left the same way. `max_iterations` stays a hard cap per level; whichever limit comes first applies. For the behaviour before the budget, pass a large number.
@@ -67,7 +67,7 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | --- | --- |
 | `GraphInput` | The graph: `GraphInput::new(node_count, edges)` with edges as `[[from, to], ...]` index pairs |
 | `LayoutOptions` | `LayoutOptions::preset(Preset)` or `LayoutOptions::default()`; fields for seed, dimensions, compactness, frame, start, dials and more |
-| `Preset` | The named presets: `Kosmeo`, `Classic`, `Tight`, `Spectral`, `Compact`, `Smooth`, `Stress`, `Multilevel`, `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`, `Focus`, `Grouped` (2D, below 1,000 nodes) (plus the planned `Springs`) |
+| `Preset` | The named presets: `Kosmeo`, `Classic`, `Spectral`, `Compact`, `Smooth`, `Stress`, `Multilevel`, `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`, `Focus`, `Grouped` (2D, below 1,000 nodes) (plus the planned `Springs`) |
 | `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>` |
 | `LayoutResult` | `positions` (a pair per node in 2D), `drawn_as`, `drawn_reason`, `chosen` (engine and routing, `place`, and what the layout chose on its own: the focus node and rings of `focus`, the group source and count of `grouped`, the work against the `budget`, `classic`'s `gravity`), `group_bounds` (`grouped`: a box per group), `group` (`grouped`: each node's group, the index of its box), and the `measures` |
 | `LayoutError` | See [Errors](#errors) |
@@ -98,7 +98,7 @@ What each layout does with each goal, from `presetDials` (honoured: applied as a
 
 `compactness` has one scale on every engine: 1 is the tightest the layout allows, 0 about nine times the area. The energy engine sets its size target from it, the force engine its room cap, the layered engine its L (from the largest node plus the edge gap at 1 to three times that at 0). Unset, a force layout sits at about 0.05 and a layered one at about 0.38 for nodes without a size, the `value` `presetDials` gives. On `layered`, the `cross` dial sets how long the crossing sweeps run: higher lowers crossings on most graphs, not on every one.
 
-| Goal | `classic`, `multilevel` | `kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`, `springs`, `focus`, `grouped` | `layered` | `tree` | `radial`, `balloon` | `circle` | `classic 3D`, `multilevel 3D` | `orbit` | `stack`, `ball` | `cone`, `onion`, `bubble` | `islands` |
+| Goal | `classic`, `multilevel` | `kosmeo`, `spectral`, `compact`, `smooth`, `stress`, `springs`, `focus`, `grouped` | `layered` | `tree` | `radial`, `balloon` | `circle` | `classic 3D`, `multilevel 3D` | `orbit` | `stack`, `ball` | `cone`, `onion`, `bubble` | `islands` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `stress` | - | honoured | - | - | - | - | - | - | - | - | - |
 | `node` | fixed | honoured | fixed | fixed | fixed | fixed | fixed | fixed | fixed | fixed | fixed |

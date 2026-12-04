@@ -7,6 +7,10 @@
 #   ./scripts/ci-local.sh            # quick: everything except the WASM and Python package builds
 #   ./scripts/ci-local.sh --quick    # same as no flag
 #   ./scripts/ci-local.sh --full     # everything CI runs
+#
+# --full rebuilds the WASM package only when a Rust crate (other than the Python binding) or a build
+# script is newer than it, and reruns its checks and the site's node tests only when the package or a
+# check script is newer than their last pass (target/js-checks.ok; delete it to force them).
 
 set -euo pipefail
 # Every path below is relative to the repository root
@@ -28,6 +32,9 @@ node_modern() {
     have node || return 1
     node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)'
 }
+# True when the file $1 exists and is newer than every file under the other paths
+fresh() { [[ -e $1 ]] && [[ -z $(find "${@:2}" -type f -newer "$1" -print -quit) ]]; }
+PKG=crates/bindings/wasm/pkg/kosmeo.js
 
 step "check: cargo fmt --check"
 cargo fmt --all -- --check
@@ -58,7 +65,15 @@ if have cargo-deny; then cargo deny check; else echo "cargo-deny not found; skip
 if [[ $FULL -eq 1 ]]; then
     step "wasm package"
     if node_modern && have wasm-bindgen && rustup target list --installed | grep -q wasm32-unknown-unknown; then
-        ./scripts/build-wasm.sh
+        if fresh "$PKG" crates/kosmeo* crates/bindings/wasm/src crates/bindings/wasm/Cargo.toml Cargo.toml Cargo.lock             scripts/build-wasm.sh scripts/build_js.py scripts/inline_wasm.py; then
+            echo "package is newer than its sources; build skipped"
+        else
+            ./scripts/build-wasm.sh
+        fi
+    fi
+    if node_modern && fresh target/js-checks.ok crates/bindings/wasm/pkg scripts docs; then
+        echo "package, check scripts and site unchanged since their last pass; JS checks skipped"
+    elif node_modern && [[ -e $PKG ]]; then
         node scripts/check-wasm.ts
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
         node scripts/check-fallback.ts
@@ -73,6 +88,9 @@ if [[ $FULL -eq 1 ]]; then
         node scripts/check-identical.ts target/identical
         node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
         node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js
+        # The site's gallery and stage
+        node --test scripts/gallery.test.mjs scripts/stage.test.mjs
+        touch target/js-checks.ok
     else
         echo "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     fi

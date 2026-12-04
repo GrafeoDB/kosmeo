@@ -20,7 +20,7 @@
 //!
 //! A layout with no preset named uses `kosmeo`; `classic` is the classic force-directed look. Layouts with a
 //! 3D form of their own also answer to a 3D name, an alias for the 2D preset in 3D (`ball` is `circle` with
-//! `dimensions: 3`); a caller may use either. The energy presets (`kosmeo`, `tight`, `spectral`, `compact`,
+//! `dimensions: 3`); a caller may use either. The energy presets (`kosmeo`, `spectral`, `compact`,
 //! `smooth`, `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the
 //! force engine with `classic`'s forces, so above that size these presets give `classic`'s layout. `focus` and
 //! `grouped` stay on the energy engine at every size: it draws them below 1,000 nodes and refuses them from there

@@ -182,22 +182,52 @@ fn main() {
         ("classic", "clustered", 1_000, clustered(1_000, 4_000).edges),
         ("multilevel", "gnm", 1_000, gnm(1_000, 4_000)),
     ];
-    let mut index = String::new();
+    let mut rng = kosmeo_core::rng::Rng::new(13);
+    let tree: Vec<[u32; 2]> = (1..300_u32)
+        .map(|v| [u32::try_from(rng.below(v as usize)).expect("below v"), v])
+        .collect();
+    let dag: Vec<[u32; 2]> = (0..450)
+        .filter_map(|_| {
+            let (a, b) = (rng.below(300), rng.below(300));
+            (a != b).then(|| {
+                [
+                    u32::try_from(a.min(b)).expect("small"),
+                    u32::try_from(a.max(b)).expect("small"),
+                ]
+            })
+        })
+        .collect();
+    let mut rng = kosmeo_core::rng::Rng::new(17);
+    let mut planned: Vec<[u32; 2]> = (1..200_u32)
+        .map(|v| [u32::try_from(rng.below(v as usize)).expect("below v"), v])
+        .collect();
+    for _ in 0..40 {
+        let (a, b) = (rng.below(200), rng.below(200));
+        if a != b {
+            planned.push([a, b].map(|x| u32::try_from(x).expect("small")));
+        }
+    }
+    let dir = dir.as_str();
+    let mut jobs: Vec<Box<dyn FnOnce() -> String + Send + '_>> = Vec::new();
     for (preset, family, nodes, edges) in cases {
-        let captions = captions_of(nodes);
-        let name = format!("{preset}-{family}-{nodes}.txt");
-        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
-        let input = GraphInput {
-            caption: Some(captions),
-            ..GraphInput::new(nodes, edges)
-        };
-        let options = LayoutOptions::named(preset).expect("a known preset");
-        let result = kosmeo::layout(&input, &options).expect("the case lays out");
-        _ = writeln!(
-            index,
-            "{name} {preset} {nodes} {:016x}",
-            hash(&result.positions)
-        );
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let captions = captions_of(nodes);
+            let name = format!("{preset}-{family}-{nodes}.txt");
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(nodes, edges)
+            };
+            let options = LayoutOptions::named(preset).expect("a known preset");
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            _ = writeln!(
+                index,
+                "{name} {preset} {nodes} {:016x}",
+                hash(&result.positions)
+            );
+            index
+        }));
     }
     // The warm cases, from a cold classic layout of a 300-node graph
     let (nodes, extra) = (300_u32, 20_u32);
@@ -237,57 +267,46 @@ fn main() {
         ),
     ];
     for (name, count, edges, previous, pinned, anchor, edge_length) in warm_cases {
-        let captions = captions_of(count);
-        write_case(
-            &format!("{dir}/{name}"),
-            &edges,
-            &captions,
-            Some(&previous),
-            pinned.as_deref(),
-        );
-        let defaults = LayoutOptions::named("classic").expect("a known preset");
-        let options = LayoutOptions {
-            previous: Some(previous),
-            pinned,
-            anchor,
-            edge_length: edge_length.unwrap_or(defaults.edge_length),
-            ..defaults
-        };
-        let input = GraphInput {
-            caption: Some(captions),
-            ..GraphInput::new(count, edges)
-        };
-        let result = kosmeo::layout(&input, &options).expect("the case lays out");
-        let mut extras = String::new();
-        if let Some(anchor) = anchor {
-            _ = write!(extras, " anchor={anchor}");
-        }
-        if let Some(length) = edge_length {
-            _ = write!(extras, " edgeLength={length}");
-        }
-        _ = writeln!(
-            index,
-            "{name} classic {count} {:016x}{extras}",
-            hash(&result.positions)
-        );
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let captions = captions_of(count);
+            write_case(
+                &format!("{dir}/{name}"),
+                &edges,
+                &captions,
+                Some(&previous),
+                pinned.as_deref(),
+            );
+            let defaults = LayoutOptions::named("classic").expect("a known preset");
+            let options = LayoutOptions {
+                previous: Some(previous),
+                pinned,
+                anchor,
+                edge_length: edge_length.unwrap_or(defaults.edge_length),
+                ..defaults
+            };
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(count, edges)
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            let mut extras = String::new();
+            if let Some(anchor) = anchor {
+                _ = write!(extras, " anchor={anchor}");
+            }
+            if let Some(length) = edge_length {
+                _ = write!(extras, " edgeLength={length}");
+            }
+            _ = writeln!(
+                index,
+                "{name} classic {count} {:016x}{extras}",
+                hash(&result.positions)
+            );
+            index
+        }));
     }
     // The layered engine: `tree` both ways, `radial`, `balloon` and `circle` on a random recursive tree, `layered`
     // and `circle` on a random DAG
-    let mut rng = kosmeo_core::rng::Rng::new(13);
-    let tree: Vec<[u32; 2]> = (1..300_u32)
-        .map(|v| [u32::try_from(rng.below(v as usize)).expect("below v"), v])
-        .collect();
-    let dag: Vec<[u32; 2]> = (0..450)
-        .filter_map(|_| {
-            let (a, b) = (rng.below(300), rng.below(300));
-            (a != b).then(|| {
-                [
-                    u32::try_from(a.min(b)).expect("small"),
-                    u32::try_from(a.max(b)).expect("small"),
-                ]
-            })
-        })
-        .collect();
     for (name, preset, edges, style) in [
         (
             "tree-tidy-300.txt",
@@ -308,30 +327,36 @@ fn main() {
         ("onion-300.txt", "onion", &tree, None),
         ("bubble-300.txt", "bubble", &tree, None),
     ] {
-        let captions = captions_of(300);
-        write_case(&format!("{dir}/{name}"), edges, &captions, None, None);
-        let defaults = LayoutOptions::named(preset).expect("a known preset");
-        let options = LayoutOptions {
-            tree_style: style.unwrap_or(defaults.tree_style),
-            ..defaults
-        };
-        let input = GraphInput {
-            caption: Some(captions),
-            ..GraphInput::new(300, edges.clone())
-        };
-        let result = kosmeo::layout(&input, &options).expect("the case lays out");
-        let extras = style.map_or(String::new(), |s| format!(" treeStyle={}", s.name()));
-        _ = writeln!(
-            index,
-            "{name} {preset} 300 {:016x}{extras}",
-            hash(&result.positions)
-        );
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let captions = captions_of(300);
+            write_case(&format!("{dir}/{name}"), edges, &captions, None, None);
+            let defaults = LayoutOptions::named(preset).expect("a known preset");
+            let options = LayoutOptions {
+                tree_style: style.unwrap_or(defaults.tree_style),
+                ..defaults
+            };
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(300, edges.clone())
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            let extras = style.map_or(String::new(), |s| format!(" treeStyle={}", s.name()));
+            _ = writeln!(
+                index,
+                "{name} {preset} 300 {:016x}{extras}",
+                hash(&result.positions)
+            );
+            index
+        }));
     }
     // `circle` with the lift on (`circleLift`): the nodes an edge skims moved off the ring
-    {
+    let tree = &tree;
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
         let name = "circle-lift-tree-300.txt";
         let captions = captions_of(300);
-        write_case(&format!("{dir}/{name}"), &tree, &captions, None, None);
+        write_case(&format!("{dir}/{name}"), tree, &captions, None, None);
         let options = LayoutOptions {
             circle_lift: true,
             ..LayoutOptions::named("circle").expect("a known preset")
@@ -346,9 +371,11 @@ fn main() {
             "{name} circle 300 {:016x} circleLift=true",
             hash(&result.positions)
         );
-    }
+        index
+    }));
     // Leaf stacking: `tree` and `radial` on a folder-like tree (a root, 6 folders of 5 to 40 files, one subfolder)
-    {
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
         let mut edges: Vec<[u32; 2]> = (1..=6).map(|f| [0, f]).collect();
         edges.push([1, 7]);
         let mut next = 8_u32;
@@ -382,11 +409,13 @@ fn main() {
                 hash(&result.positions)
             );
         }
-    }
+        index
+    }));
     // ---- 2.5D (track C): `hide` on a 300-node graph with node types A, B, C (node v has type v % 3) and edge types
     // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (scoring layout, then the visible part),
     // and node type B hidden over the cold classic layout as `previous` (the warm start under the hide cap).
-    {
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
         let (nodes, edges) = (300_u32, gnm(300, 900));
         let node_type: Vec<u32> = (0..nodes).map(|v| v % 3).collect();
         let edge_type: Vec<u32> = (0..900_u32).map(|e| 3 + e % 2).collect();
@@ -463,11 +492,13 @@ fn main() {
                 hash(&result.positions)
             );
         }
-    }
+        index
+    }));
     // ---- end of 2.5D (track C)
     // ---- planar start (track F): `kosmeo` (the centred planar start) and `compact` (the plain one) on a lab-size
     // graph with no start passed, so each platform computes the start itself.
-    {
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
         let (nodes, edges) = (60_u32, gnm(60, 120));
         for preset in ["kosmeo", "compact"] {
             let name = format!("{preset}-planar-gnm-{nodes}.txt");
@@ -485,11 +516,13 @@ fn main() {
                 hash(&result.positions)
             );
         }
-    }
+        index
+    }));
     // ---- end of planar start (track F)
     // ---- Track D (3D on the force engine): `classic` with `dimensions: 3` on gnm 1,000 / 4,000, three floats a node;
     // edge length 20 against the default radius 7, so the room growth and the sphere projection both run ----
-    {
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
         let (nodes, edges) = (1_000_u32, gnm(1_000, 4_000));
         let captions = captions_of(nodes);
         let name = "classic-3d-gnm-1000.txt";
@@ -509,34 +542,40 @@ fn main() {
             "{name} classic {nodes} {:016x} dimensions=3 edgeLength=20",
             hash(&result.positions)
         );
-    }
+        index
+    }));
     // 3D on clustered 1,000 / 4,000 too: `classic` (what grafeo-ui shows in 3D) and `multilevel`, whose spring forces
     // walk the Barnes-Hut tree per node, the path the containment guard changed
     for preset in ["classic", "multilevel"] {
-        let nodes = 1_000_u32;
-        let edges = clustered(1_000, 4_000).edges;
-        let captions = captions_of(nodes);
-        let name = format!("{preset}-3d-clustered-1000.txt");
-        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
-        let options = LayoutOptions {
-            dimensions: kosmeo::Dimensions::Three,
-            edge_length: 20.0,
-            ..LayoutOptions::named(preset).expect("a known preset")
-        };
-        let input = GraphInput {
-            caption: Some(captions),
-            ..GraphInput::new(nodes, edges)
-        };
-        let result = kosmeo::layout(&input, &options).expect("the case lays out");
-        _ = writeln!(
-            index,
-            "{name} {preset} {nodes} {:016x} dimensions=3 edgeLength=20",
-            hash(&result.positions)
-        );
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let nodes = 1_000_u32;
+            let edges = clustered(1_000, 4_000).edges;
+            let captions = captions_of(nodes);
+            let name = format!("{preset}-3d-clustered-1000.txt");
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let options = LayoutOptions {
+                dimensions: kosmeo::Dimensions::Three,
+                edge_length: 20.0,
+                ..LayoutOptions::named(preset).expect("a known preset")
+            };
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(nodes, edges)
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            _ = writeln!(
+                index,
+                "{name} {preset} {nodes} {:016x} dimensions=3 edgeLength=20",
+                hash(&result.positions)
+            );
+            index
+        }));
     }
     // ---- End of track D ----
     // `tree` in a wide frame turned to grow right (`treeDirection: auto`): a path of 120 with a leaf on each
-    {
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
         let mut edges: Vec<[u32; 2]> = (0..119).map(|v| [v, v + 1]).collect();
         edges.extend((0..120).map(|v| [v, 120 + v]));
         let name = "tree-right-240.txt";
@@ -562,20 +601,12 @@ fn main() {
             "{name} tree 240 {:016x} frameWidth=1280 frameHeight=800",
             hash(&result.positions)
         );
-    }
+        index
+    }));
     // ---- Track B: focus and grouped (energy engine) ----
     // One graph for both: a random recursive tree on 200 nodes plus 40 chords. `grouped` takes its communities (the
     // case file carries no groups); `focus` its top node by PageRank and rings by hops.
-    let mut rng = kosmeo_core::rng::Rng::new(17);
-    let mut planned: Vec<[u32; 2]> = (1..200_u32)
-        .map(|v| [u32::try_from(rng.below(v as usize)).expect("below v"), v])
-        .collect();
-    for _ in 0..40 {
-        let (a, b) = (rng.below(200), rng.below(200));
-        if a != b {
-            planned.push([a, b].map(|x| u32::try_from(x).expect("small")));
-        }
-    }
+    let planned = &planned;
     // The 3D forms on the same graph: `islands` is `grouped` in 3D, `orbit` is `focus`
     for (name, preset) in [
         ("focus-200.txt", "focus"),
@@ -583,19 +614,23 @@ fn main() {
         ("islands-200.txt", "islands"),
         ("orbit-200.txt", "orbit"),
     ] {
-        let captions = captions_of(200);
-        write_case(&format!("{dir}/{name}"), &planned, &captions, None, None);
-        let input = GraphInput {
-            caption: Some(captions),
-            ..GraphInput::new(200, planned.clone())
-        };
-        let options = LayoutOptions::named(preset).expect("a known preset");
-        let result = kosmeo::layout(&input, &options).expect("the case lays out");
-        _ = writeln!(
-            index,
-            "{name} {preset} 200 {:016x}",
-            hash(&result.positions)
-        );
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let captions = captions_of(200);
+            write_case(&format!("{dir}/{name}"), planned, &captions, None, None);
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(200, planned.clone())
+            };
+            let options = LayoutOptions::named(preset).expect("a known preset");
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            _ = writeln!(
+                index,
+                "{name} {preset} 200 {:016x}",
+                hash(&result.positions)
+            );
+            index
+        }));
     }
     // ---- end of track B ----
     // The work budget (T1): `budget: "auto"` named on a force preset, and a small number that cuts the run, so the
@@ -614,40 +649,45 @@ fn main() {
             kosmeo::WorkBudget::Units(2_000_000),
         ),
     ] {
-        let captions = captions_of(1_000);
-        write_case(&format!("{dir}/{name}"), &family, &captions, None, None);
-        let input = GraphInput {
-            caption: Some(captions),
-            ..GraphInput::new(1_000, family)
-        };
-        let options = LayoutOptions {
-            budget,
-            ..LayoutOptions::named(preset).expect("a known preset")
-        };
-        let result = kosmeo::layout(&input, &options).expect("the case lays out");
-        let used = result
-            .chosen
-            .budget
-            .expect("a force run reports its budget");
-        assert_eq!(
-            used.cut,
-            budget != kosmeo::WorkBudget::Auto,
-            "{name}: {used:?}"
-        );
-        let extra = match budget {
-            kosmeo::WorkBudget::Auto => "auto".to_owned(),
-            kosmeo::WorkBudget::Units(units) => units.to_string(),
-        };
-        _ = writeln!(
-            index,
-            "{name} {preset} 1000 {:016x} budget={extra}",
-            hash(&result.positions)
-        );
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let captions = captions_of(1_000);
+            write_case(&format!("{dir}/{name}"), &family, &captions, None, None);
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(1_000, family)
+            };
+            let options = LayoutOptions {
+                budget,
+                ..LayoutOptions::named(preset).expect("a known preset")
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            let used = result
+                .chosen
+                .budget
+                .expect("a force run reports its budget");
+            assert_eq!(
+                used.cut,
+                budget != kosmeo::WorkBudget::Auto,
+                "{name}: {used:?}"
+            );
+            let extra = match budget {
+                kosmeo::WorkBudget::Auto => "auto".to_owned(),
+                kosmeo::WorkBudget::Units(units) => units.to_string(),
+            };
+            _ = writeln!(
+                index,
+                "{name} {preset} 1000 {:016x} budget={extra}",
+                hash(&result.positions)
+            );
+            index
+        }));
     }
     // ---- `place: "new"`: 20 new nodes around node 0 of the 300-node graph above, every other node kept exactly, from
     // the cold classic layout; then the same with node type B hidden (types as in the 2.5D cases, the new nodes A and B
     // in turn), from the classic layout with B hidden ----
-    {
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
         let (nodes, extra) = (300_u32, 20_u32);
         let edges = gnm(nodes, 900);
         let mut grown = edges.clone();
@@ -727,9 +767,10 @@ fn main() {
                 hash(&result.positions)
             );
         }
-    }
+        index
+    }));
     // grafeo-ui's 2D view: `classic` framed, with pixel sizes and captions (the frame turn of a force run)
-    {
+    jobs.push(Box::new(move || { let mut index = String::new();
         let name = "classic-home-framed-34.txt";
         write_case(
             &format!("{dir}/{name}"),
@@ -757,7 +798,14 @@ fn main() {
             hash(&result.positions),
             sizes.join(",")
         );
-    }
+    index }));
+    let index: String = std::thread::scope(|scope| {
+        let running: Vec<_> = jobs.into_iter().map(|job| scope.spawn(job)).collect();
+        running
+            .into_iter()
+            .map(|run| run.join().expect("every case lays out"))
+            .collect()
+    });
     std::fs::write(format!("{dir}/expected.txt"), &index).expect("the directory exists");
     print!("{index}");
 }

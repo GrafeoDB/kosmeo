@@ -105,6 +105,10 @@ opt-level = 3
 [profile.dev]
 opt-level = 1
 
+# Dependencies optimised in dev and test builds: the crate's own code stays quick to rebuild
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.bench]
 lto = "thin"
 codegen-units = 1

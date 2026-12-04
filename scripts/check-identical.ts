@@ -5,12 +5,39 @@
 // and `key=value` options on their index line (JSON objects and comma lists included, for `hide`, `types` and the
 // type arrays). Run: node scripts/check-identical.ts DIR [ENTRY], ENTRY the build
 // to check (the WASM build `crates/bindings/wasm/pkg/kosmeo.js` unless given; `.../pkg/js/index.js` for the
-// plain-JavaScript build, `.../pkg/asset/index.js` for the entry with the module as a file).
+// plain-JavaScript build, `.../pkg/asset/index.js` for the entry with the module as a file). The cases run in one
+// child process per core; with `KOSMEO_SHARD=k/n` set, this process runs only cases k, k + n, k + 2n and so on.
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [dir, entry = "crates/bindings/wasm/pkg/kosmeo.js"]: [string, string] = process.argv.slice(2);
+const cases = readFileSync(join(dir, "expected.txt"), "utf8").trim().split("\n");
+const verdict = (l: string) => l.startsWith("same") || l.startsWith("DIFFERENT");
+if (!process.env.KOSMEO_SHARD) {
+  const shards = Math.min(availableParallelism(), cases.length);
+  const results = await Promise.all(Array.from({ length: shards }, (_, k) => new Promise<[number, string[]]>((done) => {
+    const child = spawn(process.execPath, process.argv.slice(1), { env: { ...process.env, KOSMEO_SHARD: `${k}/${shards}` } });
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    child.stderr.on("data", (chunk) => (out += chunk));
+    child.on("close", (code) => done([code ?? 1, out.trim().split("\n")]));
+  })));
+  // Back in case order: shard k printed cases k, k + n, ...
+  for (let i = 0; i < cases.length; i++)
+    console.log(results[i % shards][1].filter(verdict)[Math.floor(i / shards)] ?? `MISSING  ${cases[i].split(" ")[0]}`);
+  const failed = results.filter(([code]) => code !== 0);
+  for (const [, out] of failed) console.error(out.filter((l) => !verdict(l)).join("\n"));
+  if (failed.length) {
+    console.error(`FAIL: ${failed.length} shard(s) failed between native and ${entry}`);
+    process.exit(1);
+  }
+  console.log(`ok: native and ${entry} give the same bytes`);
+  process.exit(0);
+}
+const [shard, shards] = process.env.KOSMEO_SHARD.split("/").map(Number);
 const kosmeo = await import(pathToFileURL(resolve(entry)).href);
 // kosmeo/asset fetches the .wasm beside it, which Node's fetch can't do from a file: URL: hand it a Response served
 // as application/wasm, so the result comes through WebAssembly.instantiateStreaming
@@ -25,7 +52,7 @@ const fnv1a = (bytes: Uint8Array): string => {
   return hash.toString(16).padStart(16, "0");
 };
 const failures: string[] = [];
-for (const line of readFileSync(join(dir, "expected.txt"), "utf8").trim().split("\n")) {
+for (const line of cases.filter((_, i) => i % shards === shard)) {
   const [file, preset, nodes, expected, ...extras] = line.split(" ");
   const [edgeText, rest] = readFileSync(join(dir, file), "utf8").split("captions\n");
   const [captionText, warmText = ""] = rest.split("previous\n");

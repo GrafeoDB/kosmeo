@@ -93,7 +93,7 @@ pub enum LayoutError {
     },
 
     /// A preset name nobody knows.
-    #[error("unknown preset {0:?}; see `Preset::ALL` for the names")]
+    #[error("unknown preset {0:?}; {hint}", hint = removed_preset(.0))]
     UnknownPreset(String),
 
     /// A term name nobody knows.
@@ -228,6 +228,14 @@ impl LayoutError {
                 vec![("layout", text(layout)), ("feature", text(feature))]
             }
         }
+    }
+}
+
+/// What an unknown preset name should be told: the replacement of a removed preset, else where the names are.
+fn removed_preset(name: &str) -> &'static str {
+    match name {
+        "tight" => "removed: use kosmeo with compactness 1",
+        _ => "see `Preset::ALL` for the names",
     }
 }
 

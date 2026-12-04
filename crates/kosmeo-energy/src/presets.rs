@@ -74,7 +74,6 @@ pub fn settings(preset: Preset) -> Result<Settings> {
     };
     Ok(match preset {
         Preset::Kosmeo => two_phase(0.5),
-        Preset::Tight => two_phase(1.0),
         Preset::Spectral => Settings {
             dials: vec![(Term::Length, 1.0), (Term::Cross, 0.35)],
             weights: Vec::new(),

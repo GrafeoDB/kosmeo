@@ -160,9 +160,11 @@ impl Placed {
                 p
             }
             Preset::Tree => {
-                let (p, width, band) = tree_choose(input, &graph, &half, length, options, stacking);
+                let (p, width, band, reason) =
+                    tree_choose(input, &graph, &half, length, options, stacking);
                 chosen.block_width = stacking.map(|_| width);
-                chosen.band_width = (options.subtree_rows != Switch::Off).then_some(band);
+                chosen.band_width = reason.map(|_| band);
+                chosen.band_reason = reason;
                 let (p, direction) = directed(p, &half, &input.edges, options);
                 chosen.tree_direction = Some(direction);
                 p
@@ -271,10 +273,11 @@ pub fn tree_stacked(
 /// Band widths, in L, the search for subtree rows tries; past the widest drawing, no bands.
 const BANDS: [u32; 14] = [4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384];
 
-/// [`tree_stacked`] with subtree rows (`subtree_rows`): the drawing with the block width kept (0 for none) and the
-/// band width kept in L (0 for none). The band width is searched for the drawing nearest the frame's aspect (or
-/// [`ASPECT`]), or taken from `band_width`; with `subtree_rows: Auto` the bands are kept only when they beat the
-/// drawing without by the same key as leaf blocks.
+/// [`tree_stacked`] with subtree rows (`subtree_rows`): the drawing with the block width kept (0 for none), the
+/// band width kept in L (0 for none) and why (`None` with `subtree_rows: Off`). The band width is searched for the
+/// drawing nearest the frame's aspect (or [`ASPECT`]), or taken from `band_width`; with `subtree_rows: Auto` the bands
+/// are kept only when they beat the drawing without by the same key as leaf blocks, except for a drawing more than
+/// [`WRAP_ABOVE`] times that aspect, which is always banded, unscored (`layered`'s rule).
 fn tree_choose(
     input: &GraphInput,
     graph: &Graph,
@@ -282,10 +285,10 @@ fn tree_choose(
     length: f64,
     options: &LayoutOptions,
     stacking: Option<trees::stack::Stacking>,
-) -> (Vec<Point>, u32, u32) {
+) -> (Vec<Point>, u32, u32, Option<&'static str>) {
     let (p, width, stack) = tree_blocks(input, graph, half, length, options, stacking);
     if options.subtree_rows == Switch::Off {
-        return (p, width, 0);
+        return (p, width, 0, None);
     }
     let forest = trees::forest(input, graph, options.main_node.map(|m| m as usize));
     let target = options
@@ -301,7 +304,13 @@ fn tree_choose(
         }
         [high[0] - low[0], (high[1] - low[1]).max(1e-9)]
     };
-    let widest = extent(&p)[0] / length;
+    let [w, h] = extent(&p);
+    let widest = w / length;
+    let reason = match options.subtree_rows {
+        Switch::On => "on",
+        _ if w / h > WRAP_ABOVE * target => "wide",
+        _ => "auto",
+    };
     let candidates: Vec<u32> = match options.band_width {
         Some(band) => vec![band.max(1)],
         None => BANDS
@@ -317,6 +326,7 @@ fn tree_choose(
     // after two widths that don't improve
     let mut best: Option<(f64, u32, Vec<Point>)> = None;
     let mut worse = 0;
+    let walks = Walks::default();
     for band in candidates {
         let banded = rows(
             &forest,
@@ -325,6 +335,7 @@ fn tree_choose(
             options,
             stack,
             Some(f64::from(band) * length),
+            &walks,
         );
         let score = miss(&banded);
         if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
@@ -339,13 +350,13 @@ fn tree_choose(
     }
     match best {
         Some((_, band, banded))
-            if options.subtree_rows == Switch::On
+            if reason != "auto"
                 || quality(&banded, half, &input.edges, options.frame, false)
                     < quality(&p, half, &input.edges, options.frame, false) =>
         {
-            (banded, width, band)
+            (banded, width, band, Some(reason))
         }
-        _ => (p, width, 0),
+        _ => (p, width, 0, Some(reason)),
     }
 }
 
@@ -402,7 +413,15 @@ fn tree_blocks(
     let mut best: Option<(f64, usize, Vec<Point>)> = None;
     let mut worse = 0;
     for across in widths(options, widest) {
-        let p = rows(&forest, half, length, options, Some((across, style)), None);
+        let p = rows(
+            &forest,
+            half,
+            length,
+            options,
+            Some((across, style)),
+            None,
+            &Walks::default(),
+        );
         let score = miss(&p);
         if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
             best = Some((score, across, p));
@@ -422,7 +441,15 @@ fn tree_blocks(
     }
     // Never worse than no blocks in the tree's own style (Steven, 2026-12-01): kept only when it puts fewer nodes
     // on edges (with a frame: fewer overlaps plus nodes on edges as drawn), then when it is narrower
-    let plain = rows(&forest, half, length, options, None, None);
+    let plain = rows(
+        &forest,
+        half,
+        length,
+        options,
+        None,
+        None,
+        &Walks::default(),
+    );
     match best {
         Some((_, across, stacked))
             if quality(&stacked, half, &input.edges, options.frame, false)
@@ -679,6 +706,14 @@ const RESTACK: usize = 4;
 /// set, and each part's root's subtrees in bands at most `band` wide when set ([`bands::banded`]), the parts side by
 /// side. A parent whose leaves found no room in its block (the layout left it far off the block) keeps its leaves in
 /// the row, and the tree is laid out again, up to [`RESTACK`] times.
+/// The compact walks of subtrees by their root, kept across the band widths [`tree_choose`] tries (a subtree's walk
+/// doesn't depend on the band): each as `(node, x)` for the subtree's own nodes.
+type Walks = std::cell::RefCell<std::collections::HashMap<usize, Vec<(u32, f64)>>>;
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the forest, its spacing, how it is stacked and the walks kept"
+)]
 fn rows(
     forest: &trees::Forest,
     half: &[f64],
@@ -686,10 +721,11 @@ fn rows(
     options: &LayoutOptions,
     stack: Option<(usize, trees::stack::Stacking)>,
     band: Option<f64>,
+    walks: &Walks,
 ) -> Vec<Point> {
     let mut skip = vec![false; half.len()];
     for _ in 0..RESTACK {
-        let (p, overflow) = rows_once(forest, half, length, options, stack, band, &skip);
+        let (p, overflow) = rows_once(forest, half, length, options, stack, band, &skip, walks);
         if overflow.is_empty() {
             return p;
         }
@@ -697,13 +733,13 @@ fn rows(
             skip[v] = true;
         }
     }
-    rows_once(forest, half, length, options, stack, band, &skip).0
+    rows_once(forest, half, length, options, stack, band, &skip, walks).0
 }
 
 /// [`rows`] once, with the parents `skip` marks unstacked: the positions and the parents whose leaves found no room.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the forest, its spacing and how it is stacked"
+    reason = "the forest, its spacing, how it is stacked and the walks kept"
 )]
 fn rows_once(
     forest: &trees::Forest,
@@ -713,6 +749,7 @@ fn rows_once(
     stack: Option<(usize, trees::stack::Stacking)>,
     band: Option<f64>,
     skip: &[bool],
+    walks: &Walks,
 ) -> (Vec<Point>, Vec<usize>) {
     let n = half.len();
     let gap = NODE_GAP * length;
@@ -771,10 +808,24 @@ fn rows_once(
         let separable = plan.is_some() || options.tree_style == TreeStyle::Tidy;
         let sub = |top: usize| {
             if separable {
-                std::borrow::Cow::Borrowed(x.as_slice())
-            } else {
-                std::borrow::Cow::Owned(walk(top))
+                return std::borrow::Cow::Borrowed(x.as_slice());
             }
+            let mut walks = walks.borrow_mut();
+            let kept = walks.entry(top).or_insert_with(|| {
+                let full = walk(top);
+                let mut own = Vec::new();
+                let mut stack = vec![top];
+                while let Some(v) = stack.pop() {
+                    own.push((u32::try_from(v).expect("nodes fit in u32"), full[v]));
+                    stack.extend(laid.children[v].iter().map(|&c| c as usize));
+                }
+                own
+            });
+            let mut full = vec![0.0; n];
+            for &(v, at) in kept.iter() {
+                full[v as usize] = at;
+            }
+            std::borrow::Cow::Owned(full)
         };
         let bands = band.and_then(|band| {
             bands::banded(
@@ -1126,7 +1177,7 @@ pub(crate) fn layering(
     (layer, oriented, breadth)
 }
 
-/// How far past [`ASPECT`] a `layered` drawing may run before it wraps.
+/// How far past [`ASPECT`] (or the frame's aspect, for `tree`) a `layered` drawing or a tree may run before it wraps.
 const WRAP_ABOVE: f64 = 3.0;
 
 /// `layered`'s positions, and whether its layers are hops (breadth). A drawing more than [`WRAP_ABOVE`] times

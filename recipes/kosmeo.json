@@ -1,0 +1,28 @@
+{
+  "name": "kosmeo",
+  "about": "The default: few crossings, clear nodes and labels, even edges. Start here and tune the dials.",
+  "preset": "kosmeo",
+  "options": {
+    "dials": {
+      "stress": 0.5,
+      "cross": 0.5,
+      "length": 0.5,
+      "node": 0.5
+    },
+    "compactness": 0.5
+  },
+  "measured": {
+    "sample": {
+      "crossings": 7,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "00766cb380b11f1f"
+    },
+    "karate": {
+      "crossings": 11,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "49ba18c37e6de68a"
+    }
+  }
+}

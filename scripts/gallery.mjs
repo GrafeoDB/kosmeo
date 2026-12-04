@@ -17,9 +17,7 @@ const W = 480, H = 360, PAD = 16, TOP = 40;
 export const TILES = [
   { id: "kosmeo", preset: "kosmeo", graph: "sample" },
   { id: "classic", preset: "classic", graph: "sample" },
-  { id: "spectral", preset: "spectral", graph: "sample" },
   { id: "stress", preset: "stress", graph: "sample" },
-  { id: "compact", preset: "compact", graph: "sample" },
   { id: "circle", preset: "circle", graph: "sample" },
   { id: "layered", preset: "layered", graph: "sample" },
   { id: "focus", preset: "focus", graph: "sample", main: "Richard" },

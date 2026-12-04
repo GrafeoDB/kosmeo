@@ -71,22 +71,13 @@ fn terms(by_name: Option<BTreeMap<String, f32>>) -> PyResult<Vec<(Term, f32)>> {
         .collect()
 }
 
-/// `None` (the preset's), `"spectral"`, `"planar"`, or a list of `(x, y)`.
+/// `None` (the preset's), `"preset"`, `"spectral"`, `"planar"`, `"pivot"`, or a list of `(x, y)`.
 fn start(given: Option<&Bound<'_, PyAny>>) -> PyResult<Start> {
     let Some(given) = given else {
         return Ok(Start::Preset);
     };
     if let Ok(name) = given.extract::<String>() {
-        return match name.as_str() {
-            "preset" => Ok(Start::Preset),
-            "spectral" => Ok(Start::Spectral),
-            "planar" => Ok(Start::Planar),
-            "pivot" => Ok(Start::Pivot),
-            other => Err(to_py(LayoutError::UnknownName {
-                option: "start",
-                name: other.to_owned(),
-            })),
-        };
+        return name.parse().map_err(to_py);
     }
     Ok(Start::Given(pairs::<f32>(given, "start")?.concat()))
 }
@@ -159,7 +150,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// `kosmeo`, or with `engine` (`"energy"`, `"force"` or `"layered"`) that engine's neutral preset (`kosmeo`, `classic`,
 /// `layered`); a preset with an `engine` must be that engine's. `classic` is the classic force-directed look, and a 3D name
 /// (`ball`) is an alias in 3D. Options set here win over the
-/// preset's: `dials` and `term_weights` by term name, `compactness`, and `start` (`"spectral"`, `"planar"` or a list of
+/// preset's: `dials` and `term_weights` by term name, `compactness`, and `start` (`"preset"`, `"spectral"`, `"planar"`, `"pivot"` or a list of
 /// `(x, y)`). Returns a dict: `positions`
 /// (a list of `(x, y)`), `measures`, `target` and `floor` (L² per node) and `missed` (a list of `(goal, count)`).
 /// Also: `size` (each node's radius), `edge_length`, `motion` (`"fast"` or `"smooth"`), `max_iterations` and
@@ -178,7 +169,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
 /// into them), `group` (per node, for `grouped`). `hide` (2.5D): `None`, `"auto"` or `{"node": name, "edge": name}`;
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
-/// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `False` by default for now) with `band_width`, `detail`
+/// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `"auto"` by default, always banded past 4:1; `chosen["subtree_rows"]["reason"]` is `"wide"`, `"auto"` or `"on"`) with `band_width`, `detail`
 /// (`"auto"` or `"full"`) with `exact_below`, `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
 /// `hide_score_budget`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`; `chosen` reports `focus` (`{"node", "rings"}`) and `grouped` (`{"source": "group", "node_type" or "communities", "groups"}`), or `None`. The dict also holds `layer`,
 /// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the chosen type and its candidates, or `None`) and
@@ -455,6 +446,7 @@ fn layout_graph<'py>(
         Some(width) => {
             let bands = PyDict::new(py);
             bands.set_item("band_width", width)?;
+            bands.set_item("reason", result.chosen.band_reason.unwrap_or("auto"))?;
             chosen.set_item("subtree_rows", bands)?;
         }
         None => chosen.set_item("subtree_rows", py.None())?,

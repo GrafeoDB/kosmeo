@@ -20,9 +20,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 <div class="kosmeo-gallery">
 <a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/kosmeo-dark.svg" alt="kosmeo: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/kosmeo-light.svg" alt="kosmeo: home sample" loading="lazy"><span><code>kosmeo</code> home sample</span></a>
 <a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/classic-dark.svg" alt="classic: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/classic-light.svg" alt="classic: home sample" loading="lazy"><span><code>classic</code> home sample</span></a>
-<a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/spectral-dark.svg" alt="spectral: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/spectral-light.svg" alt="spectral: home sample" loading="lazy"><span><code>spectral</code> home sample</span></a>
 <a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/stress-dark.svg" alt="stress: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/stress-light.svg" alt="stress: home sample" loading="lazy"><span><code>stress</code> home sample</span></a>
-<a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/compact-dark.svg" alt="compact: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/compact-light.svg" alt="compact: home sample" loading="lazy"><span><code>compact</code> home sample</span></a>
 <a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/multilevel-dark.svg" alt="multilevel: clustered, 1,000 nodes" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/multilevel-light.svg" alt="multilevel: clustered, 1,000 nodes" loading="lazy"><span><code>multilevel</code> clustered, 1,000 nodes</span></a>
 <a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/layered-dark.svg" alt="layered: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/layered-light.svg" alt="layered: home sample" loading="lazy"><span><code>layered</code> home sample</span></a>
 <a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/tree-dark.svg" alt="tree: folder tree, 380 nodes" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/tree-light.svg" alt="tree: folder tree, 380 nodes" loading="lazy"><span><code>tree</code> folder tree, 380 nodes</span></a>
@@ -51,7 +49,7 @@ uv pip install kosmeo     # Python
     use kosmeo::{GraphInput, LayoutOptions, Preset};
 
     let graph = GraphInput::new(3, vec![[0, 1], [1, 2]]);
-    let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Spectral))?;
+    let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Kosmeo))?;
     let [x, y] = [result.positions[0], result.positions[1]];
     ```
 
@@ -76,7 +74,7 @@ uv pip install kosmeo     # Python
     ```python
     import kosmeo
 
-    result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="spectral")
+    result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
     ```
 
 See the [quickstart](quickstart.md) for all three bindings, and [presets & engines](presets.md) for every preset and layout.

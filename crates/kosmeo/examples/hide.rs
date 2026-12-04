@@ -222,7 +222,7 @@ fn main() {
     println!("| --- | --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |");
     if !args.iter().any(|a| a == "--no-lab") && only.is_none() {
         for (name, input) in lab() {
-            for preset in [Preset::Classic, Preset::Spectral] {
+            for preset in [Preset::Classic, Preset::Kosmeo] {
                 measure(&name, &input, preset);
             }
         }

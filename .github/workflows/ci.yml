@@ -32,6 +32,8 @@ jobs:
           for features in "" "energy" "multilevel" "layered"; do
             cargo clippy -p kosmeo --no-default-features --features "$features" --all-targets -- -D warnings
           done
+      # Every recipe loads, lays out its graphs, and measures no worse than it recorded (CONTRIBUTING.md)
+      - run: cargo run --release -p kosmeo-test-graphs --example recipes
 
   test:
     name: Rust test (${{ matrix.os }})

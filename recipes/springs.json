@@ -1,0 +1,28 @@
+{
+  "name": "springs",
+  "about": "Spring-electrical: every pair repels and edges pull short, from a spectral start.",
+  "preset": "springs",
+  "options": {
+    "dials": {
+      "repel": 0.5,
+      "length": 0.5,
+      "cross": 0.5,
+      "node": 0.5
+    },
+    "compactness": 0.3
+  },
+  "measured": {
+    "sample": {
+      "crossings": 16,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "a81d9f3ca68f5151"
+    },
+    "karate": {
+      "crossings": 22,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "d7ad83000df985b1"
+    }
+  }
+}

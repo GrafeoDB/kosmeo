@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The checks of .github/workflows/ci.yml, locally: formatting and clippy (all features and each
-# engine alone), tests, the lab's self-checks, typos and cargo-deny. With --full also the WASM
+# engine alone), tests, the recipes, the lab's self-checks, typos and cargo-deny. With --full also the WASM
 # package build and its checks, and the Python wheel's tests, lint and types (slow). A missing tool
 # skips its step with a message instead of failing. Runs from any folder. Usage:
 #
@@ -48,6 +48,9 @@ done
 step "test: cargo test --workspace"
 cargo test --workspace
 
+step "recipes"
+cargo run --release -p kosmeo-test-graphs --example recipes
+
 step "lab self-checks"
 if have uv; then
     (cd lab && uv run --with numpy --with networkx --with scipy python test_energy.py)
@@ -71,7 +74,7 @@ if [[ $FULL -eq 1 ]]; then
             ./scripts/build-wasm.sh
         fi
     fi
-    if node_modern && fresh target/js-checks.ok crates/bindings/wasm/pkg scripts docs; then
+    if node_modern && fresh target/js-checks.ok crates/bindings/wasm/pkg scripts docs recipes; then
         echo "package, check scripts and site unchanged since their last pass; JS checks skipped"
     elif node_modern && [[ -e $PKG ]]; then
         node scripts/check-wasm.ts

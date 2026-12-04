@@ -1,5 +1,5 @@
 // Checks the built WASM package (crates/bindings/wasm/pkg) on the real engine: a 30-node grid laid out to the end
-// with spectral gives finite positions that moved, long captions and big nodes make the layout wider, and the finished
+// with kosmeo gives finite positions that moved, long captions and big nodes make the layout wider, and the finished
 // result is projected: no node boxes overlap, and the goals it missed come back as a list.
 // Run after ./scripts/build-wasm.sh: node scripts/check-wasm.ts
 import init, { Layout, Options } from "../crates/bindings/wasm/pkg/kosmeo.js";
@@ -17,7 +17,7 @@ for (let y = 0; y < 6; y++) {
 
 function run(captions: Float32Array | undefined, size: Float32Array | undefined) {
   const options = new Options();
-  options.preset = "spectral";
+  options.preset = "kosmeo";
   options.compactness = 0.3;
   options.captions = captions;
   options.size = size;

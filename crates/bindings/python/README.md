@@ -10,7 +10,7 @@ uv pip install kosmeo
 ```python
 import kosmeo
 
-result = kosmeo.layout(3, [(0, 1), (1, 2)], preset="spectral")
+result = kosmeo.layout(3, [(0, 1), (1, 2)], preset="kosmeo")
 positions = result["positions"]
 ```
 
@@ -46,7 +46,7 @@ ig.plot(g, layout=layout)
 
 Without `preset`, the layout is `kosmeo`. `classic` is the classic force-directed look. A 3D name such as `ball` is an alias for its 2D preset (`circle`) in 3D. `kosmeo.PRESETS` lists every name.
 
-`spectral` and `stress` lay out on their own; the planar-start presets (`kosmeo` and others) need `start=` positions until the planar start is ported, and the other engines raise `NotImplementedError` for now.
+More looks, such as the former `spectral`, `compact` and `smooth` presets, are [recipes](https://github.com/GrafeoDB/kosmeo/tree/main/recipes): JSON files of a preset and its options. Their option names are the JavaScript ones; pass them in snake case (`treeStyle` is `tree_style`).
 
 ## License
 

@@ -1353,7 +1353,7 @@ mod tests {
     fn every_engine_takes_hide_in_2d_and_3d_still_refuses_it() {
         let input = typed();
         for preset in [
-            Preset::Spectral,
+            Preset::Kosmeo,
             Preset::Stress,
             Preset::Multilevel,
             Preset::Tree,

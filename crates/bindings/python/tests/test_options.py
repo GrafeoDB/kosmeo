@@ -1,5 +1,9 @@
 """The 0.1.0 option surface: hide, types, groups, dimensions and the extra result fields."""
 
+import json
+import re
+from pathlib import Path
+
 import kosmeo
 import pytest
 
@@ -57,9 +61,9 @@ def test_the_result_names_the_preset_that_drew_it():
     out = kosmeo.layout(4, EDGES, "tree")
     assert (out["drawn_as"], out["drawn_reason"]) == ("tree", "")
     ring = [(v, (v + 1) % 1000) for v in range(1000)]
-    routed = kosmeo.layout(1000, ring, "spectral", measures=False)
+    routed = kosmeo.layout(1000, ring, "kosmeo", measures=False)
     assert routed["drawn_as"] == "classic" and routed["drawn_reason"]
-    assert "springs" in kosmeo.PRESETS
+    assert "springs" in kosmeo.PRESETS and len(kosmeo.PRESETS) == 12
     assert out["hide_candidates"] == [] and out["hidden_types"] == []
 
 
@@ -75,9 +79,9 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     assert tree["chosen"]["engine"] == "layered" and tree["chosen"]["leaf_stacking"] is not None
     flat = kosmeo.layout(4, EDGES, "tree", leaf_stacking=False)
     assert flat["chosen"]["leaf_stacking"] is None
-    routed = kosmeo.layout(4, EDGES, "spectral", exact_below=3)
+    routed = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3)
     assert routed["drawn_as"] == "classic" and routed["chosen"]["engine"] == "force"
-    full = kosmeo.layout(4, EDGES, "spectral", exact_below=3, detail="full")
+    full = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3, detail="full")
     assert full["chosen"]["engine"] == "energy"
     ring = kosmeo.layout(4, EDGES, "circle", circle_start="greedy")
     assert ring["chosen"]["circle"] == {"start": "greedy", "lift": False}
@@ -135,6 +139,9 @@ def test_errors_carry_a_code_and_their_values():
     with pytest.raises(ValueError, match="use kosmeo with compactness 1") as removed:
         kosmeo.layout(4, EDGES, "tight")
     assert coded(removed) == ("UnknownPreset", {"name": "tight"})
+    for name in ("spectral", "compact", "smooth"):
+        with pytest.raises(ValueError, match=f"recipes/{name}.json"):
+            kosmeo.layout(4, EDGES, name)
     with pytest.raises(ValueError) as out_of_range:
         kosmeo.layout(4, EDGES, "focus", main_node=19)
     code, detail = coded(out_of_range)
@@ -348,3 +355,25 @@ def test_engine_picks_a_neutral_preset_and_must_own_the_preset():
     with pytest.raises(ValueError) as unknown:
         kosmeo.layout(12, ring, engine="multilevel")
     assert coded(unknown) == ("UnknownName", {"option": "engine", "name": "multilevel"})
+
+
+def test_a_tree_past_four_to_one_is_banded_and_says_why():
+    broom = [(0, k) for k in range(1, 11)] + [(k, 11 + 3 * (k - 1) + j) for k in range(1, 11) for j in range(3)]
+    banded = kosmeo.layout(41, broom, "tree", leaf_stacking=False)["chosen"]["subtree_rows"]
+    assert banded["reason"] == "wide" and banded["band_width"] > 0
+    assert kosmeo.layout(41, broom, "tree", leaf_stacking=False, subtree_rows=False)["chosen"]["subtree_rows"] is None
+
+
+RECIPES = sorted((Path(__file__).parents[4] / "recipes").glob("*.json"))
+
+
+@pytest.mark.parametrize("path", RECIPES, ids=lambda p: p.stem)
+def test_a_recipes_options_pass_in_snake_case(path):
+    recipe = json.loads(path.read_text(encoding="utf-8"))
+    options = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).lower(): v for k, v in recipe["options"].items()}
+    out = kosmeo.layout(4, EDGES, recipe["preset"], **options)
+    assert len(out["positions"]) == 4
+
+
+def test_the_recipes_are_found():
+    assert len(RECIPES) >= 17

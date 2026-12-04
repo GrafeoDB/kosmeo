@@ -32,7 +32,7 @@ Rust:
 use kosmeo::{GraphInput, LayoutOptions, Preset};
 
 let graph = GraphInput::new(3, vec![[0, 1], [1, 2]]);
-let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Spectral))?;
+let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Kosmeo))?;
 let [x, y] = [result.positions[0], result.positions[1]];
 ```
 
@@ -57,7 +57,7 @@ Python:
 ```python
 import kosmeo
 
-result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="spectral")
+result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
 ```
 
 Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up as in sigma.js; on a canvas or in SVG, where y points down, draw node `i` at `(x, -y)`.
@@ -72,11 +72,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/classic-dark.svg"><img alt="classic: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/classic-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>classic</code></a>: the home sample</td>
 </tr>
 <tr>
-<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/spectral-dark.svg"><img alt="spectral: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/spectral-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>spectral</code></a>: the home sample</td>
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/stress-dark.svg"><img alt="stress: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/stress-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>stress</code></a>: the home sample</td>
-</tr>
-<tr>
-<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/compact-dark.svg"><img alt="compact: the home sample" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/compact-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>compact</code></a>: the home sample</td>
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/multilevel-dark.svg"><img alt="multilevel: a clustered graph, 1,000 nodes" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/multilevel-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>multilevel</code></a>: a clustered graph, 1,000 nodes</td>
 </tr>
 <tr>
@@ -103,9 +99,10 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 
 ## Features
 
-- **Presets:** `kosmeo`, `classic` (the classic force-directed look), `spectral` (short edges), `compact`, `smooth`, `stress` (drawn distances follow hop distances), `springs` (spring forces from a spectral start) and `multilevel` (spring-electrical forces on a coarsened hierarchy).
+- **Presets:** 12 standard layouts. Force-directed and energy: `kosmeo`, `classic` (the classic force-directed look), `stress` (drawn distances follow hop distances), `springs` (spring forces from a spectral start) and `multilevel` (spring-electrical forces on a coarsened hierarchy).
+- **Recipes:** a preset plus a few options, as JSON files to copy or load, checked with every release: one per standard layout, and looks such as `spectral`, `compact`, `smooth` and the tidy tree. See [recipes](recipes/README.md).
 - **Structured layouts:** `layered`, `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group) in 2D below 1,000 nodes, slow above a few hundred nodes.
-- **Sizes:** the energy presets (`kosmeo`, `spectral`, `compact`, `smooth`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one.
+- **Sizes:** the energy presets (`kosmeo`, `stress`, `springs`) lay out in exact mode below 1,000 nodes; from 1,000 up the graph goes to the force engine with `classic`'s forces, so a `kosmeo` layout of 5,000 nodes is a `classic` one.
 - **Runs without blocking:** `runLayout` steps a layout in slices on the main thread, in a Worker or in Node, with frames, abort and resume, and gives the same result bytes as a direct run.
 - **A work budget:** `budget` ("auto", or a number of work units: force evaluations on the force presets, annealing moves on the energy ones) bounds the work the same way on every machine; large force layouts stop at it, coarse levels first.
 - **Adding nodes:** `place: "new"` adds nodes to a drawn layout without moving the others; each new node lands within 2 edge lengths of its anchor.

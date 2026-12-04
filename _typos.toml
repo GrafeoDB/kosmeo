@@ -15,7 +15,13 @@ extend-exclude = [
     "docs/stylesheets/",
 ]
 
+[default]
+# The recorded layout hashes in recipes/*.json are hex, not words
+extend-ignore-re = ['"hash": "[0-9a-f]{16}"']
+
 [default.extend-words]
+# The misspelt option check-options.ts sets on purpose, to see it refused
+Wieghts = "Wieghts"
 # "anneal" and its forms are the optimiser's name, not a typo
 anneal = "anneal"
 # Author surnames in citations (de Fraysseix, Pach and Pollack; Brandes and Pich)

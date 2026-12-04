@@ -12,7 +12,7 @@
 //! import init, { Layout } from "kosmeo";
 //! await init();
 //! const options = new Options();
-//! options.preset = "spectral";
+//! options.preset = "kosmeo";
 //! const run = new Layout(3, new Uint32Array([0, 1, 1, 2]), options);
 //! while (!run.step(100)) postMessage(run.positions());
 //! const { positions, missed } = run.result(); // projected: the positions to keep
@@ -181,6 +181,8 @@ pub struct Options {
     /// centred, mirrored subtrees mirrored).
     #[wasm_bindgen(js_name = treeStyle)]
     pub tree_style: Option<String>,
+    /// The energy presets' start: `"preset"` (the default: the preset's own), `"spectral"`, `"planar"` or `"pivot"`.
+    pub start: Option<String>,
     /// `layered` and `stack`: `"auto"` (the default: `"breadth"` when more than a tenth of the edges close cycles,
     /// else `"longest-path"`), `"longest-path"` or `"breadth"`; `result().chosen.layering` reports the one used.
     pub layering: Option<String>,
@@ -192,9 +194,10 @@ pub struct Options {
     /// With leaf stacking: leaves to a block's top row; searched when unset.
     #[wasm_bindgen(js_name = blockWidth)]
     pub block_width: Option<u32>,
-    /// `tree`: a root's child subtrees wrapped into bands under it. `false` (the default for now) keeps one row;
-    /// `"auto"` sizes the bands for the frame's aspect and keeps them only when they beat the drawing without; `true`
-    /// always bands.
+    /// `tree`: a root's child subtrees wrapped into bands under it. `"auto"` (the default) sizes the bands for the
+    /// frame's aspect and keeps them only when they beat the drawing without, except past 4:1 (three times the frame's
+    /// aspect), where the tree is always banded; `true` always bands; `false` keeps one row. `result().chosen.subtreeRows`
+    /// reports the band width and why.
     #[wasm_bindgen(js_name = subtreeRows)]
     pub subtree_rows: JsValue,
     /// With subtree rows: the widest a band may be, in L; searched when unset.
@@ -423,16 +426,19 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
     Ok(Switch::parse(option, &text)?)
 }
 
-/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth } | null, hide: { relayout, reason } | null,
+/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { relayout, reason } | null,
 /// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
 /// gravity: { value, auto } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
 fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let leaf = chosen
         .block_width
         .map_or("null".to_owned(), |w| format!("{{\"blockWidth\":{w}}}"));
-    let bands = chosen
-        .band_width
-        .map_or("null".to_owned(), |w| format!("{{\"bandWidth\":{w}}}"));
+    let bands = chosen.band_width.map_or("null".to_owned(), |w| {
+        format!(
+            "{{\"bandWidth\":{w},\"reason\":{}}}",
+            quoted(chosen.band_reason.unwrap_or("auto"))
+        )
+    });
     let hide = match chosen.hide_relayout {
         _ if !hidden => "null".to_owned(),
         Some(relayout) => format!("{{\"relayout\":{relayout},\"reason\":{}}}", quoted(reason)),
@@ -770,6 +776,10 @@ impl Layout {
                 .map(str::parse)
                 .transpose()?
                 .unwrap_or(defaults.tree_style),
+            start: match given.start.as_deref() {
+                Some(name) => name.parse()?,
+                None => defaults.start,
+            },
             layering: given
                 .layering
                 .as_deref()
@@ -1049,7 +1059,7 @@ impl Finished {
     }
 
     /// What the automatic settings chose, to read or to pin for a reproducible run: `{ engine: "energy" |
-    /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth } |
+    /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth, reason: "wide" | "auto" | "on" } |
     /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
     /// units, planned, auto, cut } | null, gravity: { value, auto } | null }`. Each part is set by the layouts it

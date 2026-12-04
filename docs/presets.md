@@ -2,15 +2,14 @@
 
 Every layout here is a preset: a named set of predefined options on the same API, not a separate algorithm with its own interface. Pass the name in the options, then set any other option on top to tune it; options you set override the preset's own values. A layout with no preset named uses `kosmeo`.
 
+There are 12: `kosmeo`, `classic`, `multilevel`, `springs`, `stress`, `focus`, `grouped`, `layered`, `tree`, `radial`, `balloon` and `circle`. More looks are [recipes](https://github.com/GrafeoDB/kosmeo/tree/main/recipes): a preset plus a few options, in a JSON file to copy or load, checked with every release. The former presets `spectral`, `compact` and `smooth` are recipes now, and so are the two tree styles.
+
 ## Force-directed and energy presets
 
 | Preset | What it does |
 | --- | --- |
 | `kosmeo` | The default energy layout: weighted terms for crossings, clearances, angles, siblings, centre and shape |
 | `classic` | The classic force-directed look |
-| `spectral` | Short edges; lays out on its own from a spectral start |
-| `compact` | Energy preset tuned for compact drawings |
-| `smooth` | Energy preset tuned for smooth drawings |
 | `stress` | Stress only: drawn distances follow hop distances |
 | `springs` | Spring-electrical: every pair repels and edges pull short, from a spectral start |
 | `multilevel` | Spring-electrical forces on a coarsened hierarchy: coarsening by matching with Barnes-Hut forces |
@@ -20,7 +19,7 @@ Every layout here is a preset: a named set of predefined options on the same API
 | Layout | What it does |
 | --- | --- |
 | `layered` | Edges flowing one way in layers |
-| `tree` | A tree from a root, each depth a row; compact by default, `treeStyle: "tidy"` for the tidy tree |
+| `tree` | A tree from a root, each depth a row; compact by default, `treeStyle: "tidy"` for the tidy tree (the `tree-tidy` recipe) |
 | `radial` | The same depths as rings around the root |
 | `balloon` | Each subtree on a small circle around its parent |
 | `circle` | Every node on one circle, ordered for few crossings |
@@ -51,7 +50,7 @@ In 3D, `edgeLength` is the edge length and `size` the sphere radius. Captions ar
 
 ## Sizes
 
-The energy presets (`kosmeo`, `spectral`, `compact`, `smooth`, `stress`, `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `spectral` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit (`springs` below `exact_below`, see above).
+The energy presets (`kosmeo`, `stress`, `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `kosmeo` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit (`springs` below `exact_below`, see above).
 
 Inside the energy engine `exact_below` also ends the exact mode: from there up stress compares each node's edges plus 50 pivots instead of every pair, and the presets start from Pivot MDS (a `start: "planar"` the caller chose stays planar). Raising `exact_below` above 1,000 keeps larger graphs on the energy engine in exact mode, with a hop table of 2 n² bytes (18 MB at 3,000 nodes).
 

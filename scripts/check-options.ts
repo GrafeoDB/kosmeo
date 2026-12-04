@@ -2,7 +2,7 @@
 // fields, the KosmeoError every throw is, progress(), and a sweep of accepted option sets on every preset that must
 // never throw after create. Run: node scripts/check-options.ts [ENTRY], ENTRY the build to check (the WASM entry
 // `crates/bindings/wasm/pkg/wasm.js` unless given; `index.js`, `js/index.js` and `asset/index.js` are the others).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -106,11 +106,11 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const n = 1000;
   const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
   const options = new Options();
-  options.preset = "spectral";
+  options.preset = "kosmeo";
   const big = new Layout(n, ring, options);
   while (!big.step(1000)) {}
   const routed = big.result();
-  expect('spectral at 1,000 nodes is drawn as "classic", with a reason', routed.drawnAs === "classic" && routed.drawnReason.length > 0);
+  expect('kosmeo at 1,000 nodes is drawn as "classic", with a reason', routed.drawnAs === "classic" && routed.drawnReason.length > 0);
 }
 {
   const auto = hiddenOf("auto");
@@ -135,7 +135,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const c = result.chosen;
   expect("chosen names the engine and the tree's leaf blocks", c.engine === "layered" && c.leafStacking !== null && c.hide === null && c.circle === null);
   const small = new Options();
-  small.preset = "spectral";
+  small.preset = "kosmeo";
   small.exactBelow = 3;
   const routed = new Layout(4, edges, small);
   while (!routed.step(1000)) {}
@@ -151,11 +151,11 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     while (!run.step(1000)) {}
     return JSON.stringify(run.result().chosen.goals);
   };
-  expect("chosen.goals: compactness honoured below exactBelow", goals("spectral") === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
-  expect("chosen.goals: compactness honoured once routed to classic (its room cap)", goals("spectral", 3) === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
+  expect("chosen.goals: compactness honoured below exactBelow", goals("kosmeo") === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
+  expect("chosen.goals: compactness honoured once routed to classic (its room cap)", goals("kosmeo", 3) === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
   {
     const o = new Options();
-    o.preset = "spectral";
+    o.preset = "kosmeo";
     o.dials = { cross: 0.8, stress: 0 };
     const run = new Layout(4, edges, o);
     while (!run.step(1000)) {}
@@ -221,9 +221,9 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   expect("layoutName maps between the 2D and 3D names", kosmeo.layoutName("tree", 3) === "cone" && kosmeo.layoutName("cone", 2) === "tree" && kosmeo.layoutName("cone", 3) === "cone" && kosmeo.layoutName("kosmeo", 3) === "kosmeo");
   expect("layoutName refuses an unknown name and other dimensions", throws(() => kosmeo.layoutName("nope", 2), /nope/) && throws(() => kosmeo.layoutName("tree", 4), /dimensions/));
   const names = kosmeo.presetNames();
-  expect("presetNames lists every preset with its 3D name or null", names.length === 15 && names.find((p: { name: string }) => p.name === "circle").name3d === "ball" && names.find((p: { name: string }) => p.name === "kosmeo").name3d === null);
+  expect("presetNames lists every preset with its 3D name or null", names.length === 12 && names.find((p: { name: string }) => p.name === "circle").name3d === "ball" && names.find((p: { name: string }) => p.name === "kosmeo").name3d === null);
   const full = new Options();
-  full.preset = "spectral";
+  full.preset = "kosmeo";
   full.exactBelow = 3;
   full.detail = "full";
   const kept = new Layout(4, edges, full);
@@ -347,6 +347,17 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   expect("an unknown preset says its name", caught(make("bloom")).detail?.name === "bloom");
   const tight = caught(make("tight"));
   expect("the removed tight names its replacement", kosmeoError(tight, "UnknownPreset") && /use kosmeo with compactness 1/.test(tight.message));
+  for (const name of ["spectral", "compact", "smooth"]) {
+    const gone = caught(make(name));
+    expect(`the removed ${name} points to its recipe`, kosmeoError(gone, "UnknownPreset") && gone.message.includes(`recipes/${name}.json`));
+  }
+  const planar = new Options();
+  planar.start = "planar";
+  const started = new Layout(4, edges, planar);
+  while (!started.step(1000)) {}
+  expect('start takes "planar"', started.result().positions.length === 8);
+  const start = caught(make("kosmeo", (o) => (o.start = "nope")));
+  expect("an unknown start is refused by name", kosmeoError(start, "UnknownName") && start.detail.option === "start");
   const main = caught(make("focus", (o) => (o.mainNode = 19)));
   expect("mainNode past the last node is refused", kosmeoError(main, "OptionOutOfRange") && main.detail.option === "main_node");
   const weight = caught(make("focus", (o) => (o.ringWeight = -3)));
@@ -607,9 +618,48 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
 }
 
 {
+  // A tree far wider than tall is banded by default and says why; subtreeRows false keeps one row
+  const broom: number[] = [];
+  for (let k = 1; k <= 10; k++) {
+    broom.push(0, k);
+    for (let j = 0; j < 3; j++) broom.push(k, 11 + 3 * (k - 1) + j);
+  }
+  const wide = (rows?: boolean) => {
+    const o = new Options();
+    o.preset = "tree";
+    o.leafStacking = false;
+    if (rows !== undefined) o.subtreeRows = rows;
+    const run = new Layout(41, new Uint32Array(broom), o);
+    while (!run.step(1000)) {}
+    return run.result().chosen.subtreeRows;
+  };
+  const banded = wide();
+  expect('a tree past 4:1 is banded, reason "wide"', banded !== null && banded.reason === "wide" && banded.bandWidth > 0);
+  expect("subtreeRows false keeps one row", wide(false) === null);
+}
+
+{
+  // Every recipe's options pass straight into Options, and the recipe lays out
+  const folder = "recipes";
+  for (const file of readdirSync(folder).filter((f) => f.endsWith(".json"))) {
+    const recipe = JSON.parse(readFileSync(join(folder, file), "utf8"));
+    let ok = false;
+    try {
+      const options = Object.assign(new Options(), { preset: recipe.preset, ...recipe.options });
+      const run = new Layout(4, edges, options);
+      while (!run.step(1000)) {}
+      ok = run.result().positions.length === 8;
+    } catch (e) {
+      console.error(file, e);
+    }
+    expect(`the ${recipe.name} recipe's options are taken as they are`, ok);
+  }
+}
+
+{
   // A sweep: accepted option sets on every preset, to the end and result(), never throw; a refusal comes at create
   const presets = [
-    "classic", "kosmeo", "spectral", "compact", "smooth", "stress", "multilevel", "springs", "focus", "layered",
+    "classic", "kosmeo", "stress", "multilevel", "springs", "focus", "layered",
     "tree", "radial", "balloon", "grouped", "circle", "orbit", "stack", "cone", "onion", "bubble", "islands", "ball",
   ];
   const sets: Record<string, unknown>[] = [

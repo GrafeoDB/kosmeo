@@ -1,6 +1,6 @@
 //! The Rust planar start against the lab's (design section 5). On the seven lab graphs (`planar_lab.txt`, exported
-//! from the lab with its starts and its results) it lays out `kosmeo` (at its own compactness and at 1), `compact` and `smooth` from the Rust
-//! start and, for reference, from the lab's own start, and prints crossings, overlaps, nodes on edges, stress and time
+//! from the lab with its starts and its results) it lays out `kosmeo` (at its own compactness and at 1) and the `compact` and `smooth` recipes from the
+//! Rust start and, for reference, from the lab's own start, and prints crossings, overlaps, nodes on edges, stress and time
 //! against the lab's. Then the start alone on generated graphs (gnm and clustered, four edges per node) at 100, 300
 //! and 999 nodes: its crossings and time.
 //!
@@ -13,18 +13,47 @@ use std::time::Instant;
 use kosmeo_core::budget::Budget;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::crossings;
-use kosmeo_core::{GraphInput, LayoutOptions, LayoutResult, Preset, Start};
+use kosmeo_core::{GraphInput, LayoutOptions, LayoutResult, Preset, Start, Term};
 use kosmeo_energy::prepared::Prepared;
 use kosmeo_energy::start::planar::planar;
 use kosmeo_test_graphs::{clustered, gnm};
 
-/// Per preset: its compactness when not its own (the lab's `tight` is `kosmeo` at 1), and whether its start is centred.
-const PRESETS: [(Preset, Option<f32>, bool); 4] = [
-    (Preset::Kosmeo, None, true),
-    (Preset::Kosmeo, Some(1.0), true),
-    (Preset::Compact, None, false),
-    (Preset::Smooth, None, false),
-];
+/// The lab's four layouts as options (the lab's `tight` is `kosmeo` at 1; `compact` and `smooth` are the recipes),
+/// with whether the lab drew them from the centred start (the recipes start centred, the lab's from the plain one).
+fn presets() -> [(&'static str, LayoutOptions, bool); 4] {
+    let kosmeo = LayoutOptions::preset(Preset::Kosmeo);
+    let picked = |extra: &[(Term, f32)], compactness| LayoutOptions {
+        compactness: Some(compactness),
+        term_weights: [
+            (Term::Cross, 2680.0),
+            (Term::CrossAngle, 670.0),
+            (Term::Centre, 0.0),
+        ]
+        .iter()
+        .chain(extra)
+        .copied()
+        .collect(),
+        start: Start::Planar,
+        ..kosmeo.clone()
+    };
+    [
+        ("kosmeo", kosmeo.clone(), true),
+        (
+            "kosmeo at 1",
+            LayoutOptions {
+                compactness: Some(1.0),
+                ..kosmeo.clone()
+            },
+            true,
+        ),
+        ("compact", picked(&[], 0.67), false),
+        (
+            "smooth",
+            picked(&[(Term::Angle, 850.0), (Term::Sibling, 223.53)], 0.41),
+            false,
+        ),
+    ]
+}
 
 /// One lab graph: the input, the lab's starts (centred, plain) with their crossings, and per preset the lab's
 /// crossings, overlaps, nodes on edges and stress.
@@ -153,11 +182,7 @@ fn main() {
         println!("| --- | --- | --- | --- | --- | ---: | --- |");
         let mut misses = 0;
         for graph in &graphs {
-            for (k, &(preset, compactness, centred)) in PRESETS.iter().enumerate() {
-                let options = LayoutOptions {
-                    compactness: compactness.or(LayoutOptions::preset(preset).compactness),
-                    ..LayoutOptions::preset(preset)
-                };
+            for (k, (label, options, centred)) in presets().into_iter().enumerate() {
                 let (x, overlaps, on_edges, stress) = graph.results[k];
                 let lab_start = &graph.starts[usize::from(!centred)].1;
                 let given = LayoutOptions {
@@ -182,11 +207,7 @@ fn main() {
                 println!(
                     "| {} | {} | {x} / {overlaps} / {on_edges} / {stress:.3} | {} | {} | {seconds:.2} | {} |",
                     graph.name,
-                    if compactness.is_some() {
-                        "kosmeo at 1"
-                    } else {
-                        preset.name()
-                    },
+                    label,
                     cell(&from_lab.measures),
                     cell(&own.measures),
                     if ok { "yes" } else { "no" }
@@ -195,7 +216,7 @@ fn main() {
         }
         println!(
             "\n{misses} of {} above the lab's crossings",
-            graphs.len() * PRESETS.len()
+            graphs.len() * presets().len()
         );
     }
     println!("\n## The start alone on generated graphs (four edges per node, seed 7)\n");

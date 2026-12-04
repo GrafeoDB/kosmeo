@@ -1,0 +1,22 @@
+{
+  "name": "layered",
+  "about": "Edges flowing one way in layers, for DAGs, pipelines and call graphs.",
+  "preset": "layered",
+  "options": {
+    "layering": "auto"
+  },
+  "measured": {
+    "sample": {
+      "crossings": 64,
+      "overlaps": 0,
+      "nodeEdge": 10,
+      "hash": "4ee7ced092b9a766"
+    },
+    "karate": {
+      "crossings": 134,
+      "overlaps": 0,
+      "nodeEdge": 29,
+      "hash": "8918fb296c7b7e4c"
+    }
+  }
+}

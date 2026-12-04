@@ -1,5 +1,5 @@
 # The checks of .github/workflows/ci.yml, locally: formatting and clippy (all features and each
-# engine alone), tests, the lab's self-checks, typos and cargo-deny. With -Full also the WASM
+# engine alone), tests, the recipes, the lab's self-checks, typos and cargo-deny. With -Full also the WASM
 # package build and its checks, and the Python wheel's tests, lint and types (slow). A missing tool
 # skips its step with a message instead of failing. Runs from any folder. Usage:
 #
@@ -34,6 +34,7 @@ foreach ($Features in @("", "energy", "multilevel", "layered")) {
 }
 
 Invoke-Check "cargo test --workspace"
+Invoke-Check "cargo run --release -p kosmeo-test-graphs --example recipes"
 
 Write-Host "`n== lab self-checks =="
 if (Test-Have "uv") {

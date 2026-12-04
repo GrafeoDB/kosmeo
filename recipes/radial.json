@@ -1,0 +1,20 @@
+{
+  "name": "radial",
+  "about": "A tree's depths as rings around the root.",
+  "preset": "radial",
+  "options": {},
+  "measured": {
+    "sample": {
+      "crossings": 96,
+      "overlaps": 0,
+      "nodeEdge": 17,
+      "hash": "f01057369d9f0a97"
+    },
+    "karate": {
+      "crossings": 241,
+      "overlaps": 0,
+      "nodeEdge": 16,
+      "hash": "b08b7006a96907b8"
+    }
+  }
+}

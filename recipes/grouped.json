@@ -1,0 +1,27 @@
+{
+  "name": "grouped",
+  "about": "Each group in a region of its own: groups from `group`, else node types, else communities.",
+  "preset": "grouped",
+  "options": {
+    "dials": {
+      "stress": 0.5,
+      "cross": 0.5,
+      "length": 0.5,
+      "node": 0.5
+    }
+  },
+  "measured": {
+    "sample": {
+      "crossings": 22,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "5aabfd96029d4bcb"
+    },
+    "karate": {
+      "crossings": 34,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "c6d2f7f8264cf251"
+    }
+  }
+}

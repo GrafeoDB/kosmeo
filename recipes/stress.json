@@ -1,0 +1,26 @@
+{
+  "name": "stress",
+  "about": "Drawn distances follow hop distances, and nothing else; the plainest map of a graph's shape.",
+  "preset": "stress",
+  "options": {
+    "dials": {
+      "stress": 0.5,
+      "node": 0.5
+    },
+    "compactness": 0.3
+  },
+  "measured": {
+    "sample": {
+      "crossings": 31,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "0b4f0ac9e3d827ff"
+    },
+    "karate": {
+      "crossings": 82,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "5b726001538ddccc"
+    }
+  }
+}

@@ -332,12 +332,12 @@ mod tests {
             };
             weights(&presets::settings(preset).unwrap(), &options).get(term)
         };
-        assert_eq!(dial(Preset::Compact, Term::Cross), 2680.0);
+        assert_eq!(dial(Preset::Springs, Term::Repel), 2380.0);
         // A term the preset switched off stays off; a raw weight turns it on
         assert_eq!(dial(Preset::Stress, Term::Cross), 0.0);
-        let spectral = presets::settings(Preset::Spectral).unwrap();
-        let own = weights(&spectral, &LayoutOptions::preset(Preset::Spectral));
-        assert!((dial(Preset::Spectral, Term::Cross) - own.get(Term::Cross)).abs() < 1e-6);
+        let springs = presets::settings(Preset::Springs).unwrap();
+        let own = weights(&springs, &LayoutOptions::preset(Preset::Springs));
+        assert!((dial(Preset::Springs, Term::Length) - own.get(Term::Length)).abs() < 1e-6);
     }
 
     #[test]
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn options_this_engine_ignores_are_refused() {
         let input = GraphInput::new(2, vec![[0, 1]]);
-        let base = || LayoutOptions::preset(Preset::Spectral);
+        let base = || LayoutOptions::preset(Preset::Kosmeo);
         let cases = [
             (
                 LayoutOptions {
@@ -428,7 +428,7 @@ mod tests {
                 create(&input, &options).err(),
                 Some(LayoutError::Unsupported {
                     option,
-                    layout: "spectral"
+                    layout: "kosmeo"
                 })
             );
         }
@@ -465,9 +465,9 @@ mod tests {
     fn a_graph_past_the_node_limit_is_refused_before_any_allocation() {
         let input = GraphInput::new(NODE_LIMIT + 1, Vec::new());
         assert_eq!(
-            create(&input, &LayoutOptions::preset(Preset::Spectral)).err(),
+            create(&input, &LayoutOptions::preset(Preset::Kosmeo)).err(),
             Some(LayoutError::TooLarge {
-                layout: "spectral",
+                layout: "kosmeo",
                 node_count: NODE_LIMIT + 1,
                 limit: NODE_LIMIT
             })

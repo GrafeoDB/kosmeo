@@ -9,7 +9,7 @@
 //! - grouped: separation, the share of nodes nearer another group's centre than their own, and the pairs of group
 //!   boxes (around the node circles) that overlap. fdp runs with each group a `cluster` subgraph, `K` = L / 72, its
 //!   seed `start`; `classic` with the same seeds, its nodes taken in the same groups.
-//! - springs: against fdp without clusters (`K` = L / 72, seed `start`), with `spectral` and `multilevel` beside it;
+//! - springs: against fdp without clusters (`K` = L / 72, seed `start`), with `multilevel` beside it;
 //!   plus shallowness and mean edge over node spacing (the root of the area per node), as the engine measures them.
 //!   `springs-lab` runs the lab graphs with their captions at seed 7 against `lab/lab2.json` (its `spectral+springs`,
 //!   and neato's and sfdp's numbers for design 14.2's bar); `springs-large` runs `detail: "full"` on gnm, one size
@@ -675,7 +675,6 @@ fn main() {
             for (label, preset) in [
                 ("springs", Some(Preset::Springs)),
                 ("fdp", None),
-                ("spectral", Some(Preset::Spectral)),
                 ("multilevel", Some(Preset::Multilevel)),
             ] {
                 let runs: Vec<Vec<f64>> = (1..=seeds)

@@ -41,11 +41,14 @@ Feature complete (for now) and initial polish
 - **`layering` picks how `layered` and `stack` form layers**: `"auto"` (the default), `"longest-path"` or `"breadth"` (hops from each component's root); `chosen.layering` reports the one used. Python `layering=`.
 - **`compactness` reaches the force and layered engines**: on one scale everywhere (1 the tightest, 0 about nine times the area), it sets the force engine's room cap and the layered engine's L, in 2D and 3D. Unset, layouts are byte-identical; `presetDials` gives the compactness the default equals (about 0.05 on the force engine, 0.38 on the layered engine for nodes without a size).
 - **`cross` dial reaches `layered`**: it sets how long the crossing sweeps run, from 0.2 to 1 about 15% fewer crossings summed over 15 test graphs, fewer on 14 of them.
+- **Recipes**: `recipes/` holds 17 JSON files, each a preset plus a few options to copy or load: one per standard layout with its main dials spelled out, plus `spectral`, `compact`, `smooth`, `tree-tidy` and `tree-compact`. `cargo run --release -p kosmeo-test-graphs --example recipes` lays each out on its test graphs and fails on crossings, overlaps or nodes on edges more than 5 % (or 1) above its recorded ones, in CI and before each release.
+- **JS takes `start`**: `Options.start` is `"preset"` (the default), `"spectral"`, `"planar"` or `"pivot"`, the names Python's `start` takes.
 - **The README and kosmeo.dev show every layout**: a gallery drawn by kosmeo in light and dark, and a home page that lays three graphs out live in the browser.
 
 ### Changed
 
 - **`layered` wraps a drawing far wider than tall**: past 4 to 1 it is cut into panels stacked like lines of text, so it fills the frame. A 500-node DAG goes from 13 to 1 to 1.3 to 1 with the same crossings; the 9,001-node test graphs go from about 900 to 1 to 1.3 to 1.
+- **`tree` bands a drawing far wider than tall**: past 4 to 1 (three times the frame's aspect) a root's subtrees are wrapped into bands under it, and `subtreeRows` defaults to `"auto"`; `chosen.subtreeRows.reason` says `"wide"`, `"auto"` or `"on"`. dag-500 goes from 18 to 1 to 1.3 to 1, and the 9,001-node test graphs from 460 to 690 to 1 to 1.4 to 1; `subtreeRows: false` keeps one row.
 - **`stack` and `layered` on graphs without real direction are faster with far fewer crossings**: where more than a tenth of the edges close cycles, layers follow hops from the root; on a 9,001-node random graph `layered` takes 0.5 s instead of over 2 minutes, with 4.7 times fewer crossings (10 times on a graph with communities). DAGs keep the longest path, and `cone` and `stack` grow in height with their width (as tall as their widest ring or grid is wide in radius).
 - **One name per meaning for weights**: edge weights are `edge_weights` (JS `edgeWeights`), term weights `term_weights` (Rust, Python; JS has `dials` only); JS `weights` and Python `weights=` are gone.
 - **`chosen.engine` names the force engine `"force"`**: `"multilevel"` stays the name of the preset and the Cargo feature.
@@ -68,6 +71,7 @@ Feature complete (for now) and initial polish
 ### Removed
 
 - **`tight` is gone**: `kosmeo` with `compactness: 1` gives the same look.
+- **`spectral`, `compact` and `smooth` are recipes**: 12 presets remain, and the three names now return `UnknownPreset` pointing to `recipes/<name>.json`. The `spectral` recipe lays out as the preset did; `compact` and `smooth` start from the centred planar start, so their crossings move (home sample 13 to 8 and 14 to 13, karate 12 to 15 and 14 to 17).
 
 ### Fixed
 

@@ -1,0 +1,20 @@
+{
+  "name": "multilevel",
+  "about": "Spring-electrical forces on a coarsened hierarchy, for large graphs.",
+  "preset": "multilevel",
+  "options": {},
+  "measured": {
+    "sample": {
+      "crossings": 29,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "838df27e30264e3d"
+    },
+    "karate": {
+      "crossings": 82,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "c7978dfcd80463cd"
+    }
+  }
+}

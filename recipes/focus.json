@@ -1,0 +1,28 @@
+{
+  "name": "focus",
+  "about": "One node in the middle, every other node on a ring by its hops, degree or PageRank.",
+  "preset": "focus",
+  "options": {
+    "dials": {
+      "stress": 0.5,
+      "cross": 0.5,
+      "length": 0.5,
+      "node": 0.5
+    },
+    "focusRings": "hops"
+  },
+  "measured": {
+    "sample": {
+      "crossings": 18,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "5ca3cebd266a356a"
+    },
+    "karate": {
+      "crossings": 40,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "876f8903d72099ba"
+    }
+  }
+}

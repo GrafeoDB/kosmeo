@@ -12,7 +12,7 @@ cargo add kosmeo
 use kosmeo::{GraphInput, LayoutOptions, Preset};
 
 let graph = GraphInput::new(3, vec![[0, 1], [1, 2]]);
-let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Spectral))?;
+let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Kosmeo))?;
 // result.positions holds [x0, y0, x1, y1, x2, y2] for 2D
 ```
 
@@ -40,7 +40,7 @@ import init, { Layout, Options } from "kosmeo";
 
 await init();
 const options = new Options();
-options.preset = "spectral";
+options.preset = "kosmeo";
 
 const run = new Layout(3, new Uint32Array([0, 1, 1, 2]), options);
 while (!run.step(100)) {
@@ -106,7 +106,7 @@ uv pip install kosmeo
 ```python
 import kosmeo
 
-result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="spectral")
+result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
 ```
 
 An edge is any pair: a tuple, a list (as JSON loads it) or a numpy row, and the same holds for `captions` and a `start` of points.

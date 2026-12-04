@@ -104,6 +104,9 @@ pub struct Chosen {
     pub block_width: Option<u32>,
     /// `tree` with subtree rows: the band width kept in L, `Some(0)` for no bands (`band_width`).
     pub band_width: Option<u32>,
+    /// `tree` with subtree rows: why it is banded or not: `"wide"` (wider than 4:1, or three times the frame's aspect:
+    /// always banded), `"auto"` (auto's pick) or `"on"` (asked for).
+    pub band_reason: Option<&'static str>,
     /// `hide` in a fresh run: whether the visible part was relaid out rather than kept still (`hide_relayout`).
     pub hide_relayout: Option<bool>,
     /// `circle`: the start order kept, `"depth-first"`, `"greedy"` or `"input"` (`circle_start`).

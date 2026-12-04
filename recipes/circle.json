@@ -1,0 +1,23 @@
+{
+  "name": "circle",
+  "about": "Every node on one circle, ordered for few crossings.",
+  "preset": "circle",
+  "options": {
+    "circleStart": "auto",
+    "circleLift": false
+  },
+  "measured": {
+    "sample": {
+      "crossings": 56,
+      "overlaps": 0,
+      "nodeEdge": 21,
+      "hash": "0d0cbee7d00e50e2"
+    },
+    "karate": {
+      "crossings": 164,
+      "overlaps": 0,
+      "nodeEdge": 21,
+      "hash": "a2f09dbeeaf3e94e"
+    }
+  }
+}

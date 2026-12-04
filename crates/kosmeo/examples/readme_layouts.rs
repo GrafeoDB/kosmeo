@@ -16,7 +16,7 @@ fn main() {
         .collect();
     let n = edges.iter().flatten().max().map_or(0, |&m| m + 1);
     let graph = GraphInput::new(n, edges);
-    for preset in [Preset::Kosmeo, Preset::Spectral, Preset::Classic] {
+    for preset in [Preset::Kosmeo, Preset::Classic] {
         let result = kosmeo::layout(&graph, &LayoutOptions::preset(preset)).expect("layout");
         println!("=== {preset:?} ===");
         let v: Vec<String> = result.positions.iter().map(|p| format!("{p:.4}")).collect();

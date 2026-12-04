@@ -101,12 +101,6 @@ named_enum! {
         Classic = "classic",
         /// The two-phase energy at the default weights, compactness 0.5. The default preset.
         Kosmeo = "kosmeo",
-        /// The two-phase energy from the spectral start: short edges, length dial 1, crossing dial 0.35.
-        Spectral = "spectral",
-        /// Two-phase with lighter crossings and no centre term, compactness 0.67.
-        Compact = "compact",
-        /// As compact, with stronger angle and sibling terms, compactness 0.41.
-        Smooth = "smooth",
         /// Stress only: drawn distances follow hop distances.
         Stress = "stress",
         /// Spring-electrical forces on a coarsened hierarchy.
@@ -137,14 +131,9 @@ impl Preset {
     /// The engine that draws this preset.
     pub fn engine(self) -> EngineKind {
         match self {
-            Self::Kosmeo
-            | Self::Spectral
-            | Self::Compact
-            | Self::Smooth
-            | Self::Stress
-            | Self::Springs
-            | Self::Focus
-            | Self::Grouped => EngineKind::Energy,
+            Self::Kosmeo | Self::Stress | Self::Springs | Self::Focus | Self::Grouped => {
+                EngineKind::Energy
+            }
             Self::Classic | Self::Multilevel => EngineKind::Multilevel,
             Self::Layered | Self::Tree | Self::Radial | Self::Balloon => EngineKind::Layered,
             Self::Circle => EngineKind::Composite,
@@ -631,6 +620,24 @@ pub enum Start {
     Pivot,
 }
 
+/// A named start, as the bindings take it: `"preset"`, `"spectral"`, `"planar"` or `"pivot"`.
+impl FromStr for Start {
+    type Err = LayoutError;
+
+    fn from_str(name: &str) -> Result<Self> {
+        match name {
+            "preset" => Ok(Self::Preset),
+            "spectral" => Ok(Self::Spectral),
+            "planar" => Ok(Self::Planar),
+            "pivot" => Ok(Self::Pivot),
+            other => Err(LayoutError::UnknownName {
+                option: "start",
+                name: other.to_owned(),
+            }),
+        }
+    }
+}
+
 /// The largest mean move of a warm start, in edge lengths (design section 11).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MoveCap {
@@ -699,8 +706,9 @@ pub struct LayoutOptions {
     /// With leaf stacking: leaves to a block's top row; `None` searches it.
     pub block_width: Option<u32>,
     /// `tree`: subtree rows, a component root's child subtrees wrapped into bands under it, each band's edges passing
-    /// clear of the bands above. `Auto` searches the band width for the frame's aspect (4:3 without a frame) and keeps
-    /// the bands only when they beat the drawing without; `On` always bands; `Off` (the default for now) keeps one row.
+    /// clear of the bands above. `Auto` (the default) searches the band width for the frame's aspect (4:3 without a
+    /// frame) and keeps the bands only when they beat the drawing without, except past three times that aspect (4:1
+    /// without a frame), where a tree is always banded, as `layered` wraps; `On` always bands; `Off` keeps one row.
     pub subtree_rows: Switch,
     /// With subtree rows: the widest a band may be, in L; `None` searches it.
     pub band_width: Option<u32>,
@@ -816,7 +824,7 @@ impl Default for LayoutOptions {
             layering: Layering::Auto,
             leaf_stacking: Switch::Auto,
             block_width: None,
-            subtree_rows: Switch::Off,
+            subtree_rows: Switch::Auto,
             band_width: None,
             detail: Detail::Auto,
             exact_below: 1_000,

@@ -13,10 +13,17 @@
 //! cargo run --release -p kosmeo-test-graphs --example identical -- DIR [--pin]
 //! ```
 
+#[allow(
+    dead_code,
+    reason = "the cases load single recipes, not the whole folder"
+)]
+#[path = "common/recipe.rs"]
+mod recipe;
+
 use std::fmt::Write as _;
 
 use kosmeo::{GraphInput, LayoutOptions};
-use kosmeo_test_graphs::{clustered, fnv1a, gnm};
+use kosmeo_test_graphs::{SAMPLE, clustered, fnv1a, gnm};
 
 /// Writes a case's file: edges, captions, and for a warm case `previous` (f32 bits in hex) and `pinned`.
 fn write_case(
@@ -51,75 +58,6 @@ fn write_case(
 
 /// grafeo-ui's home sample as its 2D view requests it (34 nodes, 67 edges, node sizes and captions in pixels): `classic`
 /// in a 1380 by 796 frame, seed 7, edge length 55.
-const HOME_EDGES: [[u32; 2]; 67] = [
-    [0, 7],
-    [0, 3],
-    [0, 12],
-    [0, 1],
-    [1, 2],
-    [2, 4],
-    [3, 2],
-    [6, 5],
-    [5, 7],
-    [5, 0],
-    [7, 8],
-    [8, 9],
-    [8, 10],
-    [8, 11],
-    [11, 13],
-    [12, 13],
-    [12, 14],
-    [13, 15],
-    [14, 8],
-    [16, 0],
-    [17, 0],
-    [0, 18],
-    [1, 18],
-    [2, 18],
-    [3, 18],
-    [4, 18],
-    [5, 21],
-    [6, 21],
-    [7, 22],
-    [8, 19],
-    [9, 19],
-    [10, 19],
-    [11, 19],
-    [12, 20],
-    [13, 20],
-    [14, 20],
-    [15, 20],
-    [16, 22],
-    [17, 18],
-    [0, 24],
-    [1, 24],
-    [2, 24],
-    [3, 26],
-    [4, 28],
-    [5, 24],
-    [6, 24],
-    [7, 24],
-    [8, 25],
-    [9, 25],
-    [10, 25],
-    [11, 28],
-    [12, 26],
-    [13, 26],
-    [14, 26],
-    [15, 29],
-    [16, 29],
-    [17, 27],
-    [18, 24],
-    [19, 25],
-    [20, 26],
-    [21, 24],
-    [22, 28],
-    [23, 27],
-    [1, 30],
-    [1, 31],
-    [20, 32],
-    [6, 33],
-];
 const HOME_SIZES: [f32; 34] = [
     9.5, 8.674234, 8.354102, 8.0, 7.5980763, 8.354102, 8.0, 8.354102, 8.968627, 7.5980763,
     7.5980763, 8.0, 8.354102, 8.354102, 8.0, 7.5980763, 7.5980763, 7.5980763, 8.968627, 8.354102,
@@ -162,6 +100,23 @@ const HOME_CAPTIONS: [[f32; 2]; 34] = [
     [31.0, 14.0],
     [109.0, 14.0],
 ];
+
+/// A preset, or a recipe from `recipes/` by name: its options, the preset to name on the index line and the recipe's
+/// options as `key=value` words for it.
+fn options_of(word: &str) -> (LayoutOptions, String, String) {
+    match LayoutOptions::named(word) {
+        Ok(options) => (options, word.to_owned(), String::new()),
+        Err(_) => {
+            let recipe = recipe::load(word);
+            let options = recipe::options_of(&recipe).expect("the recipe's options");
+            (
+                options,
+                recipe.preset.name().to_owned(),
+                recipe::words(&recipe),
+            )
+        }
+    }
+}
 
 fn hash(positions: &[f32]) -> u64 {
     let bytes: Vec<u8> = positions.iter().flat_map(|x| x.to_le_bytes()).collect();
@@ -224,11 +179,11 @@ fn main() {
                 caption: Some(captions),
                 ..GraphInput::new(nodes, edges)
             };
-            let options = LayoutOptions::named(preset).expect("a known preset");
+            let (options, preset, extras) = options_of(preset);
             let result = kosmeo::layout(&input, &options).expect("the case lays out");
             _ = writeln!(
                 index,
-                "{name} {preset} {nodes} {:016x}",
+                "{name} {preset} {nodes} {:016x}{extras}",
                 hash(&result.positions)
             );
             index
@@ -312,41 +267,31 @@ fn main() {
     }
     // The layered engine: `tree` both ways, `radial`, `balloon` and `circle` on a random recursive tree, `layered`
     // and `circle` on a random DAG
-    for (name, preset, edges, style) in [
-        (
-            "tree-tidy-300.txt",
-            "tree",
-            &tree,
-            Some(kosmeo::TreeStyle::Tidy),
-        ),
-        ("tree-compact-300.txt", "tree", &tree, None),
-        ("layered-dag-300.txt", "layered", &dag, None),
-        ("radial-300.txt", "radial", &tree, None),
-        ("balloon-300.txt", "balloon", &tree, None),
-        ("circle-tree-300.txt", "circle", &tree, None),
-        ("circle-dag-300.txt", "circle", &dag, None),
+    for (name, preset, edges) in [
+        ("tree-tidy-300.txt", "tree-tidy", &tree),
+        ("tree-compact-300.txt", "tree-compact", &tree),
+        ("layered-dag-300.txt", "layered", &dag),
+        ("radial-300.txt", "radial", &tree),
+        ("balloon-300.txt", "balloon", &tree),
+        ("circle-tree-300.txt", "circle", &tree),
+        ("circle-dag-300.txt", "circle", &dag),
         // The 3D forms, on their 2D counterpart's graph
-        ("ball-tree-300.txt", "ball", &tree, None),
-        ("cone-300.txt", "cone", &tree, None),
-        ("stack-dag-300.txt", "stack", &dag, None),
-        ("onion-300.txt", "onion", &tree, None),
-        ("bubble-300.txt", "bubble", &tree, None),
+        ("ball-tree-300.txt", "ball", &tree),
+        ("cone-300.txt", "cone", &tree),
+        ("stack-dag-300.txt", "stack", &dag),
+        ("onion-300.txt", "onion", &tree),
+        ("bubble-300.txt", "bubble", &tree),
     ] {
         jobs.push(Box::new(move || {
             let mut index = String::new();
             let captions = captions_of(300);
             write_case(&format!("{dir}/{name}"), edges, &captions, None, None);
-            let defaults = LayoutOptions::named(preset).expect("a known preset");
-            let options = LayoutOptions {
-                tree_style: style.unwrap_or(defaults.tree_style),
-                ..defaults
-            };
+            let (options, preset, extras) = options_of(preset);
             let input = GraphInput {
                 caption: Some(captions),
                 ..GraphInput::new(300, edges.clone())
             };
             let result = kosmeo::layout(&input, &options).expect("the case lays out");
-            let extras = style.map_or(String::new(), |s| format!(" treeStyle={}", s.name()));
             _ = writeln!(
                 index,
                 "{name} {preset} 300 {:016x}{extras}",
@@ -500,12 +445,12 @@ fn main() {
         index
     }));
     // ---- end of 2.5D (track C)
-    // ---- planar start (track F): `kosmeo` (the centred planar start) and `compact` (the plain one) on a lab-size
+    // ---- planar start (track F): `kosmeo` and the `compact` and `smooth` recipes (`start: "planar"`) on a lab-size
     // graph with no start passed, so each platform computes the start itself.
     jobs.push(Box::new(move || {
         let mut index = String::new();
         let (nodes, edges) = (60_u32, gnm(60, 120));
-        for preset in ["kosmeo", "compact"] {
+        for preset in ["kosmeo", "compact", "smooth"] {
             let name = format!("{preset}-planar-gnm-{nodes}.txt");
             let captions = captions_of(nodes);
             write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
@@ -513,11 +458,11 @@ fn main() {
                 caption: Some(captions),
                 ..GraphInput::new(nodes, edges.clone())
             };
-            let options = LayoutOptions::named(preset).expect("a known preset");
+            let (options, preset, extras) = options_of(preset);
             let result = kosmeo::layout(&input, &options).expect("the case lays out");
             _ = writeln!(
                 index,
-                "{name} {preset} {nodes} {:016x}",
+                "{name} {preset} {nodes} {:016x}{extras}",
                 hash(&result.positions)
             );
         }
@@ -782,7 +727,7 @@ fn main() {
             let name = format!("{preset}-home-framed-34.txt");
             write_case(
                 &format!("{dir}/{name}"),
-                &HOME_EDGES,
+                &SAMPLE,
                 &HOME_CAPTIONS,
                 None,
                 None,
@@ -790,7 +735,7 @@ fn main() {
             let input = GraphInput {
                 size: Some(HOME_SIZES.to_vec()),
                 caption: Some(HOME_CAPTIONS.to_vec()),
-                ..GraphInput::new(34, HOME_EDGES.to_vec())
+                ..GraphInput::new(34, SAMPLE.to_vec())
             };
             let options = LayoutOptions {
                 seed: 7,
@@ -809,6 +754,56 @@ fn main() {
             index
         }));
     }
+    // grafeo-ui's 2.5D view of the home sample: the framed request above with `hide: "auto"` and its labels as types
+    // (18 Person, 6 Company, 6 City, 4 AI; 21 KNOWS, 18 WORKS_AT, 18 LIVES_IN, 6 BASED_IN, 2 BUILT, 2 OWNS, in edge order)
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
+        let name = "classic-home-hide-auto-34.txt";
+        write_case(&format!("{dir}/{name}"), &SAMPLE, &HOME_CAPTIONS, None, None);
+        let runs = |counts: &[(u32, usize)]| -> Vec<u32> {
+            counts
+                .iter()
+                .flat_map(|&(t, n)| std::iter::repeat_n(t, n))
+                .collect()
+        };
+        let node_type = runs(&[(0, 18), (1, 6), (2, 6), (3, 4)]);
+        let edge_type = runs(&[(4, 21), (5, 18), (6, 18), (7, 6), (8, 2), (9, 2)]);
+        let list = |values: &[u32]| {
+            values
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let typed = format!(
+            " types=Person,Company,City,AI,KNOWS,WORKS_AT,LIVES_IN,BASED_IN,BUILT,OWNS nodeType={} edgeType={}",
+            list(&node_type),
+            list(&edge_type)
+        );
+        let input = GraphInput {
+            size: Some(HOME_SIZES.to_vec()),
+            caption: Some(HOME_CAPTIONS.to_vec()),
+            node_type: Some(node_type),
+            edge_type: Some(edge_type),
+            ..GraphInput::new(34, SAMPLE.to_vec())
+        };
+        let options = LayoutOptions {
+            seed: 7,
+            edge_length: 55.0,
+            frame: Some([1380.0, 796.0]),
+            hide: kosmeo::Hide::Auto,
+            ..LayoutOptions::named("classic").expect("a known preset")
+        };
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        let sizes: Vec<String> = HOME_SIZES.iter().map(|x| format!("{x:?}")).collect();
+        _ = writeln!(
+            index,
+            "{name} classic 34 {:016x} seed=7 edgeLength=55 frameWidth=1380 frameHeight=796 size={} hide=auto{typed}",
+            hash(&result.positions),
+            sizes.join(",")
+        );
+        index
+    }));
     let index: String = std::thread::scope(|scope| {
         let running: Vec<_> = jobs.into_iter().map(|job| scope.spawn(job)).collect();
         running

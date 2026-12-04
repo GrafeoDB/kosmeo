@@ -235,6 +235,9 @@ impl LayoutError {
 fn removed_preset(name: &str) -> &'static str {
     match name {
         "tight" => "removed: use kosmeo with compactness 1",
+        "spectral" => "removed: see recipes/spectral.json",
+        "compact" => "removed: see recipes/compact.json",
+        "smooth" => "removed: see recipes/smooth.json",
         _ => "see `Preset::ALL` for the names",
     }
 }

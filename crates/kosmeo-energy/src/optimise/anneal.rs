@@ -163,6 +163,8 @@ pub struct Annealing {
     turned: Option<Turned>,
     /// The result of a done run, built once: a done run's frame is its result.
     finished: std::cell::OnceCell<LayoutResult>,
+    /// A run ended by [`Engine::finish`]: the share of its planned moves it ran.
+    stopped: Option<f32>,
 }
 
 /// The turn a framed run's result makes, fixed once the main phase has run half its moves: the frames ease into it
@@ -232,6 +234,7 @@ impl Annealing {
             flat: Vec::new(),
             turned: None,
             finished: std::cell::OnceCell::new(),
+            stopped: None,
         };
         run.planned = run.schedule();
         run.full = run.planned;
@@ -296,6 +299,7 @@ impl Annealing {
             start: Some(self.started.0),
             area: Some(self.area.name()),
             start_reason: self.started.1,
+            stopped: self.stopped,
             ..kosmeo_core::Chosen::default()
         }
     }
@@ -676,6 +680,35 @@ impl Engine for Annealing {
             return self.finished().clone();
         }
         self.build_result()
+    }
+
+    /// The last scale step to the run's own area (a run stopped in the floor phase is still at compactness 1), then
+    /// the guard: a run started from `classic`'s result returns that start, scaled alike, when it stopped with more
+    /// crossings than it. `result()` then runs the plain finish.
+    fn finish(&mut self) {
+        if self.phase == Phase::Done {
+            return;
+        }
+        self.stopped = Some(self.progress().fraction);
+        if self.sized {
+            self.grow_floor();
+            self.phase = Phase::Main;
+            let target = self.target();
+            self.scene.rescale(target, 0.0, f64::INFINITY);
+        }
+        self.phase = Phase::Done;
+        if self.started.0 == "classic" {
+            let edges = &self.scene.prepared.edges;
+            let count = |p: &[Point]| crossings(p, edges, &mut Budget::unlimited());
+            if count(&self.start) < count(&self.scene.p) {
+                self.scene.reset(self.start.clone());
+                if self.sized {
+                    let target = self.target();
+                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                }
+            }
+        }
+        self.flatten();
     }
 }
 

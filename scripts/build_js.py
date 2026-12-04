@@ -213,13 +213,19 @@ export interface RunOptions {
   frames?: boolean;
   /** Aborting stops the run at the next chunk and rejects with a DOMException named "AbortError". */
   signal?: AbortSignal;
+  /**
+   * Aborting ends the run early at the next chunk and resolves with its finished, clean result of the work done
+   * (`Layout.finish()`), `chosen.stopped` reporting `{ early: true, fraction }`. For a caller's own time limit.
+   */
+  stop?: AbortSignal;
   /** The positions to start from, passed as `previous` with no pins (`classic`); other presets refuse it. */
   resumeFrom?: Float32Array | number[] | null;
 }
 /**
  * Lays out a graph in slices, yielding to the event loop between them: the constructor's arguments, then how to run.
  * Resolves to the same result as `new Layout(...)`, stepped to done, `result()`; the caller frees it. Rejects with the
- * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite), or with an AbortError.
+ * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite), or with an AbortError. A `stop` resolves
+ * early with the result of the work done.
  */
 export function runLayout(
   nodeCount: number,

@@ -527,6 +527,8 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("start", py.None())?,
     }
+    // `layout()` runs to the end, so a run is never stopped here; the key keeps the shape of the other bindings
+    chosen.set_item("stopped", py.None())?;
     let goals = PyDict::new(py);
     goals.set_item("honoured", &result.chosen.goals.honoured)?;
     goals.set_item("fixed", &result.chosen.goals.fixed)?;

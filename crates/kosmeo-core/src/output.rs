@@ -139,6 +139,9 @@ pub struct Chosen {
     pub budget: Option<BudgetUse>,
     /// `classic`: the gravity it ran with (`gravity`); `None` for the other layouts.
     pub gravity: Option<GravityUse>,
+    /// A run ended early by [`crate::Engine::finish`]: the share of its planned work it ran (0 to 1); `None` for a
+    /// run that ran to its end. A stopped run's bytes depend on when it was stopped, so it isn't reproducible.
+    pub stopped: Option<f32>,
     /// The goals the caller set (a dial, a weight, `compactness` or `shape`), by what the layout that drew it did with
     /// them; empty lists when none was set.
     pub goals: Goals,

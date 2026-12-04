@@ -483,7 +483,7 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
 
 /// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { relayout, reason } | null,
 /// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
-/// gravity: { value, auto } | null, start: { name, area, reason } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
+/// gravity: { value, auto } | null, start: { name, area, reason } | null, stopped: { early, fraction } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
 fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let leaf = chosen
         .block_width
@@ -540,6 +540,9 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let gravity = chosen.gravity.map_or("null".to_owned(), |used| {
         format!("{{\"value\":{},\"auto\":{}}}", used.value, used.auto)
     });
+    let stopped = chosen.stopped.map_or("null".to_owned(), |fraction| {
+        format!("{{\"early\":true,\"fraction\":{fraction}}}")
+    });
     let start = chosen.start.map_or("null".to_owned(), |name| {
         format!(
             "{{\"name\":{},\"area\":{},\"reason\":{}}}",
@@ -556,7 +559,7 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
         names(&chosen.goals.ignored)
     );
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"goals\":{goals}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals}}}",
         quoted(chosen.engine),
         quoted(chosen.place)
     )
@@ -966,6 +969,16 @@ impl Layout {
         self.done
     }
 
+    /// Ends the run where it stands, for a caller that stops it early (on its own clock, say): the run takes its last
+    /// scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done, and
+    /// `result().chosen.stopped` reports `{ early: true, fraction }`. From 50 nodes `kosmeo` returns its `classic`
+    /// start instead when that crosses less. A run nobody stops gives the same bytes on every machine; a stopped one
+    /// depends on when it was stopped. On a done run it does nothing.
+    pub fn finish(&mut self) {
+        self.run.finish();
+        self.done = self.run.step(0).done;
+    }
+
     /// How far the run is: `{ fraction, iterations, expectedIterations, level, levels }`. `fraction` climbs from 0 to
     /// exactly 1 once `step` returns `true`: work units done over units planned, never time. `expectedIterations`
     /// follows the plan when the engine knows it, else `null`; `level` and `levels` are the force engine's (the
@@ -1130,12 +1143,14 @@ impl Finished {
     /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth, reason: "wide" | "auto" | "on" } |
     /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
-    /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null }`.
+    /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null,
+    /// stopped: { early, fraction } | null }`.
     /// Each part is set by the layouts it applies to; `budget` by the iterative ones: the units spent (exact), the
     /// units planned, whether the budget was `"auto"`, and whether the budget, not convergence, ended the run;
     /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `start` by the energy presets: the
     /// start (`"planar"`, `"classic"`, `"pivot"`, ...), the area mode (`"schedule"`, `"one"` or `"floor"`) and, with
-    /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`).
+    /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`); `stopped` by a run ended early with `finish()`: the
+    /// share of its planned work it ran.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)

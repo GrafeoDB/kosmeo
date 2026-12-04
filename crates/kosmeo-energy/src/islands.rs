@@ -87,6 +87,7 @@ pub(crate) fn create(
         edge_length: f64::from(options.edge_length),
         result_budget: options.result_budget,
         measures: options.measures.unwrap_or(true),
+        stopped: None,
     };
     islands.skip_done();
     Ok(Box::new(islands))
@@ -114,6 +115,8 @@ struct Islands {
     edge_length: f64,
     result_budget: u64,
     measures: bool,
+    /// A run ended by [`Engine::finish`]: the share of its work it ran.
+    stopped: Option<f32>,
 }
 
 impl Islands {
@@ -323,10 +326,24 @@ impl Engine for Islands {
                 group_source: Some(self.groups.source.name()),
                 groups: u32::try_from(self.groups.count()).ok(),
                 budget: self.budget(),
+                stopped: self.stopped,
                 ..Chosen::default()
             },
             ..LayoutResult::default()
         }
+    }
+
+    /// Ends every run not yet done, so the balls and the placement are those of the work done.
+    fn finish(&mut self) {
+        if self.at == self.runs.len() {
+            return;
+        }
+        self.stopped = Some(self.progress().fraction);
+        for run in &mut self.runs {
+            run.finish();
+        }
+        self.at = self.runs.len();
+        self.flat = OnceCell::new();
     }
 }
 

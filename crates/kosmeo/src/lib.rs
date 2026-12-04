@@ -164,6 +164,10 @@ impl Engine for Drawn {
         self.inner.budget()
     }
 
+    fn finish(&mut self) {
+        self.inner.finish();
+    }
+
     fn result(&self) -> LayoutResult {
         let inner = self.inner.result();
         // The hidden layer's account of the drawing wins over the routing's: `drawnAs` already names the engine

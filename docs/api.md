@@ -68,7 +68,7 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | `GraphInput` | The graph: `GraphInput::new(node_count, edges)` with edges as `[[from, to], ...]` index pairs |
 | `LayoutOptions` | `LayoutOptions::preset(Preset)` or `LayoutOptions::default()`; fields for seed, dimensions, compactness, frame, start, dials and more |
 | `Preset` | The 12 presets: `Kosmeo`, `Classic`, `Multilevel`, `Springs`, `Stress`, `Focus`, `Grouped` (2D, below 1,000 nodes), `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`; more looks are [recipes](https://github.com/GrafeoDB/kosmeo/tree/main/recipes) |
-| `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>` |
+| `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>`, `finish()` (ends a run early; see below) |
 | `LayoutResult` | `positions` (a pair per node in 2D), `drawn_as`, `drawn_reason`, `chosen` (engine and routing, `place`, and what the layout chose on its own: the focus node and rings of `focus`, the group source and count of `grouped`, the work against the `budget`, `classic`'s `gravity`), `group_bounds` (`grouped`: a box per group), `group` (`grouped`: each node's group, the index of its box), and the `measures` |
 | `LayoutError` | See [Errors](#errors) |
 
@@ -138,7 +138,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 
 ## WASM package
 
-`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. An `Options` takes no other keys: setting an unknown one throws a `TypeError`, and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
+`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. An `Options` takes no other keys: setting an unknown one throws a `TypeError`, and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
 
 ### Runner
 
@@ -155,6 +155,7 @@ Runs a layout without blocking the thread it is on: the main thread, a Worker or
 | `frameMs` | Frames come at least this many milliseconds apart, and always at a level change of the force engine |
 | `frames` | `false`: no `onFrame` calls, the same slicing (for reduced motion) |
 | `signal` | An `AbortSignal`: an abort stops the run at the next chunk and rejects with a `DOMException` named `"AbortError"`; an aborted signal rejects at once, creating no run |
+| `stop` | An `AbortSignal`: an abort ends the run early at the next chunk (`run.finish()`) and resolves with the finished result of the work done, `chosen.stopped` set |
 | `resumeFrom` | Positions, such as the last frame's, passed as `previous` with no pins (and the caller's `Options` left as it came): `classic` starts from them in the caller's coordinates, its mean move held to `moveKind`'s cap. The presets that take no `previous` refuse it with `Unsupported` |
 
 A chunk is the engine's own unit: `step(1)`, one iteration, on `classic` and `multilevel`; 16 annealing moves on the energy presets (about one force iteration at 5,000 nodes); the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.

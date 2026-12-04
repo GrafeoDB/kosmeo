@@ -222,6 +222,8 @@ pub struct Run<const D: usize> {
     turned: Option<Turned>,
     /// The result, once the run is done: the done frame is its positions, and `result()` builds it once.
     finished: std::cell::OnceCell<LayoutResult>,
+    /// A run ended by [`Engine::finish`]: the share of its work it ran.
+    stopped: Option<f32>,
     ran: u64,
     done: bool,
     energy: f64,
@@ -352,6 +354,7 @@ impl<const D: usize> Run<D> {
             best: None,
             turned: None,
             finished: std::cell::OnceCell::new(),
+            stopped: None,
             ran: 0,
             // Under two nodes, or without edges, there are no forces to balance: the start is the result
             done: n < 2 || input.edges.is_empty(),
@@ -1110,6 +1113,7 @@ impl<const D: usize> Run<D> {
             measures: m,
             chosen: kosmeo_core::Chosen {
                 budget: self.budget(),
+                stopped: self.stopped,
                 ..kosmeo_core::Chosen::default()
             },
             ..LayoutResult::default()
@@ -1487,6 +1491,18 @@ impl<const D: usize> Engine for Run<D> {
         }
         self.build_result()
     }
+
+    /// A force run is clean at any iteration: the result's room check and projection finish it as they finish a
+    /// run that converged.
+    fn finish(&mut self) {
+        if self.done {
+            return;
+        }
+        self.stopped = Some(self.shown);
+        self.done = true;
+        self.shown = 1.0;
+        self.flat = std::cell::OnceCell::new();
+    }
 }
 
 impl<const D: usize> Run<D> {
@@ -1605,6 +1621,7 @@ impl<const D: usize> Run<D> {
             drawn_reason: "",
             chosen: kosmeo_core::Chosen {
                 budget: self.budget(),
+                stopped: self.stopped,
                 ..kosmeo_core::Chosen::default()
             },
             missed: missed(&m, 0),

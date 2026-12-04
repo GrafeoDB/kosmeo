@@ -409,5 +409,6 @@ def test_the_energy_start_is_reported_and_auto_picks_by_size():
     pinned = kosmeo.layout(40, ring, "kosmeo", start="pivot")["chosen"]["start"]
     assert pinned == {"name": "pivot", "area": "schedule", "reason": None}
     assert kosmeo.layout(4, EDGES, "tree")["chosen"]["start"] is None
+    assert kosmeo.layout(4, EDGES, "tree")["chosen"]["stopped"] is None
     fast = kosmeo.layout(40, ring, "kosmeo", detail="fast", exact_below=10)
     assert fast["chosen"]["engine"] == "force"

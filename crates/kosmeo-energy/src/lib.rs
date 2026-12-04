@@ -619,6 +619,50 @@ mod tests {
     }
 
     #[test]
+    fn a_run_stopped_early_comes_back_clean_and_says_so() {
+        let n = 1_000;
+        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, n * 5 / 2));
+        let mut classic =
+            kosmeo_multilevel::create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+        while !classic.step(1_000).done {}
+        let classic = classic.result().measures.crossings;
+        // At 1 % the guard is what keeps it at classic's; at 10 % the run has moved on
+        for at in [0.01_f32, 0.1] {
+            let mut run = create(&input, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();
+            while run.progress().fraction < at {
+                run.step(100);
+            }
+            run.finish();
+            assert!(run.step(1).done, "a finished run is done");
+            let stopped = run.result();
+            assert_eq!(stopped.measures.node_overlaps, 0, "at {at}");
+            assert!(
+                stopped.measures.crossings <= classic,
+                "at {at}: {} against classic's {classic}",
+                stopped.measures.crossings
+            );
+            let fraction = stopped.chosen.stopped.expect("reported");
+            assert!((at..at + 0.05).contains(&fraction), "at {at}: {fraction}");
+            assert_eq!(
+                run.positions(),
+                &stopped.positions[..],
+                "the last frame is the result"
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_nobody_stops_is_not_reported_stopped_and_finish_after_done_changes_nothing() {
+        let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
+        let mut run = create(&input, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();
+        while !run.step(1_000).done {}
+        let done = run.result();
+        assert_eq!(done.chosen.stopped, None);
+        run.finish();
+        assert_eq!(run.result(), done);
+    }
+
+    #[test]
     fn the_planned_limit_sits_just_below_the_exact_limit() {
         assert_eq!(PLANNED_LIMIT as usize + 1, EXACT_BELOW);
     }

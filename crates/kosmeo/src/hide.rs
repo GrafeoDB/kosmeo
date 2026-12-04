@@ -67,6 +67,8 @@ pub(crate) struct HideRun {
     /// brought back).
     earlier_work: Option<BudgetUse>,
     counted: bool,
+    /// A run ended by [`Engine::finish`]: the share of its work it ran.
+    stopped: Option<f32>,
 }
 
 /// The most nodes a fresh run tries a relayout of the visible part for (above, the visible nodes stay still): set
@@ -462,6 +464,7 @@ fn visible(
         auto: true,
         earlier_work: None,
         counted: false,
+        stopped: None,
     };
     run.positions = run.whole(run.inner.positions());
     Ok(run)
@@ -798,6 +801,27 @@ impl Engine for HideRun {
         &self.positions
     }
 
+    /// Ends on the layout the run has: the scoring run finished and its choice made, or a relayout contest ended on
+    /// the best so far; no further relayout starts.
+    fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        let fraction = self.progress().fraction;
+        loop {
+            if let Some(contest) = self.contest.take() {
+                // The best ran before: its work is counted already
+                *self = self.follow(*contest.best);
+                self.counted = true;
+            }
+            self.inner.finish();
+            if self.step(0).done && self.contest.is_none() {
+                break;
+            }
+        }
+        self.stopped = Some(fraction);
+    }
+
     /// Every run's work summed: the scoring layout, the relayouts and the one kept.
     fn budget(&self) -> Option<BudgetUse> {
         let own = if self.counted {
@@ -837,6 +861,7 @@ impl Engine for HideRun {
                 hide_relayout: (!self.hidden.is_empty() && self.reason != PLACED_NEW)
                     .then_some(self.reason.starts_with(RELAID)),
                 budget: self.budget(),
+                stopped: self.stopped,
                 ..result.chosen.clone()
             },
             ..result

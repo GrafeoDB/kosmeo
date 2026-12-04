@@ -38,12 +38,14 @@ Feature complete (for now) and initial polish
 - **`engine` starts from an engine instead of a preset**: `"energy"`, `"force"` or `"layered"` lays out with that engine's neutral settings (`kosmeo`, `classic`, `layered`); with a preset, the preset must be that engine's (`InvalidOption`). Python `engine=`.
 - **JS takes `dials`**: an object of term names to 0 to 1 (`{ cross: 0.8 }`), the same dials and scale as Rust and Python.
 - **`presetDials(name, dimensions)` lists a preset's goals**: every term then `compactness`, with the preset's own weight and whether it is honoured, fixed or ignored; Python `kosmeo.preset_dials`, Rust `kosmeo::preset_dials`. The goals table in the API docs is built from it, and each fixed goal a measure can check is checked by a test.
+- **`layering` picks how `layered` and `stack` form layers**: `"auto"` (the default), `"longest-path"` or `"breadth"` (hops from each component's root); `chosen.layering` reports the one used. Python `layering=`.
 - **`compactness` reaches the force and layered engines**: on one scale everywhere (1 the tightest, 0 about nine times the area), it sets the force engine's room cap and the layered engine's L, in 2D and 3D. Unset, layouts are byte-identical; `presetDials` gives the compactness the default equals (about 0.05 on the force engine, 0.38 on the layered engine for nodes without a size).
 - **`cross` dial reaches `layered`**: it sets how long the crossing sweeps run, from 0.2 to 1 about 15% fewer crossings summed over 15 test graphs, fewer on 14 of them.
 - **The README and kosmeo.dev show every layout**: a gallery drawn by kosmeo in light and dark, and a home page that lays three graphs out live in the browser.
 
 ### Changed
 
+- **`stack` and `layered` on graphs without real direction are faster with far fewer crossings**: where more than a tenth of the edges close cycles, layers follow hops from the root; on a 9,001-node random graph `layered` takes 0.5 s instead of over 2 minutes, with 4.7 times fewer crossings (10 times on a graph with communities). DAGs keep the longest path, and `cone` and `stack` grow in height with their width (as tall as their widest ring or grid is wide in radius).
 - **One name per meaning for weights**: edge weights are `edge_weights` (JS `edgeWeights`), term weights `term_weights` (Rust, Python; JS has `dials` only); JS `weights` and Python `weights=` are gone.
 - **`chosen.engine` names the force engine `"force"`**: `"multilevel"` stays the name of the preset and the Cargo feature.
 - **JS `Options` refuse unknown keys**: a misspelt or removed option throws instead of being dropped; `weights` throws `InvalidOption`, naming `edgeWeights`.

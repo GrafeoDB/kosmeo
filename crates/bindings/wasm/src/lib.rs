@@ -181,6 +181,9 @@ pub struct Options {
     /// centred, mirrored subtrees mirrored).
     #[wasm_bindgen(js_name = treeStyle)]
     pub tree_style: Option<String>,
+    /// `layered` and `stack`: `"auto"` (the default: `"breadth"` when more than a tenth of the edges close cycles,
+    /// else `"longest-path"`), `"longest-path"` or `"breadth"`; `result().chosen.layering` reports the one used.
+    pub layering: Option<String>,
     /// `tree` and `radial`: a node's leaves in a block of short rows under it (no nodes on edges). `"auto"` (the
     /// default) sizes it for the frame's aspect and keeps it only when it beats the drawing without blocks; `true` or
     /// `"on"` always stacks; `false` or `"off"` keeps every leaf in its row or on its ring.
@@ -447,6 +450,7 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
         .map_or("null".to_owned(), |direction| {
             format!("{{\"direction\":{}}}", quoted(direction))
         });
+    let layering = chosen.layering.map_or("null".to_owned(), quoted);
     let focus = chosen.focus_node.map_or("null".to_owned(), |node| {
         format!(
             "{{\"node\":{node},\"rings\":{}}}",
@@ -483,7 +487,7 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
         names(&chosen.goals.ignored)
     );
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"goals\":{goals}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"goals\":{goals}}}",
         quoted(chosen.engine),
         quoted(chosen.place)
     )
@@ -737,6 +741,12 @@ impl Layout {
                 .map(str::parse)
                 .transpose()?
                 .unwrap_or(defaults.tree_style),
+            layering: given
+                .layering
+                .as_deref()
+                .map(str::parse)
+                .transpose()?
+                .unwrap_or(defaults.layering),
             dimensions,
             hide,
             leaf_stacking: if given.leaf_stacking.is_undefined() || given.leaf_stacking.is_null() {

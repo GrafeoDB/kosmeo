@@ -195,6 +195,22 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     expect("engine with another engine's preset is InvalidOption", throws(() => drawn("force", "kosmeo"), /engine/));
     expect("an unknown engine is UnknownName", throws(() => drawn("multilevel"), /multilevel/));
   }
+  {
+    const layered = (graph: Uint32Array, layering?: string) => {
+      const o = new Options();
+      o.preset = "layered";
+      if (layering) o.layering = layering;
+      const run = new Layout(4, graph, o);
+      while (!run.step(1000)) {}
+      return run.result().chosen.layering;
+    };
+    // A 4-cycle closes one cycle in four edges; a path is a DAG
+    const ring = Uint32Array.from([0, 1, 1, 2, 2, 3, 3, 0]);
+    const path = Uint32Array.from([0, 1, 1, 2, 2, 3]);
+    expect("layering auto takes breadth where cycles carry no direction, the longest path on a DAG", layered(ring) === "breadth" && layered(path) === "longest-path");
+    expect("layering can be pinned", layered(ring, "longest-path") === "longest-path" && layered(path, "breadth") === "breadth");
+    expect("an unknown layering is UnknownName", throws(() => layered(path, "bfs"), /bfs/));
+  }
   const dials = kosmeo.presetDials("kosmeo");
   const cross = dials.find((d: { goal: string }) => d.goal === "cross");
   expect("presetDials lists every term then compactness, with the preset's own values", dials.length === 18 && dials[17].goal === "compactness" && cross.status === "honoured" && cross.value > 0);
@@ -602,6 +618,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     { dimensions: 3 },
     { previous: "previous", pinned: "pinned", anchor: 0 },
     { leafStacking: true, subtreeRows: true, circleLift: true, treeStyle: "tidy" },
+    { layering: "breadth" },
     { maxIterations: 1, motion: "smooth" },
     { detail: "full", exactBelow: 3 },
     { budget: 300 },

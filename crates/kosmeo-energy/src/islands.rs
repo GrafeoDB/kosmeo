@@ -437,7 +437,10 @@ mod tests {
         let mut seen = BTreeSet::new();
         let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
         for q in p.as_chunks::<3>().0 {
-            #[allow(clippy::cast_possible_truncation, reason = "a key to 0.1, far inside i64")]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "a key to 0.1, far inside i64"
+            )]
             seen.insert(q.map(|x| (x * 10.0).round() as i64));
             for k in 0..3 {
                 low[k] = low[k].min(q[k]);
@@ -463,8 +466,14 @@ mod tests {
         while !run.step(1000).done {}
         let (finished, _) = spread(run.positions());
         for (extent, distinct) in early {
-            assert!(distinct > groups, "{distinct} positions for {groups} groups");
-            assert!(extent < 4.0 * finished, "extent {extent} against {finished} when done");
+            assert!(
+                distinct > groups,
+                "{distinct} positions for {groups} groups"
+            );
+            assert!(
+                extent < 4.0 * finished,
+                "extent {extent} against {finished} when done"
+            );
         }
     }
 

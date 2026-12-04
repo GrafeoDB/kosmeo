@@ -173,6 +173,8 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// lengths, or `"hide"`, 1.5). `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
 /// a previous position exactly still and places only the others; `chosen["place"]` reports it, and with `hide`
 /// `chosen["hide"]["relayout"]` is `None` (no relayout contest ran). `tree_style` (`tree` only): `"compact"` (the default: each node aligned with a median neighbour, rows packed) or `"tidy"`.
+/// `layering` (`layered` and `stack`): `"auto"` (the default: `"breadth"` when more than a tenth of the edges close
+/// cycles, else `"longest-path"`), `"longest-path"` or `"breadth"`, reported in `chosen["layering"]`.
 /// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
 /// into them), `group` (per node, for `grouped`). `hide` (2.5D): `None`, `"auto"` or `{"node": name, "edge": name}`;
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
@@ -196,7 +198,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
     node_count, edges, preset = None, seed = 7, *, engine = None, captions = None, edge_types = None, start = None,
     dials = None, term_weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
     edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, measures = None,
-    previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, dimensions = None,
+    previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, layering = None, dimensions = None,
     types = None, node_types = None, group = None, hide = None, derived_cap = None, focus_rings = None,
     leaf_stacking = None, block_width = None, subtree_rows = None, band_width = None, detail = None, exact_below = None, most_hidden_nodes = None,
     most_hidden_edges = None, hide_relayout = None, hide_score_budget = None, simplex_up_to = None,
@@ -240,6 +242,7 @@ fn layout_graph<'py>(
     move_kind: Option<&str>,
     place: Option<&str>,
     tree_style: Option<&str>,
+    layering: Option<&str>,
     dimensions: Option<u32>,
     types: Option<Vec<String>>,
     node_types: Option<Vec<u32>>,
@@ -331,6 +334,11 @@ fn layout_graph<'py>(
             .transpose()
             .map_err(to_py)?
             .unwrap_or(defaults.tree_style),
+        layering: layering
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.layering),
         dimensions: match dimensions {
             None => defaults.dimensions,
             Some(2) => Dimensions::Two,
@@ -469,6 +477,7 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("circle", py.None())?,
     }
+    chosen.set_item("layering", result.chosen.layering)?;
     match result.chosen.tree_direction {
         Some(direction) => {
             let tree = PyDict::new(py);

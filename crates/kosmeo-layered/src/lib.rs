@@ -33,8 +33,8 @@ use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
 use kosmeo_core::{
-    Dimensions, Engine, Graph, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Progress,
-    Result, Shape, Step, Switch, Term, TreeStyle, math,
+    Dimensions, Engine, Graph, GraphInput, Hide, Layering, LayoutError, LayoutOptions, Preset,
+    Progress, Result, Shape, Step, Switch, Term, TreeStyle, math,
 };
 
 /// Between two nodes in a row, beyond their boxes, in edge lengths (half the row gap).
@@ -119,7 +119,7 @@ impl Placed {
         let unit = f64::from(options.edge_length);
         let length = pitch(&boxes.radius, unit, options.compactness);
         if options.dimensions == Dimensions::Three {
-            let (p, start) = space::place(input, &graph, &boxes.radius, length, options);
+            let (p, start, breadth) = space::place(input, &graph, &boxes.radius, length, options);
             let flat = p.iter().flatten().map(|&x| narrow(x)).collect();
             return Self {
                 graph,
@@ -133,6 +133,7 @@ impl Placed {
                 chosen: kosmeo_core::Chosen {
                     engine: "layered",
                     circle_start: start,
+                    layering: breadth.map(layering_name),
                     ..kosmeo_core::Chosen::default()
                 },
             };
@@ -147,7 +148,11 @@ impl Placed {
         let stacking =
             (options.leaf_stacking != Switch::Off).then_some(trees::stack::Stacking::Fan);
         let mut p = match options.preset {
-            Preset::Layered => layered(input, &half, length, options),
+            Preset::Layered => {
+                let (p, breadth) = layered(input, &graph, &half, length, options);
+                chosen.layering = Some(layering_name(breadth));
+                p
+            }
             Preset::Circle => {
                 let (p, start) = circle(input, &boxes.radius, &half, length, options);
                 chosen.circle_start = Some(start);
@@ -1063,17 +1068,74 @@ fn point_segment(q: Point, a: Point, b: Point) -> f64 {
     math::hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy)
 }
 
-fn layered(input: &GraphInput, half: &[f64], length: f64, options: &LayoutOptions) -> Vec<Point> {
-    let n = half.len();
+/// More virtual nodes than this per real node (long edges split one per layer they cross) and the ordering leaves
+/// the long edges out, so its work follows the graph, not the square of its depth; they are drawn straight.
+pub const VIRTUAL_CAP: usize = 20;
+
+/// The layers of `layered` and `stack` and the edges their ordering sees, each pointing down one layer or more:
+/// [`Layering`] picks hops from the roots or the longest path (cycles broken first), and past [`VIRTUAL_CAP`] only
+/// the edges to the next layer are kept. Also whether the layers are hops (breadth).
+pub(crate) fn layering(
+    input: &GraphInput,
+    graph: &Graph,
+    options: &LayoutOptions,
+) -> (Vec<u32>, Vec<[u32; 2]>, bool) {
+    let n = graph.node_count();
     let flip = cycles::reversed(n, &input.edges);
-    let oriented: Vec<[u32; 2]> = input
-        .edges
+    let edges = input.edges.iter().zip(&flip).filter(|([a, b], _)| a != b);
+    let reversed = edges.clone().filter(|(_, f)| **f).count();
+    let breadth = match options.layering {
+        Layering::Breadth => true,
+        Layering::LongestPath => false,
+        Layering::Auto => reversed * 10 > edges.clone().count(),
+    };
+    let (layer, oriented): (Vec<u32>, Vec<[u32; 2]>) = if breadth {
+        let depth = trees::forest(input, graph, options.main_node.map(|m| m as usize)).depth;
+        let oriented = edges
+            .filter(|([a, b], _)| depth[*a as usize] != depth[*b as usize])
+            .map(|(&[a, b], _)| {
+                if depth[a as usize] < depth[b as usize] {
+                    [a, b]
+                } else {
+                    [b, a]
+                }
+            })
+            .collect();
+        (depth, oriented)
+    } else {
+        let oriented: Vec<[u32; 2]> = edges
+            .map(|(&[a, b], &f)| if f { [b, a] } else { [a, b] })
+            .collect();
+        (
+            layers::assign_up_to(n, &oriented, options.simplex_up_to as usize),
+            oriented,
+        )
+    };
+    let virtual_nodes: usize = oriented
         .iter()
-        .zip(&flip)
-        .filter(|([a, b], _)| a != b)
-        .map(|(&[a, b], &f)| if f { [b, a] } else { [a, b] })
-        .collect();
-    let layer = layers::assign_up_to(n, &oriented, options.simplex_up_to as usize);
+        .map(|&[a, b]| (layer[b as usize] - layer[a as usize]) as usize - 1)
+        .sum();
+    let oriented = if virtual_nodes > VIRTUAL_CAP * n {
+        oriented
+            .into_iter()
+            .filter(|&[a, b]| layer[b as usize] == layer[a as usize] + 1)
+            .collect()
+    } else {
+        oriented
+    };
+    (layer, oriented, breadth)
+}
+
+/// `layered`'s positions, and whether its layers are hops (breadth).
+fn layered(
+    input: &GraphInput,
+    graph: &Graph,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+) -> (Vec<Point>, bool) {
+    let n = half.len();
+    let (layer, oriented, breadth) = layering(input, graph, options);
     let split = order::Layered::new(&layer, &oriented);
     let sweeps = options
         .dial(Term::Cross)
@@ -1090,9 +1152,15 @@ fn layered(input: &GraphInput, half: &[f64], length: f64, options: &LayoutOption
         EDGE_GAP * length,
         options.x_simplex_up_to as usize,
     );
-    (0..n)
+    let p = (0..n)
         .map(|v| [x[v], -f64::from(layer[v]) * length])
-        .collect()
+        .collect();
+    (p, breadth)
+}
+
+/// `chosen.layering`'s name for breadth layers or not.
+fn layering_name(breadth: bool) -> &'static str {
+    if breadth { "breadth" } else { "longest-path" }
 }
 
 /// The L the layout is placed with: `edge_length`, or with `compactness` set, from its floor (the largest node's

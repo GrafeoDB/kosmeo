@@ -6,7 +6,7 @@ use kosmeo_core::measure3::Point3;
 use kosmeo_core::sphere::{self, Cell};
 use kosmeo_core::{GraphInput, Hide, LayoutOptions, Preset, Switch, TreeDirection, WorkBudget};
 
-use crate::{EDGE_GAP, NODE_GAP, TREE_GAP, cycles, layers, order, ring, trees};
+use crate::{EDGE_GAP, NODE_GAP, TREE_GAP, order, ring, trees};
 
 /// The first option the 3D forms refuse: what places by hand or in the plane, and what needs iterations.
 pub(crate) fn refused(options: &LayoutOptions) -> Option<&'static str> {
@@ -37,21 +37,24 @@ pub(crate) fn refused(options: &LayoutOptions) -> Option<&'static str> {
 }
 
 /// The 3D form of `options.preset` on `input`, `radius` the sphere radii and `length` the edge length L, with the
-/// circle's start for `ball`.
+/// circle's start for `ball` and whether `stack`'s layers are hops (breadth).
 pub(crate) fn place(
     input: &GraphInput,
     graph: &kosmeo_core::Graph,
     radius: &[f64],
     length: f64,
     options: &LayoutOptions,
-) -> (Vec<Point3>, Option<&'static str>) {
+) -> (Vec<Point3>, Option<&'static str>, Option<bool>) {
     let main = options.main_node.map(|m| m as usize);
     match options.preset {
         Preset::Circle => {
             let (p, start) = ball(input, radius, length, options);
-            (p, Some(start))
+            (p, Some(start), None)
         }
-        Preset::Layered => (stack(input, radius, length, options), None),
+        Preset::Layered => {
+            let (p, breadth) = stack(input, graph, radius, length, options);
+            (p, None, Some(breadth))
+        }
         preset => {
             let forest = trees::forest(input, graph, main);
             let mut p = side_by_side(&forest, radius, length, |root| match preset {
@@ -60,7 +63,7 @@ pub(crate) fn place(
                 _ => cone(&forest, root, radius, length),
             });
             centre_across(&mut p);
-            (p, None)
+            (p, None, None)
         }
     }
 }
@@ -95,8 +98,9 @@ pub(crate) fn ball(
     (p, start)
 }
 
-/// `cone`: depth d on the plane y = -d L, each depth's nodes on `radial`'s ring around the root's vertical axis, its
-/// (x, z) exactly `radial`'s (x, y).
+/// `cone`: depth d on the plane y = -d P, each depth's nodes on `radial`'s ring around the root's vertical axis, its
+/// (x, z) exactly `radial`'s (x, y). P is L, or more where the rings are wide: [`CONE_HEIGHT`] times the widest
+/// ring's radius over the tree's depth, so a wide, shallow tree is a cone, not a disk.
 pub(crate) fn cone(
     forest: &trees::Forest,
     root: usize,
@@ -111,31 +115,48 @@ pub(crate) fn cone(
         length,
         NODE_GAP * length,
     );
+    // This tree's nodes only: the root's part of the forest
+    let part = forest
+        .parts
+        .iter()
+        .find(|(_, r)| *r == root)
+        .map_or(&[][..], |(nodes, _)| nodes.as_slice());
+    let (widest, deepest) = part.iter().fold((0.0_f64, 0_u32), |(r, d), &v| {
+        let [x, y] = flat[v];
+        (
+            r.max(kosmeo_core::math::hypot(
+                x - flat[root][0],
+                y - flat[root][1],
+            )),
+            d.max(forest.depth[v]),
+        )
+    });
+    let pitch = if deepest > 0 {
+        length.max(CONE_HEIGHT * widest / f64::from(deepest))
+    } else {
+        length
+    };
     flat.iter()
         .zip(&forest.depth)
-        .map(|(q, &d)| [q[0], -f64::from(d) * length, q[1]])
+        .map(|(q, &d)| [q[0], -f64::from(d) * pitch, q[1]])
         .collect()
 }
 
+/// `cone`'s height over its widest ring's radius, where the rings are wider than L a depth.
+pub const CONE_HEIGHT: f64 = 1.0;
+
 /// `stack`: `layered`'s layers and order (cycles removed, layers assigned, long edges split, crossings reduced), each
-/// layer k on the plane y = -k L, its order folded into a square grid of ceil(sqrt(w)) columns in serpentine order,
+/// layer k on the plane y = -k P (P as `cone`'s: L, or more where the grids are wide), its order folded into a square grid of ceil(sqrt(w)) columns in serpentine order,
 /// centred on the y axis. Slots are two of the largest spheres plus the gap apart, [`EDGE_GAP`] L beside a long edge.
 pub(crate) fn stack(
     input: &GraphInput,
+    graph: &kosmeo_core::Graph,
     radius: &[f64],
     length: f64,
     options: &LayoutOptions,
-) -> Vec<Point3> {
+) -> (Vec<Point3>, bool) {
     let n = radius.len();
-    let flip = cycles::reversed(n, &input.edges);
-    let oriented: Vec<[u32; 2]> = input
-        .edges
-        .iter()
-        .zip(&flip)
-        .filter(|([a, b], _)| a != b)
-        .map(|(&[a, b], &f)| if f { [b, a] } else { [a, b] })
-        .collect();
-    let layer = layers::assign_up_to(n, &oriented, options.simplex_up_to as usize);
+    let (layer, oriented, breadth) = crate::layering(input, graph, options);
     let split = order::Layered::new(&layer, &oriented);
     let rows = split.order_with(options.equal_swaps_up_to as usize, 1.0);
     let widest = radius.iter().copied().fold(0.0, f64::max);
@@ -153,7 +174,7 @@ pub(crate) fn stack(
         let Some(&first) = row.first() else {
             continue;
         };
-        let y = -f64::from(split.layer[first as usize]) * length;
+        let y = f64::from(split.layer[first as usize]);
         let wide = row.len();
         let columns = if wide.isqrt() * wide.isqrt() < wide {
             wide.isqrt() + 1
@@ -183,7 +204,19 @@ pub(crate) fn stack(
             }
         }
     }
-    p
+    // Layer k at y = -k P: P is L, or more where the layers' grids are wide, as `cone`'s pitch
+    let (widest, deepest) = p.iter().fold((0.0_f64, 0.0_f64), |(w, d), q| {
+        (w.max(q[0].abs()).max(q[2].abs()), d.max(q[1]))
+    });
+    let pitch = if deepest > 0.0 {
+        length.max(CONE_HEIGHT * widest / deepest)
+    } else {
+        length
+    };
+    for q in &mut p {
+        q[1] *= -pitch;
+    }
+    (p, breadth)
 }
 
 /// `onion` for the tree under `root`, with each node's cell: depth d on a sphere around the root, each node at its
@@ -613,7 +646,7 @@ mod tests {
     }
 
     #[test]
-    fn cone_puts_each_depth_on_a_ring_one_edge_length_below_the_last() {
+    fn cone_puts_each_depth_on_a_ring_one_pitch_below_the_last() {
         for input in [tree(300, 19), forest()] {
             run(&input, Preset::Tree);
             let radius = radii(&input);
@@ -625,10 +658,25 @@ mod tests {
                 let ring = |v: usize| {
                     kosmeo_core::math::hypot(p[v][0] - p[*root][0], p[v][2] - p[*root][2])
                 };
+                // The pitch: L, or the widest ring's radius over the depth where that is more
+                let deepest = part.iter().map(|&v| forest.depth[v]).max().unwrap_or(0);
+                let widest = part.iter().map(|&v| ring(v)).fold(0.0, f64::max);
+                let pitch = if deepest > 0 {
+                    L.max(CONE_HEIGHT * widest / f64::from(deepest))
+                } else {
+                    L
+                };
+                if deepest > 0 {
+                    let height = -part.iter().map(|&v| p[v][1]).fold(0.0, f64::min);
+                    assert!(
+                        height >= CONE_HEIGHT * widest - 1e-6 || pitch == L,
+                        "{height} for rings to {widest}"
+                    );
+                }
                 let mut at = vec![None; part.len() + 1];
                 for &v in part {
                     let d = forest.depth[v] as usize;
-                    assert_eq!(p[v][1], -f64::from(forest.depth[v]) * L, "{v}");
+                    assert_eq!(p[v][1], -f64::from(forest.depth[v]) * pitch, "{v}");
                     let r = *at[d].get_or_insert(ring(v));
                     assert!((ring(v) - r).abs() < 1e-9, "{v}");
                     all[v] = p[v];
@@ -636,7 +684,7 @@ mod tests {
                 assert_eq!(overlaps_in(part, &p, &radius), 0);
             }
             // The whole drawing: the parts side by side
-            let (p, _) = place(&input, &graph, &radius, L, &options(Preset::Tree));
+            let (p, _, _) = place(&input, &graph, &radius, L, &options(Preset::Tree));
             assert_eq!(overlaps(&p, &radius), 0);
             assert!(p.iter().zip(&all).all(|(q, r)| q[1] == r[1]));
         }
@@ -647,9 +695,15 @@ mod tests {
         let input = dag(300, 88);
         run(&input, Preset::Layered);
         let radius = radii(&input);
-        let p = stack(&input, &radius, L, &options(Preset::Layered));
+        let (p, _) = stack(
+            &input,
+            &kosmeo_core::Graph::new(&input),
+            &radius,
+            L,
+            &options(Preset::Layered),
+        );
         let n = radius.len();
-        let flip = cycles::reversed(n, &input.edges);
+        let flip = crate::cycles::reversed(n, &input.edges);
         let oriented: Vec<[u32; 2]> = input
             .edges
             .iter()
@@ -657,7 +711,7 @@ mod tests {
             .filter(|([a, b], _)| a != b)
             .map(|(&[a, b], &f)| if f { [b, a] } else { [a, b] })
             .collect();
-        let layer = layers::assign_up_to(
+        let layer = crate::layers::assign_up_to(
             n,
             &oriented,
             kosmeo_core::LayoutOptions::default().simplex_up_to as usize,

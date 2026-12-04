@@ -419,6 +419,36 @@ impl FromStr for CircleStart {
     }
 }
 
+named_enum! {
+    /// How `layered` and `stack` put nodes on layers.
+    Layering {
+        /// The longest path from a source, after reversing the edges that close cycles: edges point down.
+        LongestPath = "longest-path",
+        /// Hops from each component's root over the undirected graph: every edge within a layer or to the next.
+        Breadth = "breadth",
+        /// Breadth when more than a tenth of the edges close cycles (the input carries no real direction), else the
+        /// longest path.
+        Auto = "auto",
+    }
+}
+
+impl Default for Layering {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+impl FromStr for Layering {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "layering",
+            name: text.to_owned(),
+        })
+    }
+}
+
 impl Default for TreeStyle {
     fn default() -> Self {
         Self::Compact
@@ -662,6 +692,8 @@ pub struct LayoutOptions {
     pub place: Place,
     /// How `tree` places nodes in a row: compact unless tidy is asked for (design section 10).
     pub tree_style: TreeStyle,
+    /// `layered` and `stack`: how nodes are put on layers.
+    pub layering: Layering,
     /// `tree` and `radial`: a node's leaf children in a block of short rows under it (fan rows, no nodes on edges).
     /// `Auto` (the default) searches the block width for the frame's aspect (4:3 without a frame; `radial`: the
     /// smallest drawing) and keeps the blocks only when they beat the drawing without; `On` always stacks; `Off`
@@ -784,6 +816,7 @@ impl Default for LayoutOptions {
             move_kind: MoveKind::Change,
             place: Place::All,
             tree_style: TreeStyle::Compact,
+            layering: Layering::Auto,
             leaf_stacking: Switch::Auto,
             block_width: None,
             subtree_rows: Switch::Off,

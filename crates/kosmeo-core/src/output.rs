@@ -110,6 +110,8 @@ pub struct Chosen {
     pub circle_start: Option<&'static str>,
     /// `circle`: whether nodes an edge skims were lifted off the ring (`circle_lift`).
     pub circle_lift: Option<bool>,
+    /// `layered` and `stack`: how nodes were put on layers, `"longest-path"` or `"breadth"` (`layering`).
+    pub layering: Option<&'static str>,
     /// `tree`: the way it grows, `"down"` or `"right"` (`tree_direction`).
     pub tree_direction: Option<&'static str>,
     /// `focus`: the node in the middle, the top node by PageRank unless given (`main_node`).

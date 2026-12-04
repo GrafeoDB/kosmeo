@@ -61,7 +61,7 @@ def test_the_result_names_the_preset_that_drew_it():
     out = kosmeo.layout(4, EDGES, "tree")
     assert (out["drawn_as"], out["drawn_reason"]) == ("tree", "")
     ring = [(v, (v + 1) % 1000) for v in range(1000)]
-    routed = kosmeo.layout(1000, ring, "kosmeo", measures=False)
+    routed = kosmeo.layout(1000, ring, "springs", measures=False)
     assert routed["drawn_as"] == "classic" and routed["drawn_reason"]
     assert "springs" in kosmeo.PRESETS and len(kosmeo.PRESETS) == 12
     assert out["hide_candidates"] == [] and out["hidden_types"] == []
@@ -79,10 +79,12 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     assert tree["chosen"]["engine"] == "layered" and tree["chosen"]["leaf_stacking"] is not None
     flat = kosmeo.layout(4, EDGES, "tree", leaf_stacking=False)
     assert flat["chosen"]["leaf_stacking"] is None
-    routed = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3)
+    routed = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3, detail="fast")
     assert routed["drawn_as"] == "classic" and routed["chosen"]["engine"] == "force"
-    full = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3, detail="full")
-    assert full["chosen"]["engine"] == "energy"
+    kept = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3)
+    assert kept["drawn_as"] == "kosmeo" and kept["chosen"]["engine"] == "energy"
+    springs = kosmeo.layout(4, EDGES, "springs", exact_below=3)
+    assert springs["drawn_as"] == "classic" and springs["chosen"]["engine"] == "force"
     ring = kosmeo.layout(4, EDGES, "circle", circle_start="greedy")
     assert ring["chosen"]["circle"] == {"start": "greedy", "lift": False}
     lifted = kosmeo.layout(4, EDGES, "circle", circle_lift=True)
@@ -329,9 +331,9 @@ def test_an_unknown_start_is_an_unknown_name():
 
 def test_chosen_goals_and_preset_dials():
     ring = [(v, (v + 1) % 30) for v in range(30)]
-    goals = kosmeo.layout(30, ring, "kosmeo", dials={"cross": 0.8, "stress": 0.0}, exact_below=10)[
-        "chosen"
-    ]["goals"]
+    goals = kosmeo.layout(
+        30, ring, "kosmeo", dials={"cross": 0.8, "stress": 0.0}, exact_below=10, detail="fast"
+    )["chosen"]["goals"]
     # Routed to classic: crossings go unapplied, a goal switched off counts as honoured
     assert goals == {"honoured": ["stress"], "fixed": [], "ignored": ["cross"]}
     assert kosmeo.layout(30, ring, "tree")["chosen"]["goals"] == {
@@ -392,3 +394,20 @@ def test_a_recipes_options_pass_in_snake_case(path):
 
 def test_the_recipes_are_found():
     assert len(RECIPES) >= 17
+
+
+def test_the_energy_start_is_reported_and_auto_picks_by_size():
+    ring = [(v, (v + 1) % 40) for v in range(40)] + [(0, 20), (5, 25)]
+    small = kosmeo.layout(40, ring, "kosmeo")["chosen"]["start"]
+    assert small == {"name": "planar", "area": "one", "reason": "size"}
+    big = [(v, (v + 1) % 60) for v in range(60)] + [(0, 30), (7, 40)]
+    assert kosmeo.layout(60, big, "kosmeo", start="auto")["chosen"]["start"] == {
+        "name": "classic",
+        "area": "floor",
+        "reason": "size",
+    }
+    pinned = kosmeo.layout(40, ring, "kosmeo", start="pivot")["chosen"]["start"]
+    assert pinned == {"name": "pivot", "area": "schedule", "reason": None}
+    assert kosmeo.layout(4, EDGES, "tree")["chosen"]["start"] is None
+    fast = kosmeo.layout(40, ring, "kosmeo", detail="fast", exact_below=10)
+    assert fast["chosen"]["engine"] == "force"

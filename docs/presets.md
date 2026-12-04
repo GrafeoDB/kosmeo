@@ -50,7 +50,9 @@ In 3D, `edgeLength` is the edge length and `size` the sphere radius. Captions ar
 
 ## Sizes
 
-The energy presets (`kosmeo`, `stress`, `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the force engine with `classic`'s forces, so a `kosmeo` layout of 5,000 nodes is a `classic` one. The routed result says so in `drawn_reason`. `detail: "full"` keeps the energy engine at any size, up to the 20,000-node limit (`springs` below `exact_below`, see above).
+The energy presets lay out in exact mode below `exact_below` nodes (1,000 by default) and with edge and pivot pairs from there up. `kosmeo` and `stress` stay on the energy engine at every size, up to the 20,000-node limit; `springs` goes to the force engine with `classic`'s forces from `exact_below` nodes. `detail: "fast"` routes `kosmeo` and `stress` there too, for a quick drawing with more crossings; `detail: "full"` keeps `springs` on the energy engine (see above). A routed result says so in `drawn_reason`.
+
+`kosmeo`'s own start is `start: "auto"`: below 50 nodes the planar start and one annealing phase; from 50 nodes `classic`'s result as the start, refined by the floor phase alone; a forest at any size the planar start and the floor phase, keeping no move that adds a crossing. `chosen.start` (Python `chosen["start"]`) reports `{ name, area, reason }`.
 
 Inside the energy engine `exact_below` also ends the exact mode: from there up stress compares each node's edges plus 50 pivots instead of every pair, and the presets start from Pivot MDS (a `start: "planar"` the caller chose stays planar). Raising `exact_below` above 1,000 keeps larger graphs on the energy engine in exact mode, with a hop table of 2 n² bytes (18 MB at 3,000 nodes).
 

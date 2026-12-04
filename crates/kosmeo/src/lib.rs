@@ -230,20 +230,23 @@ pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResul
 }
 
 /// The preset and engine that draw `options.preset` on a graph of `n` nodes. With `detail: Auto` the energy presets
-/// stay on the energy engine below `exact_below` nodes, until their multilevel annealing exists (design section 6.3).
-/// From `exact_below` up a graph goes to the force engine with `classic`'s forces, so it lays out in seconds instead of running for
-/// minutes. `detail: Full` keeps the energy engine at any size, but for `springs`, which it refuses from `exact_below`
-/// up (`TooLarge`: its repel term compares every pair). `focus` and `grouped` stay on the energy engine at
-/// every size, which refuses them from 1,000 nodes up (`TooLarge`): `classic` would silently draw neither rings nor
-/// groups.
+/// stay on the energy engine at every size, but for `springs`, which goes to the force engine with `classic`'s forces
+/// from `exact_below` nodes (its repel term compares every pair). `detail: Full` keeps `springs` too, which then
+/// refuses (`TooLarge`). `detail: Fast` sends the energy presets to the force engine from `exact_below` nodes, so a
+/// large graph lays out in seconds instead of minutes, with more crossings. `focus` and `grouped` stay on the energy
+/// engine at every size, which refuses them from 1,000 nodes up (`TooLarge`): `classic` would silently draw neither
+/// rings nor groups.
 pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
     let preset = options.preset;
+    let large = n >= options.exact_below as usize;
     match preset.engine() {
         EngineKind::Energy if matches!(preset, Preset::Focus | Preset::Grouped) => {
             (preset, EngineKind::Energy)
         }
         EngineKind::Energy
-            if options.detail == Detail::Auto && n >= options.exact_below as usize =>
+            if large
+                && (options.detail == Detail::Fast
+                    || (options.detail == Detail::Auto && preset == Preset::Springs)) =>
         {
             (Preset::Classic, EngineKind::Multilevel)
         }
@@ -482,17 +485,29 @@ mod tests {
     }
 
     #[test]
-    fn energy_presets_hand_large_graphs_to_the_force_engine() {
+    fn energy_presets_keep_their_engine_at_any_size_unless_springs_or_detail_fast() {
+        let fast = |preset| LayoutOptions {
+            detail: Detail::Fast,
+            ..LayoutOptions::preset(preset)
+        };
         assert_eq!(
-            route(&LayoutOptions::preset(Preset::Kosmeo), 999),
+            route(&LayoutOptions::preset(Preset::Kosmeo), 9_001),
             (Preset::Kosmeo, EngineKind::Energy)
         );
         assert_eq!(
-            route(&LayoutOptions::preset(Preset::Kosmeo), 1_000),
+            route(&LayoutOptions::preset(Preset::Stress), 9_001),
+            (Preset::Stress, EngineKind::Energy)
+        );
+        assert_eq!(
+            route(&fast(Preset::Kosmeo), 999),
+            (Preset::Kosmeo, EngineKind::Energy)
+        );
+        assert_eq!(
+            route(&fast(Preset::Kosmeo), 1_000),
             (Preset::Classic, EngineKind::Multilevel)
         );
         assert_eq!(
-            route(&LayoutOptions::preset(Preset::Stress), 9_001),
+            route(&fast(Preset::Stress), 9_001),
             (Preset::Classic, EngineKind::Multilevel)
         );
         assert_eq!(
@@ -503,7 +518,11 @@ mod tests {
             route(&LayoutOptions::preset(Preset::Springs), 1_000),
             (Preset::Classic, EngineKind::Multilevel)
         );
-        // The force and layered presets, focus and grouped keep their own engine at any size
+        // The force and layered presets, focus and grouped keep their own engine at any size, `detail: Fast` too
+        assert_eq!(
+            route(&fast(Preset::Focus), 9_001),
+            (Preset::Focus, EngineKind::Energy)
+        );
         assert_eq!(
             route(&LayoutOptions::preset(Preset::Multilevel), 9_001),
             (Preset::Multilevel, EngineKind::Multilevel)
@@ -539,14 +558,19 @@ mod tests {
 
     #[test]
     #[cfg(all(feature = "energy", feature = "multilevel"))]
-    fn a_large_graph_on_an_energy_preset_lays_out_quickly() {
+    fn a_large_graph_on_an_energy_preset_with_detail_fast_lays_out_quickly() {
         let mut edges = Vec::new();
         for v in 0..1_200_u32 {
             edges.push([v, (v + 1) % 1_200]);
             edges.push([v, (v * 7 + 3) % 1_200]);
         }
         let graph = GraphInput::new(1_200, edges);
-        let result = layout(&graph, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();
+        let fast = LayoutOptions {
+            detail: Detail::Fast,
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        let result = layout(&graph, &fast).unwrap();
+        assert_eq!(result.chosen.engine, "force");
         assert_eq!(result.positions.len(), 2_400);
     }
 
@@ -556,7 +580,7 @@ mod tests {
         let ring = |n: u32| GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
         for (preset, n, engine) in [
             (Preset::Kosmeo, 30, "energy"),
-            (Preset::Kosmeo, 1_000, "force"),
+            (Preset::Kosmeo, 1_000, "energy"),
             (Preset::Springs, 30, "energy"),
             (Preset::Springs, 1_000, "force"),
             (Preset::Classic, 30, "force"),
@@ -658,8 +682,12 @@ mod tests {
                 "{preset:?}"
             );
         }
-        // From `exact_below` nodes the energy presets are drawn by classic, which takes the weights
-        let routed = layout(&ring(1_000), &quick(Preset::Kosmeo)).unwrap();
+        // With `detail: Fast`, from `exact_below` nodes the energy presets are drawn by classic, which takes the weights
+        let fast = LayoutOptions {
+            detail: Detail::Fast,
+            ..quick(Preset::Kosmeo)
+        };
+        let routed = layout(&ring(1_000), &fast).unwrap();
         assert_eq!(
             routed.chosen.gravity,
             Some(GravityUse {
@@ -734,6 +762,7 @@ mod tests {
         // go unapplied, and the switched-off stress counts as honoured
         let routed = goals(LayoutOptions {
             exact_below: 10,
+            detail: Detail::Fast,
             ..set(Preset::Kosmeo)
         });
         assert_eq!(routed.honoured, ["stress", "compactness"]);

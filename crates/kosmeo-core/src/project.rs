@@ -46,6 +46,26 @@ pub fn project(
     fixed: &[bool],
     budget: &mut Budget,
 ) -> Projection {
+    project_until(p, graph, boxes, push, fixed, budget, 1, |_| false).0
+}
+
+/// [`project`], asking `stop` after every `every`-th pass: once it says stop, the projection ends there (its box-only
+/// passes skipped) and the second value is `true`. The room check uses it to give up as soon as the projection has
+/// tangled the layout past its line.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "project's arguments plus the stop check and its spacing"
+)]
+pub fn project_until(
+    p: &mut [Point],
+    graph: &Graph,
+    boxes: &Boxes,
+    push: Option<(Shape, f64)>,
+    fixed: &[bool],
+    budget: &mut Budget,
+    every: u32,
+    mut stop: impl FnMut(&[Point]) -> bool,
+) -> (Projection, bool) {
     let edges = graph.edges();
     let mut done = Projection::default();
     if let Some((shape, area)) = push {
@@ -64,6 +84,10 @@ pub fn project(
         if moved == 0 || budget.ran_out() {
             break;
         }
+        if pass.is_multiple_of(every.max(1)) && stop(p) {
+            budget.reclaim(&finish);
+            return (done, true);
+        }
     }
     done.cut_short = budget.ran_out();
     if moved > 0 {
@@ -76,7 +100,7 @@ pub fn project(
         done.cut_short |= finish.ran_out();
     }
     budget.reclaim(&finish);
-    done
+    (done, false)
 }
 
 /// The share of [`project`]'s budget kept for its box-only passes.

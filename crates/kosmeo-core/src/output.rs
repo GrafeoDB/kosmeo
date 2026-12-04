@@ -126,6 +126,14 @@ pub struct Chosen {
     pub group_source: Option<&'static str>,
     /// `grouped`: the number of groups.
     pub groups: Option<u32>,
+    /// The energy presets in 2D: the start the run began from, `"planar"`, `"classic"`, `"spectral"`, `"pivot"`,
+    /// `"rings"`, `"groups"`, `"spiral"` (no edges), `"given"` or `"origin"` (one node).
+    pub start: Option<&'static str>,
+    /// The energy presets in 2D: how the run reached its area, `"schedule"` (a floor phase, then the main phase),
+    /// `"one"` (one phase) or `"floor"` (the floor phase, then one scale step).
+    pub area: Option<&'static str>,
+    /// `start: Auto`: why it picked its start and area, `"size"` or `"forest"`.
+    pub start_reason: Option<&'static str>,
     /// The iterative engines: the work the run did against its budget (`budget`); `None` for the layouts placed at
     /// create.
     pub budget: Option<BudgetUse>,

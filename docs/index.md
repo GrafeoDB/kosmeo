@@ -38,7 +38,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 ```bash
 cargo add kosmeo          # Rust
 npm install kosmeo        # browser and Node, WebAssembly
-uv pip install kosmeo     # Python
+uv add kosmeo             # Python
 ```
 
 ## Example

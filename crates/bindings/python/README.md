@@ -4,7 +4,7 @@ Graph layout for node-link views, from Rust: one call, named presets, 2D and 3D.
 [kosmeo](https://github.com/GrafeoDB/kosmeo) crates.
 
 ```bash
-uv pip install kosmeo
+uv add kosmeo
 ```
 
 ```python
@@ -19,7 +19,7 @@ positions = result["positions"]
 Install the extra for your library, then pass its graph directly. Positions come back in the library's own form.
 
 ```bash
-uv pip install "kosmeo[networkx]"    # or "kosmeo[igraph]"
+uv add "kosmeo[networkx]"    # or "kosmeo[igraph]"
 ```
 
 ```python

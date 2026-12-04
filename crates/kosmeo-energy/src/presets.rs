@@ -9,6 +9,8 @@ use crate::grouped::GroupSettings;
 /// The start a preset uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresetStart {
+    /// The start and area picked by the graph (see [`kosmeo_core::Start::Auto`]).
+    Auto,
     /// The planar start, outer face away from the main node.
     Planar,
     /// The plain planar start (not centred); kept for the triangle work, no preset uses it.
@@ -51,7 +53,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
         dials: Vec::new(),
         weights: Vec::new(),
         compactness,
-        start: PresetStart::Planar,
+        start: PresetStart::Auto,
         focus: None,
         grouped: None,
     };

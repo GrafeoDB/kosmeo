@@ -16,13 +16,13 @@
       "crossings": 16,
       "overlaps": 0,
       "nodeEdge": 0,
-      "hash": "a81d9f3ca68f5151"
+      "hash": "509c899a2c6513ad"
     },
     "karate": {
-      "crossings": 22,
+      "crossings": 30,
       "overlaps": 0,
       "nodeEdge": 0,
-      "hash": "d7ad83000df985b1"
+      "hash": "cb0a561221c8dced"
     }
   }
 }

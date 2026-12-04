@@ -36,7 +36,7 @@ use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::{Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start};
 
-use crate::optimise::anneal::{Annealing, Finish, RANGE, min_area};
+use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, RANGE, min_area};
 use crate::prepared::Prepared;
 use crate::presets::PresetStart;
 use crate::scene::Scene;
@@ -172,7 +172,39 @@ pub fn create_with(
         }
         p
     };
-    let start: Vec<Point> = match (&options.start, settings.start, &rings, &groups) {
+    // `start: Auto`: the start and the area by the graph's size, and forests apart
+    let auto = matches!(
+        (&options.start, settings.start),
+        (Start::Auto, _) | (Start::Preset, PresetStart::Auto)
+    );
+    let pick = (auto && n >= 2 && !edgeless).then(|| {
+        if prepared.graph.is_forest() {
+            (Area::Floor, Crossings::Held, "forest")
+        } else if n < AUTO_BAND as usize {
+            (Area::One, Crossings::Free, "size")
+        } else {
+            (Area::Floor, Crossings::Free, "size")
+        }
+    });
+    let planar = || {
+        let centred = !matches!(
+            (&options.start, settings.start),
+            (Start::Preset, PresetStart::PlainPlanar)
+        );
+        start::planar::planar(
+            &prepared.graph,
+            &prepared.importance,
+            centred,
+            options.seed,
+            edge_length,
+        )
+    };
+    let (start, started): (Vec<Point>, &'static str) = match (
+        &options.start,
+        settings.start,
+        &rings,
+        &groups,
+    ) {
         (Start::Given(flat), ..) => {
             if flat.len() != 2 * n {
                 return Err(LayoutError::LengthMismatch {
@@ -182,50 +214,68 @@ pub fn create_with(
                     got: flat.len(),
                 });
             }
-            flat.as_chunks::<2>()
+            let given = flat
+                .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
-                .collect()
+                .collect();
+            (given, "given")
         }
         // A single node has nowhere to go but the origin
-        _ if n < 2 => vec![[0.0; 2]; n],
+        _ if n < 2 => (vec![[0.0; 2]; n], "origin"),
+        // From the band's edge up, classic's result: the force engine untangles at any size in seconds, and the floor
+        // phase refines it
+        _ if pick.is_some_and(|(area, crossings, _)| {
+            area == Area::Floor && crossings == Crossings::Free
+        }) =>
+        {
+            let classic = LayoutOptions {
+                seed: options.seed,
+                ..LayoutOptions::preset(Preset::Classic)
+            };
+            let mut run = kosmeo_multilevel::create(input, &classic)?;
+            while !run.step(1000).done {}
+            let p = run
+                .result()
+                .positions
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
+                .collect();
+            (p, "classic")
+        }
+        _ if pick.is_some() => (planar(), "planar"),
         // Both are O(n + m) plus the pivot start, so they stay at any size
         (Start::Preset, PresetStart::Rings, Some((rings, _)), _) => {
-            scaled(focus::start(&prepared.graph, rings))
+            (scaled(focus::start(&prepared.graph, rings)), "rings")
         }
         (Start::Preset, PresetStart::Groups, _, Some((groups, chosen))) => {
             let pivot = start::pivot_mds::pivot_mds(&prepared.graph, options.seed);
-            scaled(grouped::start(groups, pivot, chosen))
+            (scaled(grouped::start(groups, pivot, chosen)), "groups")
         }
         // The seed spiral, grown to the target area by the run's last scale step
-        _ if edgeless => scaled(kosmeo_core::geometry::spiral(n)),
+        _ if edgeless => (scaled(kosmeo_core::geometry::spiral(n)), "spiral"),
         // The ring and group starts need their settings; without them, the pivot start
         (Start::Pivot, ..)
-        | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => {
-            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed))
-        }
+        | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => (
+            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
+            "pivot",
+        ),
         // From the exact limit up a preset's own start gives way to the pivot start (17.1); a chosen planar one stays
-        (Start::Preset, ..) if n >= exact_below => {
-            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed))
-        }
-        (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => {
-            scaled(start::spectral::spectral(&prepared.graph))
-        }
+        (Start::Preset, ..) if n >= exact_below => (
+            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
+            "pivot",
+        ),
+        (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => (
+            scaled(start::spectral::spectral(&prepared.graph)),
+            "spectral",
+        ),
         // In the lab's frame, not grown to the target: the scale steps take it there, as in the lab
-        (Start::Planar, ..)
-        | (Start::Preset, PresetStart::Planar | PresetStart::PlainPlanar, ..) => {
-            let centred = !matches!(
-                (&options.start, settings.start),
-                (Start::Preset, PresetStart::PlainPlanar)
-            );
-            start::planar::planar(
-                &prepared.graph,
-                &prepared.importance,
-                centred,
-                options.seed,
-                edge_length,
-            )
+        (Start::Planar | Start::Auto, ..)
+        | (Start::Preset, PresetStart::Auto | PresetStart::Planar | PresetStart::PlainPlanar, ..) => {
+            (planar(), "planar")
         }
     };
     let mut scene = Scene::new(prepared, start, weights, options.shape, edge_length);
@@ -233,25 +283,38 @@ pub fn create_with(
         rings.map(|(rings, chosen)| RingTerm::new(rings, chosen.weight, &scene.p, edge_length));
     scene.groups =
         groups.map(|(groups, chosen)| GroupTerm::new(groups, &chosen, &scene.p, scene.shape));
-    Ok(Box::new(Annealing::new(
-        scene,
-        compactness,
-        if edgeless { 0 } else { options.steps_per_node },
-        f64::from(options.floor_cap),
-        options.seed,
-        Finish {
-            project: options.project,
-            result_budget: options.result_budget,
-            frame: options.frame.map(|frame| frame.map(f64::from)),
-            push_cap: options.push_cap.map(f64::from),
-            measures: options.measures.unwrap_or(options.frame.is_none()),
-        },
-        match options.budget {
-            kosmeo_core::WorkBudget::Auto => None,
-            kosmeo_core::WorkBudget::Units(moves) => Some(moves),
-        },
-    )))
+    let (area, crossings, reason) = pick.map_or(
+        (Area::Schedule, Crossings::Free, None),
+        |(area, crossings, reason)| (area, crossings, Some(reason)),
+    );
+    Ok(Box::new(
+        Annealing::new(
+            scene,
+            area,
+            crossings,
+            compactness,
+            if edgeless { 0 } else { options.steps_per_node },
+            f64::from(options.floor_cap),
+            options.seed,
+            Finish {
+                project: options.project,
+                result_budget: options.result_budget,
+                frame: options.frame.map(|frame| frame.map(f64::from)),
+                push_cap: options.push_cap.map(f64::from),
+                measures: options.measures.unwrap_or(options.frame.is_none()),
+            },
+            match options.budget {
+                kosmeo_core::WorkBudget::Auto => None,
+                kosmeo_core::WorkBudget::Units(moves) => Some(moves),
+            },
+        )
+        .started(started, reason),
+    ))
 }
+
+/// `start: Auto`'s band edge: below this many nodes the planar start and one phase, from it `classic`'s result and the
+/// floor phase alone (forests apart).
+pub const AUTO_BAND: u32 = 50;
 
 /// The most nodes `focus` and `grouped` take: below the exact limit (`pairs::EXACT_BELOW`). They count every crossing
 /// exactly, so above it a run would take minutes to hours, and the multilevel annealing that would serve larger graphs
@@ -492,24 +555,38 @@ mod tests {
         assert!(run.positions().iter().all(|x| x.is_finite()));
     }
 
-    /// The start positions of `kosmeo` on a 30-node graph with this `exact_below` and start.
-    fn start_at(exact_below: u32, start: Start) -> Vec<f32> {
+    /// The start positions of `kosmeo`, its own start set to `own`, on a 30-node graph with this `exact_below` and
+    /// start.
+    fn start_at(own: PresetStart, exact_below: u32, start: Start) -> Vec<f32> {
         let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
         let options = LayoutOptions {
             exact_below,
             start,
             ..LayoutOptions::preset(Preset::Kosmeo)
         };
-        create(&input, &options).unwrap().positions().to_vec()
+        let settings = presets::Settings {
+            start: own,
+            ..presets::settings(Preset::Kosmeo).unwrap()
+        };
+        create_with(&input, &options, settings)
+            .unwrap()
+            .positions()
+            .to_vec()
     }
 
     #[test]
     fn the_preset_start_gives_way_to_the_pivot_start_from_exact_below() {
-        assert_eq!(start_at(10, Start::Preset), start_at(10, Start::Pivot));
-        assert_ne!(
-            start_at(1_000, Start::Preset),
-            start_at(1_000, Start::Pivot)
-        );
+        let at = |exact_below, start| start_at(PresetStart::Planar, exact_below, start);
+        assert_eq!(at(10, Start::Preset), at(10, Start::Pivot));
+        assert_ne!(at(1_000, Start::Preset), at(1_000, Start::Pivot));
+    }
+
+    #[test]
+    fn kosmeos_auto_start_follows_the_band_not_exact_below() {
+        // 30 nodes sit below the band, so the start is the planar one whatever exact_below says
+        let at = |exact_below, start| start_at(PresetStart::Auto, exact_below, start);
+        assert_eq!(at(10, Start::Preset), at(10, Start::Planar));
+        assert_ne!(at(10, Start::Preset), at(10, Start::Pivot));
     }
 
     #[test]
@@ -523,14 +600,22 @@ mod tests {
                 start,
                 ..LayoutOptions::preset(Preset::Kosmeo)
             };
-            create(&input, &options).unwrap().positions().to_vec()
+            let settings = presets::Settings {
+                start: PresetStart::Planar,
+                ..presets::settings(Preset::Kosmeo).unwrap()
+            };
+            create_with(&input, &options, settings)
+                .unwrap()
+                .positions()
+                .to_vec()
         };
         assert_eq!(start(Start::Preset), start(Start::Pivot));
     }
 
     #[test]
     fn an_explicit_planar_start_stays_planar_from_exact_below() {
-        assert_eq!(start_at(10, Start::Planar), start_at(1_000, Start::Planar));
+        let at = |exact_below| start_at(PresetStart::Auto, exact_below, Start::Planar);
+        assert_eq!(at(10), at(1_000));
     }
 
     #[test]

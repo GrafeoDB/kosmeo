@@ -170,10 +170,12 @@ fn given<const D: usize>(
             expected: D * n,
             got: flat.len(),
         }),
-        Start::Spectral | Start::Planar | Start::Pivot => Err(LayoutError::Unsupported {
-            option: "start",
-            layout: options.preset.name(),
-        }),
+        Start::Spectral | Start::Planar | Start::Pivot | Start::Auto => {
+            Err(LayoutError::Unsupported {
+                option: "start",
+                layout: options.preset.name(),
+            })
+        }
     }
 }
 

@@ -232,7 +232,9 @@ pub struct Options {
     /// centred, mirrored subtrees mirrored).
     #[wasm_bindgen(js_name = treeStyle)]
     pub tree_style: Option<String>,
-    /// The energy presets' start: `"preset"` (the default: the preset's own), `"spectral"`, `"planar"` or `"pivot"`.
+    /// The energy presets' start: `"preset"` (the default: the preset's own), `"auto"` (`kosmeo`'s own: below 50 nodes
+    /// the planar start, from 50 `classic`'s result, a forest the planar start keeping no move that adds a crossing;
+    /// `result().chosen.start` reports it), `"spectral"`, `"planar"` or `"pivot"`.
     pub start: Option<String>,
     /// `layered` and `stack`: `"auto"` (the default: `"breadth"` when more than a tenth of the edges close cycles,
     /// else `"longest-path"`), `"longest-path"` or `"breadth"`; `result().chosen.layering` reports the one used.
@@ -254,10 +256,12 @@ pub struct Options {
     /// With subtree rows: the widest a band may be, in L; searched when unset.
     #[wasm_bindgen(js_name = bandWidth)]
     pub band_width: Option<u32>,
-    /// `"auto"` (the default): the energy presets are drawn as `"classic"` from `exactBelow` nodes; `"full"` keeps
-    /// the energy engine at any size.
+    /// `"auto"` (the default): the energy engine at any size, but `springs` is drawn as `"classic"` from `exactBelow`
+    /// nodes; `"full"` keeps `springs` too (it refuses there); `"fast"` draws the energy presets but `focus` and
+    /// `grouped` as `"classic"` from `exactBelow` nodes.
     pub detail: Option<String>,
-    /// With `detail: "auto"`: the node count from which the energy presets are drawn as `"classic"`; 1,000 when unset.
+    /// The node count from which `springs` (and with `detail: "fast"` the energy presets) are drawn as `"classic"`;
+    /// 1,000 when unset.
     #[wasm_bindgen(js_name = exactBelow)]
     pub exact_below: Option<u32>,
     /// `hide: "auto"`: the largest share of the nodes a type may hide and still be chosen; 0.5 when unset.
@@ -479,7 +483,7 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
 
 /// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { relayout, reason } | null,
 /// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
-/// gravity: { value, auto } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
+/// gravity: { value, auto } | null, start: { name, area, reason } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
 fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let leaf = chosen
         .block_width
@@ -536,6 +540,14 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let gravity = chosen.gravity.map_or("null".to_owned(), |used| {
         format!("{{\"value\":{},\"auto\":{}}}", used.value, used.auto)
     });
+    let start = chosen.start.map_or("null".to_owned(), |name| {
+        format!(
+            "{{\"name\":{},\"area\":{},\"reason\":{}}}",
+            quoted(name),
+            chosen.area.map_or("null".to_owned(), quoted),
+            chosen.start_reason.map_or("null".to_owned(), quoted)
+        )
+    });
     let names = |list: &[&str]| list.iter().map(|g| quoted(g)).collect::<Vec<_>>().join(",");
     let goals = format!(
         "{{\"honoured\":[{}],\"fixed\":[{}],\"ignored\":[{}]}}",
@@ -544,7 +556,7 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
         names(&chosen.goals.ignored)
     );
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"goals\":{goals}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"goals\":{goals}}}",
         quoted(chosen.engine),
         quoted(chosen.place)
     )
@@ -1068,8 +1080,8 @@ pub struct Finished {
     /// the high corner.
     #[wasm_bindgen(js_name = groupBounds)]
     pub group_bounds: Vec<f32>,
-    /// The preset that drew the layout: the one asked for, or the one it was routed to (an energy preset from
-    /// 1,000 nodes is drawn as `"classic"`).
+    /// The preset that drew the layout: the one asked for, or the one it was routed to (`springs` from `exactBelow`
+    /// nodes, and with `detail: "fast"` the other energy presets but `focus` and `grouped`, are drawn as `"classic"`).
     #[wasm_bindgen(js_name = drawnAs)]
     pub drawn_as: String,
     /// Why it was drawn as another preset; empty when it wasn't.
@@ -1118,10 +1130,12 @@ impl Finished {
     /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth, reason: "wide" | "auto" | "on" } |
     /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
-    /// units, planned, auto, cut } | null, gravity: { value, auto } | null }`. Each part is set by the layouts it
-    /// applies to; `budget` by the iterative ones: the units spent (exact), the units planned, whether the budget was
-    /// `"auto"`, and whether the budget, not convergence, ended the run; `gravity` by `classic`: the gravity it ran
-    /// with and whether it was `"auto"`.
+    /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null }`.
+    /// Each part is set by the layouts it applies to; `budget` by the iterative ones: the units spent (exact), the
+    /// units planned, whether the budget was `"auto"`, and whether the budget, not convergence, ended the run;
+    /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `start` by the energy presets: the
+    /// start (`"planar"`, `"classic"`, `"pivot"`, ...), the area mode (`"schedule"`, `"one"` or `"floor"`) and, with
+    /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`).
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)

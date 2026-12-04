@@ -111,7 +111,7 @@ The 3D names follow their 2D preset. A preset of another engine throws a `Kosmeo
 ## Python
 
 ```bash
-uv pip install kosmeo
+uv add kosmeo
 ```
 
 ```python

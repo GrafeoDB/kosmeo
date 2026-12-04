@@ -1,5 +1,5 @@
-spectral-gnm-60.txt c59eccdddf0deb00
-springs-gnm-200.txt 62546184fc467650
+spectral-gnm-60.txt afdd9ad9d48492c6
+springs-gnm-200.txt cdc373f3a60a598e
 classic-gnm-1000.txt f6bcd31c48cb1d8f
 classic-clustered-1000.txt 84ae68af36e9ecc0
 multilevel-gnm-1000.txt d817ec12d1d8741a
@@ -23,15 +23,15 @@ radial-stacked-146.txt 86a57bda5aca3c87
 classic-hide-auto-300.txt cd4115685da37b71
 classic-hide-warm-300.txt ed3878aacbd6a84d
 tree-hide-still-300.txt ed3878aacbd6a84d
-kosmeo-planar-gnm-60.txt 0214ce22b6187d12
-compact-planar-gnm-60.txt 1da5b209bb766669
-smooth-planar-gnm-60.txt fe53a28d11c7305b
+kosmeo-planar-gnm-60.txt 6db79a9d9b4c9d83
+compact-planar-gnm-60.txt 3eb2fe6250aae8f1
+smooth-planar-gnm-60.txt c8c38cf9825da893
 classic-3d-gnm-1000.txt 451c14161e5e3a36
 classic-3d-clustered-1000.txt 45c403bee0279a2f
 multilevel-3d-clustered-1000.txt f5dff4549ad4cfa0
 tree-right-240.txt 49dcb23c4e881502
-focus-200.txt 0e0de3bfbf221d47
-grouped-200.txt 95869538578ec12b
+focus-200.txt 752d27c902739e49
+grouped-200.txt ceaf1a802cb8e9fc
 islands-200.txt b17189e46dae66e9
 orbit-200.txt e9d75d1637b6a3b7
 multilevel-budget-auto-1000.txt ed95e08f01ad6638
@@ -39,5 +39,5 @@ classic-budget-cut-1000.txt d6bca6c9745ad403
 classic-place-new-320.txt 04c25d139ab0701a
 classic-place-new-hide-320.txt 7ff227be3f5d1d53
 classic-home-framed-34.txt 6045cfd89fe48049
-kosmeo-home-framed-34.txt 37f9e2405094e99a
+kosmeo-home-framed-34.txt ffaac29d9a767389
 classic-home-hide-auto-34.txt fd73d28cacb953d0

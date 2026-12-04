@@ -102,15 +102,15 @@ expect(
 
 expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === "tree" && result.drawnReason === "");
 {
-  // An energy preset from 1,000 nodes is drawn as classic, and says so
+  // springs from 1,000 nodes is drawn as classic, and says so
   const n = 1000;
   const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
   const options = new Options();
-  options.preset = "kosmeo";
+  options.preset = "springs";
   const big = new Layout(n, ring, options);
   while (!big.step(1000)) {}
   const routed = big.result();
-  expect('kosmeo at 1,000 nodes is drawn as "classic", with a reason', routed.drawnAs === "classic" && routed.drawnReason.length > 0);
+  expect('springs at 1,000 nodes is drawn as "classic", with a reason', routed.drawnAs === "classic" && routed.drawnReason.length > 0);
 }
 {
   const auto = hiddenOf("auto");
@@ -137,16 +137,27 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const small = new Options();
   small.preset = "kosmeo";
   small.exactBelow = 3;
+  const own = new Layout(4, edges, small);
+  while (!own.step(1000)) {}
+  const stayed = own.result();
+  expect(
+    "kosmeo stays on the energy engine past exactBelow, and chosen.start reports the auto start",
+    stayed.drawnAs === "kosmeo" && stayed.chosen.engine === "energy" && JSON.stringify(stayed.chosen.start) === '{"name":"planar","area":"one","reason":"size"}',
+  );
+  small.detail = "fast";
   const routed = new Layout(4, edges, small);
   while (!routed.step(1000)) {}
   const r = routed.result();
-  expect("exactBelow routes a small graph to classic, and chosen says so", r.drawnAs === "classic" && r.chosen.engine === "force");
+  expect('detail "fast" routes from exactBelow to classic, and chosen says so', r.drawnAs === "classic" && r.chosen.engine === "force" && r.chosen.start === null);
   // The goals the caller set, by what the drawing layout does with them: compactness is the energy's, not classic's
   const goals = (preset: string, exactBelow?: number) => {
     const o = new Options();
     o.preset = preset;
     o.compactness = 0.6;
-    if (exactBelow) o.exactBelow = exactBelow;
+    if (exactBelow) {
+      o.exactBelow = exactBelow;
+      o.detail = "fast";
+    }
     const run = new Layout(4, edges, o);
     while (!run.step(1000)) {}
     return JSON.stringify(run.result().chosen.goals);

@@ -71,11 +71,20 @@ impl Layered {
 
     /// The nodes per layer, ordered for few crossings.
     pub fn order(&self) -> Vec<Vec<u32>> {
-        self.order_with(crate::layers::SIMPLEX_UP_TO)
+        self.order_with(crate::layers::SIMPLEX_UP_TO, 1.0)
     }
 
-    /// [`Layered::order`] with equal swaps up to `equal_up_to` nodes (the option `equal_swaps_up_to`).
-    pub fn order_with(&self, equal_up_to: usize) -> Vec<Vec<u32>> {
+    /// [`Layered::order`] with equal swaps up to `equal_up_to` nodes (the option `equal_swaps_up_to`), and
+    /// [`ITERATIONS`] and [`QUIT`] times `sweeps` (the `cross` dial).
+    pub fn order_with(&self, equal_up_to: usize, sweeps: f64) -> Vec<Vec<u32>> {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a dial of at most 10 times a small count"
+        )]
+        let scaled = |count: usize| (count as f64 * sweeps).round() as usize;
+        let (iterations, quit) = (scaled(ITERATIONS), scaled(QUIT));
         let n = self.layer.len();
         let depth = self
             .layer
@@ -104,7 +113,7 @@ impl Layered {
                 transpose(&mut layers, &up, &down, false);
                 (layers, START_ITERATIONS)
             } else {
-                (best.clone(), ITERATIONS)
+                (best.clone(), iterations)
             };
             let mut count = total_crossings(&layers, &down);
             if count <= least {
@@ -113,7 +122,7 @@ impl Layered {
             }
             let mut idle = 0;
             for iteration in 0..rounds {
-                if count == 0 || idle >= QUIT {
+                if count == 0 || idle >= quit {
                     break;
                 }
                 idle += 1;

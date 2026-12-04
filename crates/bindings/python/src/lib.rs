@@ -677,7 +677,7 @@ fn hidden_dict<'py>(
 }
 
 /// A preset's goals, every term then `compactness`: a list of dicts `{"goal", "value", "status"}`, `value` the preset's
-/// own weight or compactness (`None` off the energy presets), `status` `"honoured"`, `"fixed"` or `"ignored"`. A 3D
+/// own weight or compactness (weights `None` off the energy presets), `status` `"honoured"`, `"fixed"` or `"ignored"`. A 3D
 /// name (`ball`) implies `dimensions` 3. Raises `ValueError` for an unknown name or `dimensions` other than 2 or 3, and
 /// `NotImplementedError` for a preset that refuses the dimensions, each with `code` and `detail`.
 #[pyfunction(name = "preset_dials", signature = (name, dimensions = None))]

@@ -137,7 +137,7 @@ pub(crate) fn stack(
         .collect();
     let layer = layers::assign_up_to(n, &oriented, options.simplex_up_to as usize);
     let split = order::Layered::new(&layer, &oriented);
-    let rows = split.order_with(options.equal_swaps_up_to as usize);
+    let rows = split.order_with(options.equal_swaps_up_to as usize, 1.0);
     let widest = radius.iter().copied().fold(0.0, f64::max);
     let row_pitch = 2.0 * widest + NODE_GAP * length;
     let half = |v: u32| if (v as usize) < n { widest } else { 0.0 };

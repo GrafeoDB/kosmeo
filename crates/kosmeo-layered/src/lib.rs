@@ -34,7 +34,7 @@ use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
 use kosmeo_core::{
     Dimensions, Engine, Graph, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Progress,
-    Result, Shape, Step, Switch, TreeStyle, math,
+    Result, Shape, Step, Switch, Term, TreeStyle, math,
 };
 
 /// Between two nodes in a row, beyond their boxes, in edge lengths (half the row gap).
@@ -45,7 +45,8 @@ pub const TREE_GAP: f64 = 1.0;
 pub const EDGE_GAP: f64 = 0.25;
 
 /// Starts a layout of `input` with the layered engine. With `dimensions: 3` it draws the 3D forms: `ball`
-/// (`circle`), `cone` (`tree`), `stack` (`layered`), `onion` (`radial`) and `bubble` (`balloon`).
+/// (`circle`), `cone` (`tree`), `stack` (`layered`), `onion` (`radial`) and `bubble` (`balloon`). `compactness` sets
+/// the L it places with (from the largest node plus the edge gap at 1 to three times that at 0), and on `layered` the `cross` dial how long the crossing sweeps run.
 ///
 /// # Errors
 ///
@@ -115,7 +116,8 @@ impl Placed {
         let graph = Graph::new(input);
         let boxes = Boxes::new(input);
         let n = graph.node_count();
-        let length = f64::from(options.edge_length);
+        let unit = f64::from(options.edge_length);
+        let length = pitch(&boxes.radius, unit, options.compactness);
         if options.dimensions == Dimensions::Three {
             let (p, start) = space::place(input, &graph, &boxes.radius, length, options);
             let flat = p.iter().flatten().map(|&x| narrow(x)).collect();
@@ -125,7 +127,7 @@ impl Placed {
                 p: Vec::new(),
                 space: Some(p),
                 flat,
-                edge_length: length,
+                edge_length: unit,
                 result_budget: options.result_budget,
                 measures: options.measures.unwrap_or(true),
                 chosen: kosmeo_core::Chosen {
@@ -178,7 +180,7 @@ impl Placed {
             p,
             space: None,
             flat,
-            edge_length: length,
+            edge_length: unit,
             result_budget: options.result_budget,
             measures: options.measures.unwrap_or(options.frame.is_none()),
             chosen,
@@ -1073,7 +1075,10 @@ fn layered(input: &GraphInput, half: &[f64], length: f64, options: &LayoutOption
         .collect();
     let layer = layers::assign_up_to(n, &oriented, options.simplex_up_to as usize);
     let split = order::Layered::new(&layer, &oriented);
-    let rows = split.order_with(options.equal_swaps_up_to as usize);
+    let sweeps = options
+        .dial(Term::Cross)
+        .map_or(1.0, |dial| kosmeo_core::options::dialled(1.0, dial));
+    let rows = split.order_with(options.equal_swaps_up_to as usize, sweeps);
     let mut widths = half.to_vec();
     widths.resize(split.layer.len(), 0.0);
     let x = coordinates(
@@ -1088,6 +1093,15 @@ fn layered(input: &GraphInput, half: &[f64], length: f64, options: &LayoutOption
     (0..n)
         .map(|v| [x[v], -f64::from(layer[v]) * length])
         .collect()
+}
+
+/// The L the layout is placed with: `edge_length`, or with `compactness` set, from its floor (the largest node's
+/// diameter plus the edge gap) at 1 to three times it at 0, about nine times the area, as on the other engines.
+fn pitch(radius: &[f64], edge_length: f64, compactness: Option<f32>) -> f64 {
+    compactness.map_or(edge_length, |c| {
+        let largest = radius.iter().fold(0.0_f64, |most, &r| most.max(2.0 * r));
+        (largest + EDGE_GAP * edge_length) * math::powf(3.0, 1.0 - f64::from(c))
+    })
 }
 
 /// Centred on the origin, as the other engines' output.

@@ -848,6 +848,16 @@ impl LayoutOptions {
         })
     }
 
+    /// The last dial set for `term`, if any.
+    #[must_use]
+    pub fn dial(&self, term: Term) -> Option<f64> {
+        self.dials
+            .iter()
+            .rev()
+            .find(|(t, _)| *t == term)
+            .map(|&(_, dial)| f64::from(dial))
+    }
+
     /// Checks the dials and the numeric options.
     ///
     /// # Errors

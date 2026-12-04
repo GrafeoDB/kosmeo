@@ -152,7 +152,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     return JSON.stringify(run.result().chosen.goals);
   };
   expect("chosen.goals: compactness honoured below exactBelow", goals("spectral") === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
-  expect("chosen.goals: compactness ignored once routed to classic", goals("spectral", 3) === '{"honoured":[],"fixed":[],"ignored":["compactness"]}');
+  expect("chosen.goals: compactness honoured once routed to classic (its room cap)", goals("spectral", 3) === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
   {
     const o = new Options();
     o.preset = "spectral";
@@ -199,7 +199,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const cross = dials.find((d: { goal: string }) => d.goal === "cross");
   expect("presetDials lists every term then compactness, with the preset's own values", dials.length === 18 && dials[17].goal === "compactness" && cross.status === "honoured" && cross.value > 0);
   const cone = kosmeo.presetDials("cone");
-  expect("presetDials takes a 3D name, without values off the energy presets", cone.every((d: { value: unknown }) => d.value === null) && cone[1].goal === "node" && cone[1].status === "fixed");
+  expect("presetDials takes a 3D name, without weights off the energy presets but with the compactness the default equals", cone.slice(0, -1).every((d: { value: unknown }) => d.value === null) && typeof cone.at(-1).value === "number" && cone[1].goal === "node" && cone[1].status === "fixed");
   expect("presetDials refuses an energy preset in 3D", throws(() => kosmeo.presetDials("kosmeo", 3), /dimensions/));
   expect("presetDials refuses an unknown name", throws(() => kosmeo.presetDials("nope"), /nope/));
   const full = new Options();

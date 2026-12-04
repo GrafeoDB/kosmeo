@@ -120,7 +120,7 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             auto: options.gravity.is_none(),
         }),
         reason,
-        goals: goals_of(options, drawn),
+        goals: goals_of(options, drawn, input),
     }))
 }
 
@@ -264,16 +264,24 @@ pub fn engine_of(options: &LayoutOptions, node_count: u32) -> &'static str {
 
 /// What `drawn` (the preset that draws the layout, after routing) does with a goal: a term, or `compactness` for
 /// `None`. `project` is the `project` option: the hard projection is what clears overlaps on the force engine.
-/// Each claim of `Fixed` is checked against the measures by a test.
-fn goal_use(drawn: Preset, dimensions: Dimensions, project: bool, goal: Option<Term>) -> GoalUse {
+/// `forest` is whether the input has no cycle. Each claim of `Fixed` is checked against the measures by a test.
+fn goal_use(
+    drawn: Preset,
+    dimensions: Dimensions,
+    project: bool,
+    forest: bool,
+    goal: Option<Term>,
+) -> GoalUse {
     use GoalUse::{Fixed, Honoured, Ignored};
     let space = dimensions == Dimensions::Three;
     let fixed = |met: bool| if met { Fixed } else { Ignored };
     let Some(term) = goal else {
-        return if drawn.engine() == EngineKind::Energy && !space {
-            Honoured
-        } else {
-            Ignored
+        // `compactness`: the energy's size target, the force engine's room cap, the layered engine's L
+        return match drawn.engine() {
+            EngineKind::Energy if !space => Honoured,
+            EngineKind::Multilevel if project => Honoured,
+            EngineKind::Layered | EngineKind::Composite => Honoured,
+            _ => Ignored,
         };
     };
     match (drawn.engine(), space) {
@@ -298,10 +306,17 @@ fn goal_use(drawn: Preset, dimensions: Dimensions, project: bool, goal: Option<T
         },
         // The layered engine in 2D, `circle` included
         (_, false) => match term {
-            Term::Node | Term::Cross => Fixed,
+            // The `cross` dial scales `layered`'s sweeps: fewer crossings on most graphs, not on every one
+            Term::Cross if drawn == Preset::Layered => Honoured,
+            // A forest's own edges never cross; any other edge is drawn across the tree
+            Term::Cross => {
+                fixed(forest && matches!(drawn, Preset::Tree | Preset::Radial | Preset::Balloon))
+            }
+            Term::Node => Fixed,
             Term::Length => fixed(drawn != Preset::Circle),
-            // Long edges of `layered` and the spokes of `radial` and `balloon` can pass a node or a caption
-            Term::NodeEdge | Term::Label => fixed(drawn == Preset::Tree),
+            // A wide fan's shallow edge can pass the next node in its child's row; the long edges of `layered` and
+            // the spokes of `radial` and `balloon` can pass a node or a caption
+            Term::Label => fixed(forest && drawn == Preset::Tree),
             Term::CrossAngle | Term::Angle | Term::Fan => {
                 fixed(matches!(drawn, Preset::Radial | Preset::Balloon))
             }
@@ -317,7 +332,9 @@ fn goal_use(drawn: Preset, dimensions: Dimensions, project: bool, goal: Option<T
 /// The goals `options` set, by what `drawn` does with them: each term with a dial or weight (`shape` also by the
 /// `shape` option), then `compactness`. A goal switched off (its raw weight 0, else its last dial 0) is honoured
 /// everywhere.
-fn goals_of(options: &LayoutOptions, drawn: Preset) -> Goals {
+fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals {
+    // Some goals are met on a forest only; checked once, when a goal is set
+    let forest = std::cell::LazyCell::new(|| kosmeo_core::Graph::new(input).is_forest());
     let last = |list: &[(Term, f32)], term: Term| {
         list.iter().rev().find(|(t, _)| *t == term).map(|&(_, v)| v)
     };
@@ -333,17 +350,26 @@ fn goals_of(options: &LayoutOptions, drawn: Preset) -> Goals {
         if set.is_none() && !shaped {
             continue;
         }
-        let status = if set == Some(0.0) {
-            GoalUse::Honoured
-        } else {
-            goal_use(drawn, options.dimensions, options.project, Some(term))
+        let raw_only =
+            last(&options.term_weights, term).is_some() && drawn.engine() != EngineKind::Energy;
+        let status = match goal_use(
+            drawn,
+            options.dimensions,
+            options.project,
+            *forest,
+            Some(term),
+        ) {
+            _ if set == Some(0.0) => GoalUse::Honoured,
+            // Elsewhere a raw weight isn't read; only its dial is
+            GoalUse::Honoured if raw_only => GoalUse::Ignored,
+            status => status,
         };
         put(term.name(), status);
     }
     if options.compactness.is_some() {
         put(
             "compactness",
-            goal_use(drawn, options.dimensions, options.project, None),
+            goal_use(drawn, options.dimensions, options.project, false, None),
         );
     }
     goals
@@ -351,7 +377,8 @@ fn goals_of(options: &LayoutOptions, drawn: Preset) -> Goals {
 
 /// The goals of `preset` in `dimensions`, every term then `compactness`, as the preset draws below `exact_below`
 /// nodes with the default options: its own value (an energy preset's weight and compactness) and what it does with
-/// each. The source of `chosen.goals` and of the docs' goals table.
+/// each, for any graph (`chosen.goals` adds what holds on a forest). The source of `chosen.goals` and of the docs'
+/// goals table.
 ///
 /// # Errors
 ///
@@ -374,8 +401,11 @@ pub fn preset_dials(preset: Preset, dimensions: Dimensions) -> Result<Vec<DialUs
         .enumerate()
         .map(|(i, goal)| DialUse {
             goal: goal.map_or("compactness", Term::name),
-            value: values.as_ref().map(|v| v[i]),
-            status: goal_use(preset, dimensions, project, goal),
+            value: values
+                .as_ref()
+                .map(|v| v[i])
+                .or_else(|| goal.is_none().then(|| unset_compactness(preset)).flatten()),
+            status: goal_use(preset, dimensions, project, false, goal),
         })
         .collect())
 }
@@ -403,6 +433,26 @@ fn own_values(preset: Preset, space: bool) -> Option<Vec<f64>> {
 #[cfg(not(feature = "energy"))]
 fn own_values(_: Preset, _: bool) -> Option<Vec<f64>> {
     None
+}
+
+/// The compactness the default size equals with `compactness` unset, on the scale every engine shares: the force
+/// engine's room cap (`floor_cap`), the layered engine's L for nodes without a size; `None` for the energy engine,
+/// whose presets carry their own.
+fn unset_compactness(preset: Preset) -> Option<f64> {
+    let defaults = LayoutOptions::default();
+    match preset.engine() {
+        EngineKind::Multilevel => Some(
+            1.0 - kosmeo_core::math::ln(f64::from(defaults.floor_cap)) / kosmeo_core::math::ln(9.0),
+        ),
+        #[cfg(feature = "layered")]
+        EngineKind::Layered | EngineKind::Composite => {
+            let length = f64::from(defaults.edge_length);
+            let floor =
+                2.0 * kosmeo_core::boxes::DEFAULT_RADIUS + kosmeo_layered::EDGE_GAP * length;
+            Some(1.0 - kosmeo_core::math::ln(length / floor) / kosmeo_core::math::ln(3.0))
+        }
+        _ => None,
+    }
 }
 
 fn feature_of(kind: EngineKind) -> &'static str {
@@ -680,104 +730,246 @@ mod tests {
         let energy = goals(set(Preset::Kosmeo));
         assert_eq!(energy.honoured, ["stress", "node", "cross", "compactness"]);
         assert!(energy.fixed.is_empty() && energy.ignored.is_empty());
-        // Routed to `classic`, the same options: the projection clears overlaps, crossings go unapplied, and the
-        // switched-off stress counts as honoured
+        // Routed to `classic`, the same options: the projection clears overlaps, compactness caps the room, crossings
+        // go unapplied, and the switched-off stress counts as honoured
         let routed = goals(LayoutOptions {
             exact_below: 10,
             ..set(Preset::Kosmeo)
         });
-        assert_eq!(routed.honoured, ["stress"]);
+        assert_eq!(routed.honoured, ["stress", "compactness"]);
         assert_eq!(routed.fixed, ["node"]);
-        assert_eq!(routed.ignored, ["cross", "compactness"]);
+        assert_eq!(routed.ignored, ["cross"]);
         // A raw weight wins over the dial, and `shape` counts when the option is set
         let tree = goals(LayoutOptions {
             term_weights: vec![(Term::Stress, 2.0)],
             shape: Shape::Circle,
             ..set(Preset::Tree)
         });
-        assert_eq!(tree.fixed, ["node", "cross"]);
-        assert_eq!(tree.ignored, ["stress", "shape", "compactness"]);
+        assert_eq!(tree.honoured, ["compactness"]);
+        // The ring has a cycle, drawn across the tree; on a forest no edge crosses
+        assert_eq!(tree.fixed, ["node"]);
+        assert_eq!(tree.ignored, ["stress", "cross", "shape"]);
+        let path = GraphInput::new(n, (1..n).map(|v| [v - 1, v]).collect());
+        let forest = layout(&path, &set(Preset::Tree)).unwrap().chosen.goals;
+        assert_eq!(forest.fixed, ["node", "cross"]);
+        // `layered` reads the `cross` dial, not a raw weight
+        let layered = goals(set(Preset::Layered));
+        assert_eq!(layered.honoured, ["stress", "cross", "compactness"]);
+        let raw = goals(LayoutOptions {
+            term_weights: vec![(Term::Cross, 3.0)],
+            ..set(Preset::Layered)
+        });
+        assert!(raw.ignored.contains(&"cross"));
         assert_eq!(goals(LayoutOptions::preset(Preset::Tree)), Goals::default());
-    }
-
-    /// Every layout and its 3D form, with the graph it is made for: a tree, a DAG or a ring with chords, each node
-    /// with a caption.
-    fn every_layout() -> Vec<(Preset, Dimensions, GraphInput)> {
-        let n = 40_u32;
-        let tree: Vec<[u32; 2]> = (1..n).map(|v| [(v - 1) / 3, v]).collect();
-        let dag: Vec<[u32; 2]> = (0..n - 1)
-            .flat_map(|v| [[v, v + 1], [v, (v + 4).min(n - 1)]])
-            .filter(|[a, b]| a != b)
-            .collect();
-        let chords: Vec<[u32; 2]> = (0..n)
-            .map(|v| [v, (v + 1) % n])
-            .chain((0..n).step_by(4).map(|v| [v, (v + 9) % n]))
-            .collect();
-        let captioned = |edges: &Vec<[u32; 2]>| GraphInput {
-            caption: Some(vec![[1.5, 0.4]; n as usize]),
-            ..GraphInput::new(n, edges.clone())
-        };
-        let mut out = Vec::new();
-        for dimensions in [Dimensions::Two, Dimensions::Three] {
-            for &preset in Preset::ALL {
-                if preset_dials(preset, dimensions).is_err() {
-                    continue;
-                }
-                let edges = match preset {
-                    Preset::Tree | Preset::Radial | Preset::Balloon => &tree,
-                    Preset::Layered => &dag,
-                    _ => &chords,
-                };
-                out.push((preset, dimensions, captioned(edges)));
-            }
-        }
-        out
     }
 
     #[test]
     fn a_fixed_goal_is_met_where_it_can_be_measured() {
+        // The random graphs have cycles; the random trees are forests, where more is claimed
+        let graphs: Vec<(bool, GraphInput)> = fifteen_graphs()
+            .map(|g| (false, g))
+            .chain(fifteen_trees().map(|g| (true, g)))
+            .map(|(forest, g)| {
+                let n = g.node_count as usize;
+                assert_eq!(kosmeo_core::Graph::new(&g).is_forest(), forest);
+                (
+                    forest,
+                    GraphInput {
+                        caption: Some(vec![[1.5, 0.4]; n]),
+                        ..g
+                    },
+                )
+            })
+            .collect();
         let mut unmet = Vec::new();
-        for (preset, dimensions, input) in every_layout() {
-            let options = LayoutOptions {
-                dimensions,
-                measures: Some(true),
-                steps_per_node: 5,
-                ..LayoutOptions::preset(preset)
-            };
-            let m = layout(&input, &options).unwrap().measures;
-            let tree = matches!(preset, Preset::Tree | Preset::Radial | Preset::Balloon);
-            for dial in preset_dials(preset, dimensions).unwrap() {
-                if dial.status != GoalUse::Fixed {
+        for dimensions in [Dimensions::Two, Dimensions::Three] {
+            for &preset in Preset::ALL {
+                // The energy presets claim nothing fixed; their runs are the slow ones
+                let claims = |forest| {
+                    Term::ALL.iter().any(|&t| {
+                        goal_use(preset, dimensions, true, forest, Some(t)) == GoalUse::Fixed
+                    })
+                };
+                if preset_dials(preset, dimensions).is_err() || !(claims(false) || claims(true)) {
                     continue;
                 }
-                // Crossings are only zero on trees; elsewhere the layout lowers them and the measure can't say more
-                let left = match dial.goal {
-                    "node" => m.node_overlaps,
-                    "node_edge" => m.node_edge,
-                    "label" => m.caption,
-                    "cross" if tree && dimensions == Dimensions::Two => m.crossings,
-                    _ => 0,
+                let options = LayoutOptions {
+                    dimensions,
+                    measures: Some(true),
+                    steps_per_node: 5,
+                    ..LayoutOptions::preset(preset)
                 };
-                if left > 0 {
-                    unmet.push(format!(
-                        "{} {dimensions:?}: {} {left}",
-                        preset.name(),
-                        dial.goal
-                    ));
+                for (forest, input) in &graphs {
+                    let m = layout(input, &options).unwrap().measures;
+                    for &term in Term::ALL {
+                        if goal_use(preset, dimensions, options.project, *forest, Some(term))
+                            != GoalUse::Fixed
+                        {
+                            continue;
+                        }
+                        let left = match term {
+                            Term::Node => m.node_overlaps,
+                            Term::NodeEdge => m.node_edge,
+                            Term::Label => m.caption,
+                            Term::Cross if dimensions == Dimensions::Two => m.crossings,
+                            _ => 0,
+                        };
+                        if left > 0 {
+                            unmet.push(format!(
+                                "{} {dimensions:?} forest {forest} n {}: {} {left}",
+                                preset.name(),
+                                input.node_count,
+                                term.name()
+                            ));
+                        }
+                    }
                 }
             }
         }
         assert!(unmet.is_empty(), "fixed but measured unmet: {unmet:?}");
     }
 
+    /// Random trees, the sizes of [`fifteen_graphs`]: each node after the first joined to an earlier one.
+    fn fifteen_trees() -> impl Iterator<Item = GraphInput> {
+        [30, 40, 60, 80, 120].into_iter().flat_map(|n| {
+            (1..=3_u64).map(move |seed| {
+                let mut x = seed;
+                let edges = (1..n)
+                    .map(|v| {
+                        x = x
+                            .wrapping_mul(6_364_136_223_846_793_005)
+                            .wrapping_add(1_442_695_040_888_963_407);
+                        [u32::try_from((x >> 33) % u64::from(v)).unwrap(), v]
+                    })
+                    .collect();
+                GraphInput::new(n, edges)
+            })
+        })
+    }
+
+    /// Random graphs (an LCG), `n` nodes and `m` edges, no loops.
+    fn scrambled(n: u32, m: u32, seed: u64) -> GraphInput {
+        let mut x = seed;
+        let mut next = |bound: u32| {
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            u32::try_from((x >> 33) % u64::from(bound)).unwrap()
+        };
+        let edges = (0..m)
+            .map(|_| {
+                let a = next(n);
+                [a, (a + 1 + next(n - 1)) % n]
+            })
+            .collect();
+        GraphInput::new(n, edges)
+    }
+
+    /// The bounding box's area (2D) or volume (3D) per node.
+    fn spread(p: &[f32], dimensions: Dimensions) -> f64 {
+        let d = if dimensions == Dimensions::Three {
+            3
+        } else {
+            2
+        };
+        let size: f64 = (0..d)
+            .map(|k| {
+                let axis = p.iter().skip(k).step_by(d).map(|&x| f64::from(x));
+                axis.clone().fold(f64::MIN, f64::max) - axis.fold(f64::MAX, f64::min)
+            })
+            .product();
+        size / (p.len() / d) as f64
+    }
+
+    /// Five sizes from 30 to 120 nodes, three seeds each.
+    fn fifteen_graphs() -> impl Iterator<Item = GraphInput> {
+        [(30, 45), (40, 70), (60, 90), (80, 160), (120, 200)]
+            .into_iter()
+            .flat_map(|(n, m)| (1..=3).map(move |seed| scrambled(n, m, seed)))
+    }
+
     #[test]
-    fn only_energy_presets_have_their_own_values() {
+    fn the_cross_dial_lowers_layered_crossings_on_most_graphs() {
+        let crossings: Vec<[u32; 3]> = fifteen_graphs()
+            .map(|input| {
+                [0.0, 0.2, 1.0].map(|dial| {
+                    let options = LayoutOptions {
+                        dials: vec![(Term::Cross, dial)],
+                        ..LayoutOptions::preset(Preset::Layered)
+                    };
+                    layout(&input, &options).unwrap().measures.crossings
+                })
+            })
+            .collect();
+        let sum = |k: usize| crossings.iter().map(|c| c[k]).sum::<u32>();
+        assert!(sum(2) < sum(1) && sum(1) < sum(0), "{crossings:?}");
+        // The sweeps count crossings through virtual nodes; the drawing's straight long edges can disagree
+        let fewer = crossings.iter().filter(|c| c[2] < c[1]).count();
+        assert!(fewer >= 12, "{fewer} of 15: {crossings:?}");
+    }
+
+    #[test]
+    fn compactness_shrinks_every_layout_that_honours_it() {
+        let presets = [
+            Preset::Classic,
+            Preset::Multilevel,
+            Preset::Layered,
+            Preset::Tree,
+            Preset::Radial,
+            Preset::Balloon,
+            Preset::Circle,
+        ];
+        let mut wrong = Vec::new();
+        for dimensions in [Dimensions::Two, Dimensions::Three] {
+            for preset in presets {
+                assert_eq!(
+                    goal_use(preset, dimensions, true, false, None),
+                    GoalUse::Honoured,
+                    "{preset:?}"
+                );
+                let mut smaller = 0;
+                for input in fifteen_graphs().step_by(2) {
+                    let [loose, tight] = [0.2, 1.0].map(|c| {
+                        let options = LayoutOptions {
+                            compactness: Some(c),
+                            dimensions,
+                            measures: Some(true),
+                            ..LayoutOptions::preset(preset)
+                        };
+                        let result = layout(&input, &options).unwrap();
+                        (
+                            spread(&result.positions, dimensions),
+                            result.measures.node_overlaps,
+                        )
+                    });
+                    smaller += usize::from(tight.0 < loose.0);
+                    if tight.0 > loose.0 || tight.1 > 0 {
+                        wrong.push(format!("{preset:?} {dimensions:?}: {loose:?} -> {tight:?}"));
+                    }
+                }
+                if smaller == 0 {
+                    wrong.push(format!("{preset:?} {dimensions:?}: never smaller"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn own_values_are_energy_weights_and_the_default_size_as_compactness() {
         let kosmeo = preset_dials(Preset::Kosmeo, Dimensions::Two).unwrap();
         assert_eq!(kosmeo.len(), Term::ALL.len() + 1);
         assert_eq!(kosmeo.last().unwrap().goal, "compactness");
         assert!(kosmeo.iter().all(|d| d.value.is_some()));
-        let tree = preset_dials(Preset::Tree, Dimensions::Two).unwrap();
-        assert!(tree.iter().all(|d| d.value.is_none()));
+        // Elsewhere no weights; compactness is what the default size equals: L for unsized nodes, `floor_cap` 8
+        let compactness = |preset| {
+            let dials = preset_dials(preset, Dimensions::Two).unwrap();
+            assert!(dials[..Term::ALL.len()].iter().all(|d| d.value.is_none()));
+            dials.last().unwrap().value.unwrap()
+        };
+        assert!((compactness(Preset::Tree) - 0.377).abs() < 1e-3);
+        assert!((compactness(Preset::Circle) - 0.377).abs() < 1e-3);
+        assert!((compactness(Preset::Classic) - 0.054).abs() < 1e-3);
         assert!(matches!(
             preset_dials(Preset::Kosmeo, Dimensions::Three),
             Err(LayoutError::Unsupported {

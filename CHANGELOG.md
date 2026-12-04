@@ -38,6 +38,8 @@ Feature complete (for now) and initial polish
 - **`engine` starts from an engine instead of a preset**: `"energy"`, `"force"` or `"layered"` lays out with that engine's neutral settings (`kosmeo`, `classic`, `layered`); with a preset, the preset must be that engine's (`InvalidOption`). Python `engine=`.
 - **JS takes `dials`**: an object of term names to 0 to 1 (`{ cross: 0.8 }`), the same dials and scale as Rust and Python.
 - **`presetDials(name, dimensions)` lists a preset's goals**: every term then `compactness`, with the preset's own weight and whether it is honoured, fixed or ignored; Python `kosmeo.preset_dials`, Rust `kosmeo::preset_dials`. The goals table in the API docs is built from it, and each fixed goal a measure can check is checked by a test.
+- **`compactness` reaches the force and layered engines**: on one scale everywhere (1 the tightest, 0 about nine times the area), it sets the force engine's room cap and the layered engine's L, in 2D and 3D. Unset, layouts are byte-identical; `presetDials` gives the compactness the default equals (about 0.05 on the force engine, 0.38 on the layered engine for nodes without a size).
+- **`cross` dial reaches `layered`**: it sets how long the crossing sweeps run, from 0.2 to 1 about 15% fewer crossings summed over 15 test graphs, fewer on 14 of them.
 - **The README and kosmeo.dev show every layout**: a gallery drawn by kosmeo in light and dark, and a home page that lays three graphs out live in the browser.
 
 ### Changed

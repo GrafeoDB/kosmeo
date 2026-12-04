@@ -89,9 +89,10 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// Starts a layout of `input` with the force engine. It honours `dimensions` (3 lays out in space with an octree,
 /// from grafeo-ui's ball start), `edge_length` (the mean edge length of the result before the room growth), `seed`,
 /// `start` (given positions are read up to scale and run once, without coarsening), `max_iterations` (per level and
-/// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area). On
+/// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area;
+/// `compactness` sets it instead, at 9^(1 - compactness)). On
 /// `classic` it also honours the edge weights of the input and its force options (`hubs`, `gravity` and the rest); `multilevel` ignores those options and refuses edge weights. It ignores `shape`,
-/// `compactness`, `dials`, `term_weights`, `steps_per_node` and `move_cap`.
+/// `dials`, `term_weights`, `steps_per_node` and `move_cap`.
 ///
 /// In 3D, `previous` and `pinned` are a start: nodes with a previous position start there and pinned ones stay there
 /// exactly, the others start in the ball, and the result stays in the caller's coordinates, but without the plane's
@@ -320,7 +321,15 @@ fn start<const D: usize>(
         plan,
         f64::from(options.edge_length),
         Finish {
-            project: options.project.then(|| f64::from(options.floor_cap).sqrt()),
+            // `compactness` on the energy's scale (1 no growth, 0 nine times the area) wins over `floor_cap`
+            project: options.project.then(|| {
+                options
+                    .compactness
+                    .map_or(f64::from(options.floor_cap), |c| {
+                        kosmeo_core::math::powf(9.0, 1.0 - f64::from(c))
+                    })
+                    .sqrt()
+            }),
             result_budget: options.result_budget,
             frame: options.frame.map(|frame| frame.map(f64::from)),
             push_cap: options.push_cap.map(f64::from),

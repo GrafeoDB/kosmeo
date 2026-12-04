@@ -1,8 +1,9 @@
 //! `islands`: `grouped` in 3D (spec 3b, section 2.8). Each group's induced subgraph is laid out on its own with
 //! `classic` 3D, then the group graph (one node per group, an edge where groups link) for the centres. The centres are
 //! scaled uniformly to the least scale at which every two group balls are at least L apart, and each group is placed
-//! at its centre, so groups sit next to the groups they link to. The runs are stepped in turn, the groups in group
-//! order and then the group graph, and progress counts them all.
+//! at its centre, so groups sit next to the groups they link to. The runs are stepped in turn, the group graph first
+//! (every frame then has the groups' real centres, not its coarse level's) and then the groups in group order, and
+//! progress counts them all.
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -107,7 +108,7 @@ struct Islands {
     runs: Vec<Box<dyn Engine>>,
     /// Per run, its share of the progress: its node count.
     weight: Vec<f64>,
-    /// The run being stepped; `runs.len()` once all are done.
+    /// The run being stepped, in stepping order (see [`Islands::run_at`]); `runs.len()` once all are done.
     at: usize,
     flat: OnceCell<Vec<f32>>,
     edge_length: f64,
@@ -116,12 +117,19 @@ struct Islands {
 }
 
 impl Islands {
+    /// The index into `runs` of the `k`th run stepped: the group graph's, then the groups'.
+    fn run_at(&self, k: usize) -> usize {
+        let groups = self.members.len();
+        if k == 0 { groups } else { k - 1 }
+    }
+
     /// Moves past the runs that are done (a group without edges is placed at its create), so the whole run is done
     /// exactly when its progress reaches 1.
     fn skip_done(&mut self) {
         while self
             .runs
-            .get(self.at)
+            .get(self.run_at(self.at))
+            .filter(|_| self.at < self.runs.len())
             .is_some_and(|run| run.progress().fraction >= 1.0)
         {
             self.at += 1;
@@ -164,7 +172,11 @@ impl Islands {
         let mut first = true;
         for a in 0..count {
             for b in a + 1..count {
-                let apart = norm(&sub(&centres[a], &centres[b])).max(1e-9);
+                // Centres that coincide give no direction to part them along; they would only blow the scale up
+                let apart = norm(&sub(&centres[a], &centres[b]));
+                if apart < 1e-6 * self.edge_length {
+                    continue;
+                }
                 let need = (balls[a] + balls[b] + self.edge_length) / apart;
                 scale = if first { need } else { scale.max(need) };
                 first = false;
@@ -220,7 +232,8 @@ fn narrow(x: f64) -> f32 {
 impl Engine for Islands {
     fn step(&mut self, n: u32) -> Step {
         let mut energy = 0.0;
-        if let Some(run) = self.runs.get_mut(self.at) {
+        let (current, stepping) = (self.run_at(self.at), self.at < self.runs.len());
+        if let Some(run) = self.runs.get_mut(current).filter(|_| stepping) {
             let step = run.step(n);
             energy = step.energy;
         }
@@ -416,6 +429,42 @@ mod tests {
         for (v, q) in result.positions.as_chunks::<3>().0.iter().enumerate() {
             let b = boxes[of[v] as usize];
             assert!((0..3).all(|axis| b[axis] <= q[axis] && q[axis] <= b[axis + 3]));
+        }
+    }
+
+    /// The bounding box's extent of flat 3D positions, and how many distinct positions there are (to 0.1).
+    fn spread(p: &[f32]) -> (f32, usize) {
+        let mut seen = BTreeSet::new();
+        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for q in p.as_chunks::<3>().0 {
+            #[allow(clippy::cast_possible_truncation, reason = "a key to 0.1, far inside i64")]
+            seen.insert(q.map(|x| (x * 10.0).round() as i64));
+            for k in 0..3 {
+                low[k] = low[k].min(q[k]);
+                high[k] = high[k].max(q[k]);
+            }
+        }
+        let extent = (0..3).map(|k| high[k] - low[k]).fold(0.0, f32::max);
+        (extent, seen.len())
+    }
+
+    #[test]
+    fn every_frame_keeps_the_groups_apart_at_a_sane_scale() {
+        // Stepped one iteration at a time, as a page under a time cap does: before the group graph had run, its coarse
+        // level put groups on one centre, the scale blew up and every group showed as a point (5 for 17 groups)
+        let input = GraphInput::new(1000, kosmeo_test_graphs::gnm(1000, 4000));
+        let mut run = create(&input, &islands(), &GroupSettings::default()).unwrap();
+        let groups = 17;
+        let mut early = Vec::new();
+        for _ in 0..3 {
+            run.step(1);
+            early.push(spread(run.positions()));
+        }
+        while !run.step(1000).done {}
+        let (finished, _) = spread(run.positions());
+        for (extent, distinct) in early {
+            assert!(distinct > groups, "{distinct} positions for {groups} groups");
+            assert!(extent < 4.0 * finished, "extent {extent} against {finished} when done");
         }
     }
 

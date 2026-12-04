@@ -130,7 +130,7 @@ pub struct Options {
     /// The ideal edge length, the unit of `size` and `captions`; 55 when unset.
     #[wasm_bindgen(js_name = edgeLength)]
     pub edge_length: Option<f32>,
-    /// 0 to 1: 1 the tightest area with room, 0 the loosest.
+    /// 0 to 1: 1 the tightest area with room, 0 about nine times it, on every engine.
     pub compactness: Option<f32>,
     /// `"fast"` or `"smooth"`; the preset's when unset.
     pub motion: Option<String>,
@@ -490,7 +490,7 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
 }
 
 /// A preset's goals, every term then `compactness`: `{ goal, value, status }`, `value` the preset's own weight or
-/// compactness (`null` off the energy presets), `status` `"honoured"`, `"fixed"` or `"ignored"`. The name may be a 3D
+/// compactness (weights `null` off the energy presets), `status` `"honoured"`, `"fixed"` or `"ignored"`. The name may be a 3D
 /// name (`ball`), which implies `dimensions` 3; `dimensions` defaults to the name's.
 ///
 /// # Errors

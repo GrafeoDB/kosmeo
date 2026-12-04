@@ -76,6 +76,7 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 
 ## Options worth knowing
 
+- **`engine`**: `"energy"`, `"force"` or `"layered"`, given instead of a preset: the engine with its neutral settings (`kosmeo`, `classic`, `layered`), to set its dials from there. With a preset it must be that preset's engine, else `InvalidOption`; an unknown name is `UnknownName`. Rust: `LayoutOptions::preset(EngineKind::Multilevel.neutral())`.
 - **`preset`**: the named preset; the default is `kosmeo`.
 - **`seed`**: deterministic, the same input and seed give the same positions.
 - **`dimensions`**: `Two` or `Three` (`classic` and `multilevel` for now); a 3D preset name is the 2D preset with `dimensions: 3`.
@@ -134,7 +135,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 
 ## WASM package
 
-`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"multilevel"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. An `Options` takes no other keys: setting an unknown one throws a `TypeError`, and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
+`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. An `Options` takes no other keys: setting an unknown one throws a `TypeError`, and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
 
 ### Runner
 

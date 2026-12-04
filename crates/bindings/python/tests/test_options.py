@@ -76,7 +76,7 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     flat = kosmeo.layout(4, EDGES, "tree", leaf_stacking=False)
     assert flat["chosen"]["leaf_stacking"] is None
     routed = kosmeo.layout(4, EDGES, "spectral", exact_below=3)
-    assert routed["drawn_as"] == "classic" and routed["chosen"]["engine"] == "multilevel"
+    assert routed["drawn_as"] == "classic" and routed["chosen"]["engine"] == "force"
     full = kosmeo.layout(4, EDGES, "spectral", exact_below=3, detail="full")
     assert full["chosen"]["engine"] == "energy"
     ring = kosmeo.layout(4, EDGES, "circle", circle_start="greedy")
@@ -323,3 +323,17 @@ def test_chosen_goals_and_preset_dials():
         kosmeo.preset_dials("kosmeo", dimensions=3)
     with pytest.raises(ValueError):
         kosmeo.preset_dials("nope")
+
+
+def test_engine_picks_a_neutral_preset_and_must_own_the_preset():
+    ring = [(v, (v + 1) % 12) for v in range(12)]
+    for engine, preset in [("energy", "kosmeo"), ("force", "classic"), ("layered", "layered")]:
+        out = kosmeo.layout(12, ring, engine=engine, steps_per_node=5)
+        assert (out["drawn_as"], out["chosen"]["engine"]) == (preset, engine)
+    assert kosmeo.layout(12, ring, "circle", engine="layered")["drawn_as"] == "circle"
+    with pytest.raises(ValueError) as mismatch:
+        kosmeo.layout(12, ring, "kosmeo", engine="force")
+    assert coded(mismatch) == ("InvalidOption", {"option": "engine"})
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(12, ring, engine="multilevel")
+    assert coded(unknown) == ("UnknownName", {"option": "engine", "name": "multilevel"})

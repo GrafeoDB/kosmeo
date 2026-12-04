@@ -19,6 +19,54 @@ pub enum EngineKind {
     Composite,
 }
 
+impl EngineKind {
+    /// The engines the `engine` option names, in its order.
+    pub const NAMED: [Self; 3] = [Self::Energy, Self::Multilevel, Self::Layered];
+
+    /// Its name, as `chosen.engine` reports it and the `engine` option takes it: `"energy"`, `"force"` or
+    /// `"layered"` (the composite `circle` counts as layered).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Energy => "energy",
+            Self::Multilevel => "force",
+            Self::Layered | Self::Composite => "layered",
+        }
+    }
+
+    /// The engine `name` names, as the `engine` option takes it.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::UnknownName`] (option `engine`) for another name.
+    pub fn parse(name: &str) -> Result<Self> {
+        Self::NAMED
+            .into_iter()
+            .find(|kind| kind.name() == name)
+            .ok_or_else(|| LayoutError::UnknownName {
+                option: "engine",
+                name: name.to_owned(),
+            })
+    }
+
+    /// The preset the `engine` option picks when no preset is given: the engine with its neutral settings
+    /// (`kosmeo`, the default weights; `classic`, every force option at its default; `layered`).
+    #[must_use]
+    pub fn neutral(self) -> Preset {
+        match self {
+            Self::Energy => Preset::Kosmeo,
+            Self::Multilevel => Preset::Classic,
+            Self::Layered | Self::Composite => Preset::Layered,
+        }
+    }
+
+    /// Whether this engine draws `preset` (below `exact_below` nodes).
+    #[must_use]
+    pub fn owns(self, preset: Preset) -> bool {
+        preset.engine().name() == self.name()
+    }
+}
+
 macro_rules! named_enum {
     ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
         $(#[$meta])*
@@ -982,6 +1030,30 @@ mod tests {
     #[test]
     fn kosmeo_is_the_default_preset() {
         assert_eq!(LayoutOptions::default().preset, Preset::Kosmeo);
+    }
+
+    #[test]
+    fn the_engine_option_names_three_engines_and_their_neutral_presets() {
+        let kinds: Vec<_> = ["energy", "force", "layered"]
+            .iter()
+            .map(|name| EngineKind::parse(name).unwrap())
+            .collect();
+        assert_eq!(kinds, EngineKind::NAMED);
+        assert_eq!(
+            kinds.iter().map(|k| k.neutral()).collect::<Vec<_>>(),
+            [Preset::Kosmeo, Preset::Classic, Preset::Layered]
+        );
+        assert!(
+            EngineKind::Layered.owns(Preset::Circle)
+                && !EngineKind::Multilevel.owns(Preset::Kosmeo)
+        );
+        assert!(matches!(
+            EngineKind::parse("multilevel"),
+            Err(LayoutError::UnknownName {
+                option: "engine",
+                ..
+            })
+        ));
     }
 
     #[test]

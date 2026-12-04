@@ -26,8 +26,8 @@
 use std::fmt::Write as _;
 
 use kosmeo::{
-    Chosen, Dimensions, Engine, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
-    Switch, Term, WorkBudget,
+    Chosen, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
+    LayoutOptions, Switch, Term, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -116,8 +116,11 @@ fn camel(name: &str) -> String {
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// The preset or its 3D name; `"kosmeo"` when unset.
+    /// The preset or its 3D name; `"kosmeo"` when unset, or the `engine`'s neutral preset.
     pub preset: Option<String>,
+    /// `"energy"`, `"force"` or `"layered"`: without `preset`, the engine with its neutral settings (`kosmeo`,
+    /// `classic`, `layered`); with one, it must be the preset's engine (`InvalidOption` otherwise).
+    pub engine: Option<String>,
     /// The seed; 7 when unset.
     pub seed: Option<u32>,
     /// Each node's caption `[width, height]`, flat.
@@ -351,6 +354,22 @@ fn pack_of(value: &JsValue) -> Result<Option<f64>, KosmeoError> {
             "pack is a number at least 0, or null for no packing",
         )
     })
+}
+
+/// The options of `preset`, or of `engine`'s neutral preset without one; a preset another engine draws is refused.
+fn named(preset: Option<&str>, engine: Option<&str>) -> Result<LayoutOptions, KosmeoError> {
+    let Some(engine) = engine else {
+        return Ok(LayoutOptions::named(preset.unwrap_or("kosmeo"))?);
+    };
+    let kind = EngineKind::parse(engine)?;
+    let options = LayoutOptions::named(preset.unwrap_or(kind.neutral().name()))?;
+    if !kind.owns(options.preset) {
+        return Err(KosmeoError::invalid(
+            "engine",
+            "the preset is drawn by another engine; give one of them",
+        ));
+    }
+    Ok(options)
 }
 
 /// The dials from an object of term names to numbers; unset or `null` is none.
@@ -637,7 +656,7 @@ impl Layout {
             edge_weights: given.edge_weights,
             ..GraphInput::new(node_count, edges.as_chunks::<2>().0.to_vec())
         };
-        let defaults = LayoutOptions::named(given.preset.as_deref().unwrap_or("kosmeo"))?;
+        let defaults = named(given.preset.as_deref(), given.engine.as_deref())?;
         let dimensions = match given.dimensions {
             None => defaults.dimensions,
             Some(2) => Dimensions::Two,
@@ -815,7 +834,7 @@ impl Layout {
     }
 
     /// The engine that runs the layout, as `result().chosen.engine` names it: `"energy"` (`step(1)` is one annealing
-    /// move), `"multilevel"` (`step(1)` is one force iteration) or `"layered"` (placed at create).
+    /// move), `"force"` (`step(1)` is one force iteration) or `"layered"` (placed at create).
     #[wasm_bindgen(
         getter,
         unchecked_return_type = "\"energy\" | \"multilevel\" | \"layered\""

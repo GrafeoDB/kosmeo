@@ -140,7 +140,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const routed = new Layout(4, edges, small);
   while (!routed.step(1000)) {}
   const r = routed.result();
-  expect("exactBelow routes a small graph to classic, and chosen says so", r.drawnAs === "classic" && r.chosen.engine === "multilevel");
+  expect("exactBelow routes a small graph to classic, and chosen says so", r.drawnAs === "classic" && r.chosen.engine === "force");
   // The goals the caller set, by what the drawing layout does with them: compactness is the energy's, not classic's
   const goals = (preset: string, exactBelow?: number) => {
     const o = new Options();
@@ -179,6 +179,21 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     }
     expect("the removed weights is InvalidOption, renamed to edgeWeights", renamed?.code === "InvalidOption" && renamed.detail.renamed === "edgeWeights");
     expect("an unknown option key throws instead of being dropped", throws(() => (o.edgeWieghts = new Float32Array(4)), /edgeWieghts|extensible/));
+  }
+  {
+    const drawn = (engine: string, preset?: string) => {
+      const o = new Options();
+      o.engine = engine;
+      if (preset) o.preset = preset;
+      const run = new Layout(4, edges, o);
+      while (!run.step(1000)) {}
+      const out = run.result();
+      return `${out.drawnAs} ${out.chosen.engine} ${run.engine}`;
+    };
+    expect("engine picks its neutral preset and chosen names it", drawn("energy") === "kosmeo energy energy" && drawn("force") === "classic force force" && drawn("layered") === "layered layered layered");
+    expect("engine with a preset it draws keeps the preset", drawn("layered", "circle") === "circle layered layered");
+    expect("engine with another engine's preset is InvalidOption", throws(() => drawn("force", "kosmeo"), /engine/));
+    expect("an unknown engine is UnknownName", throws(() => drawn("multilevel"), /multilevel/));
   }
   const dials = kosmeo.presetDials("kosmeo");
   const cross = dials.find((d: { goal: string }) => d.goal === "cross");

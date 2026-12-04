@@ -306,7 +306,7 @@ impl Engine for Islands {
             missed: missed(&m, 0),
             measures: m,
             chosen: Chosen {
-                engine: "multilevel",
+                engine: "force",
                 group_source: Some(self.groups.source.name()),
                 groups: u32::try_from(self.groups.count()).ok(),
                 budget: self.budget(),
@@ -393,7 +393,7 @@ mod tests {
         let (result, balls) = run(&input, &islands());
         assert_eq!(result.positions.len(), 3 * 120);
         assert!(result.positions.iter().all(|x| x.is_finite()));
-        assert_eq!(result.chosen.engine, "multilevel");
+        assert_eq!(result.chosen.engine, "force");
         assert_eq!(result.chosen.group_source, Some("group"));
         assert_eq!(result.group_bounds.len(), 6 * balls.len());
         assert_eq!(result.measures.node_overlaps, 0);

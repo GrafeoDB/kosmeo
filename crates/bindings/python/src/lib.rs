@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use layout::{
-    Dimensions, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, Measures, Preset,
-    Start, Switch, Term, WorkBudget,
+    Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
+    Measures, Preset, Start, Switch, Term, WorkBudget,
 };
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
@@ -156,7 +156,9 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 }
 
 /// Lays out `node_count` nodes and `edges` as `(source, target)` pairs. Without `preset`, the layout is
-/// `kosmeo`; `classic` is the classic force-directed look, and a 3D name (`ball`) is an alias in 3D. Options set here win over the
+/// `kosmeo`, or with `engine` (`"energy"`, `"force"` or `"layered"`) that engine's neutral preset (`kosmeo`, `classic`,
+/// `layered`); a preset with an `engine` must be that engine's. `classic` is the classic force-directed look, and a 3D name
+/// (`ball`) is an alias in 3D. Options set here win over the
 /// preset's: `dials` and `term_weights` by term name, `compactness`, and `start` (`"spectral"`, `"planar"` or a list of
 /// `(x, y)`). Returns a dict: `positions`
 /// (a list of `(x, y)`), `measures`, `target` and `floor` (L² per node) and `missed` (a list of `(goal, count)`).
@@ -191,7 +193,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9). Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
 #[pyfunction(name = "layout")]
 #[pyo3(signature = (
-    node_count, edges, preset = "kosmeo", seed = 7, *, captions = None, edge_types = None, start = None,
+    node_count, edges, preset = None, seed = 7, *, engine = None, captions = None, edge_types = None, start = None,
     dials = None, term_weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
     edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, measures = None,
     previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, dimensions = None,
@@ -212,8 +214,9 @@ fn layout_graph<'py>(
     py: Python<'py>,
     node_count: u32,
     edges: &Bound<'py, PyAny>,
-    preset: &str,
+    preset: Option<&str>,
     seed: u64,
+    engine: Option<&str>,
     captions: Option<&Bound<'py, PyAny>>,
     edge_types: Option<Vec<u32>>,
     start: Option<&Bound<'py, PyAny>>,
@@ -285,7 +288,7 @@ fn layout_graph<'py>(
         edge_weights,
         ..GraphInput::new(node_count, pairs::<u32>(edges, "edges")?)
     };
-    let defaults = LayoutOptions::named(preset).map_err(to_py)?;
+    let defaults = named(preset, engine)?;
     let options = LayoutOptions {
         edge_length: edge_length.unwrap_or(defaults.edge_length),
         motion: motion
@@ -701,6 +704,22 @@ fn preset_dials<'py>(
             Ok(dict)
         })
         .collect()
+}
+
+/// The options of `preset`, or of `engine`'s neutral preset without one; a preset another engine draws is refused.
+fn named(preset: Option<&str>, engine: Option<&str>) -> PyResult<LayoutOptions> {
+    let Some(engine) = engine else {
+        return LayoutOptions::named(preset.unwrap_or("kosmeo")).map_err(to_py);
+    };
+    let kind = EngineKind::parse(engine).map_err(to_py)?;
+    let options = LayoutOptions::named(preset.unwrap_or(kind.neutral().name())).map_err(to_py)?;
+    if !kind.owns(options.preset) {
+        return Err(invalid(
+            "engine",
+            "the preset is drawn by another engine; give one of them".to_owned(),
+        ));
+    }
+    Ok(options)
 }
 
 /// kosmeo's native module; `import kosmeo` re-exports it.

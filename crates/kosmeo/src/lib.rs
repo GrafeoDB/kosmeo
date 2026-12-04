@@ -252,14 +252,14 @@ pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
 }
 
 /// The engine [`create_layout`] runs for `options` on `node_count` nodes, named as the result's `chosen.engine`:
-/// `"energy"`, `"multilevel"` or `"layered"`. Known before the run, for a caller that sizes its steps by engine (an
+/// `"energy"`, `"force"` or `"layered"`. Known before the run, for a caller that sizes its steps by engine (an
 /// iteration on the force engine, an annealing move on the energy engine).
 pub fn engine_of(options: &LayoutOptions, node_count: u32) -> &'static str {
     // `islands` is built by the energy crate but steps `classic` 3D runs, so it reports the force engine
     if options.preset == Preset::Grouped && options.dimensions == Dimensions::Three {
-        return "multilevel";
+        return EngineKind::Multilevel.name();
     }
-    feature_of(route(options, node_count as usize).1)
+    route(options, node_count as usize).1.name()
 }
 
 /// What `drawn` (the preset that draws the layout, after routing) does with a goal: a term, or `compactness` for
@@ -506,11 +506,11 @@ mod tests {
         let ring = |n: u32| GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
         for (preset, n, engine) in [
             (Preset::Kosmeo, 30, "energy"),
-            (Preset::Kosmeo, 1_000, "multilevel"),
+            (Preset::Kosmeo, 1_000, "force"),
             (Preset::Springs, 30, "energy"),
-            (Preset::Springs, 1_000, "multilevel"),
-            (Preset::Classic, 30, "multilevel"),
-            (Preset::Multilevel, 30, "multilevel"),
+            (Preset::Springs, 1_000, "force"),
+            (Preset::Classic, 30, "force"),
+            (Preset::Multilevel, 30, "force"),
             (Preset::Tree, 30, "layered"),
             (Preset::Circle, 30, "layered"),
         ] {

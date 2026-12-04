@@ -96,7 +96,7 @@ pub struct Measures {
 /// `None` elsewhere. Every choice has an option that pins it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chosen {
-    /// The engine that drew it: `"energy"`, `"multilevel"` or `"layered"` (pinned by `detail` and the preset).
+    /// The engine that drew it: `"energy"`, `"force"` or `"layered"` (pinned by `detail` and the preset).
     pub engine: &'static str,
     /// Which nodes were placed, `"all"` or `"new"` (set by the facade from `place`).
     pub place: &'static str,

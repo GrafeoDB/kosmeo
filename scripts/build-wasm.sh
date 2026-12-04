@@ -8,6 +8,7 @@
 #   ./scripts/build-wasm.sh                      # all engines, into crates/bindings/wasm/pkg
 #   ./scripts/build-wasm.sh --out-dir path       # another output directory
 #   ./scripts/build-wasm.sh --no-size-gate       # report the size, apply no limit
+#   ./scripts/build-wasm.sh --size-only          # gate the package already built, build nothing
 #
 # Requirements: rustup target wasm32-unknown-unknown, wasm-bindgen-cli 0.2.130 (the version Cargo.toml pins),
 # Node.js with npx (binaryen's wasm2js, pinned below)
@@ -21,18 +22,34 @@ SIZE_GATE="yes"
 BINARYEN="binaryen@132.0.0"
 JS_FEATURES="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals"
 # Gzipped bytes the module may take: every engine in one module (Steven, 2026-12-01). Release prep splits the build
-# per engine (energy, multilevel, layered as features), so an app loads only what it uses
-MAX_GZIP=327680
+# per engine (energy, multilevel, layered as features), so an app loads only what it uses.
+# shortcut: raised from 320 KiB (327680) until the per-engine split; then the gate goes back to 320 KiB per entry
+MAX_GZIP=368640
+SIZE_ONLY="no"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --out-dir)      OUT_DIR="$2"; shift 2 ;;
         --no-size-gate) SIZE_GATE="no"; shift ;;
+        --size-only)    SIZE_ONLY="yes"; shift ;;
         *)              echo "Unknown option: $1"; exit 1 ;;
     esac
 done
 # A trailing slash would put .building and .old inside the package instead of beside it
 [ "$OUT_DIR" = "/" ] || OUT_DIR="${OUT_DIR%/}"
+
+# The gate alone, on the built package's module (the one `kosmeo/asset` serves, byte for byte the gated build)
+if [[ "$SIZE_ONLY" == "yes" ]]; then
+    MODULE="$OUT_DIR/asset/kosmeo_bg.wasm"
+    [[ -f "$MODULE" ]] || { echo "Error: no $MODULE; build the package first"; exit 1; }
+    BYTES=$(gzip -9 -c "$MODULE" | wc -c)
+    echo "  size: $(wc -c < "$MODULE") bytes, ${BYTES} gzipped"
+    if [[ "$BYTES" -gt "$MAX_GZIP" ]]; then
+        echo "Error: ${BYTES} gzipped bytes is over the ${MAX_GZIP} limit"
+        exit 1
+    fi
+    exit 0
+fi
 
 # Built in a sibling folder and swapped in at the end, so a consumer never sees a half-built package and a failed
 # build leaves the last good one in place

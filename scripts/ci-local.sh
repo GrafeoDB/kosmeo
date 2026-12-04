@@ -69,7 +69,8 @@ if [[ $FULL -eq 1 ]]; then
     step "wasm package"
     if node_modern && have wasm-bindgen && rustup target list --installed | grep -q wasm32-unknown-unknown; then
         if fresh "$PKG" crates/kosmeo* crates/bindings/wasm/src crates/bindings/wasm/Cargo.toml Cargo.toml Cargo.lock             scripts/build-wasm.sh scripts/build_js.py scripts/inline_wasm.py; then
-            echo "package is newer than its sources; build skipped"
+            echo "package is newer than its sources; build skipped, size gate on the built package"
+            ./scripts/build-wasm.sh --size-only
         else
             ./scripts/build-wasm.sh
         fi

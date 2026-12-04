@@ -62,7 +62,7 @@ pub use kosmeo_core::{
 /// [`LayoutError::EngineNotEnabled`] when the preset's engine is compiled out, and [`LayoutError::NotImplemented`]
 /// for layouts not built yet. `place: "new"` is refused with [`LayoutError::Unsupported`] on a preset not drawn by
 /// `classic` in 2D, and with [`LayoutError::OptionOutOfRange`] without `previous`. Edge weights
-/// (`GraphInput::weight`) are refused with [`LayoutError::Unsupported`] on a preset not drawn by `classic`; the other
+/// (`GraphInput::edge_weights`) are refused with [`LayoutError::Unsupported`] on a preset not drawn by `classic`; the other
 /// force options (`hubs`, `gravity` and the rest) are ignored there. Every refusal
 /// happens here: `step` and `result` of a run that started never fail.
 ///
@@ -87,9 +87,9 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
         });
     }
     // Until track E gives the energy engine weighted stress lengths, only `classic` honours edge weights
-    if input.weight.is_some() && drawn != Preset::Classic {
+    if input.edge_weights.is_some() && drawn != Preset::Classic {
         return Err(LayoutError::Unsupported {
-            option: "weight",
+            option: "edge_weights",
             layout: options.preset.name_in(options.dimensions),
         });
     }
@@ -328,7 +328,7 @@ fn goals_of(options: &LayoutOptions, drawn: Preset) -> Goals {
         GoalUse::Ignored => goals.ignored.push(name),
     };
     for &term in Term::ALL {
-        let set = last(&options.weights, term).or_else(|| last(&options.dials, term));
+        let set = last(&options.term_weights, term).or_else(|| last(&options.dials, term));
         let shaped = term == Term::Shape && options.shape != Shape::default();
         if set.is_none() && !shaped {
             continue;
@@ -591,7 +591,7 @@ mod tests {
     #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     fn edge_weights_are_classics_and_gravity_is_reported_by_classic_only() {
         let ring = |n: u32| GraphInput {
-            weight: Some(vec![2.0; n as usize]),
+            edge_weights: Some(vec![2.0; n as usize]),
             ..GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect())
         };
         let quick = |preset| LayoutOptions {
@@ -602,7 +602,7 @@ mod tests {
             assert_eq!(
                 create_layout(&ring(30), &quick(preset)).err(),
                 Some(LayoutError::Unsupported {
-                    option: "weight",
+                    option: "edge_weights",
                     layout: preset.name()
                 }),
                 "{preset:?}"
@@ -691,7 +691,7 @@ mod tests {
         assert_eq!(routed.ignored, ["cross", "compactness"]);
         // A raw weight wins over the dial, and `shape` counts when the option is set
         let tree = goals(LayoutOptions {
-            weights: vec![(Term::Stress, 2.0)],
+            term_weights: vec![(Term::Stress, 2.0)],
             shape: Shape::Circle,
             ..set(Preset::Tree)
         });

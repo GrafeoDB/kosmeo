@@ -230,7 +230,7 @@ fn main() {
             for (name, set, weighted) in rows() {
                 let input = GraphInput {
                     size: Some(size.clone()),
-                    weight: weighted.then(|| weight.clone()),
+                    edge_weights: weighted.then(|| weight.clone()),
                     ..plain.clone()
                 };
                 let mut found: [Vec<f64>; 6] = Default::default();

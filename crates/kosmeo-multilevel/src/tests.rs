@@ -323,13 +323,13 @@ fn options_this_engine_ignores_are_refused() {
         );
     }
     let weighted = GraphInput {
-        weight: Some(vec![1.0]),
+        edge_weights: Some(vec![1.0]),
         ..input.clone()
     };
     assert_eq!(
         create(&weighted, &LayoutOptions::preset(Preset::Multilevel)).err(),
         Some(LayoutError::Unsupported {
-            option: "weight",
+            option: "edge_weights",
             layout: "multilevel"
         })
     );
@@ -1154,7 +1154,7 @@ fn weights_of_one_are_the_unweighted_layout_and_heavier_edges_are_shorter() {
     let classic = LayoutOptions::preset(Preset::Classic);
     let plain = run(&input, &classic);
     let ones = GraphInput {
-        weight: Some(vec![1.0; input.edges.len()]),
+        edge_weights: Some(vec![1.0; input.edges.len()]),
         ..input.clone()
     };
     assert_eq!(run(&ones, &classic).positions, plain.positions);
@@ -1165,12 +1165,12 @@ fn weights_of_one_are_the_unweighted_layout_and_heavier_edges_are_shorter() {
     weight[0] = 0.5;
     weight.push(1.5);
     let doubled = GraphInput {
-        weight: Some(weight),
+        edge_weights: Some(weight),
         ..doubled
     };
     assert_eq!(run(&doubled, &classic).positions, plain.positions);
     let heavy = GraphInput {
-        weight: Some(
+        edge_weights: Some(
             (0..input.edges.len())
                 .map(|e| if e < ring_edges { 1.0 } else { 5.0 })
                 .collect(),
@@ -1207,7 +1207,7 @@ fn the_classic_force_options_at_their_defaults_change_nothing_and_each_other_val
     };
     assert_eq!(run(&input, &explicit).positions, plain.positions);
     let weighted = GraphInput {
-        weight: Some(
+        edge_weights: Some(
             (0..input.edges.len())
                 .map(|e| 1.0 + (e % 3) as f32)
                 .collect(),
@@ -1287,7 +1287,7 @@ fn the_classic_force_options_work_in_space() {
         ..LayoutOptions::preset(Preset::Classic)
     };
     let weighted = GraphInput {
-        weight: Some(vec![2.0; input.edges.len()]),
+        edge_weights: Some(vec![2.0; input.edges.len()]),
         ..input
     };
     let out = run(&weighted, &options);

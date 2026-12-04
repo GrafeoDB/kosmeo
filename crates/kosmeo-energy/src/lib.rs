@@ -274,7 +274,7 @@ fn weights(settings: &presets::Settings, options: &LayoutOptions) -> Weights {
         .dials(&settings.dials)
         .raw(&settings.weights)
         .dials(&options.dials)
-        .raw(&options.weights)
+        .raw(&options.term_weights)
 }
 
 /// The first option set that this engine doesn't honour yet. In 3D only `focus` and `grouped` run, and their forms

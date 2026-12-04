@@ -248,9 +248,9 @@ pub struct Options {
     /// that by communities it finds.
     pub group: Option<Vec<u32>>,
     /// `classic` only: per edge, its weight (finite, at least 0); parallel edges are drawn as one with the mean of
-    /// their weights. The other presets refuse it (`Unsupported`), so no weight is silently ignored. Python names it
-    /// `edge_weights`, as its `weights` are the energy terms' weights.
-    pub weights: Option<Vec<f32>>,
+    /// their weights. The other presets refuse it (`Unsupported`), so no weight is silently ignored.
+    #[wasm_bindgen(js_name = edgeWeights)]
+    pub edge_weights: Option<Vec<f32>>,
     /// `classic`: each edge's attraction is scaled by its weight to this power, at least 0; 1 when unset.
     #[wasm_bindgen(js_name = edgeWeightPower)]
     pub edge_weight_power: Option<f64>,
@@ -634,7 +634,7 @@ impl Layout {
             node_type: given.node_type,
             edge_type: given.edge_type,
             group: given.group,
-            weight: given.weights,
+            edge_weights: given.edge_weights,
             ..GraphInput::new(node_count, edges.as_chunks::<2>().0.to_vec())
         };
         let defaults = LayoutOptions::named(given.preset.as_deref().unwrap_or("kosmeo"))?;

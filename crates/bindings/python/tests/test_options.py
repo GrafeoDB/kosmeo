@@ -246,7 +246,7 @@ def test_classic_force_options_and_their_refusals():
     assert kosmeo.layout(4, EDGES, "tree")["chosen"]["gravity"] is None
     with pytest.raises(NotImplementedError) as off_classic:
         kosmeo.layout(4, EDGES, "kosmeo", edge_weights=[1.0] * 4)
-    assert coded(off_classic) == ("Unsupported", {"option": "weight", "layout": "kosmeo"})
+    assert coded(off_classic) == ("Unsupported", {"option": "edge_weights", "layout": "kosmeo"})
     for option, value in [
         ("edge_weights", [1.0, -1.0, 1.0, 1.0]),
         ("cluster_separation", 2.0),
@@ -257,7 +257,7 @@ def test_classic_force_options_and_their_refusals():
     ]:
         with pytest.raises(ValueError) as refused:
             kosmeo.layout(4, EDGES, "classic", **{option: value})
-        expected = "weight" if option == "edge_weights" else option
+        expected = option
         assert (coded(refused)[0], coded(refused)[1]["option"]) == ("OptionOutOfRange", expected), (
             option
         )

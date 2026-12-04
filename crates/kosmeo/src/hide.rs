@@ -386,7 +386,7 @@ fn visible(
         size: input.size.as_deref().map(|s| pick(s, &keep)),
         caption: input.caption.as_deref().map(|c| pick(c, &keep)),
         group: input.group.as_deref().map(|g| pick(g, &keep)),
-        weight: input.weight.as_deref().map(|w| pick(w, &edges)),
+        edge_weights: input.edge_weights.as_deref().map(|w| pick(w, &edges)),
     };
     let flat = |xy: &[f32]| -> Vec<f32> {
         keep.iter()

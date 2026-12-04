@@ -377,7 +377,7 @@ impl<const D: usize> Run<D> {
             free: n,
             parts,
             pack_gap: finish.pack.unwrap_or(0.0),
-            weighted: input.weight.as_ref().map(|weight| {
+            weighted: input.edge_weights.as_ref().map(|weight| {
                 input
                     .edges
                     .iter()

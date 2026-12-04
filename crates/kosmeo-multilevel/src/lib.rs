@@ -91,7 +91,7 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// `start` (given positions are read up to scale and run once, without coarsening), `max_iterations` (per level and
 /// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area). On
 /// `classic` it also honours the edge weights of the input and its force options (`hubs`, `gravity` and the rest); `multilevel` ignores those options and refuses edge weights. It ignores `shape`,
-/// `compactness`, `dials`, `weights`, `steps_per_node` and `move_cap`.
+/// `compactness`, `dials`, `term_weights`, `steps_per_node` and `move_cap`.
 ///
 /// In 3D, `previous` and `pinned` are a start: nodes with a previous position start there and pinned ones stay there
 /// exactly, the others start in the ball, and the result stays in the caller's coordinates, but without the plane's
@@ -107,9 +107,9 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
     if let Some(option) = unsupported(options) {
         return Err(LayoutError::Unsupported { option, layout });
     }
-    if input.weight.is_some() && options.preset != Preset::Classic {
+    if input.edge_weights.is_some() && options.preset != Preset::Classic {
         return Err(LayoutError::Unsupported {
-            option: "weight",
+            option: "edge_weights",
             layout,
         });
     }

@@ -594,7 +594,7 @@ pub struct LayoutOptions {
     /// Dials from 0 to 1 per term (0 switches it off, 0.5 keeps the default, 1 is ten times it).
     pub dials: Vec<(Term, f32)>,
     /// Raw weights per term; they win over the dials.
-    pub weights: Vec<(Term, f32)>,
+    pub term_weights: Vec<(Term, f32)>,
     /// The node to put in the middle; `None` takes the top node by PageRank.
     pub main_node: Option<u32>,
     /// `focus` only: the weight of the `ring` term, per node; `None` keeps the preset's (50,000).
@@ -690,7 +690,7 @@ pub struct LayoutOptions {
     pub gravity: Option<f64>,
     /// `classic`: gravity growing with distance rather than constant; on by default.
     pub gravity_grows: bool,
-    /// `classic`: each edge's attraction is scaled by its weight (`GraphInput::weight`) to this power, at least 0;
+    /// `classic`: each edge's attraction is scaled by its weight (`GraphInput::edge_weights`) to this power, at least 0;
     /// 1 by default, 0 ignores the weights in the attraction.
     pub edge_weight_power: f64,
     /// `classic`: the smaller components and isolated nodes packed in near the main body, this far outside its circle,
@@ -726,7 +726,7 @@ impl Default for LayoutOptions {
             shape: Shape::default(),
             compactness: None,
             dials: Vec::new(),
-            weights: Vec::new(),
+            term_weights: Vec::new(),
             main_node: None,
             ring_weight: None,
             group_weight: None,
@@ -897,11 +897,11 @@ impl LayoutOptions {
             }
         }
         if let Some(&(_, w)) = self
-            .weights
+            .term_weights
             .iter()
             .find(|(_, w)| !(*w >= 0.0 && w.is_finite()))
         {
-            return refuse("weights", f64::from(w), "finite, at least 0");
+            return refuse("term_weights", f64::from(w), "finite, at least 0");
         }
         Ok(())
     }
@@ -1046,17 +1046,17 @@ mod tests {
             ),
             (
                 LayoutOptions {
-                    weights: vec![(Term::Cross, f32::INFINITY)],
+                    term_weights: vec![(Term::Cross, f32::INFINITY)],
                     ..base()
                 },
-                "weights",
+                "term_weights",
             ),
             (
                 LayoutOptions {
-                    weights: vec![(Term::Cross, -1.0)],
+                    term_weights: vec![(Term::Cross, -1.0)],
                     ..base()
                 },
-                "weights",
+                "term_weights",
             ),
             (
                 LayoutOptions {

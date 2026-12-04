@@ -485,7 +485,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
       plain.positions,
     ),
   );
-  expect("weights all 1 are the unweighted layout", same(draw((o) => (o.weights = new Float32Array(40).fill(1))).positions, plain.positions));
+  expect("edgeWeights all 1 are the unweighted layout", same(draw((o) => (o.edgeWeights = new Float32Array(40).fill(1))).positions, plain.positions));
   const hubPlain = draw(() => {}, hubbed).positions;
   for (const hubs of ["outside", "centre"]) {
     expect(`hubs ${hubs} changes the layout of a graph with a hub`, !same(draw((o) => (o.hubs = hubs), hubbed).positions, hubPlain));
@@ -493,12 +493,12 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const tree = make("tree")();
   while (!tree.step(1000)) {}
   expect("chosen.gravity is null off classic", tree.result().chosen.gravity === null);
-  const weighted = caught(make("kosmeo", (o) => (o.weights = new Float32Array(40).fill(1))));
-  expect("weights on an energy preset are Unsupported", weighted?.code === "Unsupported" && weighted.detail.option === "weight" && weighted.detail.layout === "kosmeo");
-  const short = caught(make("classic", (o) => (o.weights = new Float32Array(3))));
-  expect("weights of the wrong length are LengthMismatch", short?.code === "LengthMismatch" && short.detail.what === "weight");
+  const weighted = caught(make("kosmeo", (o) => (o.edgeWeights = new Float32Array(40).fill(1))));
+  expect("edgeWeights on an energy preset are Unsupported", weighted?.code === "Unsupported" && weighted.detail.option === "edge_weights" && weighted.detail.layout === "kosmeo");
+  const short = caught(make("classic", (o) => (o.edgeWeights = new Float32Array(3))));
+  expect("edgeWeights of the wrong length are LengthMismatch", short?.code === "LengthMismatch" && short.detail.what === "edge_weights");
   for (const [option, value, name] of [
-    ["weights", new Float32Array(40).fill(-1), "weight"],
+    ["edgeWeights", new Float32Array(40).fill(-1), "edge_weights"],
     ["edgeWeightPower", -1, "edge_weight_power"],
     ["clusterSeparation", 1.5, "cluster_separation"],
     ["gravity", -0.5, "gravity"],
@@ -580,7 +580,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     { detail: "full", exactBelow: 3 },
     { budget: 300 },
     { hubs: "outside", clusterSeparation: 1, gravity: 0, gravityGrows: false, pack: null, theta: 0 },
-    { weights: "weights", edgeWeightPower: 2, pack: 3, gravity: "auto" },
+    { edgeWeights: "edgeWeights", edgeWeightPower: 2, pack: 3, gravity: "auto" },
   ];
   const graphs: [string, number, Uint32Array][] = [
     ["four nodes", 4, edges],
@@ -600,7 +600,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
           edges: new Uint32Array(pairs.length / 2).map((_, e) => e % 2),
           previous: new Float32Array(2 * count).map((_, i) => (i * 19) % 88),
           pinned: new Uint8Array(count).map((_, v) => (v === 0 ? 1 : 0)),
-          weights: new Float32Array(pairs.length / 2).fill(2),
+          edgeWeights: new Float32Array(pairs.length / 2).fill(2),
         };
         for (const [key, value] of Object.entries(set)) options[key] = typeof value === "string" && value in fill ? fill[value] : value;
         let run;

@@ -157,7 +157,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 
 /// Lays out `node_count` nodes and `edges` as `(source, target)` pairs. Without `preset`, the layout is
 /// `kosmeo`; `classic` is the classic force-directed look, and a 3D name (`ball`) is an alias in 3D. Options set here win over the
-/// preset's: `dials` and `weights` by term name, `compactness`, and `start` (`"spectral"`, `"planar"` or a list of
+/// preset's: `dials` and `term_weights` by term name, `compactness`, and `start` (`"spectral"`, `"planar"` or a list of
 /// `(x, y)`). Returns a dict: `positions`
 /// (a list of `(x, y)`), `measures`, `target` and `floor` (L² per node) and `missed` (a list of `(goal, count)`).
 /// Also: `size` (each node's radius), `edge_length`, `motion` (`"fast"` or `"smooth"`), `max_iterations` and
@@ -184,7 +184,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// nodes on their ring and groups in their region. `group` in the dict: `grouped`'s group number per node (its box's
 /// index in `group_bounds`), else `None`. `on_progress`: called with the run's fraction done (0 to 1, exactly 1 at the
 /// end) after every batch of steps. `classic`'s force options (ignored by the other presets):
-/// `edge_weights` (per edge, finite and at least 0; named so because `weights` are the energy terms'; the other
+/// `edge_weights` (per edge, finite and at least 0; the other
 /// presets refuse it) with `edge_weight_power` (1), `hubs` (`"neutral"`, `"outside"` for hubs pushed outward, or
 /// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards logarithmic attraction), `gravity` (`"auto"`, 0.05, or a number;
 /// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `gravity_grows` (`True`), `pack` (1: the other
@@ -192,7 +192,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 #[pyfunction(name = "layout")]
 #[pyo3(signature = (
     node_count, edges, preset = "kosmeo", seed = 7, *, captions = None, edge_types = None, start = None,
-    dials = None, weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
+    dials = None, term_weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
     edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, measures = None,
     previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, dimensions = None,
     types = None, node_types = None, group = None, hide = None, derived_cap = None, focus_rings = None,
@@ -218,7 +218,7 @@ fn layout_graph<'py>(
     edge_types: Option<Vec<u32>>,
     start: Option<&Bound<'py, PyAny>>,
     dials: Option<BTreeMap<String, f32>>,
-    weights: Option<BTreeMap<String, f32>>,
+    term_weights: Option<BTreeMap<String, f32>>,
     compactness: Option<f32>,
     steps_per_node: u32,
     project: bool,
@@ -282,7 +282,7 @@ fn layout_graph<'py>(
         node_type: node_types,
         group,
         size,
-        weight: edge_weights,
+        edge_weights,
         ..GraphInput::new(node_count, pairs::<u32>(edges, "edges")?)
     };
     let defaults = LayoutOptions::named(preset).map_err(to_py)?;
@@ -380,7 +380,7 @@ fn layout_graph<'py>(
         seed,
         start: self::start(start)?,
         dials: terms(dials)?,
-        weights: terms(weights)?,
+        term_weights: terms(term_weights)?,
         compactness,
         steps_per_node,
         project,

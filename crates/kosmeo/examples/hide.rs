@@ -13,6 +13,10 @@
 
 // The generators of kosmeo-test-graphs, which kosmeo has no dependency on
 #[path = "../../kosmeo-test-graphs/src/lib.rs"]
+#[allow(
+    dead_code,
+    reason = "the example uses the ladder generators, not the deep tree"
+)]
 mod test_graphs;
 
 use std::time::Instant;

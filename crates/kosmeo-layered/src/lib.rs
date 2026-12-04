@@ -247,7 +247,7 @@ fn tree(
     p
 }
 
-/// The aspect (width over height) a stacked tree aims for without a frame.
+/// The aspect (width over height) a stacked tree aims for without a frame, and a wrapped `layered` drawing.
 const ASPECT: f64 = 4.0 / 3.0;
 /// Leaves to a block's top row the search for the aspect tries; past the widest block, no stacking.
 const ACROSS: [usize; 14] = [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192];
@@ -1126,7 +1126,13 @@ pub(crate) fn layering(
     (layer, oriented, breadth)
 }
 
-/// `layered`'s positions, and whether its layers are hops (breadth).
+/// How far past [`ASPECT`] a `layered` drawing may run before it wraps.
+const WRAP_ABOVE: f64 = 3.0;
+
+/// `layered`'s positions, and whether its layers are hops (breadth). A drawing more than [`WRAP_ABOVE`] times
+/// [`ASPECT`] wide wraps as text does: cut along x into equal panels, stacked top to bottom two edge lengths apart,
+/// as many as bring it nearest [`ASPECT`]. Each node keeps its place within its panel, so only the edges across a
+/// cut grow.
 fn layered(
     input: &GraphInput,
     graph: &Graph,
@@ -1152,8 +1158,29 @@ fn layered(
         EDGE_GAP * length,
         options.x_simplex_up_to as usize,
     );
+    let (low, high) = x[..n]
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| {
+            (l.min(x), h.max(x))
+        });
+    let deepest = layer.iter().copied().max().unwrap_or(0);
+    let height = (f64::from(deepest) * length).max(length);
+    let band = height + 2.0 * length;
+    let panels = if n > 0 && high - low > WRAP_ABOVE * ASPECT * height {
+        ((high - low) / (ASPECT * band)).sqrt().ceil()
+    } else {
+        1.0
+    };
+    let wide = (high - low) / panels;
     let p = (0..n)
-        .map(|v| [x[v], -f64::from(layer[v]) * length])
+        .map(|v| {
+            let s = if panels > 1.0 {
+                ((x[v] - low) / wide).floor().min(panels - 1.0)
+            } else {
+                0.0
+            };
+            [x[v] - s * wide, -f64::from(layer[v]) * length - s * band]
+        })
         .collect();
     (p, breadth)
 }

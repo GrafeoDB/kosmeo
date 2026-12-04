@@ -45,6 +45,7 @@ Feature complete (for now) and initial polish
 
 ### Changed
 
+- **`layered` wraps a drawing far wider than tall**: past 4 to 1 it is cut into panels stacked like lines of text, so it fills the frame. A 500-node DAG goes from 13 to 1 to 1.3 to 1 with the same crossings; the 9,001-node test graphs go from about 900 to 1 to 1.3 to 1.
 - **`stack` and `layered` on graphs without real direction are faster with far fewer crossings**: where more than a tenth of the edges close cycles, layers follow hops from the root; on a 9,001-node random graph `layered` takes 0.5 s instead of over 2 minutes, with 4.7 times fewer crossings (10 times on a graph with communities). DAGs keep the longest path, and `cone` and `stack` grow in height with their width (as tall as their widest ring or grid is wide in radius).
 - **One name per meaning for weights**: edge weights are `edge_weights` (JS `edgeWeights`), term weights `term_weights` (Rust, Python; JS has `dials` only); JS `weights` and Python `weights=` are gone.
 - **`chosen.engine` names the force engine `"force"`**: `"multilevel"` stays the name of the preset and the Cargo feature.
@@ -70,6 +71,7 @@ Feature complete (for now) and initial polish
 
 ### Fixed
 
+- **`bubble` stays in proportion on deep trees**: a 1,000-node tree 29 levels deep spans 480 edge lengths instead of about 7 million, within 1.5 times what `balloon` takes in 2D.
 - **Results no longer end with overlapping nodes when the projection runs out of budget**: a cut-short projection finishes with box-only passes within the same budget (springs and spectral at 999 nodes: 7 to 84 overlaps before, 0 now).
 - **3D `thickness` stays within 0 to 1**: `Measures::thickness` is the shortest of the three principal extents over the longest. Before, it took the extents along the axes of least and most variance, and its mean over five seeds reached 1.073 on a clustered 20,000-node graph.
 - **`exact_below` sets the energy engine's exact mode too, up to 5,000 nodes**: below the lower of the two every stress pair and the preset start apply, from it edges plus 50 pivots and the pivot start (the cap keeps the hop table from growing to about 800 MB at 20,000 nodes). Before, the energy engine switched at 1,000 nodes whatever `exact_below` said.

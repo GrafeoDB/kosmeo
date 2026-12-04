@@ -289,18 +289,17 @@ pub(crate) fn onion(
 /// Rounds of growing the shells and splitting the cells again.
 const ROUNDS: usize = 64;
 
-/// The share of the space around a node its children's balloons may take, a packing bound for caps on a sphere.
-const PACKING: f64 = 0.7;
-/// The factor a family's sphere grows by until no two sibling balloons touch.
+/// The factor a child's distance grows by until its balloon touches none of its bigger siblings'.
 const GROW: f64 = 1.1;
-/// The most times a family's sphere grows.
+/// The most times a child's distance grows.
 const GROWTHS: usize = 200;
 
-/// `bubble` for the tree under `root`, with each node's balloon (centre, radius): each node's children on a sphere
-/// around it, in the hemisphere facing away from its parent (the root's: the whole sphere), in decreasing balloon
-/// size along `ball`'s spiral. The sphere is the least at which the caps the balloons take fill at most
-/// [`PACKING`] of the room, then grown by [`GROW`] until no two sibling balloons touch. Each node sits off its
-/// balloon's centre towards its parent, so a chain stays a line. Balloons bottom up, positions top down.
+/// `bubble` for the tree under `root`, with each node's balloon (centre, radius): each node's children around it,
+/// biggest balloon first. The root's go all round it along `ball`'s spiral; any other node's biggest child carries
+/// straight on away from its parent and the rest ring the node at right angles, since one sphere for a whole family
+/// doubles the balloon at every fork. Each child's balloon sits as near as it may, clear of the node and of its bigger
+/// siblings' balloons, then further out by [`GROW`] steps. Each node sits off its balloon's centre towards its
+/// parent, so a chain stays a line. Balloons bottom up, positions top down.
 pub(crate) fn bubble(
     children: &[Vec<u32>],
     root: usize,
@@ -310,9 +309,9 @@ pub(crate) fn bubble(
     let n = radius.len();
     let gap = NODE_GAP * length;
     let order = preorder(children, root);
-    // Per node: its children's sphere (`ring`), its balloon's radius and the balloon centre's distance from it along
-    // its facing; per child, its direction in its parent's frame (the parent's facing is +y)
-    let mut ring = vec![0.0; n];
+    // Per node: its balloon centre's distance from its parent (`far`), its balloon's radius and the balloon centre's
+    // distance from it along its facing; per child, its direction in its parent's frame (the parent's facing is +y)
+    let mut far = vec![0.0; n];
     let mut balloon = radius.to_vec();
     let mut offset = vec![0.0; n];
     let mut towards = vec![[0.0, 1.0, 0.0]; n];
@@ -322,72 +321,61 @@ pub(crate) fn bubble(
         }
         let mut kids: Vec<usize> = children[v].iter().map(|&c| c as usize).collect();
         kids.sort_by(|&a, &b| balloon[b].total_cmp(&balloon[a]).then(a.cmp(&b)));
-        let low = if v == root { -1.0 } else { 0.0 };
-        let room = std::f64::consts::TAU * (1.0 - low);
-        let directions = if kids.len() == 1 && v != root {
-            vec![[0.0, 1.0, 0.0]]
+        // Off the root the biggest child carries straight on and the rest ring the node at right angles: sharing one
+        // sphere, every fork would double the balloon (2^depth on a deep tree)
+        let trunk = v != root;
+        let nearest = |c: usize| (balloon[c] + radius[v] + gap).max(offset[c] + length);
+        let directions: Vec<Point3> = if trunk {
+            #[allow(clippy::cast_precision_loss, reason = "a child count")]
+            let step = std::f64::consts::TAU / (kids.len() - 1).max(1) as f64;
+            std::iter::once([0.0, 1.0, 0.0])
+                .chain(
+                    std::iter::successors(Some(0.0), |a| Some(a + step))
+                        .take(kids.len() - 1)
+                        .map(|a| sphere::direction(a, 0.0)),
+                )
+                .collect()
         } else {
-            sphere::spiral(kids.len(), low)
+            sphere::spiral(kids.len(), -1.0)
         };
-        let caps = |d: f64| -> f64 {
-            kids.iter()
-                .map(|&c| {
-                    let s = ((balloon[c] + gap / 2.0) / d).min(1.0);
-                    std::f64::consts::TAU * (1.0 - ((1.0 - s) * (1.0 + s)).sqrt())
-                })
-                .sum()
+        // Each child's distance out, biggest first: as near as it may be without touching the children placed before
+        // it, so a small child beside a big one sits close in
+        let mut out: Vec<f64> = kids.iter().map(|&c| nearest(c)).collect();
+        let touches = |out: &[f64], a: usize, b: usize| {
+            let (p, q) = (
+                directions[a].map(|x| x * out[a]),
+                directions[b].map(|x| x * out[b]),
+            );
+            distance(&p, &q) < balloon[kids[a]] + balloon[kids[b]] + gap
         };
-        let mut d = kids
-            .iter()
-            .map(|&c| (balloon[c] + radius[v] + gap).max(offset[c] + length))
-            .fold(0.0, f64::max);
-        if caps(d) > PACKING * room {
-            let (mut low, mut high) = (d, 2.0 * d);
-            while caps(high) > PACKING * room {
-                high *= 2.0;
-            }
-            for _ in 0..60 {
-                let middle = f64::midpoint(low, high);
-                if caps(middle) <= PACKING * room {
-                    high = middle;
-                } else {
-                    low = middle;
+        for a in 1..kids.len() {
+            for _ in 0..GROWTHS {
+                if !(0..a).any(|b| touches(&out, a, b)) {
+                    break;
                 }
+                out[a] *= GROW;
             }
-            d = high;
         }
-        let touch = |d: f64| {
-            (0..kids.len()).any(|a| {
-                (a + 1..kids.len()).any(|b| {
-                    let apart = distance(&directions[a], &directions[b]) * d;
-                    apart < balloon[kids[a]] + balloon[kids[b]] + gap
-                })
-            })
-        };
-        for _ in 0..GROWTHS {
-            if !touch(d) {
-                break;
-            }
-            d *= GROW;
-        }
-        ring[v] = d;
-        for (&c, &q) in kids.iter().zip(&directions) {
+        let at = |i: usize| -> Point3 { directions[i].map(|x| x * out[i]) };
+        for (i, (&c, &q)) in kids.iter().zip(&directions).enumerate() {
             towards[c] = q;
+            far[c] = out[i];
         }
         // The balloon: the least sphere centred on the node's facing (+y) that holds the node and its children's
         // balloons; its reach is convex along the axis. The root stays the centre of its own
         let reach = |t: f64| -> f64 {
             kids.iter()
-                .zip(&directions)
-                .map(|(&c, q)| {
-                    distance(&[q[0] * d, q[1] * d - t, q[2] * d], &[0.0; 3]) + balloon[c]
+                .enumerate()
+                .map(|(i, &c)| {
+                    let q = at(i);
+                    distance(&[q[0], q[1] - t, q[2]], &[0.0; 3]) + balloon[c]
                 })
                 .fold(radius[v] + t, f64::max)
         };
         let t = if v == root {
             0.0
         } else {
-            let (mut low, mut high) = (0.0, d);
+            let (mut low, mut high) = (0.0, out.iter().copied().fold(0.0, f64::max));
             for _ in 0..64 {
                 let a = low + (high - low) / 3.0;
                 let b = high - (high - low) / 3.0;
@@ -413,7 +401,7 @@ pub(crate) fn bubble(
             let world: Point3 = std::array::from_fn(|k| {
                 q[0] * frame[0][k] + q[1] * frame[1][k] + q[2] * frame[2][k]
             });
-            let out = ring[v] - offset[c];
+            let out = far[c] - offset[c];
             p[c] = std::array::from_fn(|k| p[v][k] + out * world[k]);
             facing[c] = world;
         }
@@ -796,6 +784,41 @@ mod tests {
             let along = distance(&a, &p[v]) + distance(&p[v], &b) - distance(&a, &b);
             assert!(along < 1e-2, "{v}");
         }
+    }
+
+    #[test]
+    fn bubble_stays_in_proportion_on_a_deep_tree() {
+        // grafeo-ui's deep tree, 29 levels with a fork at most: one sphere per family doubled the balloon at each fork,
+        // to 7e6 edge lengths across. Now within half again the plane's balloon
+        let input = GraphInput::new(1_000, kosmeo_test_graphs::deep_tree(1_000));
+        let extent = |p: &[f64], d: usize| -> f64 {
+            (0..d)
+                .map(|k| {
+                    let axis = p.iter().skip(k).step_by(d);
+                    let (low, high) = axis
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| {
+                            (l.min(x), h.max(x))
+                        });
+                    high - low
+                })
+                .fold(0.0, f64::max)
+        };
+        let space: Vec<f64> = run(&input, Preset::Balloon).concat();
+        let mut plane = crate::create(&input, &LayoutOptions::preset(Preset::Balloon)).unwrap();
+        while !plane.step(1_000).done {}
+        let flat: Vec<f64> = plane
+            .result()
+            .positions
+            .iter()
+            .map(|&x| f64::from(x))
+            .collect();
+        let (bubble, balloon) = (extent(&space, 3), extent(&flat, 2));
+        assert!(
+            bubble < 1.5 * balloon,
+            "bubble {:.0} L, balloon {:.0} L",
+            bubble / L,
+            balloon / L
+        );
     }
 
     #[test]

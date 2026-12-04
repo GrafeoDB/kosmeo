@@ -146,6 +146,127 @@ pub fn clustered(nodes: u32, edges: u32) -> Clustered {
     out
 }
 
+/// grafeo-ui's `deepTreeResult` (its `demo/sample.ts`), the edges `[parent, child]` in its order: from the root, each
+/// node of the frontier gets 2 to 4 children and each child joins the next frontier with chance 0.4, all drawn from
+/// mulberry32 seeded with `nodes * 31 + 13`; a level where none joins goes on from its last node. Deep rather than wide
+/// (29 levels at 1,000 nodes).
+pub fn deep_tree(nodes: u32) -> Vec<[u32; 2]> {
+    let mut rng = Mulberry32(nodes.wrapping_mul(31).wrapping_add(13));
+    let mut edges = Vec::new();
+    let mut frontier = vec![0];
+    let mut count = 1;
+    while count < nodes {
+        let mut next = Vec::new();
+        for &parent in &frontier {
+            let children = 2 + rng.below(3);
+            for _ in 0..children {
+                if count >= nodes {
+                    break;
+                }
+                edges.push([parent, count]);
+                count += 1;
+                if rng.next() < 0.4 {
+                    next.push(count - 1);
+                }
+            }
+        }
+        frontier = if next.is_empty() {
+            vec![count - 1]
+        } else {
+            next
+        };
+    }
+    edges
+}
+
+/// grafeo-ui's `dagResult` (its `demo/sample.ts`): about 1.5 edges per node, each from the lower node to the higher, no
+/// pair twice, drawn from mulberry32 seeded with `nodes * 37 + 11`.
+pub fn dag(nodes: u32) -> Vec<[u32; 2]> {
+    let mut rng = Mulberry32(nodes.wrapping_mul(37).wrapping_add(11));
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "1.5 times a node count, rounded"
+    )]
+    let wanted = (f64::from(nodes) * 1.5).round() as usize;
+    let mut seen = std::collections::HashSet::new();
+    let mut edges = Vec::with_capacity(wanted);
+    while edges.len() < wanted {
+        let (a, b) = (rng.below(nodes), rng.below(nodes));
+        if a != b && seen.insert(u64::from(a.min(b)) * u64::from(nodes) + u64::from(a.max(b))) {
+            edges.push([a.min(b), a.max(b)]);
+        }
+    }
+    edges
+}
+
+/// grafeo-ui's `communitiesResult` (its `demo/sample.ts`): a planted partition of round(sqrt(nodes)) groups of uneven
+/// size, `edges` distinct edges, 90% inside a group and 10% between, drawn from mulberry32 seeded with
+/// `nodes * 31 + edges + 5`. Returns the edges and each node's group.
+pub fn communities(nodes: u32, edges: u32) -> (Vec<[u32; 2]>, Vec<u32>) {
+    let mut rng = Mulberry32(seed(nodes, edges).wrapping_add(5));
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the square root of a node count, and shares of it"
+    )]
+    let (k, mut sizes) = {
+        let k = (f64::from(nodes).sqrt().round() as u32).max(2);
+        let weights: Vec<f64> = (0..k)
+            .map(|_| {
+                let r = rng.next();
+                1.0 + 5.0 * r * r
+            })
+            .collect();
+        let total: f64 = weights.iter().sum();
+        let sizes: Vec<u32> = weights
+            .iter()
+            .map(|w| ((w / total * f64::from(nodes)).floor() as u32).max(2))
+            .collect();
+        (k, sizes)
+    };
+    // What the rounding left over goes round the groups, one node each
+    let mut left = nodes.saturating_sub(sizes.iter().sum());
+    let mut g = 0;
+    while left > 0 {
+        sizes[g] += 1;
+        g = (g + 1) % k as usize;
+        left -= 1;
+    }
+    let start: Vec<u32> = sizes
+        .iter()
+        .scan(0, |at, &size| {
+            let here = *at;
+            *at += size;
+            Some(here)
+        })
+        .collect();
+    let mut group = vec![0; nodes as usize];
+    for ((&from, &size), g) in start.iter().zip(&sizes).zip(0_u32..) {
+        group[from as usize..(from + size) as usize].fill(g);
+    }
+    let wanted = u64::from(edges).min(u64::from(nodes) * u64::from(nodes.saturating_sub(1)) / 2);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    while (out.len() as u64) < wanted {
+        let a = rng.below(nodes);
+        let g = group[a as usize] as usize;
+        let inside = rng.next() < 0.9;
+        let b = if inside {
+            start[g] + rng.below(sizes[g])
+        } else {
+            rng.below(nodes)
+        };
+        if a == b || (!inside && group[b as usize] as usize == g) {
+            continue;
+        }
+        if seen.insert(u64::from(a.min(b)) * u64::from(nodes) + u64::from(a.max(b))) {
+            out.push([a, b]);
+        }
+    }
+    (out, group)
+}
+
 /// FNV-1a, 64 bits, over `bytes`.
 pub fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
@@ -332,6 +453,30 @@ mod tests {
                 "clustered {nodes}/{edges}"
             );
         }
+    }
+
+    #[test]
+    fn deep_tree_matches_grafeo_uis() {
+        // grafeo-ui's deepTreeResult(1000), hashed as gnm's edges are
+        let edges = deep_tree(1_000);
+        assert_eq!(gnm_hash(&edges), 0xcb06_a6dd_a783_7119);
+        let mut depth = vec![0; 1_000];
+        for [parent, child] in edges {
+            depth[child as usize] = depth[parent as usize] + 1;
+        }
+        assert_eq!(depth.iter().max(), Some(&29));
+    }
+
+    #[test]
+    fn dag_and_communities_match_grafeo_uis() {
+        assert_eq!(gnm_hash(&dag(500)), 0xa2fe_29b8_5b7e_6907);
+        let (edges, group) = communities(9_001, 36_004);
+        assert_eq!(gnm_hash(&edges), 0x8c60_e633_73ce_4465);
+        assert_eq!(group.iter().max(), Some(&94));
+        assert_eq!(
+            gnm_hash(&communities(1_000, 4_000).0),
+            0x9a83_ce3a_bb83_ed5f
+        );
     }
 
     #[test]

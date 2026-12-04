@@ -5,8 +5,12 @@
 //! f32 as its bits in hex, so both sides read the same values) and a `pinned` section; the index line adds
 //! `key=value` options.
 //!
+//! Every hash must equal the one pinned in `examples/identical-hashes.txt` (`file hash` per case, in case order): a
+//! case that differs, or is missing or new, fails the run after the cases are written. `--pin` writes the hashes of this
+//! run as the pinned ones instead, for a change that moves a layout on purpose.
+//!
 //! ```text
-//! cargo run --release -p kosmeo-test-graphs --example identical -- DIR
+//! cargo run --release -p kosmeo-test-graphs --example identical -- DIR [--pin]
 //! ```
 
 use std::fmt::Write as _;
@@ -175,6 +179,7 @@ fn main() {
     let dir = std::env::args()
         .nth(1)
         .expect("the directory to write the cases into");
+    let pin = std::env::args().nth(2).as_deref() == Some("--pin");
     let cases: [(&str, &str, u32, Vec<[u32; 2]>); 5] = [
         ("spectral", "gnm", 60, gnm(60, 150)),
         ("springs", "gnm", 200, gnm(200, 500)),
@@ -769,36 +774,41 @@ fn main() {
         }
         index
     }));
-    // grafeo-ui's 2D view: `classic` framed, with pixel sizes and captions (the frame turn of a force run)
-    jobs.push(Box::new(move || { let mut index = String::new();
-        let name = "classic-home-framed-34.txt";
-        write_case(
-            &format!("{dir}/{name}"),
-            &HOME_EDGES,
-            &HOME_CAPTIONS,
-            None,
-            None,
-        );
-        let input = GraphInput {
-            size: Some(HOME_SIZES.to_vec()),
-            caption: Some(HOME_CAPTIONS.to_vec()),
-            ..GraphInput::new(34, HOME_EDGES.to_vec())
-        };
-        let options = LayoutOptions {
-            seed: 7,
-            edge_length: 55.0,
-            frame: Some([1380.0, 796.0]),
-            ..LayoutOptions::named("classic").expect("a known preset")
-        };
-        let result = kosmeo::layout(&input, &options).expect("the case lays out");
-        let sizes: Vec<String> = HOME_SIZES.iter().map(|x| format!("{x:?}")).collect();
-        _ = writeln!(
-            index,
-            "{name} classic 34 {:016x} seed=7 edgeLength=55 frameWidth=1380 frameHeight=796 size={}",
-            hash(&result.positions),
-            sizes.join(",")
-        );
-    index }));
+    // grafeo-ui's 2D view: framed, with pixel sizes and captions: `classic` (the frame turn of a force run) and the
+    // default preset, so a moved default can't pass unnoticed
+    for preset in ["classic", "kosmeo"] {
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let name = format!("{preset}-home-framed-34.txt");
+            write_case(
+                &format!("{dir}/{name}"),
+                &HOME_EDGES,
+                &HOME_CAPTIONS,
+                None,
+                None,
+            );
+            let input = GraphInput {
+                size: Some(HOME_SIZES.to_vec()),
+                caption: Some(HOME_CAPTIONS.to_vec()),
+                ..GraphInput::new(34, HOME_EDGES.to_vec())
+            };
+            let options = LayoutOptions {
+                seed: 7,
+                edge_length: 55.0,
+                frame: Some([1380.0, 796.0]),
+                ..LayoutOptions::named(preset).expect("a known preset")
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            let sizes: Vec<String> = HOME_SIZES.iter().map(|x| format!("{x:?}")).collect();
+            _ = writeln!(
+                index,
+                "{name} {preset} 34 {:016x} seed=7 edgeLength=55 frameWidth=1380 frameHeight=796 size={}",
+                hash(&result.positions),
+                sizes.join(",")
+            );
+            index
+        }));
+    }
     let index: String = std::thread::scope(|scope| {
         let running: Vec<_> = jobs.into_iter().map(|job| scope.spawn(job)).collect();
         running
@@ -808,4 +818,34 @@ fn main() {
     });
     std::fs::write(format!("{dir}/expected.txt"), &index).expect("the directory exists");
     print!("{index}");
+    let pinned_path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/identical-hashes.txt");
+    let hashes = index.lines().fold(String::new(), |mut out, line| {
+        let words: Vec<&str> = line.split(' ').collect();
+        _ = writeln!(out, "{} {}", words[0], words[3]);
+        out
+    });
+    if pin {
+        std::fs::write(pinned_path, &hashes).expect("the examples folder exists");
+        eprintln!("pinned {} hashes in {pinned_path}", hashes.lines().count());
+        return;
+    }
+    let pinned = std::fs::read_to_string(pinned_path).unwrap_or_default();
+    let moved: Vec<String> = hashes
+        .lines()
+        .filter(|line| !pinned.lines().any(|p| p == *line))
+        .map(|line| format!("now {line}"))
+        .chain(
+            pinned
+                .lines()
+                .filter(|p| !hashes.lines().any(|line| line == *p))
+                .map(|p| format!("was {p}")),
+        )
+        .collect();
+    if !moved.is_empty() {
+        eprintln!("{}", moved.join("\n"));
+        eprintln!(
+            "FAIL: the hashes above differ from {pinned_path}; rerun with --pin if the move is meant"
+        );
+        std::process::exit(1);
+    }
 }

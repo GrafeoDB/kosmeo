@@ -703,3 +703,20 @@ fn a_numeric_budget_is_refused_and_auto_reports_none() {
         assert_eq!(run.result().chosen.budget, None, "{preset:?}");
     }
 }
+
+#[test]
+fn layered_wraps_a_drawing_too_wide_for_the_frame() {
+    // grafeo-ui's dag-500 lays out 13 times as wide as tall; wrapped, it comes near the aspect
+    let input = GraphInput::new(500, kosmeo_test_graphs::dag(500));
+    let p = tree(&input, &layered());
+    let span = |k: usize| {
+        let (low, high) = p
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), q| {
+                (l.min(q[k]), h.max(q[k]))
+            });
+        high - low
+    };
+    let aspect = span(0) / span(1);
+    assert!((0.5..2.0).contains(&aspect), "{aspect}");
+}

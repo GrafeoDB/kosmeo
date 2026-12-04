@@ -169,6 +169,17 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     expect("a dial off 0 to 1 is refused", throws(bad({ cross: 2 }), /cross/));
     expect("a dial that isn't a number is InvalidOption", throws(bad({ cross: "high" }), /dials/));
   }
+  {
+    const o = new Options();
+    let renamed;
+    try {
+      o.weights = new Float32Array(4).fill(1);
+    } catch (error) {
+      renamed = error;
+    }
+    expect("the removed weights is InvalidOption, renamed to edgeWeights", renamed?.code === "InvalidOption" && renamed.detail.renamed === "edgeWeights");
+    expect("an unknown option key throws instead of being dropped", throws(() => (o.edgeWieghts = new Float32Array(4)), /edgeWieghts|extensible/));
+  }
   const dials = kosmeo.presetDials("kosmeo");
   const cross = dials.find((d: { goal: string }) => d.goal === "cross");
   expect("presetDials lists every term then compactness, with the preset's own values", dials.length === 18 && dials[17].goal === "compactness" && cross.status === "honoured" && cross.value > 0);

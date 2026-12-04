@@ -134,7 +134,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 
 ## WASM package
 
-`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"multilevel"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`.
+`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"multilevel"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. An `Options` takes no other keys: setting an unknown one throws a `TypeError`, and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
 
 ### Runner
 

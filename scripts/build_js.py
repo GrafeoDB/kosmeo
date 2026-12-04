@@ -142,7 +142,24 @@ const fits = (value, kind) => {
 };
 // Options with every typed field checked before the glue's setter: a wrong type throws an InvalidOption KosmeoError
 const guarded = (Raw) => {
-  class Options extends Raw {}
+  // No other keys: a misspelt or renamed option throws (a TypeError, as in strict code) instead of being dropped
+  class Options extends Raw {
+    constructor(...args) {
+      super(...args);
+      Object.preventExtensions(this);
+    }
+  }
+  // Removed in 0.2.0: edge weights are `edgeWeights`, and the terms take `dials`
+  Object.defineProperty(Options.prototype, "weights", {
+    configurable: true,
+    set() {
+      throw Object.assign(new Error("invalid option weights: renamed to edgeWeights (edge weights); the terms take dials"), {
+        name: "KosmeoError",
+        code: "InvalidOption",
+        detail: { option: "weights", renamed: "edgeWeights" },
+      });
+    },
+  });
   for (const [name, kind] of Object.entries(KINDS)) {
     const own = Object.getOwnPropertyDescriptor(Raw.prototype, name);
     Object.defineProperty(Options.prototype, name, {

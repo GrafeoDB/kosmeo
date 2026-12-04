@@ -42,6 +42,7 @@ Feature complete (for now) and initial polish
 ### Changed
 
 - **One name per meaning for weights**: edge weights are `edge_weights` (JS `edgeWeights`), term weights `term_weights` (Rust, Python; JS has `dials` only); JS `weights` and Python `weights=` are gone.
+- **JS `Options` refuse unknown keys**: a misspelt or removed option throws instead of being dropped; `weights` throws `InvalidOption`, naming `edgeWeights`.
 - **`shape: "triangle"` points its apex up**: positions use y-up axes on every preset, and the triangle was defined for a y-down screen, so it drew apex-down. Runs with `shape: "triangle"` give new positions; other shapes are unchanged.
 - **Coarse-level frames keep the drawing's scale**: on `classic` and `multilevel`, frames drawn on a coarse level use the finest level's scale and centre, so the largest jump at a level change drops from 0.3 to 0.5 edge lengths to 0.01. `result()` is unchanged; nodes merged on a coarse level share a spot in its frames.
 - **Framed runs no longer jump at the end**: a framed `classic`, `multilevel` or energy run's result is turned onto the frame's long side at a fixed point of the run, and the frames ease into that turn. Framed runs of these presets give new positions; before, the last frame jumped by 14 to 90 degrees to the result.

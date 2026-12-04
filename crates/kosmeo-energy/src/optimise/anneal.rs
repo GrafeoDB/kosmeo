@@ -137,6 +137,8 @@ pub struct Annealing {
     every: usize,
     check_every: usize,
     floor: f64,
+    /// The floor before its last growth and the move it grew at: frames ease to the new floor over the next check.
+    grew: Option<(f64, usize)>,
     cap: f64,
     sized: bool,
     area: Area,
@@ -216,6 +218,7 @@ impl Annealing {
             every: 1,
             check_every: 1,
             floor: estimate,
+            grew: None,
             cap: floor_cap * estimate,
             sized,
             area,
@@ -332,6 +335,7 @@ impl Annealing {
         self.scene.reset(p);
         self.rng = Rng::new(self.seed);
         self.energy = 0.0;
+        self.grew = None;
         #[allow(
             clippy::cast_possible_truncation,
             reason = "a step count per node, at most the u32 steps_per_node"
@@ -451,7 +455,10 @@ impl Annealing {
     /// Metropolis rule; a scale step every `every` moves.
     fn anneal_one(&mut self) {
         if self.sized && self.step > 0 && self.step.is_multiple_of(self.check_every) {
-            self.grow_floor();
+            let before = self.floor;
+            if self.grow_floor() {
+                self.grew = Some((before, self.step));
+            }
         }
         if self.sized && self.step.is_multiple_of(self.every) {
             let target = self.target();
@@ -538,6 +545,27 @@ impl Annealing {
             return;
         }
         let mut p = self.scene.p.clone();
+        // Each frame at the area the run would end at now, so the floor phase and the scale steps don't show, and a
+        // growing floor grows the frames smoothly
+        if self.sized {
+            let n = p.len() as f64;
+            let centre = [
+                p.iter().map(|q| q[0]).sum::<f64>() / n,
+                p.iter().map(|q| q[1]).sum::<f64>() / n,
+            ];
+            let floor = self.grew.map_or(self.floor, |(old, at)| {
+                let ease = (self.step.saturating_sub(at) as f64 / self.check_every as f64).min(1.0);
+                old + (self.floor - old) * ease
+            });
+            let end = floor * math::powf(RANGE, 1.0 - self.compactness);
+            let scale = (end / self.scene.shape.area(&p).max(1e-9)).sqrt();
+            for q in &mut p {
+                *q = [
+                    centre[0] + (q[0] - centre[0]) * scale,
+                    centre[1] + (q[1] - centre[1]) * scale,
+                ];
+            }
+        }
         if let (Some(turned), Some(frame)) = (self.turned, self.frame) {
             let ease = (self.step.saturating_sub(turned.from) as f64 / turned.over as f64).min(1.0);
             turn(&mut p, turned.angle, ease);

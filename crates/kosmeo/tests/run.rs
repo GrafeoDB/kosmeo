@@ -380,6 +380,31 @@ fn the_chunks_a_run_is_stepped_in_never_change_its_result() {
     }
 }
 
+/// An energy run's frames are drawn at the area it ends at, not its scene's: a frame taken mid-run, handed back as
+/// `previous`, still starts a warm run.
+#[test]
+fn a_mid_run_kosmeo_frame_starts_a_warm_run() {
+    let (input, _) = framed();
+    let mut run = kosmeo::create_layout(&input, &quick(Preset::Kosmeo)).unwrap();
+    while run.progress().fraction < 0.4 {
+        run.step(16);
+    }
+    let options = LayoutOptions {
+        previous: Some(run.positions().to_vec()),
+        ..LayoutOptions::preset(Preset::Classic)
+    };
+    let warm = kosmeo::layout(&input, &options).unwrap();
+    assert!(warm.positions.iter().all(|x| x.is_finite()));
+    let cold = kosmeo::layout(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+    // The work done so far carries over: classic from the frame crosses no more than classic from scratch
+    assert!(
+        warm.measures.crossings <= cold.measures.crossings,
+        "{} > {}",
+        warm.measures.crossings,
+        cold.measures.crossings
+    );
+}
+
 /// Where `step(1)` n times is `step(n)`: on the energy engine a step is one annealing move, and the layered engine and
 /// the circle are done at create. Not on the force engine, whose `step(n)` runs whole iterations until it has updated
 /// n nodes (one iteration at least), nor across the 2.5D mode's runs, where a call ends at the run that finishes in it.

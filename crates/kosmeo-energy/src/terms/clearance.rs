@@ -50,7 +50,7 @@ pub fn node_edge(scene: &Scene, v: usize) -> f64 {
         [at[0], at[0], at[1], at[1]],
         prepared.boxes.radius[v] + delta,
     );
-    scene.edge_grid.visit(
+    scene.edge_grid.near_rect(
         &query,
         |e| scene.edge_rect(e as usize),
         |e| {
@@ -98,7 +98,7 @@ pub fn label(scene: &Scene, v: usize) -> f64 {
     let mut sum = 0.0;
     if let Some(own) = caption(scene, v) {
         let query = grow(segment_rect(own.0, own.1), own.2 + delta);
-        scene.edge_grid.visit(
+        scene.edge_grid.near_rect(
             &query,
             |e| scene.edge_rect(e as usize),
             |e| {

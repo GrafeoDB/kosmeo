@@ -3,7 +3,7 @@
 //! (design sections 4.1 and 4.2). Ported from `Scene` in `lab/energy.py`.
 
 use kosmeo_core::geometry::Point;
-use kosmeo_core::grid::{Grid, Rect, segment_rect};
+use kosmeo_core::grid::{Grid, Rect, Segments, segment_rect};
 use kosmeo_core::math;
 use kosmeo_core::{Shape, Term};
 
@@ -37,7 +37,7 @@ pub struct Scene {
     /// The node boxes, for the clearance terms.
     pub node_grid: Grid,
     /// The edges' bounding boxes, for the crossing and clearance terms.
-    pub edge_grid: Grid,
+    pub edge_grid: Segments,
     /// The largest node radius and the largest half caption height: how far a query must reach for any node.
     pub reach: [f64; 2],
     /// `focus`: the rings each node is held on.
@@ -77,7 +77,7 @@ impl Scene {
             area,
             previous: None,
             node_grid: Grid::new(&[], edge_length),
-            edge_grid: Grid::new(&[], edge_length),
+            edge_grid: Segments::new(&[], edge_length),
             reach,
             rings: None,
             groups: None,
@@ -94,18 +94,23 @@ impl Scene {
 
     /// Edge `e`'s bounding box where it is now.
     pub fn edge_rect(&self, e: usize) -> Rect {
-        let [a, b] = self.prepared.edges[e];
-        segment_rect(self.p[a as usize], self.p[b as usize])
+        let [a, b] = self.edge_ends(e);
+        segment_rect(a, b)
+    }
+
+    /// Where edge `e` runs, from its first end to its second.
+    pub fn edge_ends(&self, e: usize) -> [Point; 2] {
+        self.prepared.edges[e].map(|end| self.p[end as usize])
     }
 
     /// Both grids from the current positions, cells one edge length wide.
     fn rebuild(&mut self) {
         let nodes: Vec<Rect> = (0..self.p.len()).map(|u| self.node_rect(u)).collect();
-        let edges: Vec<Rect> = (0..self.prepared.edges.len())
-            .map(|e| self.edge_rect(e))
+        let edges: Vec<[Point; 2]> = (0..self.prepared.edges.len())
+            .map(|e| self.edge_ends(e))
             .collect();
         self.node_grid = Grid::new(&nodes, self.edge_length);
-        self.edge_grid = Grid::new(&edges, self.edge_length);
+        self.edge_grid = Segments::new(&edges, self.edge_length);
     }
 
     /// Node `v` moved from `old` to where it is now, and the move is kept: its box and its edges move in the grids.
@@ -120,16 +125,17 @@ impl Scene {
             self.node_rect(v),
             self.prepared.incident[v]
                 .iter()
-                .map(|&e| self.edge_rect(e as usize))
+                .map(|&e| self.edge_ends(e as usize))
                 .collect::<Vec<_>>(),
         );
         self.p[v] = new;
         let id = u32::try_from(v).expect("node indices come from a u32 node count");
         self.node_grid.remove(id, &before.0);
         self.node_grid.insert(id, &self.node_rect(v));
-        for (&e, old_rect) in self.prepared.incident[v].iter().zip(&before.1) {
-            self.edge_grid.remove(e, old_rect);
-            self.edge_grid.insert(e, &self.edge_rect(e as usize));
+        for (&e, &[a, b]) in self.prepared.incident[v].iter().zip(&before.1) {
+            self.edge_grid.remove(e, a, b);
+            let [a, b] = self.edge_ends(e as usize);
+            self.edge_grid.insert(e, a, b);
         }
     }
 

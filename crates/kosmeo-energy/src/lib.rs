@@ -652,6 +652,51 @@ mod tests {
     }
 
     #[test]
+    fn a_run_stopped_with_more_crossings_than_its_classic_start_returns_the_start() {
+        // A 20 x 20 grid: classic draws it without crossings, and 200 moves into the hot start one has appeared
+        let w = 20_u32;
+        let mut edges = Vec::new();
+        for v in 0..w * w {
+            if v % w + 1 < w {
+                edges.push([v, v + 1]);
+            }
+            if v + w < w * w {
+                edges.push([v, v + w]);
+            }
+        }
+        let input = GraphInput::new(w * w, edges.clone());
+        let count = |flat: &[f32]| {
+            let p: Vec<Point> = flat
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|q| [f64::from(q[0]), f64::from(q[1])])
+                .collect();
+            kosmeo_core::measure::crossings(
+                &p,
+                &edges,
+                &mut kosmeo_core::budget::Budget::unlimited(),
+            )
+            .unwrap()
+        };
+        let mut classic =
+            kosmeo_multilevel::create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+        while !classic.step(1_000).done {}
+        let start = classic.result().measures.crossings;
+        let mut run = create(&input, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();
+        run.step(200);
+        assert!(
+            count(run.positions()) > start,
+            "the stopped layout crosses more than the start"
+        );
+        run.finish();
+        let result = run.result();
+        assert_eq!(result.chosen.start, Some("classic"));
+        assert_eq!(result.measures.crossings, start);
+        assert_eq!(count(&result.positions), start);
+    }
+
+    #[test]
     fn a_run_nobody_stops_is_not_reported_stopped_and_finish_after_done_changes_nothing() {
         let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
         let mut run = create(&input, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();

@@ -51,6 +51,7 @@ pub use options::{
     MoveCap, MoveKind, Place, Preset, Start, Switch, Term, TreeDirection, TreeStyle, WorkBudget,
 };
 pub use output::{
-    BudgetUse, Chosen, Goal, GravityUse, HiddenType, LayoutResult, Measures, MissedGoal,
+    BudgetUse, Chosen, DialUse, Goal, GoalUse, Goals, GravityUse, HiddenType, LayoutResult,
+    Measures, MissedGoal,
 };
 pub use shape::Shape;

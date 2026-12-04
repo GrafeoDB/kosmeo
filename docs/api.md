@@ -86,6 +86,35 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 - **`main_node`** (WASM `mainNode`): the middle of `focus`, the root of the tree layouts; the top node by PageRank when unset.
 - **`ring_weight`, `group_weight`** (WASM `ringWeight`, `groupWeight`): the weights of the terms that hold `focus`'s nodes on their ring (50,000) and `grouped`'s groups in their region (10,000,000), per node.
 
+## Goals across engines
+
+The goals a caller sets (a term's dial or weight, `compactness`, or `shape`) are inputs on the energy engine. Elsewhere a layout may meet a goal by construction, whatever the value, or not apply it. `result().chosen.goals` lists the goals the run's options set, by what the layout that drew it did with them: `{ honoured, fixed, ignored }`, each an array of goal names (Python `chosen["goals"]`, a dict of lists; Rust `Chosen::goals`). The lists are empty when no goal was set. A goal switched off (its weight 0, else its dial 0) counts as honoured everywhere. An energy preset drawn as `classic` from `exactBelow` nodes reports `classic`'s column, so a `cross` dial set there shows as ignored.
+
+`presetDials(name, dimensions?)` (Python `kosmeo.preset_dials(name, dimensions=2)`, Rust `kosmeo::preset_dials(preset, dimensions)`) lists a preset's goals, every term and then `compactness`: `{ goal, value, status }`, with `value` the preset's own weight or compactness (`null` off the energy presets) and `status` `"honoured"`, `"fixed"` or `"ignored"`. A 3D name implies `dimensions` 3. A preset that refuses the dimensions throws `Unsupported`, and an unknown name throws `UnknownPreset`.
+
+What each layout does with each goal, from `presetDials` (honoured: applied as an input; fixed: met by construction, the value changes nothing; -: ignored). A `fixed` that a measure can check (overlaps, nodes on edges, edges through captions, crossings on trees) is checked by a test.
+
+| Goal | `classic`, `multilevel` | `kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`, `springs`, `focus`, `grouped` | `layered` | `tree` | `radial`, `balloon` | `circle` | `classic 3D`, `multilevel 3D` | `orbit` | `stack`, `islands`, `ball` | `cone`, `onion`, `bubble` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `stress` | - | honoured | - | - | - | - | - | - | - | - |
+| `node` | fixed | honoured | fixed | fixed | fixed | fixed | fixed | fixed | fixed | fixed |
+| `node_edge` | fixed | honoured | - | fixed | - | - | - | - | - | - |
+| `edge_edge` | - | honoured | - | - | - | - | - | - | - | - |
+| `label` | - | honoured | - | fixed | - | - | - | - | - | - |
+| `cross` | - | honoured | fixed | fixed | fixed | fixed | - | - | - | - |
+| `cross_angle` | - | honoured | - | - | fixed | - | - | - | - | - |
+| `angle` | - | honoured | - | - | fixed | - | - | - | - | - |
+| `fan` | - | honoured | - | - | fixed | - | - | - | - | - |
+| `length` | fixed | honoured | fixed | fixed | fixed | - | fixed | fixed | fixed | fixed |
+| `sibling` | - | honoured | - | fixed | fixed | - | - | - | - | fixed |
+| `centre` | - | honoured | - | fixed | fixed | - | - | fixed | - | - |
+| `shape` | - | honoured | - | - | - | - | - | - | - | - |
+| `stability` | - | honoured | - | - | - | - | - | - | - | - |
+| `depth` | - | - | - | - | - | - | - | - | - | - |
+| `anchor` | - | - | - | - | - | - | - | - | - | - |
+| `repel` | fixed | honoured | - | - | - | - | fixed | - | - | - |
+| `compactness` | - | honoured | - | - | - | - | - | - | - | - |
+
 ## Force options (`classic`)
 
 `classic` is the classic force-directed look, with the settings grafeo-ui's layout infers; these options set what that layout lets a caller set. In Rust they are fields of `LayoutOptions`. Every default is today's value, so a layout without them is byte for byte the one before. They apply wherever `classic` draws: in 2D and 3D, with `previous`, `place: "new"` and `hide`, and for the energy presets drawn as `classic` from `exactBelow` nodes. The other presets ignore them, except the edge weights, which they refuse.

@@ -217,7 +217,7 @@ export function runLayout(
 // bytes as the WASM build, about 1.8 times slower. init() resolves at once; there is no module to instantiate.
 import { Layout, Options as Raw } from "./kosmeo.js";
 import { runner } from "../runner.js";
-export { Layout, LayoutResult } from "./kosmeo.js";
+export { Layout, LayoutResult, presetDials } from "./kosmeo.js";
 
 export default async function init() {}
 """
@@ -229,7 +229,7 @@ export const runLayout = runner(() => Layout);
     encoding="utf-8",
 )
 (js / "index.d.ts").write_text(
-    """export { Layout, LayoutResult, Options } from "./kosmeo.js";
+    """export { Layout, LayoutResult, Options, presetDials } from "./kosmeo.js";
 /** Resolves at once: the JavaScript build has no module to instantiate. */
 export default function init(): Promise<void>;
 """
@@ -285,7 +285,7 @@ wasm_entry(
 // without 'wasm-unsafe-eval', or no WebAssembly at all) it loads the plain-JavaScript build of the same engine
 // instead, which gives the same bytes, about 1.8 times slower. The classes are bound once init() resolves.
 import { runner } from "./runner.js";
-export let Layout, LayoutResult, Options;
+export let Layout, LayoutResult, Options, presetDials;
 let loaded = null;
 let loading = null;
 
@@ -306,7 +306,7 @@ async function load(input) {
   const build = wasm ? await import("./wasm.js") : await import("./js/index.js");
   await build.default(input);
   loaded = wasm ? "wasm" : "js";
-  ({ Layout, LayoutResult, Options } = build);
+  ({ Layout, LayoutResult, Options, presetDials } = build);
 }
 
 /** Loads the engine once; later calls return the same promise. */
@@ -325,7 +325,7 @@ export const runLayout = runner(() => {
     encoding="utf-8",
 )
 (pkg / "index.d.ts").write_text(
-    """export { Layout, LayoutResult, Options } from "./kosmeo.js";
+    """export { Layout, LayoutResult, Options, presetDials } from "./kosmeo.js";
 /**
  * Loads the engine: the WASM build, or where the page refuses WebAssembly, the plain-JavaScript build of the same
  * engine. Call it once before using the classes; later calls return the same promise.

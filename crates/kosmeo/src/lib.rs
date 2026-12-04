@@ -46,10 +46,11 @@ mod hide;
 pub use kosmeo_core::options::AUTO_GRAVITY;
 pub use kosmeo_core::options::AUTO_UNITS;
 pub use kosmeo_core::{
-    BudgetUse, Chosen, CircleStart, Detail, Dimensions, Engine, EngineKind, Field, FocusRings,
-    Goal, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs, LayoutError, LayoutOptions,
-    LayoutResult, Measures, MissedGoal, Motion, MoveCap, MoveKind, Place, Preset, Progress, Result,
-    Shape, Start, Step, Switch, Term, TreeDirection, TreeStyle, WorkBudget,
+    BudgetUse, Chosen, CircleStart, Detail, DialUse, Dimensions, Engine, EngineKind, Field,
+    FocusRings, Goal, GoalUse, Goals, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs,
+    LayoutError, LayoutOptions, LayoutResult, Measures, MissedGoal, Motion, MoveCap, MoveKind,
+    Place, Preset, Progress, Result, Shape, Start, Step, Switch, Term, TreeDirection, TreeStyle,
+    WorkBudget,
 };
 
 /// Starts a layout: checks the input and options, then hands the graph to the preset's engine.
@@ -119,6 +120,7 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             auto: options.gravity.is_none(),
         }),
         reason,
+        goals: goals_of(options, drawn),
     }))
 }
 
@@ -141,6 +143,8 @@ struct Drawn {
     /// The gravity of a `classic` run (`chosen.gravity`).
     gravity: Option<GravityUse>,
     reason: &'static str,
+    /// The goals the caller set, by what the drawing layout does with them (`chosen.goals`).
+    goals: Goals,
 }
 
 impl Engine for Drawn {
@@ -175,6 +179,7 @@ impl Engine for Drawn {
                 engine: self.engine,
                 place: self.place,
                 gravity: self.gravity,
+                goals: self.goals.clone(),
                 ..inner.chosen.clone()
             },
             ..inner
@@ -255,6 +260,149 @@ pub fn engine_of(options: &LayoutOptions, node_count: u32) -> &'static str {
         return "multilevel";
     }
     feature_of(route(options, node_count as usize).1)
+}
+
+/// What `drawn` (the preset that draws the layout, after routing) does with a goal: a term, or `compactness` for
+/// `None`. `project` is the `project` option: the hard projection is what clears overlaps on the force engine.
+/// Each claim of `Fixed` is checked against the measures by a test.
+fn goal_use(drawn: Preset, dimensions: Dimensions, project: bool, goal: Option<Term>) -> GoalUse {
+    use GoalUse::{Fixed, Honoured, Ignored};
+    let space = dimensions == Dimensions::Three;
+    let fixed = |met: bool| if met { Fixed } else { Ignored };
+    let Some(term) = goal else {
+        return if drawn.engine() == EngineKind::Energy && !space {
+            Honoured
+        } else {
+            Ignored
+        };
+    };
+    match (drawn.engine(), space) {
+        (EngineKind::Energy, false) if matches!(term, Term::Depth | Term::Anchor) => Ignored,
+        (EngineKind::Energy, false) => Honoured,
+        (EngineKind::Multilevel, _) => match term {
+            Term::Node => fixed(project),
+            // Captions are pushed clear of nodes but not of edges: an edge through a caption is left
+            Term::NodeEdge => fixed(project && !space),
+            Term::Length | Term::Repel => Fixed,
+            _ => Ignored,
+        },
+        // The 3D forms: the layered engine's, `orbit` (focus) and `islands` (grouped)
+        (_, true) => match term {
+            Term::Node | Term::Length => Fixed,
+            Term::Sibling => fixed(matches!(
+                drawn,
+                Preset::Tree | Preset::Radial | Preset::Balloon
+            )),
+            Term::Centre => fixed(drawn == Preset::Focus),
+            _ => Ignored,
+        },
+        // The layered engine in 2D, `circle` included
+        (_, false) => match term {
+            Term::Node | Term::Cross => Fixed,
+            Term::Length => fixed(drawn != Preset::Circle),
+            // Long edges of `layered` and the spokes of `radial` and `balloon` can pass a node or a caption
+            Term::NodeEdge | Term::Label => fixed(drawn == Preset::Tree),
+            Term::CrossAngle | Term::Angle | Term::Fan => {
+                fixed(matches!(drawn, Preset::Radial | Preset::Balloon))
+            }
+            Term::Sibling | Term::Centre => fixed(matches!(
+                drawn,
+                Preset::Tree | Preset::Radial | Preset::Balloon
+            )),
+            _ => Ignored,
+        },
+    }
+}
+
+/// The goals `options` set, by what `drawn` does with them: each term with a dial or weight (`shape` also by the
+/// `shape` option), then `compactness`. A goal switched off (its raw weight 0, else its last dial 0) is honoured
+/// everywhere.
+fn goals_of(options: &LayoutOptions, drawn: Preset) -> Goals {
+    let last = |list: &[(Term, f32)], term: Term| {
+        list.iter().rev().find(|(t, _)| *t == term).map(|&(_, v)| v)
+    };
+    let mut goals = Goals::default();
+    let mut put = |name: &'static str, status: GoalUse| match status {
+        GoalUse::Honoured => goals.honoured.push(name),
+        GoalUse::Fixed => goals.fixed.push(name),
+        GoalUse::Ignored => goals.ignored.push(name),
+    };
+    for &term in Term::ALL {
+        let set = last(&options.weights, term).or_else(|| last(&options.dials, term));
+        let shaped = term == Term::Shape && options.shape != Shape::default();
+        if set.is_none() && !shaped {
+            continue;
+        }
+        let status = if set == Some(0.0) {
+            GoalUse::Honoured
+        } else {
+            goal_use(drawn, options.dimensions, options.project, Some(term))
+        };
+        put(term.name(), status);
+    }
+    if options.compactness.is_some() {
+        put(
+            "compactness",
+            goal_use(drawn, options.dimensions, options.project, None),
+        );
+    }
+    goals
+}
+
+/// The goals of `preset` in `dimensions`, every term then `compactness`, as the preset draws below `exact_below`
+/// nodes with the default options: its own value (an energy preset's weight and compactness) and what it does with
+/// each. The source of `chosen.goals` and of the docs' goals table.
+///
+/// # Errors
+///
+/// [`LayoutError::Unsupported`] for a preset that refuses these dimensions, as [`create_layout`] does.
+pub fn preset_dials(preset: Preset, dimensions: Dimensions) -> Result<Vec<DialUse>> {
+    let space = dimensions == Dimensions::Three;
+    if space
+        && preset.engine() == EngineKind::Energy
+        && !matches!(preset, Preset::Focus | Preset::Grouped)
+    {
+        return Err(LayoutError::Unsupported {
+            option: "dimensions",
+            layout: preset.name(),
+        });
+    }
+    let project = LayoutOptions::default().project;
+    let values = own_values(preset, space);
+    let goals = Term::ALL.iter().map(|&term| Some(term)).chain([None]);
+    Ok(goals
+        .enumerate()
+        .map(|(i, goal)| DialUse {
+            goal: goal.map_or("compactness", Term::name),
+            value: values.as_ref().map(|v| v[i]),
+            status: goal_use(preset, dimensions, project, goal),
+        })
+        .collect())
+}
+
+/// An energy preset's weights in [`Term::ALL`] order, then its compactness; `None` for the other layouts and in 3D.
+#[cfg(feature = "energy")]
+fn own_values(preset: Preset, space: bool) -> Option<Vec<f64>> {
+    if space || preset.engine() != EngineKind::Energy {
+        return None;
+    }
+    let settings = kosmeo_energy::presets::settings(preset).ok()?;
+    let weights = kosmeo_energy::weights::Weights::default()
+        .dials(&settings.dials)
+        .raw(&settings.weights);
+    let compactness = f64::from(settings.compactness);
+    Some(
+        Term::ALL
+            .iter()
+            .map(|&t| weights.get(t))
+            .chain([compactness])
+            .collect(),
+    )
+}
+
+#[cfg(not(feature = "energy"))]
+fn own_values(_: Preset, _: bool) -> Option<Vec<f64>> {
+    None
 }
 
 fn feature_of(kind: EngineKind) -> &'static str {
@@ -515,5 +663,190 @@ mod tests {
                 Err(error) => panic!("{preset:?}: {error}"),
             }
         }
+    }
+
+    #[test]
+    fn chosen_goals_report_what_the_drawing_layout_does_with_them() {
+        let n = 30;
+        let ring = GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
+        let goals = |options: LayoutOptions| layout(&ring, &options).unwrap().chosen.goals;
+        let set = |preset| LayoutOptions {
+            dials: vec![(Term::Cross, 0.8), (Term::Node, 0.7), (Term::Stress, 0.0)],
+            compactness: Some(0.6),
+            steps_per_node: 5,
+            ..LayoutOptions::preset(preset)
+        };
+        // Below exact_below the energy engine applies every one
+        let energy = goals(set(Preset::Kosmeo));
+        assert_eq!(energy.honoured, ["stress", "node", "cross", "compactness"]);
+        assert!(energy.fixed.is_empty() && energy.ignored.is_empty());
+        // Routed to `classic`, the same options: the projection clears overlaps, crossings go unapplied, and the
+        // switched-off stress counts as honoured
+        let routed = goals(LayoutOptions {
+            exact_below: 10,
+            ..set(Preset::Kosmeo)
+        });
+        assert_eq!(routed.honoured, ["stress"]);
+        assert_eq!(routed.fixed, ["node"]);
+        assert_eq!(routed.ignored, ["cross", "compactness"]);
+        // A raw weight wins over the dial, and `shape` counts when the option is set
+        let tree = goals(LayoutOptions {
+            weights: vec![(Term::Stress, 2.0)],
+            shape: Shape::Circle,
+            ..set(Preset::Tree)
+        });
+        assert_eq!(tree.fixed, ["node", "cross"]);
+        assert_eq!(tree.ignored, ["stress", "shape", "compactness"]);
+        assert_eq!(goals(LayoutOptions::preset(Preset::Tree)), Goals::default());
+    }
+
+    /// Every layout and its 3D form, with the graph it is made for: a tree, a DAG or a ring with chords, each node
+    /// with a caption.
+    fn every_layout() -> Vec<(Preset, Dimensions, GraphInput)> {
+        let n = 40_u32;
+        let tree: Vec<[u32; 2]> = (1..n).map(|v| [(v - 1) / 3, v]).collect();
+        let dag: Vec<[u32; 2]> = (0..n - 1)
+            .flat_map(|v| [[v, v + 1], [v, (v + 4).min(n - 1)]])
+            .filter(|[a, b]| a != b)
+            .collect();
+        let chords: Vec<[u32; 2]> = (0..n)
+            .map(|v| [v, (v + 1) % n])
+            .chain((0..n).step_by(4).map(|v| [v, (v + 9) % n]))
+            .collect();
+        let captioned = |edges: &Vec<[u32; 2]>| GraphInput {
+            caption: Some(vec![[1.5, 0.4]; n as usize]),
+            ..GraphInput::new(n, edges.clone())
+        };
+        let mut out = Vec::new();
+        for dimensions in [Dimensions::Two, Dimensions::Three] {
+            for &preset in Preset::ALL {
+                if preset_dials(preset, dimensions).is_err() {
+                    continue;
+                }
+                let edges = match preset {
+                    Preset::Tree | Preset::Radial | Preset::Balloon => &tree,
+                    Preset::Layered => &dag,
+                    _ => &chords,
+                };
+                out.push((preset, dimensions, captioned(edges)));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_fixed_goal_is_met_where_it_can_be_measured() {
+        let mut unmet = Vec::new();
+        for (preset, dimensions, input) in every_layout() {
+            let options = LayoutOptions {
+                dimensions,
+                measures: Some(true),
+                steps_per_node: 5,
+                ..LayoutOptions::preset(preset)
+            };
+            let m = layout(&input, &options).unwrap().measures;
+            let tree = matches!(preset, Preset::Tree | Preset::Radial | Preset::Balloon);
+            for dial in preset_dials(preset, dimensions).unwrap() {
+                if dial.status != GoalUse::Fixed {
+                    continue;
+                }
+                // Crossings are only zero on trees; elsewhere the layout lowers them and the measure can't say more
+                let left = match dial.goal {
+                    "node" => m.node_overlaps,
+                    "node_edge" => m.node_edge,
+                    "label" => m.caption,
+                    "cross" if tree && dimensions == Dimensions::Two => m.crossings,
+                    _ => 0,
+                };
+                if left > 0 {
+                    unmet.push(format!(
+                        "{} {dimensions:?}: {} {left}",
+                        preset.name(),
+                        dial.goal
+                    ));
+                }
+            }
+        }
+        assert!(unmet.is_empty(), "fixed but measured unmet: {unmet:?}");
+    }
+
+    #[test]
+    fn only_energy_presets_have_their_own_values() {
+        let kosmeo = preset_dials(Preset::Kosmeo, Dimensions::Two).unwrap();
+        assert_eq!(kosmeo.len(), Term::ALL.len() + 1);
+        assert_eq!(kosmeo.last().unwrap().goal, "compactness");
+        assert!(kosmeo.iter().all(|d| d.value.is_some()));
+        let tree = preset_dials(Preset::Tree, Dimensions::Two).unwrap();
+        assert!(tree.iter().all(|d| d.value.is_none()));
+        assert!(matches!(
+            preset_dials(Preset::Kosmeo, Dimensions::Three),
+            Err(LayoutError::Unsupported {
+                option: "dimensions",
+                ..
+            })
+        ));
+    }
+
+    /// The goals table of `docs/api.md`, built from [`preset_dials`]: a column per set of layouts that treat every
+    /// goal alike.
+    fn goals_table() -> String {
+        let mut columns: Vec<(Vec<String>, Vec<GoalUse>)> = Vec::new();
+        for dimensions in [Dimensions::Two, Dimensions::Three] {
+            for &preset in Preset::ALL {
+                let Ok(dials) = preset_dials(preset, dimensions) else {
+                    continue;
+                };
+                let statuses: Vec<GoalUse> = dials.iter().map(|d| d.status).collect();
+                let name = match dimensions {
+                    Dimensions::Two => preset.name().to_owned(),
+                    Dimensions::Three => preset
+                        .name_3d()
+                        .map_or_else(|| format!("{} 3D", preset.name()), str::to_owned),
+                };
+                match columns.iter_mut().find(|(_, s)| *s == statuses) {
+                    Some((names, _)) => names.push(name),
+                    None => columns.push((vec![name], statuses)),
+                }
+            }
+        }
+        use std::fmt::Write as _;
+        let goals = preset_dials(Preset::Kosmeo, Dimensions::Two).unwrap();
+        let header: Vec<String> = columns
+            .iter()
+            .map(|(names, _)| {
+                names
+                    .iter()
+                    .map(|n| format!("`{n}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .collect();
+        let mut table = format!(
+            "| Goal | {} |\n|{}\n",
+            header.join(" | "),
+            " --- |".repeat(header.len() + 1)
+        );
+        for (i, goal) in goals.iter().enumerate() {
+            let cells: Vec<&str> = columns
+                .iter()
+                .map(|(_, s)| match s[i] {
+                    GoalUse::Ignored => "-",
+                    used => used.name(),
+                })
+                .collect();
+            writeln!(table, "| `{}` | {} |", goal.goal, cells.join(" | "))
+                .expect("a String takes any text");
+        }
+        table
+    }
+
+    #[test]
+    fn the_docs_goals_table_is_preset_dials() {
+        let docs = include_str!("../../../docs/api.md").replace("\r\n", "\n");
+        let table = goals_table();
+        assert!(
+            docs.contains(&table),
+            "docs/api.md's goals table differs from preset_dials; the table is:\n{table}"
+        );
     }
 }

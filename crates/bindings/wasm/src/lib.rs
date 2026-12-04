@@ -419,11 +419,50 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let gravity = chosen.gravity.map_or("null".to_owned(), |used| {
         format!("{{\"value\":{},\"auto\":{}}}", used.value, used.auto)
     });
+    let names = |list: &[&str]| list.iter().map(|g| quoted(g)).collect::<Vec<_>>().join(",");
+    let goals = format!(
+        "{{\"honoured\":[{}],\"fixed\":[{}],\"ignored\":[{}]}}",
+        names(&chosen.goals.honoured),
+        names(&chosen.goals.fixed),
+        names(&chosen.goals.ignored)
+    );
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"goals\":{goals}}}",
         quoted(chosen.engine),
         quoted(chosen.place)
     )
+}
+
+/// A preset's goals, every term then `compactness`: `{ goal, value, status }`, `value` the preset's own weight or
+/// compactness (`null` off the energy presets), `status` `"honoured"`, `"fixed"` or `"ignored"`. The name may be a 3D
+/// name (`ball`), which implies `dimensions` 3; `dimensions` defaults to the name's.
+///
+/// # Errors
+///
+/// `UnknownPreset` for an unknown name, `InvalidOption` for `dimensions` other than 2 or 3, `Unsupported` for a preset
+/// that refuses the dimensions.
+#[wasm_bindgen(js_name = presetDials)]
+pub fn preset_dials(name: &str, dimensions: Option<u32>) -> Result<JsValue, KosmeoError> {
+    let defaults = LayoutOptions::named(name)?;
+    let dimensions = match dimensions {
+        None => defaults.dimensions,
+        Some(2) => Dimensions::Two,
+        Some(3) => Dimensions::Three,
+        Some(_) => return Err(KosmeoError::invalid("dimensions", "dimensions is 2 or 3")),
+    };
+    let dials = kosmeo::preset_dials(defaults.preset, dimensions)?;
+    let items: Vec<String> = dials
+        .iter()
+        .map(|d| {
+            let value = d.value.map_or("null".to_owned(), |v| v.to_string());
+            format!(
+                "{{\"goal\":{},\"value\":{value},\"status\":{}}}",
+                quoted(d.goal),
+                quoted(d.status.name())
+            )
+        })
+        .collect();
+    Ok(json_parse(&format!("[{}]", items.join(","))))
 }
 
 /// `hide` as the engine takes it: the names resolved through `types`.

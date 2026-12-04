@@ -6,6 +6,6 @@
 """
 
 from . import igraph, networkx
-from ._kosmeo import ALIASES_3D, PRESETS, layout  # ty: ignore[import-not-found]
+from ._kosmeo import ALIASES_3D, PRESETS, layout, preset_dials  # ty: ignore[import-not-found]
 
-__all__ = ["ALIASES_3D", "PRESETS", "igraph", "layout", "networkx"]
+__all__ = ["ALIASES_3D", "PRESETS", "igraph", "layout", "networkx", "preset_dials"]

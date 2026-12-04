@@ -307,3 +307,19 @@ def test_an_unknown_start_is_an_unknown_name():
     with pytest.raises(ValueError) as raised:
         kosmeo.layout(3, [(0, 1)], "classic", start="random")
     assert coded(raised) == ("UnknownName", {"option": "start", "name": "random"})
+
+
+def test_chosen_goals_and_preset_dials():
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    goals = kosmeo.layout(30, ring, "kosmeo", dials={"cross": 0.8, "stress": 0.0}, exact_below=10)["chosen"]["goals"]
+    # Routed to classic: crossings go unapplied, a goal switched off counts as honoured
+    assert goals == {"honoured": ["stress"], "fixed": [], "ignored": ["cross"]}
+    assert kosmeo.layout(30, ring, "tree")["chosen"]["goals"] == {"honoured": [], "fixed": [], "ignored": []}
+    dials = kosmeo.preset_dials("kosmeo")
+    assert [d["goal"] for d in dials][-1] == "compactness" and len(dials) == 18
+    assert all(d["value"] is not None and d["status"] == "honoured" for d in dials if d["goal"] == "cross")
+    assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("cone")}["node"] == "fixed"
+    with pytest.raises(NotImplementedError, match="dimensions"):
+        kosmeo.preset_dials("kosmeo", dimensions=3)
+    with pytest.raises(ValueError):
+        kosmeo.preset_dials("nope")

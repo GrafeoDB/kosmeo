@@ -126,6 +126,56 @@ pub struct Chosen {
     pub budget: Option<BudgetUse>,
     /// `classic`: the gravity it ran with (`gravity`); `None` for the other layouts.
     pub gravity: Option<GravityUse>,
+    /// The goals the caller set (a dial, a weight, `compactness` or `shape`), by what the layout that drew it did with
+    /// them; empty lists when none was set.
+    pub goals: Goals,
+}
+
+/// What a layout does with a goal (a term's dial or weight, `compactness` or `shape`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalUse {
+    /// Applied as an input: the dial or weight changes the layout. A goal set to 0 (off) counts as honoured
+    /// everywhere.
+    Honoured,
+    /// Met by the layout's construction whatever the value; the dial changes nothing.
+    Fixed,
+    /// Not applied, even where the result happens to meet it (`missed` reports what is measured as unmet).
+    Ignored,
+}
+
+impl GoalUse {
+    /// `"honoured"`, `"fixed"` or `"ignored"`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Honoured => "honoured",
+            Self::Fixed => "fixed",
+            Self::Ignored => "ignored",
+        }
+    }
+}
+
+/// The goals a caller set, by goal name (a term's name, `"compactness"` or `"shape"`), in [`crate::Term::ALL`] order
+/// with `compactness` last.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Goals {
+    /// Applied as inputs.
+    pub honoured: Vec<&'static str>,
+    /// Met by construction; the value changes nothing.
+    pub fixed: Vec<&'static str>,
+    /// Not applied.
+    pub ignored: Vec<&'static str>,
+}
+
+/// One goal of a preset, as `preset_dials` lists it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DialUse {
+    /// A term's name, or `"compactness"`.
+    pub goal: &'static str,
+    /// The preset's own value: a term's weight, or the compactness; `None` where the layout has no such value.
+    pub value: Option<f64>,
+    /// What the layout does with the goal.
+    pub status: GoalUse,
 }
 
 /// The gravity a `classic` run used.

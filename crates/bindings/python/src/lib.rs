@@ -512,6 +512,11 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("gravity", py.None())?,
     }
+    let goals = PyDict::new(py);
+    goals.set_item("honoured", &result.chosen.goals.honoured)?;
+    goals.set_item("fixed", &result.chosen.goals.fixed)?;
+    goals.set_item("ignored", &result.chosen.goals.ignored)?;
+    chosen.set_item("goals", goals)?;
     out.set_item("chosen", chosen)?;
     out.set_item("drawn_reason", result.drawn_reason)?;
     out.set_item("measures", measures_dict(py, &result.measures)?)?;
@@ -668,11 +673,42 @@ fn hidden_dict<'py>(
     Ok(dict)
 }
 
+/// A preset's goals, every term then `compactness`: a list of dicts `{"goal", "value", "status"}`, `value` the preset's
+/// own weight or compactness (`None` off the energy presets), `status` `"honoured"`, `"fixed"` or `"ignored"`. A 3D
+/// name (`ball`) implies `dimensions` 3. Raises `ValueError` for an unknown name or `dimensions` other than 2 or 3, and
+/// `NotImplementedError` for a preset that refuses the dimensions, each with `code` and `detail`.
+#[pyfunction(name = "preset_dials", signature = (name, dimensions = None))]
+fn preset_dials<'py>(
+    py: Python<'py>,
+    name: &str,
+    dimensions: Option<u32>,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
+    let defaults = LayoutOptions::named(name).map_err(to_py)?;
+    let dimensions = match dimensions {
+        None => defaults.dimensions,
+        Some(2) => Dimensions::Two,
+        Some(3) => Dimensions::Three,
+        Some(_) => return Err(invalid("dimensions", "dimensions is 2 or 3".to_owned())),
+    };
+    layout::preset_dials(defaults.preset, dimensions)
+        .map_err(to_py)?
+        .iter()
+        .map(|d| {
+            let dict = PyDict::new(py);
+            dict.set_item("goal", d.goal)?;
+            dict.set_item("value", d.value)?;
+            dict.set_item("status", d.status.name())?;
+            Ok(dict)
+        })
+        .collect()
+}
+
 /// kosmeo's native module; `import kosmeo` re-exports it.
 #[pymodule]
 #[pyo3(name = "_kosmeo")]
 fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(layout_graph, module)?)?;
+    module.add_function(wrap_pyfunction!(preset_dials, module)?)?;
     module.add(
         "PRESETS",
         Preset::ALL.iter().map(|p| p.name()).collect::<Vec<_>>(),

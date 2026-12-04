@@ -153,6 +153,22 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   };
   expect("chosen.goals: compactness honoured below exactBelow", goals("spectral") === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
   expect("chosen.goals: compactness ignored once routed to classic", goals("spectral", 3) === '{"honoured":[],"fixed":[],"ignored":["compactness"]}');
+  {
+    const o = new Options();
+    o.preset = "spectral";
+    o.dials = { cross: 0.8, stress: 0 };
+    const run = new Layout(4, edges, o);
+    while (!run.step(1000)) {}
+    expect("dials reach the energy engine and chosen.goals lists them", JSON.stringify(run.result().chosen.goals) === '{"honoured":["stress","cross"],"fixed":[],"ignored":[]}');
+    const bad = (dials: unknown) => () => {
+      const b = new Options();
+      b.dials = dials;
+      return new Layout(4, edges, b);
+    };
+    expect("an unknown dial name is UnknownTerm", throws(bad({ crossings: 0.5 }), /crossings/));
+    expect("a dial off 0 to 1 is refused", throws(bad({ cross: 2 }), /cross/));
+    expect("a dial that isn't a number is InvalidOption", throws(bad({ cross: "high" }), /dials/));
+  }
   const dials = kosmeo.presetDials("kosmeo");
   const cross = dials.find((d: { goal: string }) => d.goal === "cross");
   expect("presetDials lists every term then compactness, with the preset's own values", dials.length === 18 && dials[17].goal === "compactness" && cross.status === "honoured" && cross.value > 0);

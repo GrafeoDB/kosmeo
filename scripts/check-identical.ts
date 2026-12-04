@@ -46,7 +46,12 @@ for (const line of readFileSync(join(dir, "expected.txt"), "utf8").trim().split(
     const list = value.split(",");
     if (value.startsWith("{")) options[key] = JSON.parse(value);
     else if (list.length > 1)
-      options[key] = list.every((x) => x !== "" && !Number.isNaN(Number(x))) ? new Uint32Array(list.map(Number)) : list;
+      // Whole numbers as a Uint32Array, fractions (node sizes) as a Float32Array, else names
+      options[key] = !list.every((x) => x !== "" && !Number.isNaN(Number(x)))
+        ? list
+        : list.every((x) => Number.isInteger(Number(x)))
+          ? new Uint32Array(list.map(Number))
+          : new Float32Array(list.map(Number));
     else if (value === "true" || value === "false") options[key] = value === "true";
     else options[key] = Number.isNaN(Number(value)) ? value : Number(value);
   }

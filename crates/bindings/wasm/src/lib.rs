@@ -27,7 +27,7 @@ use std::fmt::Write as _;
 
 use kosmeo::{
     Chosen, Dimensions, Engine, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
-    Switch, WorkBudget,
+    Switch, Term, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -43,6 +43,8 @@ extern "C" {
     fn reflect_set(target: &JsValue, key: &JsValue, value: &JsValue) -> bool;
     #[wasm_bindgen(js_namespace = Uint32Array, js_name = from)]
     fn uint32_array(values: &[u32]) -> JsValue;
+    #[wasm_bindgen(js_namespace = Object, js_name = keys)]
+    fn object_keys(target: &JsValue) -> Vec<String>;
 }
 
 /// What the constructor throws: a JavaScript `Error` named `"KosmeoError"`, its message the Rust error's, with `code`
@@ -264,6 +266,10 @@ pub struct Options {
     /// `classic`: gravity growing with distance; `true` when unset.
     #[wasm_bindgen(js_name = gravityGrows)]
     pub gravity_grows: Option<bool>,
+    /// Dials from 0 to 1 per term, by term name (`{ cross: 0.8, stress: 0 }`): 0 switches the term off, 0.5 keeps the
+    /// preset's weight, 1 is ten times it. An unknown name is `UnknownTerm`, a value off 0 to 1 `DialOutOfRange`.
+    /// `result().chosen.goals` reports what the layout did with each.
+    pub dials: JsValue,
     /// `classic`: the smaller components packed in near the main body, this far outside it in edge lengths (at
     /// least 0); `null` leaves them where gravity holds them. 1 when unset.
     pub pack: JsValue,
@@ -345,6 +351,37 @@ fn pack_of(value: &JsValue) -> Result<Option<f64>, KosmeoError> {
             "pack is a number at least 0, or null for no packing",
         )
     })
+}
+
+/// The dials from an object of term names to numbers; unset or `null` is none.
+fn dials_of(value: &JsValue) -> Result<Vec<(Term, f32)>, KosmeoError> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(Vec::new());
+    }
+    let wrong = || {
+        KosmeoError::invalid(
+            "dials",
+            "dials is an object of term names to numbers from 0 to 1",
+        )
+    };
+    if !value.is_object() {
+        return Err(wrong());
+    }
+    object_keys(value)
+        .iter()
+        .map(|name| {
+            let term: Term = name.parse()?;
+            let dial = reflect_get(value, &JsValue::from_str(name))
+                .ok()
+                .and_then(|v| v.as_f64())
+                .ok_or_else(wrong)?;
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "a dial is 0 to 1; out of range is refused by the options check"
+            )]
+            Ok((term, dial as f32))
+        })
+        .collect()
 }
 
 /// An auto switch from `true`, `false`, `"auto"`, `"on"` or `"off"`; unset is `"auto"`.
@@ -656,6 +693,7 @@ impl Layout {
                 .edge_weight_power
                 .unwrap_or(defaults.edge_weight_power),
             pack: pack_of(&given.pack)?,
+            dials: dials_of(&given.dials)?,
             theta: given.theta.unwrap_or(defaults.theta),
             previous: given.previous,
             pinned: given

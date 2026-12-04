@@ -45,6 +45,120 @@ fn write_case(
     std::fs::write(path, text).expect("the directory exists");
 }
 
+/// grafeo-ui's home sample as its 2D view requests it (34 nodes, 67 edges, node sizes and captions in pixels): `classic`
+/// in a 1380 by 796 frame, seed 7, edge length 55.
+const HOME_EDGES: [[u32; 2]; 67] = [
+    [0, 7],
+    [0, 3],
+    [0, 12],
+    [0, 1],
+    [1, 2],
+    [2, 4],
+    [3, 2],
+    [6, 5],
+    [5, 7],
+    [5, 0],
+    [7, 8],
+    [8, 9],
+    [8, 10],
+    [8, 11],
+    [11, 13],
+    [12, 13],
+    [12, 14],
+    [13, 15],
+    [14, 8],
+    [16, 0],
+    [17, 0],
+    [0, 18],
+    [1, 18],
+    [2, 18],
+    [3, 18],
+    [4, 18],
+    [5, 21],
+    [6, 21],
+    [7, 22],
+    [8, 19],
+    [9, 19],
+    [10, 19],
+    [11, 19],
+    [12, 20],
+    [13, 20],
+    [14, 20],
+    [15, 20],
+    [16, 22],
+    [17, 18],
+    [0, 24],
+    [1, 24],
+    [2, 24],
+    [3, 26],
+    [4, 28],
+    [5, 24],
+    [6, 24],
+    [7, 24],
+    [8, 25],
+    [9, 25],
+    [10, 25],
+    [11, 28],
+    [12, 26],
+    [13, 26],
+    [14, 26],
+    [15, 29],
+    [16, 29],
+    [17, 27],
+    [18, 24],
+    [19, 25],
+    [20, 26],
+    [21, 24],
+    [22, 28],
+    [23, 27],
+    [1, 30],
+    [1, 31],
+    [20, 32],
+    [6, 33],
+];
+const HOME_SIZES: [f32; 34] = [
+    9.5, 8.674234, 8.354102, 8.0, 7.5980763, 8.354102, 8.0, 8.354102, 8.968627, 7.5980763,
+    7.5980763, 8.0, 8.354102, 8.354102, 8.0, 7.5980763, 7.5980763, 7.5980763, 8.968627, 8.354102,
+    8.674234, 7.5980763, 7.5980763, 6.5, 9.2426405, 8.0, 8.354102, 7.1213202, 7.5980763, 7.1213202,
+    6.5, 6.5, 6.5, 6.5,
+];
+const HOME_CAPTIONS: [[f32; 2]; 34] = [
+    [43.0, 14.0],
+    [49.0, 14.0],
+    [37.0, 14.0],
+    [31.0, 14.0],
+    [31.0, 14.0],
+    [37.0, 14.0],
+    [55.0, 14.0],
+    [49.0, 14.0],
+    [31.0, 14.0],
+    [37.0, 14.0],
+    [37.0, 14.0],
+    [25.0, 14.0],
+    [37.0, 14.0],
+    [37.0, 14.0],
+    [31.0, 14.0],
+    [13.0, 14.0],
+    [25.0, 14.0],
+    [19.0, 14.0],
+    [61.0, 14.0],
+    [31.0, 14.0],
+    [37.0, 14.0],
+    [37.0, 14.0],
+    [61.0, 14.0],
+    [49.0, 14.0],
+    [55.0, 14.0],
+    [79.0, 14.0],
+    [61.0, 14.0],
+    [55.0, 14.0],
+    [79.0, 14.0],
+    [55.0, 14.0],
+    [31.0, 14.0],
+    [73.0, 14.0],
+    [31.0, 14.0],
+    [109.0, 14.0],
+];
+
 fn hash(positions: &[f32]) -> u64 {
     let bytes: Vec<u8> = positions.iter().flat_map(|x| x.to_le_bytes()).collect();
     fnv1a(&bytes)
@@ -613,6 +727,36 @@ fn main() {
                 hash(&result.positions)
             );
         }
+    }
+    // grafeo-ui's 2D view: `classic` framed, with pixel sizes and captions (the frame turn of a force run)
+    {
+        let name = "classic-home-framed-34.txt";
+        write_case(
+            &format!("{dir}/{name}"),
+            &HOME_EDGES,
+            &HOME_CAPTIONS,
+            None,
+            None,
+        );
+        let input = GraphInput {
+            size: Some(HOME_SIZES.to_vec()),
+            caption: Some(HOME_CAPTIONS.to_vec()),
+            ..GraphInput::new(34, HOME_EDGES.to_vec())
+        };
+        let options = LayoutOptions {
+            seed: 7,
+            edge_length: 55.0,
+            frame: Some([1380.0, 796.0]),
+            ..LayoutOptions::named("classic").expect("a known preset")
+        };
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        let sizes: Vec<String> = HOME_SIZES.iter().map(|x| format!("{x:?}")).collect();
+        _ = writeln!(
+            index,
+            "{name} classic 34 {:016x} seed=7 edgeLength=55 frameWidth=1380 frameHeight=796 size={}",
+            hash(&result.positions),
+            sizes.join(",")
+        );
     }
     std::fs::write(format!("{dir}/expected.txt"), &index).expect("the directory exists");
     print!("{index}");

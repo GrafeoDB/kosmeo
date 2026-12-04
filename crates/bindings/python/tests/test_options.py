@@ -329,13 +329,21 @@ def test_an_unknown_start_is_an_unknown_name():
 
 def test_chosen_goals_and_preset_dials():
     ring = [(v, (v + 1) % 30) for v in range(30)]
-    goals = kosmeo.layout(30, ring, "kosmeo", dials={"cross": 0.8, "stress": 0.0}, exact_below=10)["chosen"]["goals"]
+    goals = kosmeo.layout(30, ring, "kosmeo", dials={"cross": 0.8, "stress": 0.0}, exact_below=10)[
+        "chosen"
+    ]["goals"]
     # Routed to classic: crossings go unapplied, a goal switched off counts as honoured
     assert goals == {"honoured": ["stress"], "fixed": [], "ignored": ["cross"]}
-    assert kosmeo.layout(30, ring, "tree")["chosen"]["goals"] == {"honoured": [], "fixed": [], "ignored": []}
+    assert kosmeo.layout(30, ring, "tree")["chosen"]["goals"] == {
+        "honoured": [],
+        "fixed": [],
+        "ignored": [],
+    }
     dials = kosmeo.preset_dials("kosmeo")
     assert [d["goal"] for d in dials][-1] == "compactness" and len(dials) == 18
-    assert all(d["value"] is not None and d["status"] == "honoured" for d in dials if d["goal"] == "cross")
+    assert all(
+        d["value"] is not None and d["status"] == "honoured" for d in dials if d["goal"] == "cross"
+    )
     assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("cone")}["node"] == "fixed"
     with pytest.raises(NotImplementedError, match="dimensions"):
         kosmeo.preset_dials("kosmeo", dimensions=3)
@@ -358,10 +366,17 @@ def test_engine_picks_a_neutral_preset_and_must_own_the_preset():
 
 
 def test_a_tree_past_four_to_one_is_banded_and_says_why():
-    broom = [(0, k) for k in range(1, 11)] + [(k, 11 + 3 * (k - 1) + j) for k in range(1, 11) for j in range(3)]
+    broom = [(0, k) for k in range(1, 11)] + [
+        (k, 11 + 3 * (k - 1) + j) for k in range(1, 11) for j in range(3)
+    ]
     banded = kosmeo.layout(41, broom, "tree", leaf_stacking=False)["chosen"]["subtree_rows"]
     assert banded["reason"] == "wide" and banded["band_width"] > 0
-    assert kosmeo.layout(41, broom, "tree", leaf_stacking=False, subtree_rows=False)["chosen"]["subtree_rows"] is None
+    assert (
+        kosmeo.layout(41, broom, "tree", leaf_stacking=False, subtree_rows=False)["chosen"][
+            "subtree_rows"
+        ]
+        is None
+    )
 
 
 RECIPES = sorted((Path(__file__).parents[4] / "recipes").glob("*.json"))

@@ -1,6 +1,6 @@
 ---
 template: home.html
-title: Graph layout that settles
+title: Fast, fully customisable graph layout in 2D, 2.5D and 3D
 hide:
   - navigation
   - toc
@@ -10,12 +10,12 @@ hide:
 <div><strong>Deterministic</strong>Same input, same seed, same bytes, in Rust, WebAssembly and Python.</div>
 <div><strong>Fast</strong>Barnes-Hut forces on a multilevel hierarchy, with a work budget that is the same on every machine.</div>
 <div><strong>Steppable</strong>Frames while it runs, abort and resume; no clock inside.</div>
-<div><strong>Everywhere</strong>A Rust crate, an npm package (WebAssembly, or JavaScript where it is refused) and a Python wheel.</div>
+<div><strong>Tunable</strong>Every layout is a preset: predefined options on the same call. Override any of them for the exact look.</div>
 </div>
 
 ## Gallery
 
-Each layout on a graph it is made for, drawn by kosmeo; the same images open the README.
+Each tile is a preset with its default options, on a graph it suits, drawn by kosmeo; the same images open the README. The presets are starting points, not separate algorithms to learn: every one runs through the same call, and any option set on top changes the look. See [presets & engines](presets.md) and the [options](api.md#options-worth-knowing).
 
 <div class="kosmeo-gallery">
 <a class="kosmeo-tile" href="presets.md#force-directed-and-energy-presets"><img class="kosmeo-only-dark" src="assets/gallery/kosmeo-dark.svg" alt="kosmeo: home sample" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/kosmeo-light.svg" alt="kosmeo: home sample" loading="lazy"><span><code>kosmeo</code> home sample</span></a>
@@ -32,7 +32,7 @@ Each layout on a graph it is made for, drawn by kosmeo; the same images open the
 <a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/focus-dark.svg" alt="focus: home sample, around Richard" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/focus-light.svg" alt="focus: home sample, around Richard" loading="lazy"><span><code>focus</code> home sample, around Richard</span></a>
 <a class="kosmeo-tile" href="presets.md#structured-layouts"><img class="kosmeo-only-dark" src="assets/gallery/grouped-dark.svg" alt="grouped: home sample, a region per type" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/grouped-light.svg" alt="grouped: home sample, a region per type" loading="lazy"><span><code>grouped</code> home sample, a region per type</span></a>
 <a class="kosmeo-tile" href="api.md#options-worth-knowing"><img class="kosmeo-only-dark" src="assets/gallery/hide-dark.svg" alt="hide: one type on a lower layer (2.5D)" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/hide-light.svg" alt="hide: one type on a lower layer (2.5D)" loading="lazy"><span><code>hide</code> one type on a lower layer (2.5D)</span></a>
-<a class="kosmeo-tile" href="presets.md#3d"><img class="kosmeo-only-dark" src="assets/gallery/classic-3d-dark.svg" alt="classic in 3D: clustered, projected" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/classic-3d-light.svg" alt="classic in 3D: clustered, projected" loading="lazy"><span><code>classic in 3D</code> clustered, projected</span></a>
+<a class="kosmeo-tile" href="presets.md#3d"><img class="kosmeo-only-dark" src="assets/gallery/classic-3d-dark.svg" alt="classic in 3D: clustered, projected" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/classic-3d-light.svg" alt="classic in 3D: clustered, projected" loading="lazy"><span><code>classic</code> in 3D: clustered, projected</span></a>
 </div>
 
 ## Install
@@ -67,6 +67,8 @@ uv pip install kosmeo     # Python
       onFrame: ({ positions }) => draw(positions),
     });
     draw(result.positions);
+    result.free();
+    options.free();
     ```
 
 === "Python"

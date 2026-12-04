@@ -2,6 +2,9 @@
    template's variables only. */
 [data-md-color-scheme="slate"] .kosmeo-only-light,
 [data-md-color-scheme="default"] .kosmeo-only-dark { display: none; }
+/* The header logo needs more weight: the theme sets its img to display: block. */
+[data-md-color-scheme="slate"] .md-logo .kosmeo-only-light,
+[data-md-color-scheme="default"] .md-logo .kosmeo-only-dark { display: none; }
 
 /* The wordmark: the site name in the header, set like the mark's word. */
 .md-header__topic:first-child .md-ellipsis { font-weight: 700; }

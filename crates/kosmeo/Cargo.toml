@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
-description = "Graph layout for node-link views: one call, named presets, 2D and 3D"
+description = "Fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D: one call, named presets"
 
 [dependencies]
 kosmeo-core.workspace = true

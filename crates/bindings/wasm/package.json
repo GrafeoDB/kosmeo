@@ -2,7 +2,7 @@
   "name": "kosmeo",
   "type": "module",
   "version": "0.2.0",
-  "description": "Graph layout for node-link views, compiled to WebAssembly, with a plain-JavaScript build for pages that refuse it",
+  "description": "Fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D, compiled to WebAssembly, with a plain-JavaScript build for pages that refuse it",
   "keywords": ["graph", "layout", "graph-drawing", "wasm", "webassembly"],
   "author": "S.T. Grond",
   "license": "Apache-2.0",

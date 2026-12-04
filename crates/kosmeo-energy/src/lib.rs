@@ -28,6 +28,7 @@ mod planned_tests;
 pub mod prepared;
 pub mod presets;
 pub mod scene;
+mod space;
 pub mod start;
 pub mod terms;
 pub mod weights;
@@ -105,10 +106,13 @@ pub fn create_with(
             limit: exact.saturating_sub(1),
         });
     }
-    // The 3D forms place no term: `orbit` is placed at create, `islands` steps `classic` 3D runs (spec 3b, 2.7, 2.8)
+    // The 3D forms place no term: `orbit` is placed at create, `islands` steps `classic` 3D runs (spec 3b, 2.7, 2.8),
+    // `kosmeo` gives a 2D drawing depth
     if space {
         return if options.preset == Preset::Focus {
             orbit::create(input, options, &settings.focus.unwrap_or_default())
+        } else if options.preset == Preset::Kosmeo {
+            space::create(input, options)
         } else {
             islands::create(input, options, &settings.grouped.unwrap_or_default())
         };
@@ -316,6 +320,10 @@ pub fn create_with(
 /// floor phase alone (forests apart).
 pub const AUTO_BAND: u32 = 50;
 
+/// `kosmeo` in 3D: below this many nodes the 2D drawing it faces is `kosmeo`'s own; from here up `classic`'s, which
+/// takes seconds where `kosmeo`'s would take minutes.
+pub const FACE_BELOW: u32 = 500;
+
 /// The most nodes `focus` and `grouped` take: below the exact limit (`pairs::EXACT_BELOW`). They count every crossing
 /// exactly, so above it a run would take minutes to hours, and the multilevel annealing that would serve larger graphs
 /// isn't built; they refuse rather than hand the graph to `classic`, which draws neither rings nor groups.
@@ -340,16 +348,20 @@ fn weights(settings: &presets::Settings, options: &LayoutOptions) -> Weights {
         .raw(&options.term_weights)
 }
 
-/// The first option set that this engine doesn't honour yet. In 3D only `focus` and `grouped` run, and their forms
-/// also refuse what has no meaning there (spec 3b, 2.1): a frame, a given start, a numeric budget (several runs share
-/// it, or none steps), the term weights and the plane's packing options.
+/// The first option set that this engine doesn't honour yet. In 3D only `kosmeo`, `focus` and `grouped` run, and their
+/// forms also refuse what has no meaning there (spec 3b, 2.1): a frame, a given start (but `kosmeo`'s 2D drawing to
+/// face), a numeric budget (several runs share it, or none steps), the term weights and the plane's packing options.
 fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
     use kosmeo_core::{Dimensions, Hide, Place, Switch, WorkBudget};
     let space = options.dimensions == Dimensions::Three;
     [
         (
             "dimensions",
-            space && !matches!(options.preset, Preset::Focus | Preset::Grouped),
+            space
+                && !matches!(
+                    options.preset,
+                    Preset::Kosmeo | Preset::Focus | Preset::Grouped
+                ),
         ),
         ("previous", options.previous.is_some()),
         ("pinned", options.pinned.is_some()),
@@ -363,7 +375,14 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
         ("max_iterations", options.max_iterations.is_some()),
         ("frame", space && options.frame.is_some()),
         ("place", space && options.place == Place::New),
-        ("start", space && options.start != Start::Preset),
+        // kosmeo faces a given 2D drawing
+        (
+            "start",
+            space
+                && options.start != Start::Preset
+                && !(options.preset == Preset::Kosmeo
+                    && matches!(options.start, Start::Auto | Start::Given(_))),
+        ),
         ("budget", space && options.budget != WorkBudget::Auto),
         ("ring_weight", space && options.ring_weight.is_some()),
         ("group_weight", space && options.group_weight.is_some()),
@@ -425,14 +444,21 @@ mod tests {
     fn options_this_engine_ignores_are_refused() {
         let input = GraphInput::new(2, vec![[0, 1]]);
         let base = || LayoutOptions::preset(Preset::Kosmeo);
-        let cases = [
-            (
-                LayoutOptions {
+        assert_eq!(
+            create(
+                &input,
+                &LayoutOptions {
                     dimensions: Dimensions::Three,
-                    ..base()
-                },
-                "dimensions",
-            ),
+                    ..LayoutOptions::preset(Preset::Stress)
+                }
+            )
+            .err(),
+            Some(LayoutError::Unsupported {
+                option: "dimensions",
+                layout: "stress"
+            })
+        );
+        let cases = [
             (
                 LayoutOptions {
                     previous: Some(vec![0.0; 4]),

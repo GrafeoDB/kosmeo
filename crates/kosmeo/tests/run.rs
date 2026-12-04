@@ -355,11 +355,16 @@ fn the_chunks_a_run_is_stepped_in_never_change_its_result() {
     apart.edge_type = None;
     let graphs = [(ring(), None), framed(), (apart, Some([400.0, 300.0]))];
     for (input, frame) in &graphs {
-        for &preset in Preset::ALL {
+        for (&preset, dimensions) in Preset::ALL
+            .iter()
+            .flat_map(|p| [(p, Dimensions::Two), (p, Dimensions::Three)])
+        {
             for hide in [Hide::None, Hide::Auto] {
+                // In 3D the frame is refused; the run goes without it
                 let options = LayoutOptions {
                     hide,
-                    frame: *frame,
+                    dimensions,
+                    frame: frame.filter(|_| dimensions == Dimensions::Two),
                     ..quick(preset)
                 };
                 let Ok(mut one) = kosmeo::create_layout(input, &options) else {
@@ -371,7 +376,7 @@ fn the_chunks_a_run_is_stepped_in_never_change_its_result() {
                     let by_chunk = finish(&mut run, chunk, "by chunk");
                     assert_eq!(
                         by_one, by_chunk,
-                        "{preset:?} {hide:?} {} nodes, step({chunk})",
+                        "{preset:?} {dimensions:?} {hide:?} {} nodes, step({chunk})",
                         input.node_count
                     );
                 }

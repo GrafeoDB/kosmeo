@@ -227,7 +227,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   expect("presetDials lists every term then compactness, with the preset's own values", dials.length === 18 && dials[17].goal === "compactness" && cross.status === "honoured" && cross.value > 0);
   const cone = kosmeo.presetDials("cone");
   expect("presetDials takes a 3D name, without weights off the energy presets but with the compactness the default equals", cone.slice(0, -1).every((d: { value: unknown }) => d.value === null) && typeof cone.at(-1).value === "number" && cone[1].goal === "node" && cone[1].status === "fixed");
-  expect("presetDials refuses an energy preset in 3D", throws(() => kosmeo.presetDials("kosmeo", 3), /dimensions/));
+  expect("presetDials refuses an energy preset in 3D", throws(() => kosmeo.presetDials("stress", 3), /dimensions/));
   expect("presetDials refuses an unknown name", throws(() => kosmeo.presetDials("nope"), /nope/));
   expect("layoutName maps between the 2D and 3D names", kosmeo.layoutName("tree", 3) === "cone" && kosmeo.layoutName("cone", 2) === "tree" && kosmeo.layoutName("cone", 3) === "cone" && kosmeo.layoutName("kosmeo", 3) === "kosmeo");
   expect("layoutName refuses an unknown name and other dimensions", throws(() => kosmeo.layoutName("nope", 2), /nope/) && throws(() => kosmeo.layoutName("tree", 4), /dimensions/));
@@ -461,6 +461,25 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   }
   const tree = caught(make("tree", 100));
   expect("a numeric budget on tree is Unsupported", tree?.code === "Unsupported" && tree.detail.option === "budget" && tree.detail.layout === "tree");
+}
+
+{
+  // kosmeo in 3D: the front view is the 2D drawing, its own or the one passed as startPositions
+  const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
+  const flat = new Layout(30, ring, Object.assign(new Options(), { preset: "kosmeo" }));
+  while (!flat.step(1000)) {}
+  const drawing = flat.result().positions;
+  const run = (more: (o: any) => void) => {
+    const options = Object.assign(new Options(), { preset: "kosmeo", dimensions: 3 });
+    more(options);
+    const layout = new Layout(30, ring, options);
+    while (!layout.step(1000)) {}
+    return layout.result();
+  };
+  const own = run(() => {});
+  const given = run((o) => (o.startPositions = drawing));
+  expect("kosmeo in 3D faces its own 2D drawing", own.positions.length === 90 && own.chosen.start.name === "kosmeo" && own.drawnAs === "kosmeo");
+  expect("startPositions is the drawing kosmeo in 3D faces", given.chosen.start.name === "given" && given.positions.every((x: number, i: number) => Object.is(x, own.positions[i])));
 }
 
 {

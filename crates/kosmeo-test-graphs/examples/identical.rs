@@ -522,6 +522,33 @@ fn main() {
             index
         }));
     }
+    // `kosmeo` in 3D, the depth stage: facing its own 2D drawing (200 nodes) and `classic`'s (1,000)
+    for (name, nodes, edges) in [
+        ("kosmeo-3d-gnm-200.txt", 200_u32, gnm(200, 500)),
+        ("kosmeo-3d-gnm-1000.txt", 1_000, gnm(1_000, 4_000)),
+    ] {
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let captions = captions_of(nodes);
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let options = LayoutOptions {
+                dimensions: kosmeo::Dimensions::Three,
+                edge_length: 20.0,
+                ..LayoutOptions::named("kosmeo").expect("a known preset")
+            };
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(nodes, edges)
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            _ = writeln!(
+                index,
+                "{name} kosmeo {nodes} {:016x} dimensions=3 edgeLength=20",
+                hash(&result.positions)
+            );
+            index
+        }));
+    }
     // ---- End of track D ----
     // `tree` in a wide frame turned to grow right (`treeDirection: auto`): a path of 120 with a leaf on each
     jobs.push(Box::new(move || {

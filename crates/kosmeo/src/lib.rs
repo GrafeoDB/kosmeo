@@ -294,6 +294,12 @@ fn goal_use(
     match (drawn.engine(), space) {
         (EngineKind::Energy, false) if matches!(term, Term::Depth | Term::Anchor) => Ignored,
         (EngineKind::Energy, false) => Honoured,
+        // `kosmeo` in 3D: x and y are its 2D drawing's, and the sphere projection clears overlaps
+        (EngineKind::Energy, true) if drawn == Preset::Kosmeo => match term {
+            Term::Node => Fixed,
+            Term::Depth | Term::Anchor => Ignored,
+            _ => Honoured,
+        },
         (EngineKind::Multilevel, _) => match term {
             Term::Node => fixed(project),
             // Captions are pushed clear of nodes but not of edges: an edge through a caption is left
@@ -336,6 +342,12 @@ fn goal_use(
     }
 }
 
+/// `kosmeo` in 3D faces `classic`'s 2D drawing from this many nodes.
+#[cfg(feature = "energy")]
+const FACE_BELOW: u32 = kosmeo_energy::FACE_BELOW;
+#[cfg(not(feature = "energy"))]
+const FACE_BELOW: u32 = u32::MAX;
+
 /// The goals `options` set, by what `drawn` does with them: each term with a dial or weight (`shape` also by the
 /// `shape` option), then `compactness`. A goal switched off (its raw weight 0, else its last dial 0) is honoured
 /// everywhere.
@@ -345,6 +357,9 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
     let last = |list: &[(Term, f32)], term: Term| {
         list.iter().rev().find(|(t, _)| *t == term).map(|&(_, v)| v)
     };
+    let faces_classic = drawn == Preset::Kosmeo
+        && options.dimensions == Dimensions::Three
+        && input.node_count >= FACE_BELOW;
     let mut goals = Goals::default();
     let mut put = |name: &'static str, status: GoalUse| match status {
         GoalUse::Honoured => goals.honoured.push(name),
@@ -367,6 +382,8 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
             Some(term),
         ) {
             _ if set == Some(0.0) => GoalUse::Honoured,
+            // From there up `kosmeo` in 3D faces `classic`'s drawing, which reads no dial
+            GoalUse::Honoured if faces_classic => GoalUse::Ignored,
             // Elsewhere a raw weight isn't read; only its dial is
             GoalUse::Honoured if raw_only => GoalUse::Ignored,
             status => status,
@@ -394,7 +411,7 @@ pub fn preset_dials(preset: Preset, dimensions: Dimensions) -> Result<Vec<DialUs
     let space = dimensions == Dimensions::Three;
     if space
         && preset.engine() == EngineKind::Energy
-        && !matches!(preset, Preset::Focus | Preset::Grouped)
+        && !matches!(preset, Preset::Kosmeo | Preset::Focus | Preset::Grouped)
     {
         return Err(LayoutError::Unsupported {
             option: "dimensions",
@@ -1004,7 +1021,7 @@ mod tests {
         assert!((compactness(Preset::Circle) - 0.377).abs() < 1e-3);
         assert!((compactness(Preset::Classic) - 0.054).abs() < 1e-3);
         assert!(matches!(
-            preset_dials(Preset::Kosmeo, Dimensions::Three),
+            preset_dials(Preset::Stress, Dimensions::Three),
             Err(LayoutError::Unsupported {
                 option: "dimensions",
                 ..

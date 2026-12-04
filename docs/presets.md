@@ -34,7 +34,7 @@ There are 12: `kosmeo`, `classic`, `multilevel`, `springs`, `stress`, `focus`, `
 
 ## 3D
 
-`classic`, `multilevel` and the 3D forms lay out in 3D. Each form takes its 2D preset with `dimensions: 3`, or its 3D name:
+`classic`, `multilevel`, `kosmeo` and the 3D forms lay out in 3D. Each form takes its 2D preset with `dimensions: 3`, or its 3D name:
 
 | 3D name | 2D preset | What it does |
 | --- | --- | --- |
@@ -46,7 +46,9 @@ There are 12: `kosmeo`, `classic`, `multilevel`, `springs`, `stress`, `focus`, `
 | `orbit` | `focus` | The focus node at the centre, every other node on a shell by hops, degree or PageRank (`focusRings`) |
 | `islands` | `grouped` | Each group in a ball of its own, the balls placed by how the groups link; `groupBounds` holds 6 floats per group |
 
-In 3D, `edgeLength` is the edge length and `size` the sphere radius. Captions are ignored. `orbit` and `islands` run up to the 20,000-node limit, where `focus` and `grouped` in 2D stop at 1,000. The forms refuse `frame`, `previous`, `pinned`, `anchor`, `place`, `hide` and a numeric `budget` (`LayoutError::Unsupported`, naming the 3D form). The energy presets return `LayoutError::Unsupported` in 3D.
+`kosmeo` in 3D keeps its 2D drawing as the front view and gives the nodes depth, so the edges that cross in the drawing pass in front of or behind each other: from the front it reads as the 2D layout, and turned it opens up. The drawing is the one passed as `start` (two floats per node), else `kosmeo`'s own below 500 nodes and `classic`'s from 500 up (`chosen.start` says which: `"given"`, `"kosmeo"` or `"classic"`). Depth comes from stress in 3D, with the edges of each crossing pushed apart in depth and the important nodes pulled to the middle. On random graphs of 34 to 1,000 nodes, 96 to 100 % of the drawing's crossings end at least a node's width apart in depth, without overlaps; the depth stage adds 0.11 s at 1,000 nodes, so below 500 nodes the time is that of `kosmeo`'s 2D run.
+
+In 3D, `edgeLength` is the edge length and `size` the sphere radius. Captions are ignored. `orbit` and `islands` run up to the 20,000-node limit, where `focus` and `grouped` in 2D stop at 1,000. The forms refuse `frame`, `previous`, `pinned`, `anchor`, `place`, `hide` and a numeric `budget` (`LayoutError::Unsupported`, naming the 3D form), and so does `kosmeo` in 3D. `stress` and `springs` return `LayoutError::Unsupported` in 3D.
 
 ## Sizes
 

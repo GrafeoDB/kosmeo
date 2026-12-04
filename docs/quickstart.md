@@ -101,8 +101,8 @@ Each engine also has an entry of its own, so a page loads only the engine it dra
 
 | Entry | Draws | Module, gzipped |
 | --- | --- | --- |
-| `kosmeo` | every preset | 368 KB |
-| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"` the others) switch to from 1,000 nodes | 275 KB |
+| `kosmeo` | every preset | 378 KB |
+| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"` the others) switch to from 1,000 nodes | 284 KB |
 | `kosmeo/force` | `classic`, `multilevel` | 184 KB |
 | `kosmeo/layered` | `layered`, `tree`, `radial`, `balloon`, `circle` | 233 KB |
 

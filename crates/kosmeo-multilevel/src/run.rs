@@ -1220,7 +1220,7 @@ fn room_in_space(
 /// their centres (all of it the free one's when the other is `fixed`; two fixed ones stay), pass after pass over the
 /// pairs the grid finds, until none overlaps, `space.sphere_passes` have run or `budget` runs out; each pair ends
 /// `space.sphere_gap` of its radii past touching.
-fn separate_spheres(
+pub fn separate_spheres(
     p: &mut [[f64; 3]],
     radius: &[f64],
     fixed: &[bool],

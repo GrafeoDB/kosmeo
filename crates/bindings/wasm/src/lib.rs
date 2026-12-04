@@ -236,6 +236,10 @@ pub struct Options {
     /// the planar start, from 50 `classic`'s result, a forest the planar start keeping no move that adds a crossing;
     /// `result().chosen.start` reports it), `"spectral"`, `"planar"` or `"pivot"`.
     pub start: Option<String>,
+    /// The energy presets' start as positions, `[x, y]` per node, flat; set, it takes the place of `start`. `kosmeo`
+    /// in 3D keeps this 2D drawing as its front view and gives it depth.
+    #[wasm_bindgen(js_name = startPositions)]
+    pub start_positions: Option<Vec<f32>>,
     /// `layered` and `stack`: `"auto"` (the default: `"breadth"` when more than a tenth of the edges close cycles,
     /// else `"longest-path"`), `"longest-path"` or `"breadth"`; `result().chosen.layering` reports the one used.
     pub layering: Option<String>,
@@ -847,9 +851,10 @@ impl Layout {
                 .map(str::parse)
                 .transpose()?
                 .unwrap_or(defaults.tree_style),
-            start: match given.start.as_deref() {
-                Some(name) => name.parse()?,
-                None => defaults.start,
+            start: match (given.start_positions, given.start.as_deref()) {
+                (Some(positions), _) => kosmeo::Start::Given(positions),
+                (None, Some(name)) => name.parse()?,
+                (None, None) => defaults.start,
             },
             layering: given
                 .layering

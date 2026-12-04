@@ -50,6 +50,28 @@ pub fn view(
     radius: &[f64],
     budget: &mut Budget,
 ) -> (u32, u32, usize) {
+    let mut separated = 0;
+    let (crossings, done) = view_crossings(p, edges, budget, &mut |first, second, _, depth| {
+        let ends = [first[0], first[1], second[0], second[1]];
+        let diameter = 2.0
+            * ends
+                .map(|v| radius[v as usize])
+                .into_iter()
+                .fold(0.0, f64::max);
+        separated += u32::from((depth[0] - depth[1]).abs() >= diameter);
+    });
+    (crossings, separated, done)
+}
+
+/// The crossings seen from the default camera, as [`view`] finds them, `(crossings, edges done)`: for each, `each`
+/// gets the two edges, per edge the share of the way along it where they cross, and per edge its depth there (one
+/// instance of the code for every caller, which keeps the WASM module small).
+pub fn view_crossings(
+    p: &[Point3],
+    edges: &[[u32; 2]],
+    budget: &mut Budget,
+    each: &mut dyn FnMut([u32; 2], [u32; 2], [f64; 2], [f64; 2]),
+) -> (u32, usize) {
     let rects: Vec<Rect> = edges
         .iter()
         .map(|&[a, b]| segment_rect(plane(&p[a as usize]), plane(&p[b as usize])))
@@ -61,7 +83,7 @@ pub fn view(
         .sum::<f64>()
         / rects.len().max(1) as f64;
     let grid = Grid::new(&rects, cell.max(1.0));
-    let (mut crossings, mut separated) = (0, 0);
+    let mut crossings = 0;
     let mut near = Vec::new();
     for (i, &rect) in rects.iter().enumerate() {
         near.clear();
@@ -77,7 +99,7 @@ pub fn view(
             },
         );
         if !budget.spend(seen) {
-            return (crossings, separated, i);
+            return (crossings, i);
         }
         near.sort_unstable();
         let first = edges[i];
@@ -102,22 +124,23 @@ pub fn view(
             let det = ab[0] * cd[1] - ab[1] * cd[0];
             let on_first = (ac[0] * cd[1] - ac[1] * cd[0]) / det;
             let on_second = (ac[0] * ab[1] - ac[1] * ab[0]) / det;
-            let depth =
-                (pa[2] + on_first * (pb[2] - pa[2]) - (pc[2] + on_second * (pd[2] - pc[2]))).abs();
-            let diameter = 2.0
-                * ends
-                    .map(|v| radius[v as usize])
-                    .into_iter()
-                    .fold(0.0, f64::max);
-            separated += u32::from(depth >= diameter);
+            each(
+                first,
+                second,
+                [on_first, on_second],
+                [
+                    pa[2] + on_first * (pb[2] - pa[2]),
+                    pc[2] + on_second * (pd[2] - pc[2]),
+                ],
+            );
         }
     }
-    (crossings, separated, rects.len())
+    (crossings, rects.len())
 }
 
 /// The eigenvalues and eigenvectors (the columns) of the symmetric 3 by 3 matrix `m`, by Jacobi rotations, largest
 /// off-diagonal entry first; the eigenvalues unordered. Square roots only, so the same bytes on every platform.
-fn eigen(mut m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+pub fn eigen(mut m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
     let mut vectors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     for _ in 0..50 {
         let (mut row, mut col, mut top) = (0, 1, m[0][1].abs());

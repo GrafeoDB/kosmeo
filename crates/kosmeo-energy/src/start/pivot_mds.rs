@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 
 use kosmeo_core::Graph;
 use kosmeo_core::geometry::Point;
+use kosmeo_core::measure3::Point3;
 use kosmeo_core::pairs::PIVOTS;
 use kosmeo_core::rng::Rng;
 
@@ -36,7 +37,7 @@ pub fn pivot_mds(graph: &Graph, seed: u64) -> Vec<Point> {
             2 => vec![[-0.5, 0.0], [0.5, 0.0]],
             _ => {
                 let (pivots, distances) = pivot_distances(graph, &nodes, &local);
-                let mut q = classical(&distances, pivots.len(), nodes.len());
+                let mut q = classical::<2>(&distances, pivots.len(), nodes.len());
                 refine(graph, &nodes, &local, &pivots, &distances, &mut q, &mut rng);
                 q
             }
@@ -53,6 +54,36 @@ pub fn pivot_mds(graph: &Graph, seed: u64) -> Vec<Point> {
             local[v] = usize::MAX;
         }
         x += hi[0] - lo[0] + 1.0;
+    }
+    p
+}
+
+/// Positions in hop units in three dimensions: per component Pivot MDS from up to [`PIVOTS`] max-min pivots, without
+/// the plane's refinement, each component centred on the origin. `kosmeo`'s 3D start, before it is turned to face a 2D
+/// layout.
+pub fn pivot_mds3(graph: &Graph) -> Vec<Point3> {
+    let n = graph.node_count();
+    let mut p = vec![[0.0; 3]; n];
+    let mut local = vec![usize::MAX; n];
+    for nodes in graph.components() {
+        for (i, &v) in nodes.iter().enumerate() {
+            local[v] = i;
+        }
+        let placed = match nodes.len() {
+            1 => vec![[0.0; 3]],
+            2 => vec![[-0.5, 0.0, 0.0], [0.5, 0.0, 0.0]],
+            _ => {
+                let (pivots, distances) = pivot_distances(graph, &nodes, &local);
+                classical::<3>(&distances, pivots.len(), nodes.len())
+            }
+        };
+        let size = placed.len() as f64;
+        let centre: Point3 =
+            std::array::from_fn(|axis| placed.iter().map(|q| q[axis]).sum::<f64>() / size);
+        for (&v, q) in nodes.iter().zip(&placed) {
+            p[v] = std::array::from_fn(|axis| q[axis] - centre[axis]);
+            local[v] = usize::MAX;
+        }
     }
     p
 }
@@ -109,10 +140,10 @@ fn pivot_distances(graph: &Graph, nodes: &[usize], local: &[usize]) -> (Vec<usiz
     (pivots, distances)
 }
 
-/// Pivot MDS: the double-centred squared distances C (size x k), the two leading eigenvectors of C^T C by block power
+/// Pivot MDS: the double-centred squared distances C (size x k), the `D` leading eigenvectors of C^T C by block power
 /// iteration from a fixed start, and each node at C v scaled by the eigenvalue's fourth root (so the axes keep their
 /// proportions).
-fn classical(distances: &[f64], k: usize, size: usize) -> Vec<Point> {
+fn classical<const D: usize>(distances: &[f64], k: usize, size: usize) -> Vec<[f64; D]> {
     let mut c: Vec<f64> = distances.iter().map(|d| d * d).collect();
     let row_mean: Vec<f64> = (0..size)
         .map(|i| (0..k).map(|j| c[j * size + i]).sum::<f64>() / k as f64)
@@ -139,16 +170,28 @@ fn classical(distances: &[f64], k: usize, size: usize) -> Vec<Point> {
             .map(|a| (0..k).map(|b| m[a * k + b] * v[b]).sum())
             .collect()
     };
-    // A fixed start, the all-ones vector and a ramp, so the result is the same every run
-    let mut block = [vec![1.0; k], (0..k).map(|j| j as f64).collect::<Vec<_>>()];
+    // A fixed start, the all-ones vector, a ramp and the ramp squared, so the result is the same every run
+    let mut block: [Vec<f64>; D] = std::array::from_fn(|axis| {
+        (0..k)
+            .map(|j| {
+                let j = j as f64;
+                [1.0, j, j * j][axis]
+            })
+            .collect()
+    });
     orthonormalise(&mut block);
     for _ in 0..POWER_ITERATIONS {
-        block = [times(&block[0]), times(&block[1])];
+        block = std::array::from_fn(|axis| times(&block[axis]));
         orthonormalise(&mut block);
     }
     let rayleigh = |v: &[f64]| v.iter().zip(times(v)).map(|(a, b)| a * b).sum::<f64>();
-    if rayleigh(&block[1]) > rayleigh(&block[0]) {
-        block.swap(0, 1);
+    // Largest first, by insertion: a vector moves ahead only past a strictly smaller one
+    for i in 1..D {
+        let mut j = i;
+        while j > 0 && rayleigh(&block[j]) > rayleigh(&block[j - 1]) {
+            block.swap(j, j - 1);
+            j -= 1;
+        }
     }
     let axes: Vec<Vec<f64>> = block
         .iter()
@@ -159,35 +202,37 @@ fn classical(distances: &[f64], k: usize, size: usize) -> Vec<Point> {
                 .collect()
         })
         .collect();
-    (0..size).map(|i| [axes[0][i], axes[1][i]]).collect()
+    (0..size)
+        .map(|i| std::array::from_fn(|axis| axes[axis][i]))
+        .collect()
 }
 
-/// Gram-Schmidt on the two vectors, each normalised; a second vector that vanishes is replaced by a fixed one.
-fn orthonormalise(block: &mut [Vec<f64>; 2]) {
+/// Gram-Schmidt on the vectors in order, each normalised; one that vanishes against the earlier ones is replaced by a
+/// fixed one (alternating signs, then alternating pairs), made orthogonal to them.
+fn orthonormalise<const D: usize>(block: &mut [Vec<f64>; D]) {
     let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
-    let first = norm(&block[0]).max(1e-300);
-    for x in &mut block[0] {
-        *x /= first;
-    }
-    let dot: f64 = block[0].iter().zip(&block[1]).map(|(a, b)| a * b).sum();
-    let [head, tail] = block;
-    for (x, a) in tail.iter_mut().zip(head.iter()) {
-        *x -= dot * a;
-    }
-    let second = norm(tail);
-    if second < 1e-12 {
-        // An alternating vector, made orthogonal to the first
-        *tail = (0..tail.len())
-            .map(|j| if j % 2 == 0 { 1.0 } else { -1.0 })
-            .collect();
-        let dot: f64 = head.iter().zip(tail.iter()).map(|(a, b)| a * b).sum();
-        for (x, a) in tail.iter_mut().zip(head.iter()) {
-            *x -= dot * a;
+    let against = |block: &mut [Vec<f64>; D], i: usize| {
+        for j in 0..i {
+            let dot: f64 = block[j].iter().zip(&block[i]).map(|(a, b)| a * b).sum();
+            let (head, tail) = block.split_at_mut(i);
+            for (x, a) in tail[0].iter_mut().zip(head[j].iter()) {
+                *x -= dot * a;
+            }
         }
-    }
-    let second = norm(tail).max(1e-300);
-    for x in tail.iter_mut() {
-        *x /= second;
+    };
+    for i in 0..D {
+        against(block, i);
+        if i > 0 && norm(&block[i]) < 1e-12 {
+            let len = block[i].len();
+            block[i] = (0..len)
+                .map(|j| if (j >> (i - 1)) % 2 == 0 { 1.0 } else { -1.0 })
+                .collect();
+            against(block, i);
+        }
+        let size = norm(&block[i]).max(1e-300);
+        for x in &mut block[i] {
+            *x /= size;
+        }
     }
 }
 

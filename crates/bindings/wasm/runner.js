@@ -64,13 +64,14 @@ export function runner(classes) {
     }
     if (signal?.aborted) throw aborted();
     const layout = create(classes(), nodeCount, edges, options, resumeFrom);
-    // The caller's handlers run only while the loop awaits pause(), so a drag lands between chunks
-    if (control) {
-      control.canDrag = layout.canDrag;
-      control.drag = (node, x, y) => layout.drag(node, x, y);
-      control.release = (node, unpin) => layout.release(node, unpin);
-    }
     try {
+      // The caller's handlers run only while the loop awaits pause(), so a drag lands between chunks; inside the try,
+      // so a control that refuses the fields still frees the run
+      if (control) {
+        control.canDrag = layout.canDrag;
+        control.drag = (node, x, y) => layout.drag(node, x, y);
+        control.release = (node, unpin) => layout.release(node, unpin);
+      }
       const energy = layout.engine === "energy";
       let chunk = 1;
       const framing = frames && typeof onFrame === "function";
@@ -109,16 +110,19 @@ export function runner(classes) {
       }
       return layout.result();
     } finally {
-      if (control) {
-        control.drag = control.release = () => {
-          throw Object.assign(new Error("the run is over: drag a finished layout with a Layout of your own"), {
-            name: "KosmeoError",
-            code: "InvalidState",
-            detail: {},
-          });
-        };
+      try {
+        if (control) {
+          control.drag = control.release = () => {
+            throw Object.assign(new Error("the run is over: drag a finished layout with a Layout of your own"), {
+              name: "KosmeoError",
+              code: "InvalidState",
+              detail: {},
+            });
+          };
+        }
+      } finally {
+        layout.free();
       }
-      layout.free();
     }
   };
 }

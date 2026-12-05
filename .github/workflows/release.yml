@@ -102,11 +102,10 @@ jobs:
             fi
             sleep 30
           }
-          publish kosmeo-core
-          publish kosmeo-energy
-          publish kosmeo-multilevel
-          publish kosmeo-layered
-          publish kosmeo
+          # Each crate after the workspace crates it depends on, from cargo metadata (CI checks the order)
+          for crate in $(python3 scripts/publish_order.py); do
+            publish "$crate"
+          done
 
   build-wheels:
     name: Wheel (${{ matrix.os }}, ${{ matrix.target }})

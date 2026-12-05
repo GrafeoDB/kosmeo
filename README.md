@@ -106,11 +106,11 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 - **Runs without blocking:** `runLayout` steps a layout in slices on the main thread, in a Worker or in Node, with frames, abort and resume, and gives the same result bytes as a direct run.
 - **A work budget:** `budget` ("auto", or a number of work units: force evaluations on the force presets, annealing moves on the energy ones) bounds the work the same way on every machine; large force layouts stop at it, coarse levels first.
 - **Adding nodes:** `place: "new"` adds nodes to a drawn layout without moving the others; each new node lands within 2 edge lengths of its anchor.
-- **Modes:** 2D; 3D, with `classic` and `multilevel` in space and seven 3D forms (`ball`, `orbit`, `stack`, `cone`, `onion`, `bubble`, `islands`); a node or edge type hidden on a lower layer (2.5D).
+- **Modes:** 2D; 3D, with `classic` and `multilevel` in space and seven 3D forms (`ball`, `orbit`, `stack`, `cone`, `onion`, `bubble`, `islands`); a node or edge type hidden on a lower layer (2.5D, and in 3D one band behind).
 - **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered; each a Cargo feature.
 - **Deterministic:** the same input and seed give the same positions, in every binding.
 - **Steppable:** `step(n)` for animated layouts, and `finish()` to end a run early with a clean result on the caller's own time limit; no engine reads a clock.
-- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` hold one engine each, in the same forms: 293, 188 and 237 KB gzipped, against 386 KB for every engine.
+- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` hold one engine each, in the same forms: 296, 190 and 239 KB gzipped, against 388 KB for every engine.
 
 > Note: above 500 nodes the default can take a while; use `classic` for speed.
 

@@ -675,7 +675,7 @@ pub struct LayoutOptions {
     pub preset: Preset,
     /// 2D or 3D.
     pub dimensions: Dimensions,
-    /// The type to hide on a lower layer (2.5D).
+    /// The type to hide on a lower layer (2.5D; in 3D one band behind the visible part, cold runs only).
     pub hide: Hide,
     /// With `hide`: the most derived edges (A-X-B through a hidden X) per hidden node; the rest are dropped.
     pub derived_cap: u32,

@@ -94,8 +94,8 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
         });
     }
     let reason = if drawn == options.preset { "" } else { ROUTED };
-    // 2.5D wraps every engine; in 3D the engines still refuse `hide` until the depth bands exist
-    let inner = if options.hide != Hide::None && options.dimensions == Dimensions::Two {
+    // The hidden-type mode wraps every engine, in 2D (2.5D) and in 3D (cold runs)
+    let inner = if options.hide != Hide::None {
         let mut run = hide::create(input, options)?;
         // On a trivial graph every run of the 2.5D mode is placed at create, so its choices can be made here too:
         // the whole graph's layout, the choice of type and the visible part's runs, a handful of `step(0)`s

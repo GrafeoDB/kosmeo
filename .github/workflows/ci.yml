@@ -90,7 +90,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # wasm-bindgen-cli is kept between runs: built from source only when its version changes
+      - uses: actions/cache@v6
+        id: wasm-bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: bash scripts/build-wasm.sh
       - run: node scripts/check-wasm.ts
       # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
@@ -105,17 +112,38 @@ jobs:
           node scripts/check-runner.ts crates/bindings/wasm/pkg/index.js
           node scripts/check-runner.ts crates/bindings/wasm/pkg/js/index.js
           node scripts/check-runner.ts crates/bindings/wasm/pkg/asset/index.js
-      # Native, WASM (inlined and as a file) and the plain-JS build must give the same bytes (design section 11)
+      # The native side of the same-bytes check: its cases and hashes, which the identical job compares per entry
       - run: |
           mkdir -p target/identical
           cargo run --release -p kosmeo-test-graphs --example identical -- target/identical
-          node scripts/check-identical.ts target/identical
-          node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
-          node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js
-          # Each engine entry on the cases of the presets it draws
-          for engine in energy force layered; do
-            node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$engine/kosmeo.js
-          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm-package
+          path: |
+            crates/bindings/wasm/pkg
+            target/identical
+          retention-days: 1
+
+  identical:
+    # Native, WASM (inlined and as a file), the plain-JS build and each engine entry must give the same bytes (design
+    # section 11). One job per entry, in parallel: in a row they took 20 minutes, the plain-JS build 8 of them
+    name: Same bytes (${{ matrix.entry }})
+    runs-on: ubuntu-latest
+    needs: wasm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        entry: [kosmeo.js, js/index.js, asset/index.js, energy/kosmeo.js, force/kosmeo.js, layered/kosmeo.js]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-package
+      - run: node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/${{ matrix.entry }}
 
   python:
     name: Python package (${{ matrix.python }})

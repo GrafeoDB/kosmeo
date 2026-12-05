@@ -8,7 +8,7 @@
     "edges": 67,
     "crossings": 7,
     "overlaps": 0,
-    "ms": 333
+    "ms": 653
   },
   {
     "tile": "classic",
@@ -19,7 +19,7 @@
     "edges": 67,
     "crossings": 30,
     "overlaps": 0,
-    "ms": 6
+    "ms": 11
   },
   {
     "tile": "stress",
@@ -30,7 +30,18 @@
     "edges": 67,
     "crossings": 30,
     "overlaps": 0,
-    "ms": 136
+    "ms": 260
+  },
+  {
+    "tile": "springs",
+    "preset": "springs",
+    "drawnAs": "springs",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": 16,
+    "overlaps": 0,
+    "ms": 639
   },
   {
     "tile": "circle",
@@ -41,7 +52,7 @@
     "edges": 67,
     "crossings": 56,
     "overlaps": 0,
-    "ms": 2
+    "ms": 4
   },
   {
     "tile": "layered",
@@ -52,7 +63,7 @@
     "edges": 67,
     "crossings": 64,
     "overlaps": 0,
-    "ms": 6
+    "ms": 10
   },
   {
     "tile": "focus",
@@ -63,7 +74,7 @@
     "edges": 67,
     "crossings": 16,
     "overlaps": 0,
-    "ms": 272
+    "ms": 438
   },
   {
     "tile": "grouped",
@@ -74,7 +85,7 @@
     "edges": 67,
     "crossings": 131,
     "overlaps": 0,
-    "ms": 658
+    "ms": 1128
   },
   {
     "tile": "multilevel",
@@ -85,7 +96,7 @@
     "edges": 4000,
     "crossings": 194670,
     "overlaps": 413,
-    "ms": 201
+    "ms": 307
   },
   {
     "tile": "tree",
@@ -96,7 +107,7 @@
     "edges": 379,
     "crossings": 0,
     "overlaps": 0,
-    "ms": 33
+    "ms": 56
   },
   {
     "tile": "radial",
@@ -107,7 +118,7 @@
     "edges": 379,
     "crossings": 0,
     "overlaps": 1,
-    "ms": 4
+    "ms": 7
   },
   {
     "tile": "balloon",
@@ -118,18 +129,7 @@
     "edges": 379,
     "crossings": 0,
     "overlaps": 0,
-    "ms": 12
-  },
-  {
-    "tile": "classic-3d",
-    "preset": "classic",
-    "drawnAs": "classic",
-    "graph": "clustered-1000",
-    "nodes": 1000,
-    "edges": 4000,
-    "crossings": null,
-    "overlaps": 0,
-    "ms": 963
+    "ms": 22
   },
   {
     "tile": "hide",
@@ -140,6 +140,105 @@
     "edges": 67,
     "crossings": 0,
     "overlaps": 0,
-    "ms": 439
+    "ms": 742
+  },
+  {
+    "tile": "kosmeo-3d",
+    "preset": "kosmeo",
+    "drawnAs": "kosmeo",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 545
+  },
+  {
+    "tile": "classic-3d",
+    "preset": "classic",
+    "drawnAs": "classic",
+    "graph": "clustered-1000",
+    "nodes": 1000,
+    "edges": 4000,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 1576
+  },
+  {
+    "tile": "ball",
+    "preset": "circle",
+    "drawnAs": "ball",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 5
+  },
+  {
+    "tile": "cone",
+    "preset": "tree",
+    "drawnAs": "cone",
+    "graph": "folders",
+    "nodes": 380,
+    "edges": 379,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 151
+  },
+  {
+    "tile": "stack",
+    "preset": "layered",
+    "drawnAs": "stack",
+    "graph": "folders",
+    "nodes": 380,
+    "edges": 379,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 38
+  },
+  {
+    "tile": "onion",
+    "preset": "radial",
+    "drawnAs": "onion",
+    "graph": "folders",
+    "nodes": 380,
+    "edges": 379,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 93
+  },
+  {
+    "tile": "bubble",
+    "preset": "balloon",
+    "drawnAs": "bubble",
+    "graph": "folders",
+    "nodes": 380,
+    "edges": 379,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 39
+  },
+  {
+    "tile": "orbit",
+    "preset": "focus",
+    "drawnAs": "orbit",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 4
+  },
+  {
+    "tile": "islands",
+    "preset": "grouped",
+    "drawnAs": "islands",
+    "graph": "clustered-1000",
+    "nodes": 1000,
+    "edges": 4000,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 10409
   }
 ]

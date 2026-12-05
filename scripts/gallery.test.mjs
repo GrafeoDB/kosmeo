@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { buildGallery, TILES } from "./gallery.mjs";
+import { buildGallery, oblique, TILES } from "./gallery.mjs";
 
 const dirs = [];
 const temp = () => { const d = mkdtempSync(join(tmpdir(), "gallery-")); dirs.push(d); return d; };
@@ -89,4 +89,16 @@ test("the script holds no colour of its own: every colour comes from the tokens"
   // hex, rgb() and hsl() literals, and quoted CSS colour names
   const colour = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?)\(\s*\d|["'`](white|black|red|green|blue|gray|grey|orange|purple|yellow|teal|navy|silver)["'`]/gi;
   assert.equal(source.match(colour), null);
+});
+
+test("3D is seen from one oblique view: a turn and a tilt, nothing stretched", () => {
+  const centre = [1, 2, 3];
+  for (const q of [[4, 2, 3], [1, 7, 3], [1, 2, -5], [-3, 5, 9]]) {
+    const seen = oblique(q, centre);
+    const length = (v) => Math.hypot(...v);
+    assert.ok(Math.abs(length(seen) - length(q.map((v, k) => v - centre[k]))) < 1e-9, `${q}`);
+  }
+  // straight above the centre stays straight above it, drawn up
+  const [x, y] = oblique([1, 7, 3], centre);
+  assert.ok(Math.abs(x) < 1e-9 && y > 0);
 });

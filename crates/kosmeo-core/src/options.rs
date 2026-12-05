@@ -1408,7 +1408,12 @@ mod tests {
                 Slot::Whole(_) => "a whole number",
                 Slot::Number(_) => "a number",
             };
-            assert_eq!(RANGES[i], format!("{kind} from {low} to {high}"), "{}", TUNING[i].0);
+            assert_eq!(
+                RANGES[i],
+                format!("{kind} from {low} to {high}"),
+                "{}",
+                TUNING[i].0
+            );
         }
     }
 

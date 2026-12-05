@@ -101,7 +101,10 @@ impl Engine for Restarts {
         step.fraction = self.progress().fraction;
         // Settling may have moved on to the next run or kept an earlier one: the energy of what positions() shows
         if let Some(energy) = self.energy() {
-            #[allow(clippy::cast_possible_truncation, reason = "Step carries the energy as f32")]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "Step carries the energy as f32"
+            )]
             {
                 step.energy = energy as f32;
             }
@@ -122,7 +125,8 @@ impl Engine for Restarts {
         };
         let mut result = result.clone();
         // A stop in the first run leaves one run: a plain run, no restarts to report
-        result.chosen.restarts = (self.options.restarts > 1).then_some([self.options.restarts, *kept]);
+        result.chosen.restarts =
+            (self.options.restarts > 1).then_some([self.options.restarts, *kept]);
         result.chosen.budget = self.budget();
         // The kept run may have ended before the stop came
         result.chosen.stopped = self.stopped;

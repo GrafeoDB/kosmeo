@@ -705,11 +705,15 @@ mod tests {
             seed,
             ..LayoutOptions::preset(Preset::Kosmeo)
         };
+        // Each run alone: its work and the energy its last step reports
         let alone: Vec<_> = (0..3)
             .map(|i| {
                 let mut run = create_layout(&input, &options(5 + i, 1)).unwrap();
-                while !run.step(1000).done {}
-                run.result().chosen.budget.unwrap()
+                let mut last = run.step(1000);
+                while !last.done {
+                    last = run.step(1000);
+                }
+                (run.result().chosen.budget.unwrap(), last.energy)
             })
             .collect();
         let mut run = create_layout(&input, &options(5, 3)).unwrap();
@@ -724,11 +728,10 @@ mod tests {
         assert_eq!(result.chosen.restarts, Some([3, 1]));
         assert_eq!(
             result.chosen.budget,
-            Some(alone[0].and(alone[1]).and(alone[2]))
+            Some(alone[0].0.and(alone[1].0).and(alone[2].0))
         );
-        // The last step reports the kept run's energy, as energy() does once every run is in
-        let kept = run.energy().unwrap();
-        assert!((f64::from(last.energy) - kept).abs() <= kept.abs() * 1e-6);
+        // The last step reports the kept run's step energy, as that run alone ends with
+        assert_eq!(last.energy.to_bits(), alone[1].1.to_bits());
         // A stop in a later run keeps the earlier, lower run and still says the run was stopped
         let mut run = create_layout(&input, &options(5, 3)).unwrap();
         while run.progress().fraction < 0.8 {

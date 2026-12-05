@@ -13,8 +13,10 @@ pub(crate) struct Restarts {
     /// The run in progress, counted from 0.
     run: u32,
     current: Box<dyn Engine>,
-    /// The energy, index and result of the best finished run.
-    best: Option<(f64, u32, LayoutResult)>,
+    /// The energy, index and result of the best finished run, and the energy its last step reported.
+    best: Option<(f64, u32, LayoutResult, f32)>,
+    /// The energy the run under way last reported from a step (a run's own, relative to its start): 0 before its first.
+    shown: f32,
     /// The iterations of the finished runs.
     before: u32,
     /// The work of the finished runs, for `chosen.budget`.
@@ -45,6 +47,7 @@ impl Restarts {
             run: 0,
             current,
             best: None,
+            shown: 0.0,
             before: 0,
             spent: None,
             stopped: None,
@@ -63,7 +66,7 @@ impl Restarts {
         while !self.done() && self.current.progress().fraction >= 1.0 {
             let energy = self.current.energy().unwrap_or(f64::INFINITY);
             if self.best.as_ref().is_none_or(|best| energy < best.0) {
-                self.best = Some((energy, self.run, self.current.result()));
+                self.best = Some((energy, self.run, self.current.result(), self.shown));
             }
             self.before = self
                 .before
@@ -80,6 +83,7 @@ impl Restarts {
                     unreachable!("a restart differs from the first run only in its seed")
                 };
                 self.current = next;
+                self.shown = 0.0;
             }
         }
     }
@@ -87,29 +91,20 @@ impl Restarts {
 
 impl Engine for Restarts {
     fn step(&mut self, n: u32) -> Step {
-        let mut step = if self.done() {
-            Step {
-                energy: 0.0,
-                done: true,
-                fraction: 1.0,
-            }
-        } else {
-            self.current.step(n)
-        };
-        self.settle();
-        step.done = self.done();
-        step.fraction = self.progress().fraction;
-        // Settling may have moved on to the next run or kept an earlier one: the energy of what positions() shows
-        if let Some(energy) = self.energy() {
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "Step carries the energy as f32"
-            )]
-            {
-                step.energy = energy as f32;
-            }
+        if !self.done() {
+            self.shown = self.current.step(n).energy;
+            self.settle();
         }
-        step
+        // The step energy of what positions() shows: the run under way (0 when settling just started the next), else the
+        // kept run's last
+        Step {
+            energy: match &self.best {
+                Some(best) if self.done() => best.3,
+                _ => self.shown,
+            },
+            done: self.done(),
+            fraction: self.progress().fraction,
+        }
     }
 
     fn positions(&self) -> &[f32] {
@@ -120,7 +115,7 @@ impl Engine for Restarts {
     }
 
     fn result(&self) -> LayoutResult {
-        let Some((_, kept, result)) = self.best.as_ref().filter(|_| self.done()) else {
+        let Some((_, kept, result, _)) = self.best.as_ref().filter(|_| self.done()) else {
             return self.current.result();
         };
         let mut result = result.clone();

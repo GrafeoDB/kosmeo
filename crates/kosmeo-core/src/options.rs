@@ -1057,6 +1057,43 @@ pub const TUNING: [(&str, f64, f64); 32] = [
     ("captionGap", 0.0, 1000.0),
 ];
 
+/// Each [`TUNING`] key's range as a refusal names it, static so a refused value allocates nothing; a test holds it to
+/// the table.
+const RANGES: [&str; 32] = [
+    "a number from 0 to 100",
+    "a whole number from 1 to 10",
+    "a whole number from 1 to 1000000",
+    "a whole number from 1 to 100000",
+    "a whole number from 1 to 1000",
+    "a number from 0.01 to 100",
+    "a number from 0 to 100",
+    "a number from 0 to 100",
+    "a number from 0.1 to 0.99",
+    "a number from 1.01 to 10",
+    "a number from 0 to 0.5",
+    "a number from 0 to 10",
+    "a number from 1 to 10",
+    "a number from 1 to 100",
+    "a number from 0.01 to 1",
+    "a number from 0.01 to 1",
+    "a number from 1.01 to 10",
+    "a number from 0.01 to 10",
+    "a number from 0 to 100",
+    "a whole number from 1 to 1000",
+    "a number from 0 to 10",
+    "a number from 0 to 10",
+    "a number from 0 to 10",
+    "a number from 0 to 10",
+    "a whole number from 1 to 20000",
+    "a whole number from 0 to 20000",
+    "a number from 0 to 1000000000",
+    "a number from 1 to 90",
+    "a number from 0 to 100",
+    "a number from 0 to 100",
+    "a number from 0.1 to 1000",
+    "a number from 0 to 1000",
+];
+
 /// A key's field, a number or a count.
 enum Slot<'a> {
     Number(&'a mut f64),
@@ -1155,13 +1192,10 @@ impl Tuning {
         if (low..=high).contains(&value) && (!whole || value.fract() == 0.0) {
             Ok(())
         } else {
-            let kind = if whole { "a whole number" } else { "a number" };
-            // Built only for a refused value; the error's text is static, so the few bytes are leaked
-            let range = format!("{kind} from {low} to {high}").leak();
             Err(LayoutError::OptionOutOfRange {
                 option,
                 value,
-                range,
+                range: RANGES[i],
             })
         }
     }
@@ -1364,6 +1398,18 @@ mod tests {
             gone.to_string()
                 .contains("removed: use kosmeo with compactness 1")
         );
+    }
+
+    #[test]
+    fn each_tuning_range_names_its_key_s_bounds_and_kind() {
+        let mut tuning = Tuning::default();
+        for (i, &(_, low, high)) in TUNING.iter().enumerate() {
+            let kind = match tuning.slot(i) {
+                Slot::Whole(_) => "a whole number",
+                Slot::Number(_) => "a number",
+            };
+            assert_eq!(RANGES[i], format!("{kind} from {low} to {high}"), "{}", TUNING[i].0);
+        }
     }
 
     #[test]

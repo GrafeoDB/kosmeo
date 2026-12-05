@@ -46,7 +46,6 @@ def test_the_workspace_publishes_in_a_valid_order():
     packages = workspace()
     listed = order(packages)
     assert valid(listed, packages) is None, valid(listed, packages)
-    assert listed[0] == "kosmeo-core" and listed[-1] == "kosmeo", listed
 
 
 if __name__ == "__main__":

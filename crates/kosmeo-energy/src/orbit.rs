@@ -64,7 +64,8 @@ pub(crate) fn create(
             };
             (p.into_iter().flatten().collect(), at.len(), m, "")
         } else {
-            let (p, rings) = plane(&graph, options, settings.on_ring, radius, length);
+            let reach: Vec<f64> = (0..n).map(|v| boxes.reach(v)).collect();
+            let (p, rings) = plane(&graph, options, settings.on_ring, &reach, length);
             let m = if measured {
                 let pairs = Pairs::of(&graph);
                 measure::measure(
@@ -104,15 +105,15 @@ const BUILT: &str = "focus from 1,000 nodes: rings around the focus node in the 
 
 /// `focus` in the plane, built: the rings of the 2D `focus` (by hops, or by rank `on_ring` apart), each ring in the
 /// angular order of the ring start (each subtree of the breadth-first tree in its parent's wedge). On ring k every
-/// gap between neighbours keeps the start's angle where it has room and is widened to a node's width plus the gap
-/// where it hasn't, the wider gaps taking what that costs; the ring's radius is one spacing past ring k - 1 and at
-/// least its nodes' widths over pi, so the widened gaps fit in a turn. No two nodes overlap. Returns the positions
-/// and the ring count. O(n log n).
+/// gap between neighbours keeps the start's angle where it has room and is widened to a node's width (twice the widest
+/// `reach`, a node's box with its caption) plus the gap where it hasn't, the wider gaps taking what that costs; the
+/// ring's radius is one spacing past ring k - 1 and at least its nodes' widths over pi, so the widened gaps fit in a
+/// turn. No two nodes or captions overlap. Returns the positions and the ring count. O(n log n).
 fn plane(
     graph: &Graph,
     options: &LayoutOptions,
     on_ring: f64,
-    radius: &[f64],
+    reach: &[f64],
     length: f64,
 ) -> (Vec<Point>, usize) {
     let n = graph.node_count();
@@ -127,7 +128,7 @@ fn plane(
     for v in 0..n {
         on[ring[v] as usize].push(v);
     }
-    let width = 2.0 * radius.iter().copied().fold(0.0, f64::max) + NODE_GAP * length;
+    let width = 2.0 * reach.iter().copied().fold(0.0, f64::max) + NODE_GAP * length;
     let spacing = length.max(width);
     let tau = std::f64::consts::TAU;
     let mut p = vec![[0.0; 2]; n];

@@ -77,6 +77,21 @@ impl Boxes {
         let half = radius.max(height / 2.0);
         [at[0] - radius, right, at[1] - half, at[1] + half]
     }
+
+    /// How far node `v`'s box reaches from its centre: its radius, or with a caption the box's farthest corner.
+    pub fn reach(&self, v: usize) -> f64 {
+        let radius = self.radius[v];
+        let [width, height] = self.caption[v];
+        if width <= 0.0 && height <= 0.0 {
+            return radius;
+        }
+        let right = if width > 0.0 {
+            self.caption_gap + width
+        } else {
+            radius
+        };
+        crate::math::hypot(right.max(radius), radius.max(height / 2.0))
+    }
 }
 
 #[cfg(test)]
@@ -99,5 +114,9 @@ mod tests {
         let boxes = Boxes::new(&input, &Tuning::DEFAULT);
         // left at -radius, right at gap + width, half height the larger of radius and half the caption
         assert_eq!(boxes.extent(0, [0.0, 0.0]), [-7.0, 49.0, -10.0, 10.0]);
+        // its reach is the far corner, (49, 10); without a caption, the radius
+        assert!((boxes.reach(0) - crate::math::hypot(49.0, 10.0)).abs() < 1e-9);
+        let plain = Boxes::new(&GraphInput::new(1, vec![]), &Tuning::DEFAULT);
+        assert!((plain.reach(0) - DEFAULT_RADIUS).abs() < f64::EPSILON);
     }
 }

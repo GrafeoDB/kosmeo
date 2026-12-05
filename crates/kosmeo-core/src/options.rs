@@ -1264,7 +1264,9 @@ impl LayoutOptions {
         if let Some([w, h]) = self.frame
             && !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite())
         {
-            return refuse("frame", f64::from(w.min(h)), "finite, above 0, both sides");
+            // The side that fails, as `min` would drop a NaN
+            let bad = if w > 0.0 && w.is_finite() { h } else { w };
+            return refuse("frame", f64::from(bad), "finite, above 0, both sides");
         }
         if !(0.0..=1.0).contains(&self.cluster_separation) {
             return refuse("cluster_separation", self.cluster_separation, "from 0 to 1");
@@ -1433,6 +1435,33 @@ mod tests {
         match options.check() {
             Err(LayoutError::OptionOutOfRange { option, .. }) => Some(option),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn a_refused_frame_reports_the_side_that_fails() {
+        for (frame, bad) in [
+            ([f32::NAN, 100.0], f64::NAN),
+            ([100.0, f32::INFINITY], f64::INFINITY),
+            ([-5.0, 100.0], -5.0),
+        ] {
+            let options = LayoutOptions {
+                frame: Some(frame),
+                ..LayoutOptions::default()
+            };
+            match options.check() {
+                Err(LayoutError::OptionOutOfRange {
+                    option: "frame",
+                    value,
+                    ..
+                }) => {
+                    assert!(
+                        value.to_bits() == bad.to_bits(),
+                        "{frame:?} reported {value}"
+                    );
+                }
+                other => panic!("{frame:?}: {other:?}"),
+            }
         }
     }
 

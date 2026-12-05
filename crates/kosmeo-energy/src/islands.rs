@@ -159,7 +159,8 @@ impl Islands {
     }
 
     /// The groups placed from the runs' positions, `dims` floats per node. Each ball (a disc in 2D) is centred on its
-    /// group's mean, its radius the farthest node's distance plus that node's radius; the group graph's centres are
+    /// group's mean, its radius the farthest node's distance plus that node's radius (in 2D its box's reach, caption
+    /// included); the group graph's centres are
     /// scaled by the least factor that keeps every two balls L apart (O(G^2) for G groups). Centred on the bounding
     /// box. A finished 2D run places each group's result, which clears its overlaps, so the whole is clean too.
     fn place(&self) -> Vec<f64> {
@@ -192,7 +193,13 @@ impl Islands {
                     p[v * d + axis] = x;
                     square += x * x;
                 }
-                reach = reach.max(square.sqrt() + radius[v]);
+                // In the plane a caption reaches past the circle; in space captions are ignored
+                let own = if d == 2 {
+                    self.boxes.reach(v)
+                } else {
+                    radius[v]
+                };
+                reach = reach.max(square.sqrt() + own);
             }
             balls.push(reach);
         }

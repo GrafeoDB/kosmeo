@@ -4,7 +4,7 @@ All notable changes to kosmeo, graph layout for node-link views.
 
 ## [0.2.0] - 2026-12-05
 
-Feature complete (for now) and initial polish
+Layouts release: `focus`, `grouped` and `springs` lay out, seven layouts gain a 3D form, a node drags live and every engine constant is an option. The energy presets give new positions, so hashes pinned on 0.1.x change; `tight` is gone, `spectral`, `compact` and `smooth` are recipes, and `packComponents` with `packGap` is now `pack`. JS `Options` refuse unknown keys and every refusal happens at create, so a misspelled option now throws.
 
 ### Added
 
@@ -12,7 +12,7 @@ Feature complete (for now) and initial polish
 - **`grouped` lays out**: the nodes of one group in a region of their own, the groups taken from `group`, else the node type, else Louvain communities; `chosen.grouped` reports `{ source, groups }` and `groupBounds` one box per group.
 - **`focus` and `grouped` anneal below 1,000 nodes and are built above**: a 300-node layout takes 71 to 280 s natively, most of it in exact crossing counts. From 1,000 nodes to the 20,000-node limit they are built as `orbit` and `islands` are, in the plane (rings placed apart; each group laid out with `classic`, the groups placed apart), in 0.25 s and 2.2 s at 20,000 nodes, with `drawnReason` saying so and about 7 to 10 times `classic`'s crossings.
 - **`springs` lays out**: spring-electrical on the energy engine, every pair repelling and edges pulling short from a spectral start; the classic force-directed look. From `exact_below` nodes it is drawn as `classic`, and with `detail: "full"` it returns `LayoutError::TooLarge` there, as its repel term compares every pair.
-- **Seven layouts have a 3D form**: each is a preset on the same call, by its 3D name or as its 2D preset with `dimensions: 3`, with `edgeLength` as the edge length and `size` as the sphere radius. The forms refuse `frame`, `previous`, `pinned`, `anchor`, `place`, `hide` and a numeric `budget` with `Unsupported`, naming the 3D form.
+- **Seven layouts have a 3D form**: each is a preset on the same call, by its 3D name or as its 2D preset with `dimensions: 3`, with `edgeLength` as the edge length and `size` as the sphere radius. The forms refuse `frame`, `previous`, `pinned`, `anchor`, `place` and a numeric `budget` with `Unsupported`, naming the 3D form.
 - **`ball` lays out in 3D**: the `ball` preset (`circle` with `dimensions: 3`) puts every node on one sphere along a spiral in the circle's ring order, so neighbours in the order stay neighbours.
 - **`cone` lays out in 3D**: the `cone` preset (`tree` in 3D) puts each depth one edge length below the last and its nodes on a ring around the root's axis, spaced as `radial` spaces its rings.
 - **`stack` lays out in 3D**: the `stack` preset (`layered` in 3D) puts each layer on a plane one edge length below the last, its order folded into a square grid, so a layer of w nodes is about sqrt(w) wide.
@@ -30,7 +30,7 @@ Feature complete (for now) and initial polish
 - **Runs report their progress**: `Engine::progress()` gives `fraction` (0 to 1, never falling, exactly 1 once done), `iterations`, `expected_iterations` and the force engine's `level` and `levels`. WASM has `run.progress()`; Python `kosmeo.layout(..., on_progress=fn)` calls `fn(fraction)` after every batch of steps.
 - **`runLayout` runs a layout in slices**: `runLayout(nodeCount, edges, options, { sliceMs, onFrame, frameMs, frames, signal, resumeFrom })`, exported by `kosmeo`, `kosmeo/wasm` and `kosmeo/js`, steps one force iteration or one to 16 annealing moves at a time (sized from the clock), yields every `sliceMs` (6), calls `onFrame({ positions, progress })` at most every `frameMs` (100) and at each level change, and resolves to the same result bytes as a direct run at any slicing. An abort rejects with an `AbortError`, `resumeFrom` restarts `classic` from the shown positions within `moveKind` `"change"`'s cap, and the run is freed on done, abort and error.
 - **`kosmeo/asset` loads the module as a file**: the WASM build with `kosmeo_bg.wasm` beside its glue, fetched by `init()` with `WebAssembly.instantiateStreaming` (falling back to `arrayBuffer()` where the server's MIME type is not `application/wasm`), instead of decoding about 1 MB of inlined base64. It exports the same API as `kosmeo/wasm`, `runLayout` included, and gives the same bytes.
-- **Engine entries load one engine each**: `kosmeo/energy` (the energy presets plus `classic` and `multilevel`, 313 KB gzipped), `kosmeo/force` (200 KB) and `kosmeo/layered` (243 KB), against 406 KB for `kosmeo`, each with `/wasm`, `/asset` and `/js` forms. A preset of another engine throws `EngineNotEnabled` naming the entry that draws it, and `entryOf(name)` from `kosmeo/entries` names it ahead.
+- **Engine entries load one engine each**: `kosmeo/energy` (the energy presets plus `classic` and `multilevel`, 314 KB gzipped), `kosmeo/force` (201 KB) and `kosmeo/layered` (244 KB), against 407 KB for `kosmeo`, each with `/wasm`, `/asset` and `/js` forms. A preset of another engine throws `EngineNotEnabled` naming the entry that draws it, and `entryOf(name)` from `kosmeo/entries` names it ahead.
 - **`mainNode` is an option of the bindings**: WASM `mainNode` and Python `main_node` set the middle of `focus` and the root of the tree layouts.
 - **`ringWeight` and `groupWeight` set the `focus` and `grouped` terms**: Rust `ring_weight` and `group_weight`, WASM and Python alike, finite and at least 0; unset, they keep 50,000 and 10,000,000 and the same positions.
 - **`grouped` reports each node's group**: `LayoutResult::group`, WASM `result.group` (a `Uint32Array`) and Python `group` give the index of the node's box in `groupBounds`; `None` or `null` for the other presets.
@@ -86,6 +86,11 @@ Feature complete (for now) and initial polish
 - **Large force layouts stop at the work budget**: `classic` and `multilevel` plan `"auto"` across their levels, coarse levels first, so a run that fits the budget keeps its positions (9,001 nodes at 4 edges per node fit) and a 20,000-node graph ends at about 92,000,000 evaluations instead of running every level to its cap. A large numeric `budget` restores the old behaviour.
 - **Every refusal happens at create**: `step` and `result` never fail for a run that started; a sweep of accepted option sets on every preset checks it in the tests and in `check-options.ts`.
 
+- **A hidden type that nothing carries is refused**: `hide: { node: X }` (or `edge`) where no node (or edge) has type `X` throws `InvalidOption` naming `X`; it hid nothing before.
+- **Type indices past `types` are refused**: with `types` given, a `nodeType` or `edgeType` value past its last name throws `OptionOutOfRange` (Python `node_types`, `edge_types`).
+- **A 3D name with `dimensions: 2` is refused**: `preset: "ball"` with `dimensions: 2` throws `Unsupported` naming `dimensions` and `ball`, where it drew the 2D form; unset, a 3D name still implies 3.
+- **Rust 1.99.1 builds kosmeo**: `rust-version` is 1.99.1, down from 1.100.0.
+
 ### Removed
 
 - **`tight` is gone**: `kosmeo` with `compactness: 1` gives the same look.
@@ -108,6 +113,13 @@ Feature complete (for now) and initial polish
 - **`runLayout` reads `resumeFrom: null` as no resume**: before, `null` dropped the caller's `previous` and `pinned` (and `place: "new"` was refused). A `sliceMs` that is not a finite number now rejects with `InvalidOption`.
 - **`kosmeo_energy::create_with` refuses unsafe `focus` and `grouped` settings**: a group region that is not a finite number above 0, or a gap below 0 or not finite, is refused with `OptionOutOfRange` (it blew the energy up during the run), and graphs over 999 nodes are refused with `TooLarge` when focus or group settings are set on another preset.
 - **`isKosmeoError` requires a `detail` object**: an error-like object without one is no longer taken for a `KosmeoError`.
+- **A refused `frame` names the side that fails**: a `frameWidth` of `NaN` or an infinite `frameHeight` reported the other side's value.
+- **An unknown `tuning` key is named**: the error's message and `detail.key` (Python `detail["option"]`) name it, where it gave only the value.
+- **Captions keep built `focus` and `grouped` apart**: from 1,000 nodes the rings and the groups are spaced by each node's box, caption included, so a caption no longer overlaps its neighbour or the next group (`focus` at 1,200 nodes with captions 80 wide: 213 overlaps to 0); layouts without captions are unchanged.
+- **Built `grouped` checks its region and gap**: from 1,000 nodes and in 3D, a region or gap off its range is `OptionOutOfRange`, as below 1,000.
+- **The result's tail pull stays within `resultBudget`**: it is paid from the projection's share instead of a budget of its own, in 2D and 3D, and its check count no longer wraps on wasm32 for a hub of high degree.
+- **`hide: "auto"` in 3D with a given start chooses in 2D**: the start's x and y seed the 2D layout the choice is made on; it fell back to the front view.
+- **`kosmeo_core::grid3::Grid3` has no `Default`**: the derived one panicked on first use; use `Grid3::new`.
 
 ## [0.1.5] - 2026-12-03
 

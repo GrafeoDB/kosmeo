@@ -275,6 +275,17 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
                     // refuses the graph in 2D, on the 3D layout's front view
                     let plane = LayoutOptions {
                         dimensions: Dimensions::Two,
+                        // A start given in 3D, seen from the front: its x and y
+                        start: match &base.start {
+                            Start::Given(flat) => Start::Given(
+                                flat.as_chunks::<3>()
+                                    .0
+                                    .iter()
+                                    .flat_map(|q| [q[0], q[1]])
+                                    .collect(),
+                            ),
+                            other => other.clone(),
+                        },
                         ..base.clone()
                     };
                     let first = space
@@ -1628,6 +1639,16 @@ mod tests {
         }
         assert_eq!(space.drawn_reason, CHOSEN_IN_2D);
         assert_eq!(space.positions.len(), 180);
+        // A start given in 3D: the choice is still made in 2D, from its x and y
+        let given = crate::layout(
+            &input,
+            &LayoutOptions {
+                start: Start::Given(space.positions.clone()),
+                ..options.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(given.drawn_reason, CHOSEN_IN_2D);
         // An open view is refused in 3D: cold runs only
         let open = LayoutOptions {
             previous: Some(space.positions.clone()),

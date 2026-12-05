@@ -48,6 +48,27 @@ def test_hide_names_are_checked():
         kosmeo.layout(4, EDGES, "classic", types=["Person"], hide={"node": "Place"})
     with pytest.raises(ValueError, match="hide is"):
         kosmeo.layout(4, EDGES, "classic", hide="sometimes")
+    # a type nothing carries would hide nothing: a typo, refused
+    with pytest.raises(ValueError, match='no node has type "Knows"'):
+        kosmeo.layout(
+            4,
+            EDGES,
+            "classic",
+            types=["Person", "Knows"],
+            node_types=[0] * 4,
+            hide={"node": "Knows"},
+        )
+    with pytest.raises(ValueError) as past:
+        kosmeo.layout(4, EDGES, "classic", types=["Person", "Knows"], node_types=[0, 0, 0, 2])
+    assert coded(past)[0] == "OptionOutOfRange"
+    assert coded(past)[1]["option"] == "node_types"
+
+
+def test_a_3d_name_with_dimensions_2_is_refused():
+    with pytest.raises(NotImplementedError) as refused:
+        kosmeo.layout(4, EDGES, "ball", dimensions=2)
+    assert coded(refused) == ("Unsupported", {"option": "dimensions", "layout": "ball"})
+    assert len(kosmeo.layout(4, EDGES, "ball")["positions"]) == 4
 
 
 def test_groups_and_dimensions_are_checked():
@@ -162,7 +183,9 @@ def test_tuning_and_restarts_are_echoed_only_when_set():
     assert coded(off_range)[1]["option"] == "drag_hops"
     with pytest.raises(ValueError) as unknown:
         kosmeo.layout(4, EDGES, "classic", tuning={"nope": 1})
-    assert coded(unknown)[1]["option"] == "tuning"
+    # the unknown key is named, not only its value
+    assert coded(unknown)[1]["option"] == "nope"
+    assert "`nope`" in str(unknown.value)
     ring = [(v, (v + 1) % 30) for v in range(30)]
     kept = kosmeo.layout(30, ring, "kosmeo", restarts=2, steps_per_node=20)
     assert kept["chosen"]["restarts"]["runs"] == 2

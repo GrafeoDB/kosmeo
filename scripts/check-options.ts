@@ -92,6 +92,46 @@ expect(
   }, /no type named/),
 );
 expect(
+  "a type no node carries is refused, as a typo would hide nothing",
+  throws(() => {
+    const options = typed();
+    options.hide = { node: "Knows" };
+    new Layout(4, edges, options);
+  }, /no node has type "Knows"/),
+);
+expect(
+  "a node type past the names in types is refused",
+  throws(() => {
+    const options = typed();
+    options.nodeType = new Uint32Array([0, 0, 0, 2]);
+    new Layout(4, edges, options);
+  }, /`nodeType` is 2; it must be an index into types/),
+);
+{
+  const options = new Options();
+  options.preset = "ball";
+  options.dimensions = 2;
+  let refused: any = null;
+  try {
+    new Layout(4, edges, options);
+  } catch (error) {
+    refused = error;
+  }
+  expect(
+    "a 3D name with dimensions 2 is Unsupported, naming both",
+    refused?.code === "Unsupported" && refused.detail.option === "dimensions" && refused.detail.layout === "ball",
+  );
+  options.tuning = { dragHops: 2, nope: 1 };
+  options.dimensions = 3;
+  refused = null;
+  try {
+    new Layout(4, edges, options);
+  } catch (error) {
+    refused = error;
+  }
+  expect("an unknown tuning key is named", refused?.code === "OptionOutOfRange" && refused.detail.key === "nope" && /"nope"/.test(refused.message));
+}
+expect(
   "dimensions other than 2 or 3 are refused",
   throws(() => {
     const options = new Options();

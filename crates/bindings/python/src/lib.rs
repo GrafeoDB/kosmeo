@@ -99,21 +99,22 @@ fn tuning_of(by_name: Option<BTreeMap<String, f64>>) -> PyResult<Tuning> {
     let mut tuning = Tuning::default();
     for (name, value) in by_name.unwrap_or_default() {
         let key = camel(&name);
-        // The table's names are camelCase; Python reports the snake_case name it was given
+        // The table's names are camelCase; Python reports the snake_case name it was given, and names an unknown key
+        // where the core reports only `tuning`
         tuning.set(&key, value).map_err(|error| {
             let mut fields = error.fields();
             for (field, text) in &mut fields {
                 if let ("option", Field::Text(option)) = (*field, text)
-                    && *option == key
+                    && (*option == key || *option == "tuning")
                 {
                     option.clone_from(&name);
                 }
             }
-            coded(
-                PyValueError::new_err(error.to_string().replace(&key, &name)),
-                error.code(),
-                &fields,
-            )
+            let text = error
+                .to_string()
+                .replace(&key, &name)
+                .replace("`tuning`", &format!("`{name}`"));
+            coded(PyValueError::new_err(text), error.code(), &fields)
         })?;
     }
     Ok(tuning)
@@ -216,7 +217,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// `layering` (`layered` and `stack`): `"auto"` (the default: `"breadth"` when more than a tenth of the edges close
 /// cycles, else `"longest-path"`), `"longest-path"` or `"breadth"`, reported in `chosen["layering"]`.
 /// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
-/// into them), `group` (per node, for `grouped`). `hide` (2.5D, and in 3D one band behind): `None`, `"auto"` or `{"node": name, "edge": name}`;
+/// into them), `group` (per node, for `grouped`). `hide` (2.5D; in 3D one band behind, on cold runs only: with `previous` it is `Unsupported`): `None`, `"auto"` or `{"node": name, "edge": name}`;
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
 /// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `"auto"` by default, always banded past 4:1; `chosen["subtree_rows"]["reason"]` is `"wide"`, `"auto"` or `"on"`) with `band_width`, `detail`
 /// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
@@ -323,7 +324,19 @@ fn layout_graph<'py>(
     on_progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let types = types.unwrap_or_default();
-    let hide = hide_of(hide, &types)?;
+    // With names, every type index names one of them
+    if !types.is_empty() {
+        for (option, given) in [("node_types", &node_types), ("edge_types", &edge_types)] {
+            if let Some(&t) = given.iter().flatten().find(|&&t| t as usize >= types.len()) {
+                return Err(to_py(LayoutError::OptionOutOfRange {
+                    option,
+                    value: f64::from(t),
+                    range: "an index into types",
+                }));
+            }
+        }
+    }
+    let hide = hide_of(hide, &types, [node_types.as_deref(), edge_types.as_deref()])?;
     let input = GraphInput {
         caption: captions.map(|c| pairs::<f32>(c, "captions")).transpose()?,
         edge_type: edge_types,
@@ -385,6 +398,13 @@ fn layout_graph<'py>(
             .unwrap_or(defaults.layering),
         dimensions: match dimensions {
             None => defaults.dimensions,
+            // A 3D name is a 3D layout: `dimensions=2` contradicts it
+            Some(2) if defaults.dimensions == Dimensions::Three => {
+                return Err(to_py(LayoutError::Unsupported {
+                    option: "dimensions",
+                    layout: defaults.preset.name_in(Dimensions::Three),
+                }));
+            }
             Some(2) => Dimensions::Two,
             Some(3) => Dimensions::Three,
             Some(_) => return Err(invalid("dimensions", "dimensions is 2 or 3".to_owned())),
@@ -696,8 +716,13 @@ fn switch_of(value: Option<&Bound<'_, PyAny>>, option: &'static str) -> PyResult
     Switch::parse(option, &text).map_err(to_py)
 }
 
-/// `hide` as the engine takes it: `None`, `"auto"`, or a dict of type names resolved through `types`.
-fn hide_of(value: Option<&Bound<'_, PyAny>>, types: &[String]) -> PyResult<Hide> {
+/// `hide` as the engine takes it: `None`, `"auto"`, or a dict of type names resolved through `types`, each carried by
+/// some node or edge of `typed` (the node types, the edge types).
+fn hide_of(
+    value: Option<&Bound<'_, PyAny>>,
+    types: &[String],
+    typed: [Option<&[u32]>; 2],
+) -> PyResult<Hide> {
     let Some(value) = value.filter(|v| !v.is_none()) else {
         return Ok(Hide::None);
     };
@@ -728,6 +753,18 @@ fn hide_of(value: Option<&Bound<'_, PyAny>>, types: &[String]) -> PyResult<Hide>
                             "hide",
                             format!("hide.{key}: no type named {name:?} in types"),
                         )
+                    })
+                    .and_then(|at| {
+                        // A type nothing carries would hide nothing: most likely a typo
+                        let carried = typed[usize::from(key == "edge")];
+                        if carried.is_some_and(|all| all.contains(&at)) {
+                            Ok(at)
+                        } else {
+                            Err(invalid(
+                                "hide",
+                                format!("hide.{key}: no {key} has type {name:?}"),
+                            ))
+                        }
                     })
             })
             .transpose()

@@ -181,6 +181,47 @@ const guarded = (Raw) => {
   }
   return Options;
 };
+// The module's static text for a hidden type nothing carries (UNCARRIED in kosmeo-wasm), rethrown naming the type
+const UNCARRIED = "hide names a type that no node or edge carries";
+// A Layout that names what the module leaves out of its message: an unknown tuning key (the module reports only its
+// value, so each key is tried on its own) and a hidden type nothing carries
+const naming = (Raw, Options) =>
+  class Layout extends Raw {
+    constructor(nodeCount, edges, options) {
+      try {
+        super(nodeCount, edges, options);
+      } catch (e) {
+        if (e?.message === UNCARRIED) {
+          for (const key of ["node", "edge"]) {
+            const name = options.hide?.[key];
+            const typed = key === "node" ? options.nodeType : options.edgeType;
+            if (name != null && !typed?.includes(options.types.indexOf(name))) {
+              e.message = `hide.${key}: no ${key} has type ${JSON.stringify(name)}`;
+              e.detail.type = name;
+              break;
+            }
+          }
+        }
+        const keys = e?.code === "OptionOutOfRange" && e.detail?.option === "tuning" ? Object.entries(options.tuning) : [];
+        for (const [key, value] of keys) {
+          const probe = new Options();
+          try {
+            probe.tuning = { [key]: value };
+            new Raw(1, [], probe).free();
+          } catch (alone) {
+            if (alone?.detail?.option === "tuning") {
+              e.message = `unknown tuning key ${JSON.stringify(key)}; see the tuning table for the names`;
+              e.detail.key = key;
+              break;
+            }
+          } finally {
+            probe.free();
+          }
+        }
+        throw e;
+      }
+    }
+  };
 """
 )
 
@@ -255,14 +296,15 @@ export function runLayout(
 (js / "index.js").write_text(
     """// The plain-JavaScript build of kosmeo (wasm2js), for pages that refuse WebAssembly: the same API and the same
 // bytes as the WASM build, about 1.8 times slower. init() resolves at once; there is no module to instantiate.
-import { Layout, Options as Raw } from "./kosmeo.js";
+import { Layout as RawLayout, Options as Raw } from "./kosmeo.js";
 import { runner } from "../runner.js";
-export { Layout, LayoutResult, presetDials, layoutName, presetNames } from "./kosmeo.js";
+export { LayoutResult, presetDials, layoutName, presetNames } from "./kosmeo.js";
 
 export default async function init() {}
 """
     + GUARD
     + """export const Options = guarded(Raw);
+export const Layout = naming(RawLayout, Options);
 export const runLayout = runner(() => Layout);
 """
     + IS_KOSMEO_ERROR,
@@ -283,13 +325,14 @@ def wasm_entry(path: Path, about: str, runner: str) -> None:
     """A WASM entry over the glue beside it: the glue's API, with an Options that refuses a wrong type."""
     path.write_text(
         f"""// {about}
-import {{ Layout, Options as Raw }} from "./kosmeo.js";
+import {{ Layout as RawLayout, Options as Raw }} from "./kosmeo.js";
 import {{ runner }} from "{runner}";
 export * from "./kosmeo.js";
 export {{ default }} from "./kosmeo.js";
 """
         + GUARD
         + """export const Options = guarded(Raw);
+export const Layout = naming(RawLayout, Options);
 // Like the classes, it needs init() to have resolved
 export const runLayout = runner(() => Layout);
 """

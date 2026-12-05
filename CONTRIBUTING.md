@@ -2,7 +2,7 @@
 
 ## Setup
 
-- **Rust:** the toolchain is pinned in `rust-toolchain.toml` (1.100.0); rustup installs it on your first build.
+- **Rust:** the toolchain is pinned in `rust-toolchain.toml` (1.100.0); rustup installs it on your first build. The oldest supported is 1.99.1 (`rust-version`), which CI tests too.
 - **WASM:** `rustup target add wasm32-unknown-unknown` and `cargo install wasm-bindgen-cli --version 0.2.130 --locked`.
 - **Plain-JS build:** Node.js with `npx`. `scripts/build-wasm.sh` runs binaryen's `wasm-opt` and `wasm2js` from npm, pinned to `binaryen@132.0.0`; it is a build-time tool only, never a dependency of the package.
 - **Python bindings:** `uv tool install maturin`, then `uv venv` and `maturin develop --uv` in `crates/bindings/python`.

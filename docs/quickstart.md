@@ -101,10 +101,10 @@ Each engine also has an entry of its own, so a page loads only the engine it dra
 
 | Entry | Draws | Module, gzipped |
 | --- | --- | --- |
-| `kosmeo` | every preset | 392 KB |
-| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"`, `kosmeo` and `stress`) switch to from 1,000 nodes | 300 KB |
-| `kosmeo/force` | `classic`, `multilevel` | 190 KB |
-| `kosmeo/layered` | `layered`, `tree`, `radial`, `balloon`, `circle` | 239 KB |
+| `kosmeo` | every preset | 407 KB |
+| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"`, `kosmeo` and `stress`) switch to from the lower of `exactBelow` (1,000 unless set) and 5,000 nodes | 314 KB |
+| `kosmeo/force` | `classic`, `multilevel` | 201 KB |
+| `kosmeo/layered` | `layered`, `tree`, `radial`, `balloon`, `circle` | 244 KB |
 
 The 3D names follow their 2D preset. A preset of another engine throws a `KosmeoError` with code `EngineNotEnabled` whose message names the entry to import, and `presetNames()` lists only the entry's presets. `entryOf(name)` from `kosmeo/entries` (plain JavaScript, no module) gives `"energy"`, `"force"` or `"layered"` for a preset or 3D name, for code that imports an entry per layout.
 
@@ -131,8 +131,9 @@ Bad input is refused when the layout starts, with the index and lengths involved
 Each error has a stable code, the variant's name (`error.code()` in Rust). In JavaScript the `Layout` constructor throws a `KosmeoError` with `code` and `detail`:
 
 ```js
-import { isKosmeoError, Layout } from "kosmeo";
+import init, { isKosmeoError, Layout } from "kosmeo";
 
+await init(); // the classes are bound once init() resolves
 try {
   new Layout(nodeCount, edges, options);
 } catch (e) {

@@ -170,8 +170,8 @@ impl Scene3 {
             ball: 0.0,
             unit: edge_length,
             reach,
-            nodes: Grid3::default(),
-            lines: Grid3::default(),
+            nodes: Grid3::new(1.0, 0),
+            lines: Grid3::new(1.0, 0),
         };
         scene.reset(p);
         scene
@@ -857,7 +857,7 @@ impl Annealing3 {
             prepared.tuning.delta_node_edge * self.scene.edge_length,
             prepared.tuning.delta_edge_edge * self.scene.edge_length,
         ];
-        pull_tail(&mut p, prepared, gaps, &mut Budget::new(self.result_budget));
+        pull_tail(&mut p, prepared, gaps, &mut moving);
         separate_spheres(
             &mut p,
             radius,

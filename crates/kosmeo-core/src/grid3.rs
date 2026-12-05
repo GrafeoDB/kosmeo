@@ -1,6 +1,6 @@
 //! A grid of cubes for 3D proximity: points and segments filed in the cells they pass through, and queries for every
 //! item that may come within a reach of a point or a segment. A segment is filed at samples half a cell apart (every
-//! point of it within a quarter cell of one), and a query looks at the cells around its own samples as far as the
+//! point of it within a quarter cell of one, for segments up to 500,000 cells long), and a query looks at the cells around its own samples as far as the
 //! reach and both quarters take it, so it finds every item within the reach. The cells hash into a fixed table of
 //! buckets, each entry keeping its cell, so results are in id order whatever shares a bucket.
 
@@ -9,7 +9,7 @@ use crate::measure3::Point3;
 type Key = [i64; 3];
 
 /// Items in cubes `cell` wide.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Grid3 {
     cell: f64,
     /// Per bucket, the items filed there and the cell each is filed in.
@@ -53,6 +53,8 @@ impl Grid3 {
     }
 
     /// The cells the segment `a`-`b` is filed in: its samples half a cell apart, both ends included, each cell once.
+    /// At most a million samples, so a segment past 500,000 cells (a broken layout) costs no more than that; its
+    /// samples are then farther apart, and a query can miss an item near it.
     /// Along a straight segment the cells only ever step forward along each axis, by at most one, so a cell never
     /// comes back.
     fn path(&self, a: &Point3, b: &Point3, mut each: impl FnMut(Key)) {

@@ -113,20 +113,9 @@ pub fn create_with(
             limit: exact.saturating_sub(1),
         });
     }
-    // `orbit` is placed at create and `islands` steps `classic` runs (spec 3b, 2.7, 2.8), in 3D and as the built 2D
-    // forms; `kosmeo`, `stress` and `springs` anneal their own energy in space
-    if space || built {
-        return match options.preset {
-            Preset::Focus => orbit::create(input, options, &settings.focus.unwrap_or_default()),
-            Preset::Grouped => {
-                islands::create(input, options, &settings.grouped.unwrap_or_default())
-            }
-            _ => space::create(input, options, &settings),
-        };
-    }
     if let Some(grouped) = &settings.grouped {
         // The group term divides by the region (a region of 0 makes its energy infinite or NaN), and a gap must be a
-        // distance
+        // distance; checked before the built forms too
         let out = |option, value, range| LayoutError::OptionOutOfRange {
             option,
             value,
@@ -138,6 +127,17 @@ pub fn create_with(
         if !(grouped.gap.is_finite() && grouped.gap >= 0.0) {
             return Err(out("gap", grouped.gap, "a finite number, 0 or more"));
         }
+    }
+    // `orbit` is placed at create and `islands` steps `classic` runs (spec 3b, 2.7, 2.8), in 3D and as the built 2D
+    // forms; `kosmeo`, `stress` and `springs` anneal their own energy in space
+    if space || built {
+        return match options.preset {
+            Preset::Focus => orbit::create(input, options, &settings.focus.unwrap_or_default()),
+            Preset::Grouped => {
+                islands::create(input, options, &settings.grouped.unwrap_or_default())
+            }
+            _ => space::create(input, options, &settings),
+        };
     }
     let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
     let prepared = Prepared::exact_below(input, exact_below, &options.tuning);

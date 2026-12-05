@@ -320,10 +320,11 @@ pub fn clutter(
 
 /// Measures a 3D layout at `p`: the view crossings, their separation in depth and the thickness, sphere overlaps (in
 /// `node_overlaps`), the clutter in space at `gaps`, the plane measures' edge clearance and edge gap (`node_edge`,
-/// `edge_edge`, see [`clutter`]),
-/// stress and the edge lengths as the plane measures take them (lengths in units of `edge_length`). The plane-only
-/// measures (crossings, angles, areas, captions) stay at their empty values: no edges cross in space. Spends `budget` on the overlaps and the view; once it runs out the view's counts are extrapolated
-/// from the share of edge pairs covered and [`Measures::partial`] is set.
+/// `edge_edge`, see [`clutter`]), stress and the edge lengths as the plane measures take them (lengths in units of
+/// `edge_length`). The plane-only measures (crossings, angles, areas, captions) stay at their empty values: no edges
+/// cross in space. Spends `budget` on the overlaps, the clutter and the view; once it runs out the clutter counts are
+/// lower bounds, the view's counts are extrapolated from the share of edge pairs covered, and [`Measures::partial`] is
+/// set.
 pub fn measure(
     p: &[Point3],
     graph: &Graph,

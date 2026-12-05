@@ -792,7 +792,7 @@ impl Annealing {
                         &prepared.edges,
                         boxes,
                         &prepared.tuning,
-                        &mut Budget::new(self.result_budget),
+                        &mut moving,
                     );
                 }
                 project(&mut p, graph, boxes, None, &vec![false; n], &mut moving);

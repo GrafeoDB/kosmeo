@@ -693,8 +693,16 @@ pub fn preset_names() -> JsValue {
     json_parse(&format!("[{}]", items.join(",")))
 }
 
-/// `hide` as the engine takes it: the names resolved through `types`.
-fn hide_of(value: &JsValue, types: Option<&[String]>) -> Result<Hide, KosmeoError> {
+/// The refusal of a hidden type that no node or edge carries; `build_js.py` matches it to name the type.
+const UNCARRIED: &str = "hide names a type that no node or edge carries";
+
+/// `hide` as the engine takes it: the names resolved through `types`, each carried by some node or edge of `typed`
+/// (the node types, the edge types).
+fn hide_of(
+    value: &JsValue,
+    types: Option<&[String]>,
+    typed: [Option<&[u32]>; 2],
+) -> Result<Hide, KosmeoError> {
     let wrong = || {
         KosmeoError::invalid(
             "hide",
@@ -726,9 +734,13 @@ fn hide_of(value: &JsValue, types: Option<&[String]>) -> Result<Hide, KosmeoErro
                     &format!("hide.{key}: no type named {name:?} in types"),
                 )
             })?;
-        Ok(Some(u32::try_from(at).map_err(|_| {
-            KosmeoError::invalid("types", "too many types")
-        })?))
+        let at = u32::try_from(at).map_err(|_| KosmeoError::invalid("types", "too many types"))?;
+        // A type nothing carries would hide nothing: most likely a typo. A static text, which the JS entries rethrow
+        // naming the type (no format! here, for the module's size)
+        if !typed[usize::from(key == "edge")].is_some_and(|all| all.contains(&at)) {
+            return Err(KosmeoError::invalid("hide", UNCARRIED));
+        }
+        Ok(Some(at))
     };
     match (index("node")?, index("edge")?) {
         (None, None) => Ok(Hide::None),
@@ -821,7 +833,27 @@ impl Layout {
                 "edges are pairs: an even number of values",
             ));
         }
-        let hide = hide_of(&given.hide, given.types.as_deref())?;
+        // With names, every type index names one of them
+        if let Some(types) = &given.types {
+            for (option, typed) in [
+                ("nodeType", &given.node_type),
+                ("edgeType", &given.edge_type),
+            ] {
+                if let Some(&t) = typed.iter().flatten().find(|&&t| t as usize >= types.len()) {
+                    return Err(LayoutError::OptionOutOfRange {
+                        option,
+                        value: f64::from(t),
+                        range: "an index into types",
+                    }
+                    .into());
+                }
+            }
+        }
+        let hide = hide_of(
+            &given.hide,
+            given.types.as_deref(),
+            [given.node_type.as_deref(), given.edge_type.as_deref()],
+        )?;
         let input = GraphInput {
             caption: pairs(given.captions, "captions")?,
             size: given.size,
@@ -834,6 +866,14 @@ impl Layout {
         let defaults = named(given.preset.as_deref(), given.engine.as_deref())?;
         let dimensions = match given.dimensions {
             None => defaults.dimensions,
+            // A 3D name is a 3D layout: `dimensions: 2` contradicts it
+            Some(2) if defaults.dimensions == Dimensions::Three => {
+                return Err(LayoutError::Unsupported {
+                    option: "dimensions",
+                    layout: defaults.preset.name_in(Dimensions::Three),
+                }
+                .into());
+            }
             Some(2) => Dimensions::Two,
             Some(3) => Dimensions::Three,
             Some(_) => return Err(KosmeoError::invalid("dimensions", "dimensions is 2 or 3")),

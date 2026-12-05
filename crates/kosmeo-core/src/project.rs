@@ -329,7 +329,11 @@ pub fn pull_tail(
 /// The checks one far node's tries in [`pull_tail`] take: two spots of [`TAIL_STEPS`] each, every node and edge
 /// against the node and each of its `degree` edges.
 pub fn tail_checks(nodes: usize, edges: usize, degree: usize) -> u64 {
-    u64::try_from(2 * TAIL_STEPS.len() * (nodes + edges) * (1 + degree)).unwrap_or(u64::MAX)
+    // In u64: the usize product overflows on wasm32 (20,000 nodes, 200,000 edges, a hub of degree 20,000)
+    let wide = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
+    wide(2 * TAIL_STEPS.len())
+        .saturating_mul(wide(nodes).saturating_add(wide(edges)))
+        .saturating_mul(wide(degree).saturating_add(1))
 }
 
 /// The crossings node `v`'s own edges (to `ends`) make with the others, with `v` at `q`.
@@ -854,6 +858,14 @@ mod tests {
     use super::*;
     use crate::input::GraphInput;
     use crate::measure::{crossings, hard_overlaps};
+
+    #[test]
+    fn tail_checks_saturate_instead_of_overflowing() {
+        assert_eq!(tail_checks(1, 2, 3), 8 * 3 * 4);
+        // 8 * 220,000 * 20,001 is past u32, the usize of wasm32
+        assert_eq!(tail_checks(20_000, 200_000, 20_000), 8 * 220_000 * 20_001);
+        assert_eq!(tail_checks(usize::MAX, usize::MAX, usize::MAX), u64::MAX);
+    }
 
     /// The passes as they were before the grid: every pair checked. The reference the grid must equal.
     mod reference {

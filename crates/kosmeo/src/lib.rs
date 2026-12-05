@@ -568,6 +568,7 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn drag_is_reported_at_create_and_refused_where_it_isnt_built() {
         let ring = |n: u32| GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
@@ -625,6 +626,7 @@ mod tests {
         check(hidden, 60, false);
     }
 
+    #[cfg(feature = "energy")]
     #[test]
     fn restarts_keep_the_run_of_lowest_energy_and_refuse_off_the_annealing() {
         let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
@@ -750,6 +752,7 @@ mod tests {
         assert!(first.chosen.stopped.is_some());
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn every_tuning_key_changes_the_layout_where_it_acts() {
         let edges = kosmeo_test_graphs::gnm(60, 120);
@@ -1202,6 +1205,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn chosen_goals_report_what_the_drawing_layout_does_with_them() {
         let n = 30;
@@ -1274,6 +1278,7 @@ mod tests {
         assert_eq!(goals(LayoutOptions::preset(Preset::Tree)), Goals::default());
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn a_fixed_goal_is_met_where_it_can_be_measured() {
         // The random graphs have cycles; the random trees are forests, where more is claimed
@@ -1341,6 +1346,7 @@ mod tests {
     }
 
     /// Random trees, the sizes of [`fifteen_graphs`]: each node after the first joined to an earlier one.
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     fn fifteen_trees() -> impl Iterator<Item = GraphInput> {
         [30, 40, 60, 80, 120].into_iter().flat_map(|n| {
             (1..=3_u64).map(move |seed| {
@@ -1359,6 +1365,7 @@ mod tests {
     }
 
     /// Random graphs (an LCG), `n` nodes and `m` edges, no loops.
+    #[cfg(feature = "layered")]
     fn scrambled(n: u32, m: u32, seed: u64) -> GraphInput {
         let mut x = seed;
         let mut next = |bound: u32| {
@@ -1377,6 +1384,7 @@ mod tests {
     }
 
     /// The bounding box's area (2D) or volume (3D) per node.
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     fn spread(p: &[f32], dimensions: Dimensions) -> f64 {
         let d = if dimensions == Dimensions::Three {
             3
@@ -1393,12 +1401,14 @@ mod tests {
     }
 
     /// Five sizes from 30 to 120 nodes, three seeds each.
+    #[cfg(feature = "layered")]
     fn fifteen_graphs() -> impl Iterator<Item = GraphInput> {
         [(30, 45), (40, 70), (60, 90), (80, 160), (120, 200)]
             .into_iter()
             .flat_map(|(n, m)| (1..=3).map(move |seed| scrambled(n, m, seed)))
     }
 
+    #[cfg(feature = "layered")]
     #[test]
     fn the_cross_dial_lowers_layered_crossings_on_most_graphs() {
         let crossings: Vec<[u32; 3]> = fifteen_graphs()
@@ -1419,6 +1429,7 @@ mod tests {
         assert!(fewer >= 12, "{fewer} of 15: {crossings:?}");
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn compactness_shrinks_every_layout_that_honours_it() {
         let presets = [
@@ -1466,6 +1477,7 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn own_values_are_energy_weights_and_the_default_size_as_compactness() {
         let kosmeo = preset_dials(Preset::Kosmeo, Dimensions::Two).unwrap();

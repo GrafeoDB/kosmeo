@@ -877,8 +877,8 @@ impl<const D: usize> Run<D> {
     }
 
     /// After done: reopens the relax around `v` from `base`, the layout as drawn before the drag or release. A node
-    /// already dragged in this relax only moves its target and gets a fresh [`DRAG_CAP`]; a new one re-bases the
-    /// relax from `base`, so nothing jumps. The region is the [`DRAG_HOPS`]-hop ball around the dragged and unpinned
+    /// already dragged in this relax, while it runs, only moves its target and gets a fresh [`DRAG_CAP`]; a new one,
+    /// or any drag once the relax is done, re-bases the relax from `base`, so nothing jumps. The region is the [`DRAG_HOPS`]-hop ball around the dragged and unpinned
     /// nodes, by whole rings within [`DRAG_REGION`] nodes, each node taking (`DRAG_HOPS` + 1 - hops) / `DRAG_HOPS`
     /// of its step; a held, dragged or caller-pinned node is fixed, an unpinned one moves freely.
     fn reopen_from(&mut self, v: usize, base: Vec<[f64; D]>) {
@@ -887,7 +887,11 @@ impl<const D: usize> Run<D> {
         };
         self.flat = std::cell::OnceCell::new();
         self.finished = std::cell::OnceCell::new();
+        // Only while the relax runs: once it is done, the drawn layout is its finished one, so a new relax re-bases
+        // from it like any other drag
+        let running = !self.done;
         if let (Some(reopen), Some(target)) = (&mut self.reopen, self.targets[v])
+            && running
             && reopen.sources.contains(&index(v))
         {
             self.p[v] =

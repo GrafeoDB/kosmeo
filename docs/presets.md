@@ -30,7 +30,7 @@ There are 12: `kosmeo`, `classic`, `multilevel`, `springs`, `stress`, `focus`, `
 
 `focus` and `grouped` anneal on the energy engine below 1,000 nodes. They count every crossing exactly, so they're slow from a few hundred nodes (a 300-node graph takes one to five minutes natively). From 1,000 nodes to the 20,000-node limit they are built as their 3D forms are, in the plane, and `drawnReason` says so: `focus` puts its rings in the order of the ring start (each subtree in its parent's wedge), neighbouring nodes at least the widest node's width (its caption included) plus a 0.5 `edgeLength` gap apart; `grouped` lays each group out with `classic` and places the groups apart by how they link, at least one edge length between them. Built this way they're fast, with several times `classic`'s crossings and fewer overlaps. `focus` leaves no overlaps; `grouped` inherits `classic`'s overlaps inside large groups. They refuse `frame`, `start` and a numeric `budget`, as the 3D forms do, and report term weights and dials as ignored in `chosen.goals`. The result's `chosen` reports the focus node and the number of rings, or the group source and the number of groups.
 
-`springs` repels every pair at every size, so with `detail: "full"` it returns `LayoutError::TooLarge` from `exact_below` nodes up (at most 5,000), as a full run that large takes hours.
+`springs` repels every pair at every size, so with `detail: "full"` it returns `LayoutError::TooLarge` from `exact_below` nodes up (at most 5,000); a full run near 5,000 nodes takes hours.
 
 ## 3D
 

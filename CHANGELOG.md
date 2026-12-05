@@ -48,7 +48,7 @@ Layouts release: `focus`, `grouped` and `springs` lay out, seven layouts gain a 
 - **Grids are drawn without crossings**: a 20 by 20 grid goes from 2,943 crossings to 0.
 - **`classic` 3D holds a round form**: unset `gravity` is 0.2 in 3D; `gravity: 0.05` gives the earlier layouts.
 - **`layered` and `tree` wrap drawings far wider than tall**: past 4:1 they are cut into panels or bands, so they fill the frame; `subtreeRows: false` keeps one row.
-- **`stack` and `layered` are faster on graphs without real direction**: layers follow hops from the root, so a 9,001-node random graph takes 0.5 s instead of over 2 minutes, with fewer crossings.
+- **`stack` and `layered` are faster on graphs without real direction**: layers follow hops from the root, so a large random graph takes seconds instead of minutes, with fewer crossings.
 - **Framed runs and coarse-level frames no longer jump**: frames ease into the frame's turn and keep the finest level's scale, and a done run's last frame is its result.
 - **Large force layouts stop at the work budget**: `classic` and `multilevel` plan `"auto"` across their levels; a large numeric `budget` restores the old behaviour.
 - **One name per meaning for weights**: edge weights are `edgeWeights`, term weights `term_weights`; JS `weights` and Python `weights=` are gone.

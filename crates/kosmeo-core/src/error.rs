@@ -97,7 +97,10 @@ pub enum LayoutError {
     UnknownPreset(String),
 
     /// A term name nobody knows.
-    #[error("unknown term {0:?}; see `Term::ALL` for the names")]
+    #[error(
+        "unknown term {0:?}; the names are stress, node, node_edge, edge_edge, label, cross, cross_angle, angle, \
+         fan, length, sibling, centre, shape, stability, depth, anchor, repel"
+    )]
     UnknownTerm(String),
 
     /// The layout exists in the design but isn't built yet.
@@ -242,7 +245,11 @@ fn removed_preset(name: &str) -> &'static str {
             "removed: see https://github.com/GrafeoDB/kosmeo/blob/main/recipes/compact.json"
         }
         "smooth" => "removed: see https://github.com/GrafeoDB/kosmeo/blob/main/recipes/smooth.json",
-        _ => "see `Preset::ALL` for the names",
+        // Spelled out for the bindings' users; the options test holds it to `Preset::ALL` and the 3D names.
+        _ => {
+            "the names are classic, kosmeo, stress, multilevel, springs, focus, layered, tree, radial, balloon, \
+             grouped, circle, and in 3D orbit, stack, cone, onion, bubble, islands, ball"
+        }
     }
 }
 

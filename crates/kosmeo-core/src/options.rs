@@ -1367,6 +1367,22 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_name_lists_the_names_a_binding_user_can_type() {
+        let names = |list: Vec<&str>| list.join(", ");
+        let presets = names(Preset::ALL.iter().map(|p| p.name()).collect());
+        let in_3d = names(Preset::ALL.iter().filter_map(|p| p.name_3d()).collect());
+        assert_eq!(
+            LayoutOptions::named("nosuch").unwrap_err().to_string(),
+            format!("unknown preset \"nosuch\"; the names are {presets}, and in 3D {in_3d}")
+        );
+        let terms = names(Term::ALL.iter().map(|t| t.name()).collect());
+        assert_eq!(
+            "glow".parse::<Term>().unwrap_err().to_string(),
+            format!("unknown term \"glow\"; the names are {terms}")
+        );
+    }
+
+    #[test]
     fn no_3d_name_is_also_a_2d_name() {
         let aliases: Vec<&str> = Preset::ALL.iter().filter_map(|p| p.name_3d()).collect();
         assert_eq!(

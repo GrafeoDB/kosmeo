@@ -162,6 +162,8 @@ def test_errors_carry_a_code_and_their_values():
     with pytest.raises(ValueError, match="use kosmeo with compactness 1") as removed:
         kosmeo.layout(4, EDGES, "tight")
     assert coded(removed) == ("UnknownPreset", {"name": "tight"})
+    with pytest.raises(ValueError, match="the names are classic, .* circle, and in 3D orbit"):
+        kosmeo.layout(4, EDGES, "nosuch")
     for name in ("spectral", "compact", "smooth"):
         with pytest.raises(ValueError, match=f"recipes/{name}.json"):
             kosmeo.layout(4, EDGES, name)

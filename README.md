@@ -16,6 +16,7 @@ kosmeo is fast, fully customisable, force-directed graph layout for the web, in 
 
 Every layout below is a preset: a named set of predefined options on that same call, not a separate API. Start from the closest one and override any of its options to tune the exact look.
 
+
 ## Install
 
 ```bash

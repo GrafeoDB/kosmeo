@@ -15,7 +15,8 @@ pub(crate) struct Restarts {
     current: Box<dyn Engine>,
     /// The energy, index and result of the best finished run, and the energy its last step reported.
     best: Option<(f64, u32, LayoutResult, f32)>,
-    /// The energy the run under way last reported from a step (a run's own, relative to its start): 0 before its first.
+    /// The energy the run under way last reported from a step, 0 before its first: a run's own, relative to the start of
+    /// its current phase (a sized run's main phase starts again at 0).
     shown: f32,
     /// The iterations of the finished runs.
     before: u32,

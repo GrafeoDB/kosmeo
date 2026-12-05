@@ -11,18 +11,18 @@ Layouts release: `focus`, `grouped` and `springs` lay out, seven layouts gain a 
 - **`focus` lays out**: a focus node in the middle and every other node on a ring by hops, degree or PageRank; `chosen.focus` reports `{ node, rings }`.
 - **`grouped` lays out**: each group of nodes in a region of its own, by `group`, node type or Louvain communities; `groupBounds` holds one box per group.
 - **`focus` and `grouped` scale to 20,000 nodes**: they anneal below 1,000 nodes and are built above, as `orbit` and `islands` are.
-- **`springs` lays out**: spring-electrical on the energy engine, from a spectral start; from `exactBelow` nodes it is drawn as `classic`.
+- **`springs` lays out**: spring-electrical on the energy engine, from a spectral start; from the lower of `exactBelow` and 5,000 nodes it is drawn as `classic`.
 - **Seven layouts have a 3D form**: `ball`, `cone`, `stack`, `onion`, `bubble`, `orbit` and `islands`, by name or as the 2D preset with `dimensions: 3`.
 - **`kosmeo`, `stress` and `springs` lay out in 3D**: each anneals its own energy in space, with a ball term that keeps the outline round.
 - **`hide` works in 3D**: on cold runs, hidden nodes sit one band behind the visible part, on `layer` -1.
-- **A node drags live**: `drag(node, x, y)` and `release(node, unpin)` on the engine, the WASM `Layout` and `runLayout`'s `control`, wherever `classic` draws in 2D (energy presets routed to it included). After done, a drag relaxes only the nodes near it.
+- **A node drags live**: `drag(node, x, y)` and `release(node, unpin)` on the engine, the WASM `Layout` and `runLayout`'s `control`, wherever `classic` draws in 2D (energy presets routed to it included) without `hide`. After done, a drag relaxes only the nodes near it.
 - **Engine constants are options**: `tuning` takes 32 keys, each at today's value unless set; `chosen.tuning` reports the keys set.
-- **`restarts` keeps the best of several runs**: the energy presets run from `seed` up and keep the run of lowest energy, reported in `chosen.restarts`.
+- **`restarts` keeps the best of several runs**: an annealed energy run (not with `hide`, built or drawn as `classic`) runs from `seed` up and keeps the one of lowest energy, reported in `chosen.restarts`.
 - **Errors carry a code and their values**: `LayoutError::code()` and `fields()` in Rust, `code` and `detail` on WASM and Python errors, `isKosmeoError(e)` in JS.
 - **Runs report their progress**: `progress()` gives a `fraction` from 0 to 1 and the iterations; Python takes `on_progress=fn`.
 - **`runLayout` runs a layout in slices**: it yields to the page, calls `onFrame` with each frame, and gives the same result as a direct run; `signal` aborts, `stop` ends early and `resumeFrom` resumes `classic`.
 - **`kosmeo/asset` loads the module as a file**: `kosmeo_bg.wasm` is fetched and compiled while it downloads, instead of decoding inlined base64.
-- **Engine entries load one engine each**: `kosmeo/energy` (314 KB gzipped), `kosmeo/force` (201 KB) and `kosmeo/layered` (244 KB), against 407 KB for `kosmeo`; `entryOf(name)` names the entry for a preset.
+- **Engine entries load fewer engines**: `kosmeo/energy` (the energy presets with `classic` and `multilevel`, 314 KB gzipped), `kosmeo/force` (201 KB) and `kosmeo/layered` (244 KB), against 407 KB for `kosmeo`; `entryOf(name)` names the entry for a preset.
 - **A work budget caps a run in machine-independent units**: `budget` takes `"auto"` or a number of units; `chosen.budget` reports the work done.
 - **`place: "new"` adds nodes without moving the others**: with `previous`, `classic` keeps every placed node where it was and relaxes only the new ones.
 - **`classic` takes its force settings as options**: `hubs`, `clusterSeparation`, `gravity`, `gravityGrows`, `theta` and `pack`, with defaults that keep today's layouts.
@@ -34,7 +34,7 @@ Layouts release: `focus`, `grouped` and `springs` lay out, seven layouts gain a 
 - **Recipes**: `recipes/` holds 17 JSON files, a preset plus a few options each, checked against their recorded measures in CI.
 - **`start: "auto"` picks the start by the graph**: `kosmeo`'s own start, reported in `chosen.start`.
 - **A run can be ended early with a clean result**: `run.finish()` ends a run where it stands and leaves `result()` a finished layout; `chosen.stopped` says so.
-- **`detail: "fast"` draws the energy presets as `classic` from `exactBelow` nodes**: the routing used before, for a quick drawing with more crossings.
+- **`detail: "fast"` draws the energy presets as `classic` from the lower of `exactBelow` and 5,000 nodes**: the routing used before, for a quick drawing with more crossings.
 - **The README and kosmeo.dev show every layout**: a gallery in light and dark, and a home page that lays out three graphs live.
 
 ### Changed
@@ -44,7 +44,7 @@ Layouts release: `focus`, `grouped` and `springs` lay out, seven layouts gain a 
 - **`kosmeo` and `stress` stay on the energy engine at every size**: from `exactBelow` (1,000) nodes they were drawn as `classic` and now anneal, with fewer crossings and longer runs. From a few thousand nodes runs take long, `stress` longest; a numeric `budget` (2D), `stop` or `detail: "fast"` bounds them.
 - **The energy presets give new positions**: the same options and seed give another layout of the same quality.
 - **Energy runs animate without jumps**: frames are drawn at the area the run ends at, so the scale steps and the last frame no longer jump.
-- **Drawings are tighter on DAG-like graphs**: the energy presets pull far-out nodes in, as far as that adds no crossing or overlap.
+- **Drawings are tighter on DAG-like graphs**: the energy presets pull far-out nodes in; some runs end with up to 0.3 % more crossings.
 - **Grids are drawn without crossings**: a 20 by 20 grid goes from 2,943 crossings to 0.
 - **`classic` 3D holds a round form**: unset `gravity` is 0.2 in 3D; `gravity: 0.05` gives the earlier layouts.
 - **`layered` and `tree` wrap drawings far wider than tall**: past 4:1 they are cut into panels or bands, so they fill the frame; `subtreeRows: false` keeps one row.
@@ -78,7 +78,7 @@ Layouts release: `focus`, `grouped` and `springs` lay out, seven layouts gain a 
 - **A chosen `start: "planar"` stays planar from 1,000 nodes**: the large-graph start replaced it.
 - **Barnes-Hut never takes a cell that holds the node as one body**: the force on that node could come out up to 97 % wrong.
 - **Python refuses bad pairs and names with the usual codes**: `ValueError` with `InvalidOption` or `UnknownName` instead of `TypeError` or `OverflowError`.
-- **The networkx and igraph adapters pass `edge_weights=` and `edge_types=` on**: they failed with a `TypeError` before.
+- **The networkx and igraph adapters pass `edge_types=` on**: it failed with a `TypeError` before.
 - **A refused `frame` names the side that fails**: it reported the other side's value.
 
 ## [0.1.5] - 2026-12-03

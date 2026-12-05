@@ -14,9 +14,10 @@
 //!   hidden nodes are placed, at done as the new visible ones are.
 //! - **Edge types:** their edges leave the layout and their nodes stay visible; derived edges are for hidden nodes
 //!   only, so an edge type derives none.
-//! - **3D:** cold runs only. The whole graph is laid out in 3D and the visible nodes stay there; a hidden node goes to
-//!   its visible neighbours' centre in x and y, one band (2 L) behind the visible part in z. `auto` picks the type
-//!   2.5D would, from a 2D layout of the whole graph first; no relayout competes.
+//! - **3D:** the whole graph is laid out in 3D (or, with a `previous` of three coordinates a node, kept there) and the
+//!   visible nodes stay there; a hidden node goes to its visible neighbours' centre in x and y, one band (2 L) behind
+//!   the visible part in z. `auto` picks the type 2.5D would, from a 2D layout of the whole graph first, or from the
+//!   front view of `previous`; no relayout competes.
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::hide::{self, HIDDEN_OPACITY};
@@ -193,15 +194,26 @@ const COMPARE_CHECKS: u64 = 20_000_000;
 pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
     let n = input.node_count as usize;
     let space = options.dimensions == Dimensions::Three;
-    // In 3D cold runs only: an open view's positions would need a warm start in space
-    if space && options.previous.is_some() {
-        return Err(LayoutError::Unsupported {
-            option: "previous",
-            layout: options.preset.name_in(options.dimensions),
-        });
-    }
+    // In 3D an open view is checked, scored and placed on its front view (a z that isn't finite: NaN for a new node,
+    // infinite refused as in 2D); the visible part keeps its three coordinates
+    let front = match &options.previous {
+        Some(flat) if space && flat.len() != 3 * n => {
+            return Err(LayoutError::LengthMismatch {
+                what: "previous",
+                per: "coordinate, three per node",
+                expected: 3 * n,
+                got: flat.len(),
+            });
+        }
+        Some(flat) if space => Some(LayoutOptions {
+            previous: Some(front_of(flat)),
+            ..options.clone()
+        }),
+        _ => None,
+    };
     // The checks the remapping needs; the engine checks the rest on the visible part
-    let mut previous = Warm::from_options(options, n)?.map(|warm| warm.previous);
+    let mut previous =
+        Warm::from_options(front.as_ref().unwrap_or(options), n)?.map(|warm| warm.previous);
     // Placing only the new nodes: the visible part relaxes them, so it is never kept still
     let new = options.place == Place::New;
     let held = previous.clone().filter(|_| new);
@@ -287,13 +299,7 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
                         dimensions: Dimensions::Two,
                         // A start given in 3D, seen from the front: its x and y
                         start: match &base.start {
-                            Start::Given(flat) => Start::Given(
-                                flat.as_chunks::<3>()
-                                    .0
-                                    .iter()
-                                    .flat_map(|q| [q[0], q[1]])
-                                    .collect(),
-                            ),
+                            Start::Given(flat) => Start::Given(front_of(flat)),
                             other => other.clone(),
                         },
                         ..base.clone()
@@ -427,6 +433,21 @@ fn relayouts(options: &LayoutOptions, n: usize) -> usize {
         (true, Preset::Classic) => 2,
         (true, _) => 1,
     }
+}
+
+/// 3D positions seen from the front: each node's x and y, or its z in both when that isn't finite (a start is).
+fn front_of(flat: &[f32]) -> Vec<f32> {
+    flat.as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|q| {
+            if q[2].is_finite() {
+                [q[0], q[1]]
+            } else {
+                [q[2]; 2]
+            }
+        })
+        .collect()
 }
 
 /// Flat positions of `dims` floats a node as points: x and y (in 3D the front view).
@@ -781,7 +802,12 @@ impl HideRun {
         p.iter()
             .enumerate()
             .flat_map(|(v, q)| {
-                let z = if self.hidden_node[v] { band } else { depth[v] };
+                // In 3D a visible node without a previous position goes to the back of the visible part
+                let z = match depth[v] {
+                    _ if self.hidden_node[v] => band,
+                    z if z.is_nan() => far,
+                    z => z,
+                };
                 [q[0] as f32, q[1] as f32, z].into_iter().take(self.dims)
             })
             .collect()
@@ -1908,18 +1934,100 @@ mod tests {
         )
         .unwrap();
         assert_eq!(given.drawn_reason, CHOSEN_IN_2D);
-        // An open view is refused in 3D: cold runs only
-        let open = LayoutOptions {
-            previous: Some(space.positions.clone()),
-            ..options
+        // An open view scores on its front view, as a 2D open view at those x and y does
+        let open = crate::layout(
+            &input,
+            &LayoutOptions {
+                previous: Some(space.positions.clone()),
+                ..options
+            },
+        )
+        .unwrap();
+        let front: Vec<f32> = space
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|q| [q[0], q[1]])
+            .collect();
+        let plane = crate::layout(
+            &input,
+            &LayoutOptions {
+                previous: Some(front),
+                ..classic(Hide::Auto)
+            },
+        )
+        .unwrap();
+        assert_eq!(open.hidden, plane.hidden);
+        assert_eq!(open.hide_candidates, plane.hide_candidates);
+        assert_eq!(open.drawn_reason, OPEN_VIEW);
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn an_open_view_in_3d_keeps_its_visible_nodes_and_puts_the_hidden_ones_behind() {
+        let input = typed();
+        let space = |hide, previous| LayoutOptions {
+            dimensions: Dimensions::Three,
+            previous,
+            ..classic(hide)
         };
-        assert!(matches!(
-            crate::create_layout(&input, &open),
-            Err(LayoutError::Unsupported {
-                option: "previous",
-                ..
+        let cold = crate::layout(&input, &space(Hide::None, None))
+            .unwrap()
+            .positions;
+        let types = Hide::Types {
+            node: Some(1),
+            edge: None,
+        };
+        let options = space(types, Some(cold.clone()));
+        let result = crate::layout(&input, &options).unwrap();
+        let (p, q) = (result.positions.as_chunks::<3>().0, cold.as_chunks::<3>().0);
+        let hidden = |v: usize| v.is_multiple_of(5);
+        for v in (0..60).filter(|&v| !hidden(v)) {
+            assert_eq!(p[v], q[v], "node {v}");
+        }
+        let far = (0..60)
+            .filter(|&v| !hidden(v))
+            .map(|v| p[v][2])
+            .fold(f32::INFINITY, f32::min);
+        let graph = Graph::new(&input);
+        for v in (0..60).filter(|&v| hidden(v)) {
+            assert_eq!(result.layer[v], -1);
+            assert_eq!(p[v][2], far - 2.0 * options.edge_length, "node {v}");
+            let near: Vec<usize> = graph
+                .neighbours(v)
+                .iter()
+                .map(|&u| u as usize)
+                .filter(|&u| !hidden(u))
+                .collect();
+            for axis in 0..2 {
+                let centre =
+                    near.iter().map(|&u| f64::from(p[u][axis])).sum::<f64>() / near.len() as f64;
+                assert!((f64::from(p[v][axis]) - centre).abs() < 1e-3, "node {v}");
+            }
+        }
+        assert_eq!(result.drawn_reason, OPEN_VIEW);
+        assert_eq!(result.chosen.hide_relayout, None);
+        // A visible node without a previous position: at its neighbours' centre, at the back of the visible part
+        let mut new = cold.clone();
+        new[3..6].fill(f32::NAN);
+        let placed = crate::layout(&input, &space(types, Some(new))).unwrap();
+        assert!(placed.positions.iter().all(|x| x.is_finite()));
+        let back = (0..60)
+            .filter(|&v| !hidden(v) && v != 1)
+            .map(|v| p[v][2])
+            .fold(f32::INFINITY, f32::min);
+        assert_eq!(placed.positions[5], back);
+        // Three coordinates a node, as the run is drawn
+        assert_eq!(
+            crate::create_layout(&input, &space(types, Some(vec![0.0; 120]))).err(),
+            Some(LayoutError::LengthMismatch {
+                what: "previous",
+                per: "coordinate, three per node",
+                expected: 180,
+                got: 120,
             })
-        ));
+        );
     }
 
     #[cfg(feature = "multilevel")]

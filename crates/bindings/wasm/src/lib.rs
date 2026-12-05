@@ -342,8 +342,9 @@ pub struct Options {
     /// table in the docs. An unknown name or a value off its range is `OptionOutOfRange`. `result().chosen.tuning`
     /// reports the keys set away from their default.
     pub tuning: JsValue,
-    /// The energy presets in 2D: runs from `seed` up, the one of lowest energy kept (`result().chosen.restarts`);
-    /// 1 when unset. The other layouts refuse more than 1 (`Unsupported`).
+    /// The annealed energy presets in 2D and 3D: runs from `seed` up, the one of lowest energy kept
+    /// (`result().chosen.restarts`); 1 when unset. The other layouts, `hide` and an energy preset built or drawn as
+    /// `classic` refuse more than 1 (`Unsupported`).
     pub restarts: Option<u32>,
     /// `classic`: the smaller components packed in near the main body, this far outside it in edge lengths (at
     /// least 0); `null` leaves them where gravity holds them. 1 when unset.

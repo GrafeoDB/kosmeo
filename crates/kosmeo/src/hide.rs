@@ -1048,6 +1048,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "multilevel")]
     fn points(flat: &[f32]) -> Vec<Point> {
         flat.as_chunks::<2>()
             .0
@@ -1056,6 +1057,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "multilevel")]
     fn split(kind: HiddenType) -> (Option<u32>, Option<u32>) {
         if kind.node {
             (Some(kind.type_index), None)
@@ -1066,6 +1068,7 @@ mod tests {
 
     /// The input without what `node` and `edge` hide, built independently of the wrapper, and per kept node its
     /// index in `input`.
+    #[cfg(feature = "multilevel")]
     fn part(input: &GraphInput, node: Option<u32>, edge: Option<u32>) -> (GraphInput, Vec<usize>) {
         let (nodes, edges) = hide::hides(input, node, edge);
         let keep: Vec<usize> = (0..nodes.len()).filter(|&v| !nodes[v]).collect();
@@ -1084,6 +1087,7 @@ mod tests {
         (part, keep)
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn finishing_a_run_placed_at_create_does_not_report_it_stopped() {
         let input = typed();
@@ -1102,6 +1106,7 @@ mod tests {
         assert_eq!(run.result().chosen.stopped, None);
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn a_node_type_is_laid_out_apart_and_placed_back() {
         let input = typed();
@@ -1155,6 +1160,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn an_edge_type_leaves_the_layout_and_its_nodes_stay() {
         let input = typed();
@@ -1185,6 +1191,7 @@ mod tests {
         assert!(!result.hidden[0].node);
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn cold_auto_scores_on_the_whole_layout_and_keeps_the_visible_nodes_there() {
         let input = typed();
@@ -1230,6 +1237,7 @@ mod tests {
         assert_eq!(run.positions().len(), 120);
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn auto_without_crossings_keeps_the_plain_layout() {
         // A path crosses nothing: every score is 0
@@ -1251,6 +1259,7 @@ mod tests {
 
     /// `typed()` laid out with node type 1 hidden, and grown by 6 new visible nodes off node 1 (the first also off
     /// hidden node 0) and 4 new hidden ones, each off one new visible node: the grown input and its `previous`.
+    #[cfg(feature = "multilevel")]
     fn grown_open_view() -> (Vec<f32>, GraphInput, Vec<f32>) {
         let input = typed();
         let hidden = Hide::Types {
@@ -1277,6 +1286,7 @@ mod tests {
         (first, grown, previous)
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn place_new_with_hide_keeps_visible_and_hidden_nodes_and_places_the_new_ones_at_done() {
         let (first, grown, previous) = grown_open_view();
@@ -1335,6 +1345,7 @@ mod tests {
         assert!(!result.hide_candidates.is_empty(), "auto scores the types");
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn an_open_view_scores_on_previous_and_keeps_the_visible_nodes_still() {
         let input = typed();
@@ -1363,6 +1374,7 @@ mod tests {
         assert_eq!(result.drawn_reason, OPEN_VIEW);
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn an_open_view_without_positions_for_its_hidden_nodes_still_scores_them() {
         // Node type 1 hidden, its nodes sent back without positions (NaN): auto still scores the whole graph and
@@ -1396,6 +1408,7 @@ mod tests {
         assert_eq!(blank.hidden, placed.hidden);
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn a_fresh_run_keeps_a_relayout_only_when_it_is_better() {
         let input = typed();
@@ -1417,6 +1430,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn hiding_no_type_keeps_the_whole_budget() {
         // No type hidden means no relayout follows, so the one run spends the call's budget as without hide
@@ -1435,6 +1449,7 @@ mod tests {
         assert_eq!(typed_none.chosen.budget, none.chosen.budget);
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn a_winner_brought_back_counts_its_iterations_once() {
         // On `typed()` the cold relayout wins and the warm one after it loses, so the cold one is brought back
@@ -1452,6 +1467,7 @@ mod tests {
         assert_eq!(run.result().drawn_reason, RELAID_COLD);
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn warm_given_types_are_scored_on_previous() {
         let input = typed();
@@ -1544,6 +1560,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn every_engine_takes_hide_in_2d() {
         let input = typed();
@@ -1564,6 +1581,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn in_3d_the_hidden_nodes_sit_one_band_behind_their_visible_neighbours() {
         let input = typed();
@@ -1616,6 +1634,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn auto_in_3d_picks_the_type_2_5d_would() {
         let input = typed();
@@ -1663,6 +1682,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn the_same_input_gives_the_same_bytes() {
         let input = typed();
@@ -1706,6 +1726,7 @@ mod tests {
         ));
     }
 
+    #[cfg(all(feature = "multilevel", feature = "layered"))]
     #[test]
     fn the_runs_of_one_call_share_its_budget_and_report_their_sum() {
         let input = typed();

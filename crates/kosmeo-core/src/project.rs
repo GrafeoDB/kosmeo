@@ -205,13 +205,14 @@ pub fn project_in_frame(
     done
 }
 
-/// The share of nodes that may lie beyond the circle a frame's fit is set by.
+/// The share of nodes that may lie beyond the circle a frame's fit is set by: the default of `Tuning::outlier_share`.
 pub const OUTLIER_SHARE: f64 = 0.01;
-/// How far past that circle, as a share of its radius, an outlier is pulled in to.
+/// How far past that circle, as a share of its radius, an outlier is pulled in to: the default of
+/// `Tuning::outlier_margin`.
 pub const OUTLIER_MARGIN: f64 = 0.1;
 
-/// The circle around the per-axis median that holds all but [`OUTLIER_SHARE`] of the nodes, [`OUTLIER_MARGIN`] wider:
-/// its centre and radius. `None` below 20 nodes, where a share of them is no tail.
+/// The circle around the per-axis median that holds all but `tuning.outlier_share` of the nodes, `tuning.outlier_margin`
+/// wider ([`OUTLIER_SHARE`] and [`OUTLIER_MARGIN`] unless set): its centre and radius. `None` below 20 nodes, where a share of them is no tail.
 fn outlier_circle(p: &[Point], tuning: &Tuning) -> Option<(Point, f64)> {
     let n = p.len();
     if n < 20 {
@@ -239,8 +240,8 @@ fn outlier_circle(p: &[Point], tuning: &Tuning) -> Option<(Point, f64)> {
 }
 
 /// Pulls the few far nodes in, so they don't set the fit and shrink everything else: nodes beyond the circle around the
-/// median that holds all but [`OUTLIER_SHARE`] of them are moved straight towards its centre, to [`OUTLIER_MARGIN`] of
-/// its radius past it. Radial, not per axis, so the outline stays round instead of growing corners.
+/// median that holds all but `tuning.outlier_share` of them are moved straight towards its centre, to
+/// `tuning.outlier_margin` of its radius past it (the defaults [`OUTLIER_SHARE`] and [`OUTLIER_MARGIN`]). Radial, not per axis, so the outline stays round instead of growing corners.
 pub fn pull_outliers(p: &mut [Point], tuning: &Tuning) {
     let Some((centre, limit)) = outlier_circle(p, tuning) else {
         return;
@@ -397,7 +398,7 @@ pub const PACK_GAP: f64 = 1.0;
 /// Packs the smaller components and isolated nodes in near the main body (design section 12), so a few far pieces
 /// don't set a fit's scale: `parts` are the components, the main body first (as [`Graph::components`] gives them).
 /// Each other part keeps its shape and its direction from the main body's centre, and comes in until its own circle
-/// sits `gap` outside the circle that holds all but [`OUTLIER_SHARE`] of the main body; a part already closer stays.
+/// sits `gap` outside the circle that holds all but `tuning.outlier_share` of the main body; a part already closer stays.
 pub fn pack_components(p: &mut [Point], parts: &[Vec<usize>], gap: f64, tuning: &Tuning) {
     let Some((main, rest)) = parts.split_first() else {
         return;
@@ -445,12 +446,14 @@ pub fn pack_components(p: &mut [Point], parts: &[Vec<usize>], gap: f64, tuning: 
     }
 }
 
-/// The most a layout is stretched towards its frame's aspect, along one axis (and shrunk along the other).
+/// The most a layout is stretched towards its frame's aspect, along one axis (and shrunk along the other): the default
+/// of `Tuning::frame_stretch`.
 pub const FRAME_STRETCH: f64 = 1.09;
 
 /// Turns and stretches `p` to fill `frame` as drawn: its main axis (the principal component of the positions) along
 /// the frame's long side, which changes no distance, angle or crossing; then a stretch towards the frame's aspect that
-/// keeps the area, at most `FRAME_STRETCH` along an axis, which keeps every crossing.
+/// keeps the area, at most `tuning.frame_stretch` ([`FRAME_STRETCH`] unless set) along an axis, which keeps every
+/// crossing.
 pub fn fill_frame(p: &mut [Point], frame: [f64; 2], tuning: &Tuning) {
     let angle = frame_turn(p, frame);
     turn(p, angle, 1.0);
@@ -510,7 +513,7 @@ pub fn turn(p: &mut [Point], angle: f64, share: f64) {
 }
 
 /// Stretches `p` towards `frame`'s aspect about the origin, keeping the area, by `share` of [`fill_frame`]'s stretch
-/// (at most `FRAME_STRETCH` along an axis). Returns the factor x was multiplied by (y was divided by it), 1 for none.
+/// (at most `tuning.frame_stretch` along an axis). Returns the factor x was multiplied by (y was divided by it), 1 for none.
 pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64, tuning: &Tuning) -> f64 {
     if p.len() < 2 {
         return 1.0;

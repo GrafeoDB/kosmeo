@@ -82,7 +82,7 @@ CODES = [
     "InvalidState",
 ]
 ERROR_TYPES = f"""
-/** A KosmeoError's `code`: the Rust error's variant, or "InvalidOption" for an option of the wrong shape or type. */
+/** A KosmeoError's `code`: the Rust error's variant, "InvalidOption" for an option of the wrong shape or type, or "InvalidState" from `runLayout`'s `control` once the run is over. */
 export type KosmeoErrorCode = {" | ".join(f'"{code}"' for code in CODES)};
 /** What the Layout constructor throws, and `drag` and `release`; once a layout starts, nothing else throws. */
 export interface KosmeoError extends Error {{

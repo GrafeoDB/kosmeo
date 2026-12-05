@@ -568,6 +568,7 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn drag_is_reported_at_create_and_refused_where_it_isnt_built() {
         let ring = |n: u32| GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
@@ -625,6 +626,7 @@ mod tests {
         check(hidden, 60, false);
     }
 
+    #[cfg(feature = "energy")]
     #[test]
     fn restarts_keep_the_run_of_lowest_energy_and_refuse_off_the_annealing() {
         let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
@@ -693,6 +695,67 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "energy")]
+    #[test]
+    fn restarts_report_every_run_and_a_stop() {
+        let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
+        let options = |seed, restarts| LayoutOptions {
+            steps_per_node: 20,
+            restarts,
+            seed,
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        // Each run alone: its work and the energy its last step reports
+        let alone: Vec<_> = (0..3)
+            .map(|i| {
+                let mut run = create_layout(&input, &options(5 + i, 1)).unwrap();
+                let mut last = run.step(1000);
+                while !last.done {
+                    last = run.step(1000);
+                }
+                (run.result().chosen.budget.unwrap(), last.energy)
+            })
+            .collect();
+        let mut run = create_layout(&input, &options(5, 3)).unwrap();
+        let mut last = run.step(1);
+        // While a run is under way the energy is the one where it stands, as positions() shows it
+        assert!(run.energy().is_some());
+        while !last.done {
+            last = run.step(1000);
+        }
+        let result = run.result();
+        // From seed 5 the middle run is kept; the work is every run's
+        assert_eq!(result.chosen.restarts, Some([3, 1]));
+        assert_eq!(
+            result.chosen.budget,
+            Some(alone[0].0.and(alone[1].0).and(alone[2].0))
+        );
+        // The last step reports the kept run's step energy, as that run alone ends with
+        assert_eq!(last.energy.to_bits(), alone[1].1.to_bits());
+        // A stop in a later run keeps the earlier, lower run and still says the run was stopped
+        let mut run = create_layout(&input, &options(5, 3)).unwrap();
+        while run.progress().fraction < 0.8 {
+            run.step(100);
+        }
+        run.finish();
+        let stopped = run.result();
+        assert_eq!(stopped.chosen.restarts, Some([3, 1]));
+        assert!(
+            stopped
+                .chosen
+                .stopped
+                .is_some_and(|f| (0.8..1.0).contains(&f))
+        );
+        // A stop in the first run is one run: no restarts to report
+        let mut run = create_layout(&input, &options(5, 3)).unwrap();
+        run.step(100);
+        run.finish();
+        let first = run.result();
+        assert_eq!(first.chosen.restarts, None);
+        assert!(first.chosen.stopped.is_some());
+    }
+
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn every_tuning_key_changes_the_layout_where_it_acts() {
         let edges = kosmeo_test_graphs::gnm(60, 120);
@@ -1145,6 +1208,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn chosen_goals_report_what_the_drawing_layout_does_with_them() {
         let n = 30;
@@ -1217,6 +1281,7 @@ mod tests {
         assert_eq!(goals(LayoutOptions::preset(Preset::Tree)), Goals::default());
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn a_fixed_goal_is_met_where_it_can_be_measured() {
         // The random graphs have cycles; the random trees are forests, where more is claimed
@@ -1284,6 +1349,7 @@ mod tests {
     }
 
     /// Random trees, the sizes of [`fifteen_graphs`]: each node after the first joined to an earlier one.
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     fn fifteen_trees() -> impl Iterator<Item = GraphInput> {
         [30, 40, 60, 80, 120].into_iter().flat_map(|n| {
             (1..=3_u64).map(move |seed| {
@@ -1302,6 +1368,7 @@ mod tests {
     }
 
     /// Random graphs (an LCG), `n` nodes and `m` edges, no loops.
+    #[cfg(feature = "layered")]
     fn scrambled(n: u32, m: u32, seed: u64) -> GraphInput {
         let mut x = seed;
         let mut next = |bound: u32| {
@@ -1320,6 +1387,7 @@ mod tests {
     }
 
     /// The bounding box's area (2D) or volume (3D) per node.
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     fn spread(p: &[f32], dimensions: Dimensions) -> f64 {
         let d = if dimensions == Dimensions::Three {
             3
@@ -1336,12 +1404,14 @@ mod tests {
     }
 
     /// Five sizes from 30 to 120 nodes, three seeds each.
+    #[cfg(feature = "layered")]
     fn fifteen_graphs() -> impl Iterator<Item = GraphInput> {
         [(30, 45), (40, 70), (60, 90), (80, 160), (120, 200)]
             .into_iter()
             .flat_map(|(n, m)| (1..=3).map(move |seed| scrambled(n, m, seed)))
     }
 
+    #[cfg(feature = "layered")]
     #[test]
     fn the_cross_dial_lowers_layered_crossings_on_most_graphs() {
         let crossings: Vec<[u32; 3]> = fifteen_graphs()
@@ -1362,6 +1432,7 @@ mod tests {
         assert!(fewer >= 12, "{fewer} of 15: {crossings:?}");
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn compactness_shrinks_every_layout_that_honours_it() {
         let presets = [
@@ -1409,6 +1480,7 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
     #[test]
     fn own_values_are_energy_weights_and_the_default_size_as_compactness() {
         let kosmeo = preset_dials(Preset::Kosmeo, Dimensions::Two).unwrap();

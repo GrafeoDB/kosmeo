@@ -62,6 +62,10 @@ def test_hide_names_are_checked():
         kosmeo.layout(4, EDGES, "classic", types=["Person", "Knows"], node_types=[0, 0, 0, 2])
     assert coded(past)[0] == "OptionOutOfRange"
     assert coded(past)[1]["option"] == "node_types"
+    # an explicitly empty list of names leaves no index to point at
+    with pytest.raises(ValueError) as none:
+        kosmeo.layout(4, EDGES, "classic", types=[], node_types=[0, 0, 0, 0])
+    assert coded(none)[1]["option"] == "node_types"
 
 
 def test_a_3d_name_with_dimensions_2_is_refused():
@@ -162,8 +166,12 @@ def test_errors_carry_a_code_and_their_values():
     with pytest.raises(ValueError, match="use kosmeo with compactness 1") as removed:
         kosmeo.layout(4, EDGES, "tight")
     assert coded(removed) == ("UnknownPreset", {"name": "tight"})
-    with pytest.raises(ValueError, match="the names are classic, .* circle, and in 3D orbit"):
+    with pytest.raises(ValueError) as nosuch:
         kosmeo.layout(4, EDGES, "nosuch")
+    # the whole list, every name in order
+    assert str(nosuch.value).endswith(
+        'unknown preset "nosuch"; the names are classic, kosmeo, stress, multilevel, springs, focus, layered, tree, radial, balloon, grouped, circle, and in 3D orbit, stack, cone, onion, bubble, islands, ball'
+    )
     for name in ("spectral", "compact", "smooth"):
         with pytest.raises(ValueError, match=f"recipes/{name}.json"):
             kosmeo.layout(4, EDGES, name)
@@ -188,9 +196,34 @@ def test_tuning_and_restarts_are_echoed_only_when_set():
     # the unknown key is named, not only its value
     assert coded(unknown)[1]["option"] == "nope"
     assert "`nope`" in str(unknown.value)
+    # only the exact snake_case of a key: a doubled underscore is unknown, not drag_hops
+    with pytest.raises(ValueError) as doubled:
+        kosmeo.layout(4, EDGES, "classic", tuning={"drag__hops": 2})
+    assert coded(doubled) == (
+        "OptionOutOfRange",
+        {"option": "drag__hops", "value": 2.0, "range": "a key of the tuning table"},
+    )
+    # the table's own camelCase name is no Python name either
+    with pytest.raises(ValueError) as camel:
+        kosmeo.layout(4, EDGES, "classic", tuning={"dragHops": 2})
+    assert coded(camel) == (
+        "OptionOutOfRange",
+        {"option": "dragHops", "value": 2.0, "range": "a key of the tuning table"},
+    )
+    # a bool is no number, as for gravity and budget
+    with pytest.raises(ValueError) as flag:
+        kosmeo.layout(4, EDGES, "classic", tuning={"place_reach": True})
+    assert coded(flag) == ("InvalidOption", {"option": "place_reach"})
     ring = [(v, (v + 1) % 30) for v in range(30)]
     kept = kosmeo.layout(30, ring, "kosmeo", restarts=2, steps_per_node=20)
     assert kept["chosen"]["restarts"]["runs"] == 2
+    # a negative count is refused with its range, not as an uncoded conversion
+    with pytest.raises(ValueError) as negative:
+        kosmeo.layout(30, ring, "kosmeo", restarts=-1)
+    assert coded(negative) == (
+        "OptionOutOfRange",
+        {"option": "restarts", "value": -1.0, "range": "a whole number from 1 to 100"},
+    )
     with pytest.raises(NotImplementedError) as refused:
         kosmeo.layout(4, EDGES, "classic", restarts=2)
     assert coded(refused) == ("Unsupported", {"option": "restarts", "layout": "classic"})

@@ -1518,6 +1518,30 @@ fn a_drag_after_done_moves_only_the_region_and_ends_within_its_cap() {
 }
 
 #[test]
+fn a_second_drag_after_the_relax_is_done_starts_from_the_drawn_layout() {
+    let input = ringed(120);
+    let mut engine = create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+    while !engine.step(1000).done {}
+    let at = spot(&engine.result().positions, 10);
+    engine.drag(10, at[0] + 100.0, at[1]).unwrap();
+    while !engine.step(1).done {}
+    let drawn = engine.positions().to_vec();
+    // The same node again, once its relax is over: every other node starts where it was drawn
+    engine.drag(10, at[0] + 110.0, at[1]).unwrap();
+    let moved = (0..120)
+        .filter(|&v| v != 10)
+        .map(|v| {
+            let (a, b) = (spot(&drawn, v), spot(engine.positions(), v));
+            math::hypot(f64::from(a[0] - b[0]), f64::from(a[1] - b[1]))
+        })
+        .fold(0.0, f64::max);
+    assert_eq!(moved, 0.0);
+    // And the dragged node lands on its new target once the relax is done
+    while !engine.step(1).done {}
+    assert_eq!(spot(&engine.result().positions, 10), [at[0] + 110.0, at[1]]);
+}
+
+#[test]
 fn the_same_drags_give_the_same_bytes() {
     let input = ringed(400);
     let once = || {

@@ -72,8 +72,8 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
 /// isn't a finite number of 0 or more;
 /// [`LayoutError::TooLarge`] for any other preset with `settings.focus` or `settings.grouped` in 2D from
-/// [`PLANNED_LIMIT`] up (`focus` and `grouped` are built there), for `springs` from the lower of `exact_below` and [`EXACT_CAP`] up (its
-/// repel term compares every pair), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
+/// [`PLANNED_LIMIT`] up (`focus` and `grouped` are built there), for `springs` from the lower of `exact_below` and
+/// `tuning.exact_cap` ([`EXACT_CAP`] unless set, at most 20,000) up (its repel term compares every pair), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
 /// source the input lacks.
 pub fn create_with(
     input: &GraphInput,
@@ -104,7 +104,7 @@ pub fn create_with(
             limit: NODE_LIMIT,
         });
     }
-    // springs repels every pair at every size, so it ends with the exact mode (5,001 nodes ran 7,973 s of steps)
+    // springs repels every pair at every size, so it ends with the exact mode (a full run near 5,000 nodes takes hours)
     let exact = options.exact_below.min(options.tuning.exact_cap);
     if options.preset == Preset::Springs && input.node_count >= exact {
         return Err(LayoutError::TooLarge {
@@ -345,7 +345,7 @@ pub const AUTO_BAND: u32 = kosmeo_core::options::Tuning::DEFAULT.auto_band;
 pub use kosmeo_core::pairs::PLANNED_LIMIT;
 
 /// The most nodes this engine takes (the top of the shared test ladder). Every pair's hop distance is kept only below
-/// `LayoutOptions::exact_below` (1,000 unless set, at most [`EXACT_CAP`]); from there up, edges plus pivots (design
+/// `LayoutOptions::exact_below` (1,000 unless set, at most `tuning.exact_cap`, [`EXACT_CAP`] unless set); from there up, edges plus pivots (design
 /// 17.1), so memory stays linear up to the limit.
 pub const NODE_LIMIT: u32 = 20_000;
 

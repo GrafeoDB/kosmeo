@@ -404,7 +404,9 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   const wrong = caught(make("classic", (o) => (o.hideRelayout = 3)));
   expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "hideRelayout");
   const bloom = caught(make("bloom"));
-  expect("an unknown preset says its name and lists the names", bloom.detail?.name === "bloom" && /the names are classic, .* circle, and in 3D orbit/.test(bloom.message));
+  // the whole list, every name in order: the core test holds it to Preset::ALL, and an entry lists every preset, drawn there or not
+  const names = "classic, kosmeo, stress, multilevel, springs, focus, layered, tree, radial, balloon, grouped, circle, and in 3D orbit, stack, cone, onion, bubble, islands, ball";
+  expect("an unknown preset says its name and lists every name", bloom.detail?.name === "bloom" && bloom.message.endsWith(`unknown preset "bloom"; the names are ${names}`));
   const tight = caught(make("tight"));
   expect("the removed tight names its replacement", kosmeoError(tight, "UnknownPreset") && /use kosmeo with compactness 1/.test(tight.message));
   for (const name of ["spectral", "compact", "smooth"]) {

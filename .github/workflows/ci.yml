@@ -51,6 +51,12 @@ jobs:
           # abi3-py313 implies a 3.13 minimum; the runner's default 3.12 is too old for it
           python-version: "3.13"
       - run: cargo test --workspace
+      # Every engine on its own, and none: the tests gated on an engine must still pass without the others
+      - if: matrix.os == 'ubuntu-latest'
+        run: |
+          for features in "" "energy" "multilevel" "layered"; do
+            cargo test -p kosmeo --no-default-features --features "$features"
+          done
 
   msrv:
     name: Rust test (MSRV 1.99.1)

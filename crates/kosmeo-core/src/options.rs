@@ -587,8 +587,20 @@ impl FromStr for FocusRings {
 /// grafeo-ui's Chrome calibration against the 900 ms target sets the final number.
 pub const AUTO_UNITS: u64 = 92_000_000;
 
-/// `classic`'s gravity with `gravity: None` ("auto"), the same at every size.
+/// `classic`'s gravity with `gravity: None` ("auto") in 2D, the same at every size.
 pub const AUTO_GRAVITY: f64 = 0.05;
+
+/// `classic`'s gravity with `gravity: None` ("auto") in 3D: at [`AUTO_GRAVITY`] its forces settle flat on small or
+/// sparse graphs (karate's smallest principal spread a quarter of its largest), at 0.2 they hold a round form.
+pub const AUTO_GRAVITY_3D: f64 = 0.2;
+
+/// `classic`'s gravity with `gravity: None` ("auto") in `dimensions`.
+pub fn auto_gravity(dimensions: Dimensions) -> f64 {
+    match dimensions {
+        Dimensions::Two => AUTO_GRAVITY,
+        Dimensions::Three => AUTO_GRAVITY_3D,
+    }
+}
 
 /// How much work an iterative layout may do (design section 2.4): a count of work units, the same on every machine,
 /// never a time. A force run counts its force evaluations, each iteration: the Barnes-Hut node-body pairs, plus one
@@ -784,7 +796,8 @@ pub struct LayoutOptions {
     pub hubs: Hubs,
     /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards logarithmic attraction, `ln(1 + d)` (1).
     pub cluster_separation: f64,
-    /// `classic`: the pull towards the centre, at least 0; `None` ("auto") is [`AUTO_GRAVITY`].
+    /// `classic`: the pull towards the centre, at least 0; `None` ("auto") is [`AUTO_GRAVITY`] in 2D and
+    /// [`AUTO_GRAVITY_3D`] in 3D.
     pub gravity: Option<f64>,
     /// `classic`: gravity growing with distance rather than constant; on by default.
     pub gravity_grows: bool,

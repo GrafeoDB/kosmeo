@@ -500,6 +500,8 @@ pub(crate) fn create(
             seed: options.seed,
             dimensions: kosmeo_core::Dimensions::Three,
             measures: Some(false),
+            // The plane's gravity: the ball term holds the outline, and the start stays as it was tuned
+            gravity: Some(kosmeo_core::options::AUTO_GRAVITY),
             ..LayoutOptions::preset(Preset::Classic)
         };
         let mut run = kosmeo_multilevel::create(input, &classic)?;

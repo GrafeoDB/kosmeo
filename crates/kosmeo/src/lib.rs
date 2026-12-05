@@ -43,8 +43,8 @@
 
 mod hide;
 
-pub use kosmeo_core::options::AUTO_GRAVITY;
 pub use kosmeo_core::options::AUTO_UNITS;
+pub use kosmeo_core::options::{AUTO_GRAVITY, AUTO_GRAVITY_3D};
 pub use kosmeo_core::{
     BudgetUse, Chosen, CircleStart, Detail, DialUse, Dimensions, Engine, EngineKind, Field,
     FocusRings, Goal, GoalUse, Goals, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs,
@@ -116,7 +116,9 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
         engine: engine_of(options, input.node_count),
         place: options.place.name(),
         gravity: (drawn == Preset::Classic).then(|| GravityUse {
-            value: options.gravity.unwrap_or(AUTO_GRAVITY),
+            value: options
+                .gravity
+                .unwrap_or(kosmeo_core::options::auto_gravity(options.dimensions)),
             auto: options.gravity.is_none(),
         }),
         reason,
@@ -745,6 +747,18 @@ mod tests {
             Some(GravityUse {
                 value: 0.2,
                 auto: false
+            })
+        );
+        // Auto in 3D is the 3D default, so classic holds a round form
+        let space = LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..quick(Preset::Classic)
+        };
+        assert_eq!(
+            layout(&ring(30), &space).unwrap().chosen.gravity,
+            Some(GravityUse {
+                value: AUTO_GRAVITY_3D,
+                auto: true
             })
         );
         let tree = GraphInput::new(4, vec![[0, 1], [1, 2], [1, 3]]);

@@ -268,7 +268,7 @@ fn start<const D: usize>(
                 cluster_separation: options.cluster_separation,
                 gravity: options
                     .gravity
-                    .unwrap_or(kosmeo_core::options::AUTO_GRAVITY),
+                    .unwrap_or(kosmeo_core::options::auto_gravity(options.dimensions)),
                 gravity_grows: options.gravity_grows,
                 edge_weight_power: options.edge_weight_power,
                 theta: options.theta,

@@ -17,6 +17,18 @@ pub(crate) struct Restarts {
     best: Option<(f64, u32, LayoutResult)>,
     /// The iterations of the finished runs.
     before: u32,
+    /// The work of the finished runs, for `chosen.budget`.
+    spent: Option<BudgetUse>,
+    /// A stop: the share of every run's planned work done when it came, for `chosen.stopped`.
+    stopped: Option<f32>,
+}
+
+/// Two runs' work together; either alone when the other has none.
+fn and(a: Option<BudgetUse>, b: Option<BudgetUse>) -> Option<BudgetUse> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.and(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 impl Restarts {
@@ -34,6 +46,8 @@ impl Restarts {
             current,
             best: None,
             before: 0,
+            spent: None,
+            stopped: None,
         };
         // A run placed at create (a trivial graph) is done before its first step
         restarts.settle();
@@ -54,6 +68,7 @@ impl Restarts {
             self.before = self
                 .before
                 .saturating_add(self.current.progress().iterations);
+            self.spent = and(self.spent, self.current.budget());
             self.run += 1;
             if !self.done() {
                 // Run i takes seed + i
@@ -84,6 +99,13 @@ impl Engine for Restarts {
         self.settle();
         step.done = self.done();
         step.fraction = self.progress().fraction;
+        // Settling may have moved on to the next run or kept an earlier one: the energy of what positions() shows
+        if let Some(energy) = self.energy() {
+            #[allow(clippy::cast_possible_truncation, reason = "Step carries the energy as f32")]
+            {
+                step.energy = energy as f32;
+            }
+        }
         step
     }
 
@@ -99,7 +121,11 @@ impl Engine for Restarts {
             return self.current.result();
         };
         let mut result = result.clone();
-        result.chosen.restarts = Some([self.options.restarts, *kept]);
+        // A stop in the first run leaves one run: a plain run, no restarts to report
+        result.chosen.restarts = (self.options.restarts > 1).then_some([self.options.restarts, *kept]);
+        result.chosen.budget = self.budget();
+        // The kept run may have ended before the stop came
+        result.chosen.stopped = self.stopped;
         result
     }
 
@@ -126,11 +152,17 @@ impl Engine for Restarts {
     }
 
     fn budget(&self) -> Option<BudgetUse> {
-        self.current.budget()
+        // Once every run is in, `current` is the last run, already counted
+        if self.done() {
+            self.spent
+        } else {
+            and(self.spent, self.current.budget())
+        }
     }
 
     fn finish(&mut self) {
         if !self.done() {
+            self.stopped = Some(self.progress().fraction);
             self.current.finish();
             // The stopped run is the last
             self.options.restarts = self.run + 1;
@@ -139,6 +171,10 @@ impl Engine for Restarts {
     }
 
     fn energy(&self) -> Option<f64> {
-        self.best.as_ref().map(|best| best.0)
+        // Where the run stands: the run under way until every run is in, then the kept one
+        match &self.best {
+            Some(best) if self.done() => Some(best.0),
+            _ => self.current.energy(),
+        }
     }
 }

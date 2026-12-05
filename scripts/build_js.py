@@ -32,6 +32,10 @@ STRIP = """
 const { stripTypeScriptTypes } = require("node:module");
 const { readFileSync, writeFileSync } = require("node:fs");
 const [source, out] = process.argv.slice(1);
+if (!stripTypeScriptTypes) {
+  console.error(`Node ${process.versions.node} can't strip TypeScript: build with Node 22.18 or newer`);
+  process.exit(1);
+}
 writeFileSync(out, stripTypeScriptTypes(readFileSync(source, "utf8")));
 """
 

@@ -12,7 +12,7 @@
 #   ./scripts/build-wasm.sh --size-only          # gate the package already built, build nothing
 #
 # Requirements: rustup target wasm32-unknown-unknown, wasm-bindgen-cli 0.2.130 (the version Cargo.toml pins),
-# Node.js with npx (binaryen's wasm2js, pinned below)
+# Node.js 22.18 or newer with npx (binaryen's wasm2js, pinned below; Node strips the TypeScript sources)
 
 set -euo pipefail
 

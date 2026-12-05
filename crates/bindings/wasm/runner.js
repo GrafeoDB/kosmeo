@@ -65,8 +65,8 @@ export function runner(classes) {
     if (signal?.aborted) throw aborted();
     const layout = create(classes(), nodeCount, edges, options, resumeFrom);
     try {
-      // The caller's handlers run only while the loop awaits pause(), so a drag lands between chunks; inside the try,
-      // so a control that refuses the fields still frees the run
+      // A drag lands between chunks: from onFrame, or from the caller's handlers while the loop awaits pause(); inside
+      // the try, so a control that refuses the fields still frees the run
       if (control) {
         control.canDrag = layout.canDrag;
         control.drag = (node, x, y) => layout.drag(node, x, y);
@@ -110,19 +110,22 @@ export function runner(classes) {
       }
       return layout.result();
     } finally {
-      try {
-        if (control) {
-          control.drag = control.release = () => {
-            throw Object.assign(new Error("the run is over: drag a finished layout with a Layout of your own"), {
-              name: "KosmeoError",
-              code: "InvalidState",
-              detail: {},
-            });
-          };
+      const over = () => {
+        throw Object.assign(new Error("the run is over: drag a finished layout with a Layout of your own"), {
+          name: "KosmeoError",
+          code: "InvalidState",
+          detail: {},
+        });
+      };
+      // Each handler on its own, and a control that refuses one never replaces the run's outcome
+      if (control) {
+        for (const name of ["drag", "release"]) {
+          try {
+            control[name] = over;
+          } catch {}
         }
-      } finally {
-        layout.free();
       }
+      layout.free();
     }
   };
 }

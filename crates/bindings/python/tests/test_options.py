@@ -203,6 +203,13 @@ def test_tuning_and_restarts_are_echoed_only_when_set():
         "OptionOutOfRange",
         {"option": "drag__hops", "value": 2.0, "range": "a key of the tuning table"},
     )
+    # the table's own camelCase name is no Python name either
+    with pytest.raises(ValueError) as camel:
+        kosmeo.layout(4, EDGES, "classic", tuning={"dragHops": 2})
+    assert coded(camel) == (
+        "OptionOutOfRange",
+        {"option": "dragHops", "value": 2.0, "range": "a key of the tuning table"},
+    )
     # a bool is no number, as for gravity and budget
     with pytest.raises(ValueError) as flag:
         kosmeo.layout(4, EDGES, "classic", tuning={"place_reach": True})

@@ -103,15 +103,22 @@ fn tuning_of(by_name: Option<BTreeMap<String, Bound<'_, PyAny>>>) -> PyResult<Tu
             Ok(number) if !value.is_instance_of::<PyBool>() => number,
             _ => return Err(invalid(&name, format!("tuning {name:?} is a number"))),
         };
-        // Only the exact snake_case of a key: `drag__hops` would camel to `dragHops` too, so it stays unknown
-        let key = if snake(&camel(&name)) == name {
-            camel(&name)
+        // Only the exact snake_case of a key: `drag__hops` would camel to `dragHops` too, and `dragHops` is the
+        // table's own name, so both stay unknown
+        let exact = snake(&camel(&name)) == name;
+        let key = if exact { camel(&name) } else { name.clone() };
+        let set = if exact {
+            tuning.set(&key, value)
         } else {
-            name.clone()
+            Err(LayoutError::OptionOutOfRange {
+                option: "tuning",
+                value,
+                range: "a key of the tuning table",
+            })
         };
         // The table's names are camelCase; Python reports the snake_case name it was given, and names an unknown key
         // where the core reports only `tuning`
-        tuning.set(&key, value).map_err(|error| {
+        set.map_err(|error| {
             let mut fields = error.fields();
             for (field, text) in &mut fields {
                 if let ("option", Field::Text(option)) = (*field, text)

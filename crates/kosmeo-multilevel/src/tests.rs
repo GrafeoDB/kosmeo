@@ -1536,6 +1536,9 @@ fn a_second_drag_after_the_relax_is_done_starts_from_the_drawn_layout() {
         })
         .fold(0.0, f64::max);
     assert_eq!(moved, 0.0);
+    // And the dragged node lands on its new target once the relax is done
+    while !engine.step(1).done {}
+    assert_eq!(spot(&engine.result().positions, 10), [at[0] + 110.0, at[1]]);
 }
 
 #[test]

@@ -117,6 +117,8 @@ if [[ $FULL -eq 1 ]]; then
 
     step "python package"
     if have maturin && have uv; then
+        # A wheel of an earlier version would be tested too: build into an emptied folder
+        rm -f crates/bindings/python/dist/*.whl
         (cd crates/bindings/python && maturin build --release --out dist)
         uv run --no-project --python 3.13 --with "$(ls crates/bindings/python/dist/*.whl)" \
             --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests

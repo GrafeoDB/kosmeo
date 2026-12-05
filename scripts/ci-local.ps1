@@ -85,6 +85,8 @@ if ($Full) {
 
     Write-Host "`n== python package =="
     if ((Test-Have "maturin") -and (Test-Have "uv")) {
+        # A wheel of an earlier version would be tested instead: build into an emptied folder
+        Remove-Item crates/bindings/python/dist/*.whl -ErrorAction SilentlyContinue
         Push-Location crates/bindings/python
         try { Invoke-Check "maturin build --release --out dist" } finally { Pop-Location }
         $Wheel = (Get-ChildItem crates/bindings/python/dist/*.whl | Select-Object -First 1).Name

@@ -64,7 +64,7 @@ Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up
 
 ## Gallery
 
-Each tile is a preset with its default options, on a graph it suits, drawn by kosmeo from `scripts/gallery.mjs`. They are starting points: the same call with other options set gives a different look ([options](https://kosmeo.dev/api/#options-worth-knowing)).
+Each tile is a preset with its default options, on a graph it suits, drawn by kosmeo from `scripts/gallery.ts`. They are starting points: the same call with other options set gives a different look ([options](https://kosmeo.dev/api/#options-worth-knowing)).
 
 <table>
 <tr>

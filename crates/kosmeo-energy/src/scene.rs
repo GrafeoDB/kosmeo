@@ -114,8 +114,14 @@ impl Scene {
         self.prepared.edges[e].map(|end| self.p[end as usize])
     }
 
+    /// Whether a move's crossings count: a crossing term is on, or the crossings are held.
+    pub fn counts_crossings(&self) -> bool {
+        let on = |term: Term| self.weights.get(term) != 0.0;
+        self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge)
+    }
+
     /// Both grids from the current positions, cells one edge length wide.
-    fn rebuild(&mut self) {
+    pub(crate) fn rebuild(&mut self) {
         let nodes: Vec<Rect> = (0..self.p.len()).map(|u| self.node_rect(u)).collect();
         let edges: Vec<[Point; 2]> = (0..self.prepared.edges.len())
             .map(|e| self.edge_ends(e))
@@ -311,7 +317,7 @@ impl Scene {
             add!(w.get(Term::Repel) * terms::stress::repel(self, v) / norm.all_pairs);
         }
         let mut crossings = 0;
-        if self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge) {
+        if self.counts_crossings() {
             #[allow(
                 clippy::cast_precision_loss,
                 reason = "fixed-point sums far below 2^53 in practice"
@@ -538,6 +544,28 @@ mod tests {
         .local(1);
         let without = Scene::new(prepared, p, off, Shape::Circle, 55.0).local(1);
         assert!(without < on);
+    }
+
+    #[test]
+    fn the_sums_count_only_what_the_weights_read() {
+        // Two edges crossing in an X
+        let prepared = Prepared::new(&GraphInput::new(4, vec![[0, 1], [2, 3]]));
+        let p = vec![[0.0, 0.0], [100.0, 100.0], [0.0, 100.0], [100.0, 0.0]];
+        let crossed = |weights: Weights| {
+            let mut scene = Scene::new(prepared.clone(), p.clone(), weights, Shape::Circle, 55.0);
+            let before = scene.sums.edges[0][sums::CROSSED];
+            let old = scene.p[1];
+            scene.p[1] = [100.0, 90.0];
+            scene.moved(1, old);
+            (before, scene.sums.edges[0][sums::CROSSED])
+        };
+        let (before, after) = crossed(Weights::default());
+        assert!(before > 0 && after > 0, "{before} and {after}");
+        let off = Weights::default()
+            .with(Term::Cross, 0.0)
+            .with(Term::CrossAngle, 0.0)
+            .with(Term::EdgeEdge, 0.0);
+        assert_eq!(crossed(off), (0, 0));
     }
 
     #[test]

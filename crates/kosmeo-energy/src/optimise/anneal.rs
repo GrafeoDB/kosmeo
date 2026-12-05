@@ -194,7 +194,12 @@ impl Annealing {
         finish: Finish,
         budget: Option<u64>,
     ) -> Self {
+        let counted = scene.counts_crossings();
         scene.held = crossings == Crossings::Held;
+        // Held crossings count even with no crossing term on: the sums must hold them
+        if scene.counts_crossings() != counted {
+            scene.rebuild();
+        }
         let estimate = min_area(&scene.prepared, scene.edge_length);
         let sized = scene.p.len() > 1;
         let start = scene.p.clone();

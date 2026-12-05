@@ -38,7 +38,7 @@ foreach ($Features in @("", "energy", "multilevel", "layered")) {
     Invoke-Check "cargo test -p kosmeo --no-default-features --features '$Features'"
 }
 Invoke-Check "cargo run --release -p kosmeo-test-graphs --example recipes"
-Invoke-Check "python scripts/test_publish_order.py"
+if (Test-Have "python") { Invoke-Check "python scripts/test_publish_order.py" } else { Write-Host "python not found; skipped (CI runs it)" }
 
 Write-Host "`n== lab self-checks =="
 if (Test-Have "uv") {

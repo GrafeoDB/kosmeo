@@ -57,7 +57,10 @@ step "recipes"
 cargo run --release -p kosmeo-test-graphs --example recipes
 
 step "publish order"
-python scripts/test_publish_order.py
+# python3 where it runs (Linux, macOS), python where only that does (Windows)
+if python3 -c "" 2>/dev/null; then python3 scripts/test_publish_order.py
+elif have python; then python scripts/test_publish_order.py
+else echo "python not found; skipped (CI runs it)"; fi
 
 step "lab self-checks"
 if have uv; then

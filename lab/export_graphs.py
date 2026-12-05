@@ -1,4 +1,4 @@
-# Writes the graphs the README gallery (scripts/gallery.mjs) and the site's live stage (docs/assets/stage.js) draw, so
+# Writes the graphs the README gallery (scripts/gallery.ts) and the site's live stage (docs/assets/stage.js) draw, so
 # both show the same graphs: the home sample, the shared ladder's clustered 1,000-node graph and the grafeo folder tree.
 # Run again after changing a source graph: python export_graphs.py
 import json

@@ -1,20 +1,20 @@
-// node --test scripts/gallery.test.mjs   (after build-wasm: the gallery draws with the built package)
+// node --test scripts/gallery.test.ts   (after build-wasm: the gallery draws with the built package)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { buildGallery, oblique, TILES } from "./gallery.mjs";
+import { buildGallery, oblique, TILES, type Tile } from "./gallery.ts";
 
-const dirs = [];
+const dirs: string[] = [];
 const temp = () => { const d = mkdtempSync(join(tmpdir(), "gallery-")); dirs.push(d); return d; };
 test.after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-const svgs = (dir) => Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith(".svg")).map((f) => [f, readFileSync(join(dir, f), "utf8")]));
-const index = (dir) => JSON.parse(readFileSync(join(dir, "gallery.json"), "utf8"));
+const svgs = (dir: string): Record<string, string> => Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith(".svg")).map((f) => [f, readFileSync(join(dir, f), "utf8")]));
+const index = (dir: string): Record<string, any>[] => JSON.parse(readFileSync(join(dir, "gallery.json"), "utf8"));
 
-let first, second;
+let first: string, second: string;
 test.before(async () => {
   first = temp(); second = temp();
   await buildGallery({ outDir: first });
@@ -25,7 +25,7 @@ test("every tile is drawn in light and dark, the same bytes on every run", () =>
   const a = svgs(first);
   assert.deepEqual(Object.keys(a).sort(), TILES.flatMap((t) => [`${t.id}-dark.svg`, `${t.id}-light.svg`]).sort());
   assert.deepEqual(a, svgs(second));
-  const strip = (rows) => rows.map(({ ms, ...rest }) => rest);
+  const strip = (rows: Record<string, any>[]) => rows.map(({ ms, ...rest }) => rest);
   assert.deepEqual(strip(index(first)), strip(index(second)));
 });
 
@@ -47,7 +47,7 @@ test("gallery.json gives each tile's graph and measures", () => {
 
 test("a preset the package does not have is skipped, the others are still drawn", async () => {
   const out = temp();
-  const tiles = [{ id: "nope", preset: "springs-unbuilt", graph: "sample" }, TILES[0]];
+  const tiles: Tile[] = [{ id: "nope", preset: "springs-unbuilt", graph: "sample" }, TILES[0]];
   const { written, skipped } = await buildGallery({ outDir: out, tiles });
   assert.deepEqual(skipped.map((s) => s.tile), ["nope"]);
   assert.ok(skipped[0].reason.length > 0);
@@ -85,7 +85,7 @@ test("3D rows give crossings as unmeasured, not as 0", () => {
 });
 
 test("the script holds no colour of its own: every colour comes from the tokens", () => {
-  const source = readFileSync(new URL("./gallery.mjs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./gallery.ts", import.meta.url), "utf8");
   // hex, rgb() and hsl() literals, and quoted CSS colour names
   const colour = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?)\(\s*\d|["'`](white|black|red|green|blue|gray|grey|orange|purple|yellow|teal|navy|silver)["'`]/gi;
   assert.equal(source.match(colour), null);
@@ -95,7 +95,7 @@ test("3D is seen from one oblique view: a turn and a tilt, nothing stretched", (
   const centre = [1, 2, 3];
   for (const q of [[4, 2, 3], [1, 7, 3], [1, 2, -5], [-3, 5, 9]]) {
     const seen = oblique(q, centre);
-    const length = (v) => Math.hypot(...v);
+    const length = (v: number[]) => Math.hypot(...v);
     assert.ok(Math.abs(length(seen) - length(q.map((v, k) => v - centre[k]))) < 1e-9, `${q}`);
   }
   // straight above the centre stays straight above it, drawn up
@@ -104,7 +104,7 @@ test("3D is seen from one oblique view: a turn and a tilt, nothing stretched", (
   // the turn is 30 degrees about the vertical, the tilt 35 degrees towards the viewer: x and z land where they should,
   // depth and sign included, so neither an identity nor another angle passes
   const [turn, tilt] = [Math.PI / 6, (35 * Math.PI) / 180];
-  const near = (seen, expected, label) => seen.forEach((v, k) => assert.ok(Math.abs(v - expected[k]) < 1e-9, `${label}: ${seen}`));
+  const near = (seen: number[], expected: number[], label: string) => seen.forEach((v, k) => assert.ok(Math.abs(v - expected[k]) < 1e-9, `${label}: ${seen}`));
   near(oblique([2, 2, 3], centre), [Math.cos(turn), Math.sin(turn) * Math.sin(tilt), -Math.sin(turn) * Math.cos(tilt)], "x");
   near(oblique([1, 2, 4], centre), [Math.sin(turn), -Math.cos(turn) * Math.sin(tilt), Math.cos(turn) * Math.cos(tilt)], "z");
 });

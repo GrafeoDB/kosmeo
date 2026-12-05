@@ -1,7 +1,7 @@
 // Draws the README and site gallery: each layout on a graph that suits it, light and dark, as SVG files laid out by
 // the built package (run scripts/build-wasm first). Graphs come from docs/assets/graphs (lab/export_graphs.py),
 // colours from docs/assets/tokens.json (the design tokens' kosmeo build). Same package, same bytes.
-//   node scripts/gallery.mjs        writes docs/assets/gallery/<tile>-{light,dark}.svg and gallery.json
+//   node scripts/gallery.ts         writes docs/assets/gallery/<tile>-{light,dark}.svg and gallery.json
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,9 +12,41 @@ const OUT = join(ROOT, "docs", "assets", "gallery");
 const SEED = 7;
 const W = 480, H = 360, PAD = 16, TOP = 40;
 
-/** @typedef {{ id: string, preset: string, graph: "sample" | "clustered-1000" | "folders", options?: Record<string, unknown>, main?: string }} Tile */
-/** @type {Tile[]} */
-export const TILES = [
+export interface Tile {
+  id: string;
+  preset: string;
+  graph: "sample" | "clustered-1000" | "folders";
+  /** Options set on the package's Options by name; `dimensions` 3 draws the tile from the oblique view. */
+  options?: { dimensions?: 2 | 3; [name: string]: unknown };
+  main?: string;
+}
+/** A graph of docs/assets/graphs, as lab/export_graphs.py writes it. */
+interface Graph {
+  name: string;
+  types: string[];
+  nodeType: number[];
+  edges: number[];
+  labels: string[];
+  root: number;
+}
+/** One tile's layout, copied out of the package's result before it is freed. */
+interface Drawn {
+  ms: number;
+  dims: number;
+  positions: Float32Array;
+  opacity: Float32Array;
+  derived: Uint32Array;
+  groupBounds: Float32Array;
+  crossings: number;
+  overlaps: number;
+  drawnAs: string;
+}
+/** One colour mode of docs/assets/tokens.json: token name to #rrggbb. */
+type Tokens = Record<string, string>;
+type Point = { x: number; y: number; depth: number };
+type Vec3 = [number, number, number] | number[];
+
+export const TILES: Tile[] = [
   { id: "kosmeo", preset: "kosmeo", graph: "sample" },
   { id: "classic", preset: "classic", graph: "sample" },
   { id: "stress", preset: "stress", graph: "sample" },
@@ -46,23 +78,24 @@ export const TILES = [
 const VIEW = { yaw: (30 * Math.PI) / 180, pitch: (35 * Math.PI) / 180 };
 
 /** x, y on screen (y up) and depth (larger is nearer) of a point in space, about the layout's centre. */
-export function oblique([x, y, z], [cx, cy, cz]) {
+export function oblique([x, y, z]: Vec3, [cx, cy, cz]: Vec3): [number, number, number] {
   const [a, b, c] = [x - cx, y - cy, z - cz];
   const x1 = a * Math.cos(VIEW.yaw) + c * Math.sin(VIEW.yaw), z1 = -a * Math.sin(VIEW.yaw) + c * Math.cos(VIEW.yaw);
   return [x1, b * Math.cos(VIEW.pitch) - z1 * Math.sin(VIEW.pitch), b * Math.sin(VIEW.pitch) + z1 * Math.cos(VIEW.pitch)];
 }
 
-const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 // one decimal, or whole pixels on large graphs, where a tenth of a pixel only costs bytes
-let f1 = (v) => (Math.round(v * 10) / 10).toString();
-const tenth = f1, whole = (v) => Math.round(v).toString();
+let f1 = (v: number) => (Math.round(v * 10) / 10).toString();
+const tenth = f1, whole = (v: number) => Math.round(v).toString();
 
 // sRGB mix of two #rrggbb token colours, for the node fill (the ring's colour at 38 % on the surface).
-const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
-const mix = (a, b, t) => "#" + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * t).toString(16).padStart(2, "0")).join("");
+const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const mix = (a: string, b: string, t: number) => "#" + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * t).toString(16).padStart(2, "0")).join("");
 
-let kosmeo;
-async function engine() {
+// The built package, loaded on first use: its types are in pkg/index.d.ts, which this script doesn't import
+let kosmeo: any;
+async function engine(): Promise<any> {
   if (!kosmeo) {
     kosmeo = await import(pathToFileURL(join(ROOT, "crates", "bindings", "wasm", "pkg", "index.js")).href);
     await kosmeo.default();
@@ -71,7 +104,7 @@ async function engine() {
 }
 
 /** Lays one tile out; throws the package's error for a preset or option it refuses. */
-async function layout(tile, g) {
+async function layout(tile: Tile, g: Graph): Promise<Drawn> {
   const k = await engine();
   const n = g.nodeType.length;
   const o = new k.Options();
@@ -99,7 +132,7 @@ async function layout(tile, g) {
 
 // Screen coordinates inside the frame, aspect kept; 3D is first seen from VIEW, keeping the depth. kosmeo's y points up
 // and SVG's down, so y is flipped: the largest y is drawn at the top.
-function fit(pos, dims, n) {
+function fit(pos: ArrayLike<number>, dims: number, n: number) {
   if (dims === 3) {
     const centre = [0, 1, 2].map((k) => { let sum = 0; for (let i = 0; i < n; i++) sum += pos[i * 3 + k]; return sum / (n || 1); });
     const seen = new Float64Array(3 * n);
@@ -115,7 +148,7 @@ function fit(pos, dims, n) {
   const w = W - 2 * PAD - 12, h = H - TOP - PAD - 12;
   const s = Math.min(w / (x1 - x0 || 1), h / (y1 - y0 || 1));
   const ox = PAD + 6 + (w - (x1 - x0) * s) / 2, oy = TOP + 6 + (h - (y1 - y0) * s) / 2;
-  const out = [];
+  const out: Point[] = [];
   for (let i = 0; i < n; i++) {
     const depth = dims === 3 ? (pos[i * 3 + 2] - z0) / (z1 - z0 || 1) : 1; // 0 far, 1 near
     out.push({ x: ox + (pos[i * dims] - x0) * s, y: oy + (y1 - pos[i * dims + 1]) * s, depth });
@@ -123,14 +156,14 @@ function fit(pos, dims, n) {
   return { pts: out, scale: s, ox, oy, x0, y1 };
 }
 
-function draw(tile, g, res, t) {
+function draw(tile: Tile, g: Graph, res: Drawn, t: Tokens): string {
   const n = g.nodeType.length, at = fit(res.positions, res.dims, n);
   f1 = n > 500 ? whole : tenth;
-  const hidden = (i) => res.opacity[i] < 1;
+  const hidden = (i: number) => res.opacity[i] < 1;
   // 2.5D: the hidden type sits on a lower layer, drawn a little lower and faded
-  const p = (i) => (hidden(i) ? { x: at.pts[i].x, y: at.pts[i].y + 6 } : at.pts[i]);
+  const p = (i: number) => (hidden(i) ? { x: at.pts[i].x, y: at.pts[i].y + 6 } : at.pts[i]);
   const radius = n <= 100 ? 5 : n <= 500 ? 3.2 : 2.2, ring = n <= 100 ? 2 : 1.1;
-  const parts = [];
+  const parts: string[] = [];
   parts.push(`<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="3" fill="${t.background}" stroke="${t.border}"/>`);
   // A 3D form is named as drawn (ball, cone, ...); a preset that keeps its name in 3D says 3D
   const named = res.dims === 3 && res.drawnAs && res.drawnAs !== tile.preset ? res.drawnAs : `${tile.preset}${res.dims === 3 ? " · 3D" : ""}`;
@@ -172,20 +205,19 @@ function draw(tile, g, res, t) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img"><title>${title}</title>${parts.join("")}</svg>\n`;
 }
 
-/**
- * Draws the tiles into outDir.
- * @param {{ outDir?: string, tiles?: Tile[] }} [opts]
- * @returns {Promise<{ written: string[], skipped: { tile: string, reason: string }[] }>}
- */
-export async function buildGallery({ outDir = OUT, tiles = TILES } = {}) {
+/** Draws the tiles into outDir. */
+export async function buildGallery({ outDir = OUT, tiles = TILES }: { outDir?: string; tiles?: Tile[] } = {}): Promise<{
+  written: string[];
+  skipped: { tile: string; reason: string }[];
+}> {
   const tokens = readJson(join(ROOT, "docs", "assets", "tokens.json"));
-  const graphs = {};
-  const written = [], skipped = [], rows = [];
+  const graphs: Record<string, Graph> = {};
+  const written: string[] = [], skipped: { tile: string; reason: string }[] = [], rows: object[] = [];
   mkdirSync(outDir, { recursive: true });
   for (const tile of tiles) {
     const g = (graphs[tile.graph] ??= readJson(join(GRAPHS, `${tile.graph}.json`)));
-    let res;
-    try { res = await layout(tile, g); } catch (e) {
+    let res: Drawn;
+    try { res = await layout(tile, g); } catch (e: any) {
       skipped.push({ tile: tile.id, reason: `${e?.code ?? e?.name ?? "Error"}: ${e?.message ?? e}` });
       continue;
     }

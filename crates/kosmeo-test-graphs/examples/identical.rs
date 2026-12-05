@@ -1,5 +1,5 @@
 //! Writes the cases of the cross-platform check (design section 11): per case its graph and the FNV-1a 64 hash of the
-//! result's positions (each f32 as its little-endian bytes), for `scripts/check-identical.mjs` to compare against WASM.
+//! result's positions (each f32 as its little-endian bytes), for `scripts/check-identical.ts` to compare against WASM.
 //! Two warm cases follow on a 300-node graph: an expansion (20 new nodes off node 0, the old nodes pinned, anchor 0)
 //! and a slider change (the same graph at edge length 70, nothing pinned). Their files add a `previous` section (each
 //! f32 as its bits in hex, so both sides read the same values) and a `pinned` section; the index line adds

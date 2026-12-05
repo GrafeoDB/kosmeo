@@ -1,9 +1,10 @@
-// node --test scripts/stage.test.mjs   (after build-wasm: the offered layouts run on the built package)
+// node --test scripts/stage.test.ts   (after build-wasm: the offered layouts run on the built package)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+// @ts-ignore: the site's stage is plain JavaScript in docs/, with no types of its own
 import { count, engineLoader, SEEDED, fit, lerp, optionsFor, FORCE, OFFER } from "../docs/assets/stage.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,7 +27,7 @@ test("counts read as English", () => {
 
 test("a second call while the engine loads waits for its init", async () => {
   let ready = false, imports = 0;
-  const slowModule = { default: () => new Promise((r) => setTimeout(() => { ready = true; r(); }, 30)) };
+  const slowModule = { default: () => new Promise<void>((r) => setTimeout(() => { ready = true; r(); }, 30)) };
   const engine = engineLoader("base", async () => { imports++; return slowModule; });
   const first = engine(), second = engine();
   const got = await second;
@@ -39,7 +40,7 @@ test("a second call while the engine loads waits for its init", async () => {
 
 test("a refused WebAssembly build falls back to the JavaScript one", async () => {
   const js = { default: async () => {} };
-  const engine = engineLoader("base", async (url) => {
+  const engine = engineLoader("base", async (url: string) => {
     if (url.includes("/asset/")) return { default: async () => { throw new Error("refused"); } };
     return js;
   });
@@ -51,10 +52,10 @@ test("a refused WebAssembly build falls back to the JavaScript one", async () =>
 test("Again is offered exactly where the seed changes the layout", async () => {
   const k = await import(pathToFileURL(join(ROOT, "crates", "bindings", "wasm", "pkg", "index.js")).href);
   await k.default();
-  for (const [graph, presets] of Object.entries(OFFER)) {
+  for (const [graph, presets] of Object.entries(OFFER as Record<string, string[]>)) {
     const g = JSON.parse(readFileSync(join(ROOT, "docs", "assets", "graphs", `${graph}.json`), "utf8"));
     for (const preset of presets) {
-      const runs = [];
+      const runs: string[] = [];
       for (const seed of [1, 2]) {
         const o = optionsFor(new k.Options(), g, preset, seed, { w: 1100, h: 416 });
         const r = await k.runLayout(g.nodeType.length, new Uint32Array(g.edges), o, { frames: false });
@@ -91,7 +92,7 @@ test("the stage's tree fills its wide frame", async () => {
 test("every layout the stage offers runs on its graph without an error", async () => {
   const k = await import(pathToFileURL(join(ROOT, "crates", "bindings", "wasm", "pkg", "index.js")).href);
   await k.default();
-  for (const [graph, presets] of Object.entries(OFFER)) {
+  for (const [graph, presets] of Object.entries(OFFER as Record<string, string[]>)) {
     const g = JSON.parse(readFileSync(join(ROOT, "docs", "assets", "graphs", `${graph}.json`), "utf8"));
     for (const preset of presets) {
       const o = new k.Options();
@@ -99,7 +100,7 @@ test("every layout the stage offers runs on its graph without an error", async (
       let frames = 0;
       const r = await k.runLayout(g.nodeType.length, new Uint32Array(g.edges), o, {
         frames: FORCE.has(preset),
-        onFrame: (/** @type {{ positions: Float32Array }} */ f) => {
+        onFrame: (f: { positions: Float32Array }) => {
           frames++;
           assert.equal(f.positions.length, g.nodeType.length * 2);
           assert.ok(f.positions.every(Number.isFinite), `${preset} on ${graph}: a frame holds a non-finite coordinate`);

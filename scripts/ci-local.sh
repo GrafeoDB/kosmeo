@@ -109,7 +109,7 @@ if [[ $FULL -eq 1 ]]; then
             node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$engine/kosmeo.js
         done
         # The site's gallery and stage
-        node --test scripts/gallery.test.mjs scripts/stage.test.mjs
+        node --test scripts/gallery.test.ts scripts/stage.test.ts
         touch target/js-checks.ok
     else
         echo "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"

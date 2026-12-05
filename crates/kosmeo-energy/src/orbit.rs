@@ -1,17 +1,18 @@
 //! `orbit`: `focus` in 3D (spec 3b, section 2.7). The focus node at the origin and every other node on a shell around
 //! it by `focusRings` (hops, degree or PageRank); directions from the equal-area treemap ([`kosmeo_core::sphere`])
 //! over the breadth-first tree from the focus node, so each subtree keeps to its parent's patch. Constructive, placed
-//! at create: no annealing.
+//! at create: no annealing. `focus` in 2D from 1,000 nodes is built the same way in the plane (see [`plane`]).
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
+use kosmeo_core::geometry::Point;
 use kosmeo_core::measure3::{self, Point3};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
 use kosmeo_core::sphere::{self, Cell};
 use kosmeo_core::{
-    Chosen, Engine, FocusRings, Graph, GraphInput, LayoutError, LayoutOptions, LayoutResult,
-    Measures, Progress, Result, Step,
+    Chosen, Dimensions, Engine, FocusRings, Graph, GraphInput, LayoutError, LayoutOptions,
+    LayoutResult, Measures, Progress, Result, Step, math, measure,
 };
 
 use crate::focus::{self, FocusSettings};
@@ -40,24 +41,42 @@ pub(crate) fn create(
             range: "a node index below the node count",
         });
     }
-    let radius = Boxes::new(input).radius;
+    let boxes = Boxes::new(input);
+    let radius = &boxes.radius;
     let length = f64::from(options.edge_length);
-    let Placed { p, at } = place(&graph, options, settings.on_ring, &radius, length);
-    let m = if options.measures.unwrap_or(true) {
-        measure3::measure(
-            &p,
-            &graph,
-            &Pairs::of(&graph),
-            &radius,
-            length,
-            &mut Budget::new(options.result_budget),
-        )
-    } else {
-        Measures::default()
-    };
+    let measured = options.measures.unwrap_or(true);
+    let mut budget = Budget::new(options.result_budget);
+    let (flat, rings, m, built): (Vec<f64>, usize, Measures, &'static str) =
+        if options.dimensions == Dimensions::Three {
+            let Placed { p, at } = place(&graph, options, settings.on_ring, radius, length);
+            let m = if measured {
+                measure3::measure(&p, &graph, &Pairs::of(&graph), radius, length, &mut budget)
+            } else {
+                Measures::default()
+            };
+            (p.into_iter().flatten().collect(), at.len(), m, "")
+        } else {
+            let (p, rings) = plane(&graph, options, settings.on_ring, radius, length);
+            let m = if measured {
+                let pairs = Pairs::of(&graph);
+                measure::measure(
+                    &p,
+                    &graph,
+                    &pairs,
+                    &boxes,
+                    options.shape,
+                    length,
+                    &mut budget,
+                )
+            } else {
+                Measures::default()
+            };
+            (p.into_iter().flatten().collect(), rings, m, BUILT)
+        };
     let focus = (n > 0).then(|| focus::focus_node(&graph, options.main_node));
     Ok(Box::new(Orbit(LayoutResult {
-        positions: p.iter().flatten().map(|&x| narrow(x)).collect(),
+        positions: flat.iter().map(|&x| narrow(x)).collect(),
+        drawn_reason: built,
         layer: vec![0; n],
         opacity: vec![1.0; n],
         missed: missed(&m, 0),
@@ -65,11 +84,68 @@ pub(crate) fn create(
         chosen: Chosen {
             engine: "energy",
             focus_node: focus.and_then(|v| u32::try_from(v).ok()),
-            rings: focus.and_then(|_| u32::try_from(at.len() - 1).ok()),
+            rings: focus.and_then(|_| u32::try_from(rings - 1).ok()),
             ..Chosen::default()
         },
         ..LayoutResult::default()
     })))
+}
+
+/// Why a 2D `focus` was built as `orbit` in the plane rather than annealed.
+const BUILT: &str = "focus from 1,000 nodes: rings around the focus node in the ring start's order, placed apart (orbit in 2D)";
+
+/// `focus` in the plane, built: the rings of the 2D `focus` (by hops, or by rank `on_ring` apart), each ring in the
+/// angular order of the ring start (each subtree of the breadth-first tree in its parent's wedge). On ring k every
+/// gap between neighbours keeps the start's angle where it has room and is widened to a node's width plus the gap
+/// where it hasn't, the wider gaps taking what that costs; the ring's radius is one spacing past ring k - 1 and at
+/// least its nodes' widths over pi, so the widened gaps fit in a turn. No two nodes overlap. Returns the positions
+/// and the ring count. O(n log n).
+fn plane(
+    graph: &Graph,
+    options: &LayoutOptions,
+    on_ring: f64,
+    radius: &[f64],
+    length: f64,
+) -> (Vec<Point>, usize) {
+    let n = graph.node_count();
+    if n == 0 {
+        return (Vec::new(), 1);
+    }
+    let focus = focus::focus_node(graph, options.main_node);
+    let ring = focus::rings(graph, focus, options.focus_rings, on_ring).ring;
+    let turn = focus::turns(graph, focus);
+    let rings = ring.iter().max().map_or(1, |&k| k as usize + 1);
+    let mut on = vec![Vec::new(); rings];
+    for v in 0..n {
+        on[ring[v] as usize].push(v);
+    }
+    let width = 2.0 * radius.iter().copied().fold(0.0, f64::max) + NODE_GAP * length;
+    let spacing = length.max(width);
+    let tau = std::f64::consts::TAU;
+    let mut p = vec![[0.0; 2]; n];
+    let mut at = 0.0_f64;
+    for nodes in on.iter_mut().skip(1) {
+        let count = nodes.len() as f64;
+        at = (at + spacing).max(count * width / std::f64::consts::PI);
+        nodes.sort_by(|&a, &b| turn[a].total_cmp(&turn[b]).then(a.cmp(&b)));
+        // The angle at which two nodes on this ring are a width apart (the chord, not the arc)
+        let least = 2.0 * math::asin((width / (2.0 * at)).min(1.0));
+        let gap: Vec<f64> = (0..nodes.len())
+            .map(|i| {
+                let next = nodes.get(i + 1).map_or(turn[nodes[0]] + tau, |&u| turn[u]);
+                (next - turn[nodes[i]]).max(least)
+            })
+            .collect();
+        let total: f64 = gap.iter().sum();
+        // The room above `least` shrunk so the gaps make one turn; `count * least` fits by the radius
+        let keep = (tau - count * least) / (total - count * least).max(f64::MIN_POSITIVE);
+        let mut angle = turn[nodes[0]];
+        for (&v, &g) in nodes.iter().zip(&gap) {
+            p[v] = [at * math::cos(angle), at * math::sin(angle)];
+            angle += least + (g - least) * keep.min(1.0);
+        }
+    }
+    (p, rings)
 }
 
 /// A placed `orbit`: per node its position, per shell its radius.

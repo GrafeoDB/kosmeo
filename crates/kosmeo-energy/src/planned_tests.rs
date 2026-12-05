@@ -277,25 +277,71 @@ fn grouped_falls_back_to_communities_without_groups_or_types() {
 }
 
 #[test]
-fn focus_and_grouped_refuse_large_graphs_in_2d_only() {
-    let large = GraphInput::new(1_000, (0..1_000).map(|v| [v, (v + 1) % 1_000]).collect());
+fn focus_and_grouped_are_built_from_1_000_nodes_in_2d() {
+    let clustered = kosmeo_test_graphs::clustered(1_200, 3_000);
+    let n = 1_200;
+    let input = GraphInput {
+        group: Some(clustered.labels.iter().map(|&l| u32::from(l)).collect()),
+        caption: Some(vec![[1.5, 0.4]; n]),
+        ..GraphInput::new(1_200, clustered.edges)
+    };
     for preset in [Preset::Focus, Preset::Grouped] {
-        // Their 3D forms count no crossings, so they run up to the node limit
-        let three = LayoutOptions {
-            dimensions: kosmeo_core::Dimensions::Three,
+        let result = run(&input, &LayoutOptions::preset(preset));
+        assert_eq!(result.positions.len(), 2 * n, "{preset:?}");
+        assert!(result.positions.iter().all(|x| x.is_finite()));
+        assert!(
+            result.drawn_reason.contains("from 1,000 nodes"),
+            "{preset:?}"
+        );
+        assert_eq!(result.measures.node_overlaps, 0, "{preset:?}");
+        // What only an annealing run can honour is refused, as on the 3D forms
+        let framed = LayoutOptions {
+            frame: Some([800.0, 600.0]),
             ..LayoutOptions::preset(preset)
         };
-        assert!(create(&large, &three).is_ok(), "{preset:?}");
         assert_eq!(
-            create(&large, &LayoutOptions::preset(preset)).err(),
-            Some(LayoutError::TooLarge {
-                layout: preset.name(),
-                node_count: 1_000,
-                limit: 999
+            create(&input, &framed).err(),
+            Some(LayoutError::Unsupported {
+                option: "frame",
+                layout: preset.name()
             })
         );
     }
-    // The rings or groups set on another preset are refused the same
+    // focus: rings by hops, each farther out than the last, the focus node in the middle
+    let result = run(&input, &LayoutOptions::preset(Preset::Focus));
+    let p = points(&result);
+    let graph = Graph::new(&input);
+    let centre = focus::focus_node(&graph, None);
+    let ring = focus::rings(&graph, centre, FocusRings::Hops, 1.0).ring;
+    let rings = ring.iter().max().map_or(0, |&k| k as usize) + 1;
+    let (mut near, mut far) = (vec![f64::INFINITY; rings], vec![0.0_f64; rings]);
+    for (v, q) in p.iter().enumerate() {
+        let d = math::hypot(q[0] - p[centre][0], q[1] - p[centre][1]);
+        near[ring[v] as usize] = near[ring[v] as usize].min(d);
+        far[ring[v] as usize] = far[ring[v] as usize].max(d);
+    }
+    for k in 1..rings {
+        assert!(
+            far[k - 1] < near[k],
+            "ring {k}: {} to {}",
+            near[k],
+            far[k - 1]
+        );
+    }
+    // grouped: every node in its group's box, the result the same every run
+    let result = run(&input, &LayoutOptions::preset(Preset::Grouped));
+    let boxes = result.group_bounds.as_chunks::<4>().0;
+    let of = result.group.as_ref().unwrap();
+    for (v, q) in result.positions.as_chunks::<2>().0.iter().enumerate() {
+        let b = boxes[of[v] as usize];
+        assert!(b[0] <= q[0] && q[0] <= b[2] && b[1] <= q[1] && q[1] <= b[3]);
+    }
+    assert_eq!(result, run(&input, &LayoutOptions::preset(Preset::Grouped)));
+}
+
+#[test]
+fn focus_or_group_settings_on_another_preset_refuse_large_graphs_in_2d() {
+    let large = GraphInput::new(1_000, (0..1_000).map(|v| [v, (v + 1) % 1_000]).collect());
     let mut settings = crate::presets::settings(Preset::Kosmeo).unwrap();
     settings.grouped = Some(GroupSettings::default());
     assert_eq!(

@@ -613,6 +613,29 @@ fn main() {
             index
         }));
     }
+    // From 1,000 nodes `focus` and `grouped` are built in 2D as their 3D forms are (rings placed apart, groups laid out
+    // with `classic` and placed apart)
+    for (name, preset) in [("focus-1200.txt", "focus"), ("grouped-1200.txt", "grouped")] {
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let edges = clustered(1_200, 3_000).edges;
+            let captions = captions_of(1_200);
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(1_200, edges)
+            };
+            let options = LayoutOptions::named(preset).expect("a known preset");
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            assert!(result.drawn_reason.contains("from 1,000 nodes"));
+            _ = writeln!(
+                index,
+                "{name} {preset} 1200 {:016x}",
+                hash(&result.positions)
+            );
+            index
+        }));
+    }
     // ---- end of track B ----
     // The work budget (T1): `budget: "auto"` named on a force preset, and a small number that cuts the run, so the
     // plan and the counted force evaluations match across platforms

@@ -39,6 +39,8 @@ focus-200.txt 752d27c902739e49
 grouped-200.txt bcad9ba6cc1d67f1
 islands-200.txt b17189e46dae66e9
 orbit-200.txt e9d75d1637b6a3b7
+focus-1200.txt 40965c73e8f605ba
+grouped-1200.txt 2a56a5395cbe5673
 multilevel-budget-auto-1000.txt ed95e08f01ad6638
 classic-budget-cut-1000.txt d6bca6c9745ad403
 classic-place-new-320.txt 04c25d139ab0701a

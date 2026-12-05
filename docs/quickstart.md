@@ -101,8 +101,8 @@ Each engine also has an entry of its own, so a page loads only the engine it dra
 
 | Entry | Draws | Module, gzipped |
 | --- | --- | --- |
-| `kosmeo` | every preset | 388 KB |
-| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"`, `kosmeo` and `stress`) switch to from 1,000 nodes | 296 KB |
+| `kosmeo` | every preset | 392 KB |
+| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"`, `kosmeo` and `stress`) switch to from 1,000 nodes | 300 KB |
 | `kosmeo/force` | `classic`, `multilevel` | 190 KB |
 | `kosmeo/layered` | `layered`, `tree`, `radial`, `balloon`, `circle` | 239 KB |
 
@@ -126,7 +126,7 @@ networkx and igraph graphs lay out directly: `kosmeo.networkx.layout(G)` returns
 
 ## Errors
 
-Bad input is refused when the layout starts, with the index and lengths involved: an edge naming a missing node (`LayoutError::EdgeOutOfRange`), an array of the wrong length (`LayoutError::LengthMismatch`), an option outside its range (`LayoutError::OptionOutOfRange`), a preset whose engine is compiled out (`LayoutError::EngineNotEnabled`), a layout not built yet (`LayoutError::NotImplemented`) and graphs too large for the preset's engine (`LayoutError::TooLarge`: `focus` and `grouped` in 2D from 1,000 nodes, `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, the energy engine's presets past 20,000). Once a layout starts, stepping it and reading its result don't fail.
+Bad input is refused when the layout starts, with the index and lengths involved: an edge naming a missing node (`LayoutError::EdgeOutOfRange`), an array of the wrong length (`LayoutError::LengthMismatch`), an option outside its range (`LayoutError::OptionOutOfRange`), a preset whose engine is compiled out (`LayoutError::EngineNotEnabled`), a layout not built yet (`LayoutError::NotImplemented`) and graphs too large for the preset's engine (`LayoutError::TooLarge`: `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, the energy engine's presets past 20,000). Once a layout starts, stepping it and reading its result don't fail.
 
 Each error has a stable code, the variant's name (`error.code()` in Rust). In JavaScript the `Layout` constructor throws a `KosmeoError` with `code` and `detail`:
 

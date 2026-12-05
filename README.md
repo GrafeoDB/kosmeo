@@ -101,7 +101,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 
 - **Presets:** 12 standard layouts. Force-directed and energy: `kosmeo`, `classic` (the classic force-directed look), `stress` (drawn distances follow hop distances), `springs` (spring forces from a spectral start) and `multilevel` (spring-electrical forces on a coarsened hierarchy).
 - **Recipes:** a preset plus a few options, as JSON files to copy or load, checked with every release: one per standard layout, and looks such as `spectral`, `compact`, `smooth` and the tidy tree. See [recipes](recipes/README.md).
-- **Structured layouts:** `layered`, `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group) in 2D below 1,000 nodes, slow above a few hundred nodes.
+- **Structured layouts:** `layered`, `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group), annealed below 1,000 nodes (slow above a few hundred) and built from 1,000 up to 20,000.
 - **Sizes:** `kosmeo` and `stress` stay on the energy engine at every size, up to 20,000 nodes (exact mode below 1,000, edge and pivot pairs from there); from 50 nodes `kosmeo` starts from `classic`'s result and removes crossings from it. `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `kosmeo` and `stress` there too.
 - **Runs without blocking:** `runLayout` steps a layout in slices on the main thread, in a Worker or in Node, with frames, abort and resume, and gives the same result bytes as a direct run.
 - **A work budget:** `budget` ("auto", or a number of work units: force evaluations on the force presets, annealing moves on the energy ones) bounds the work the same way on every machine; large force layouts stop at it, coarse levels first.
@@ -110,7 +110,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 - **Three engines:** energy (weighted terms: crossings, clearances, angles, siblings, centre, shape), multilevel force (Barnes-Hut) and layered; each a Cargo feature.
 - **Deterministic:** the same input and seed give the same positions, in every binding.
 - **Steppable:** `step(n)` for animated layouts, and `finish()` to end a run early with a clean result on the caller's own time limit; no engine reads a clock.
-- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` hold one engine each, in the same forms: 296, 190 and 239 KB gzipped, against 388 KB for every engine.
+- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` hold one engine each, in the same forms: 300, 190 and 239 KB gzipped, against 392 KB for every engine.
 
 > Note: above 500 nodes the default can take a while; use `classic` for speed.
 

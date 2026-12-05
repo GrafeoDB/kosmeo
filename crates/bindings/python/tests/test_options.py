@@ -93,7 +93,7 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
         kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
 
 
-def test_focus_and_grouped_lay_out_below_1000_nodes_and_report_what_they_chose():
+def test_focus_and_grouped_report_what_they_chose_and_are_built_from_1000_nodes():
     focus = kosmeo.layout(4, EDGES, "focus", steps_per_node=30, exact_below=3)
     assert focus["drawn_as"] == "focus" and focus["chosen"]["engine"] == "energy"
     assert focus["chosen"]["focus"] == {"node": 2, "rings": 1}
@@ -103,8 +103,8 @@ def test_focus_and_grouped_lay_out_below_1000_nodes_and_report_what_they_chose()
     assert len(grouped["group_bounds"]) == 8 and grouped["chosen"]["focus"] is None
     ring = [(v, (v + 1) % 1000) for v in range(1000)]
     for preset in ("focus", "grouped"):
-        with pytest.raises(ValueError, match="999"):
-            kosmeo.layout(1000, ring, preset)
+        built = kosmeo.layout(1000, ring, preset)
+        assert built["drawn_as"] == preset and "from 1,000 nodes" in built["drawn_reason"]
     # In 3D they are drawn by their 3D forms
     assert kosmeo.layout(4, EDGES, "focus", dimensions=3)["drawn_as"] == "orbit"
     assert kosmeo.layout(4, EDGES, "grouped", dimensions=3)["drawn_as"] == "islands"
@@ -127,8 +127,8 @@ def coded(raised):
 def test_errors_carry_a_code_and_their_values():
     ring = [(v, (v + 1) % 1000) for v in range(1000)]
     with pytest.raises(ValueError) as too_large:
-        kosmeo.layout(1000, ring, "focus")
-    assert coded(too_large) == ("TooLarge", {"layout": "focus", "limit": 999, "node_count": 1000})
+        kosmeo.layout(1000, ring, "springs", detail="full")
+    assert coded(too_large) == ("TooLarge", {"layout": "springs", "limit": 999, "node_count": 1000})
     with pytest.raises(NotImplementedError) as unsupported:
         kosmeo.layout(4, EDGES, "stress", dimensions=3, frame=(300, 200))
     assert coded(unsupported) == ("Unsupported", {"option": "frame", "layout": "stress"})

@@ -23,8 +23,8 @@
 //! `dimensions: 3`); a caller may use either. The energy presets (`kosmeo`, `stress`,
 //! `springs`) lay out in exact mode below `exact_below` nodes (1,000 by default); from there up the graph goes to the
 //! force engine with `classic`'s forces, so above that size these presets give `classic`'s layout. `focus` and
-//! `grouped` stay on the energy engine at every size: it draws them below 1,000 nodes and refuses them from there
-//! (`TooLarge`), since `classic` would draw neither rings nor groups.
+//! `grouped` stay with the energy crate at every size: it anneals them below 1,000 nodes and builds them from there as
+//! their 3D forms are, since `classic` would draw neither rings nor groups.
 //!
 //! A caller may use the preset name or the 3D name:
 //!
@@ -238,9 +238,8 @@ pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResul
 /// from the lower of `exact_below` and 5,000 nodes, where the energy engine's exact mode ends (its repel term compares
 /// every pair). `detail: Full` keeps `springs` too, which then refuses (`TooLarge`). `detail: Fast` sends the energy
 /// presets to the force engine from there, so a
-/// large graph lays out in seconds instead of minutes, with more crossings. `focus` and `grouped` stay on the energy
-/// engine at every size, which refuses them from 1,000 nodes up (`TooLarge`): `classic` would silently draw neither
-/// rings nor groups.
+/// large graph lays out in seconds instead of minutes, with more crossings. `focus` and `grouped` stay with the energy
+/// crate at every size, which builds them from 1,000 nodes up: `classic` would silently draw neither rings nor groups.
 pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
     let preset = options.preset;
     let large = n >= options.exact_below.min(kosmeo_core::pairs::EXACT_CAP) as usize;
@@ -263,8 +262,9 @@ pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
 /// `"energy"`, `"force"` or `"layered"`. Known before the run, for a caller that sizes its steps by engine (an
 /// iteration on the force engine, an annealing move on the energy engine).
 pub fn engine_of(options: &LayoutOptions, node_count: u32) -> &'static str {
-    // `islands` is built by the energy crate but steps `classic` 3D runs, so it reports the force engine
-    if options.preset == Preset::Grouped && options.dimensions == Dimensions::Three {
+    // `islands` (grouped in 3D, and in 2D from 1,000 nodes) is built by the energy crate but steps `classic` runs, so
+    // it reports the force engine
+    if options.preset == Preset::Grouped && built(options, node_count as usize) {
         return EngineKind::Multilevel.name();
     }
     route(options, node_count as usize).1.name()
@@ -356,6 +356,12 @@ fn goal_use(
 /// The goals `options` set, by what `drawn` does with them: each term with a dial or weight (`shape` also by the
 /// `shape` option), then `compactness`. A goal switched off (its raw weight 0, else its last dial 0) is honoured
 /// everywhere.
+/// Whether `focus` or `grouped` is built rather than annealed: in 3D, and in 2D from 1,000 nodes, where the energy
+/// engine would take hours.
+fn built(options: &LayoutOptions, n: usize) -> bool {
+    options.dimensions == Dimensions::Three || n > kosmeo_core::pairs::PLANNED_LIMIT as usize
+}
+
 fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals {
     // Some goals are met on a forest only; checked once, when a goal is set
     let forest = std::cell::LazyCell::new(|| kosmeo_core::Graph::new(input).is_forest());
@@ -365,6 +371,14 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
     // A framed force run projects only with a push cap, and then pushes boxes apart but moves no node off an edge
     let framed = options.frame.is_some();
     let project = options.project && (!framed || options.push_cap.is_some());
+    // The built 2D `focus` and `grouped` treat the goals as their 3D forms do
+    let dimensions = if matches!(drawn, Preset::Focus | Preset::Grouped)
+        && built(options, input.node_count as usize)
+    {
+        Dimensions::Three
+    } else {
+        options.dimensions
+    };
     let mut goals = Goals::default();
     let mut put = |name: &'static str, status: GoalUse| match status {
         GoalUse::Honoured => goals.honoured.push(name),
@@ -380,7 +394,7 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
         let raw_only = last(&options.term_weights, term).is_some()
             && last(&options.dials, term).is_none()
             && drawn.engine() != EngineKind::Energy;
-        let status = match goal_use(drawn, options.dimensions, project, *forest, Some(term)) {
+        let status = match goal_use(drawn, dimensions, project, *forest, Some(term)) {
             _ if set == Some(0.0) => GoalUse::Honoured,
             GoalUse::Fixed
                 if framed && term == Term::NodeEdge && drawn.engine() == EngineKind::Multilevel =>
@@ -396,7 +410,7 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
     if options.compactness.is_some() {
         put(
             "compactness",
-            goal_use(drawn, options.dimensions, project, false, None),
+            goal_use(drawn, dimensions, project, false, None),
         );
     }
     goals

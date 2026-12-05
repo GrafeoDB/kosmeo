@@ -169,8 +169,19 @@ fn bfs(graph: &Graph, from: usize) -> Vec<u32> {
 /// the focus node (children by lowest index; the unreached after, a tree from each in index order), each wedge in
 /// proportion to the leaves below it, as a radial tree layout, so no two tree edges cross. O(n + m).
 pub fn start(graph: &Graph, rings: &Rings) -> Vec<Point> {
+    let turn = turns(graph, rings.focus);
+    let mut p = vec![[0.0; 2]; turn.len()];
+    for (v, &t) in turn.iter().enumerate() {
+        let r = rings.of(v);
+        p[v] = [r * math::cos(t), r * math::sin(t)];
+    }
+    p
+}
+
+/// Per node, the angle of the ring start: the middle of its wedge (see [`start`]).
+pub(crate) fn turns(graph: &Graph, focus: usize) -> Vec<f64> {
     let n = graph.node_count();
-    let (roots, children) = forest(graph, rings.focus);
+    let (roots, children) = forest(graph, focus);
     // Depth-first preorder, children in index order (pushed in reverse onto the stack)
     let mut order = Vec::with_capacity(n);
     for &root in &roots {
@@ -207,12 +218,7 @@ pub fn start(graph: &Graph, rings: &Rings) -> Vec<Point> {
             at += share;
         }
     }
-    let mut p = vec![[0.0; 2]; n];
-    for v in 0..n {
-        let r = rings.of(v);
-        p[v] = [r * math::cos(turn[v]), r * math::sin(turn[v])];
-    }
-    p
+    turn
 }
 
 /// The breadth-first forest from `focus`, then from each node it doesn't reach in index order: the roots in that

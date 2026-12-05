@@ -54,7 +54,7 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | `DialOutOfRange` | A dial is outside 0 to 1 |
 | `OptionOutOfRange` | A numeric option is outside its range, including a `main_node` past the last node |
 | `Unsupported` | An option the preset's engine doesn't honour yet |
-| `TooLarge` | More nodes than the preset's engine takes: `focus` and `grouped` in 2D from 1,000, `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, the presets the energy engine draws past 20,000 |
+| `TooLarge` | More nodes than the preset's engine takes: focus or group settings on another preset in 2D from 1,000 (Rust `create_with`), `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, the presets the energy engine draws past 20,000 |
 | `NotImplemented` | A layout not built yet |
 | `EngineNotEnabled` | The preset's engine is compiled out |
 | `NoPrevious` | A pinned or anchor node without a `previous` position |
@@ -67,7 +67,7 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | --- | --- |
 | `GraphInput` | The graph: `GraphInput::new(node_count, edges)` with edges as `[[from, to], ...]` index pairs |
 | `LayoutOptions` | `LayoutOptions::preset(Preset)` or `LayoutOptions::default()`; fields for seed, dimensions, compactness, frame, start, dials and more |
-| `Preset` | The 12 presets: `Kosmeo`, `Classic`, `Multilevel`, `Springs`, `Stress`, `Focus`, `Grouped` (2D, below 1,000 nodes), `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`; more looks are [recipes](https://github.com/GrafeoDB/kosmeo/tree/main/recipes) |
+| `Preset` | The 12 presets: `Kosmeo`, `Classic`, `Multilevel`, `Springs`, `Stress`, `Focus`, `Grouped` (annealed below 1,000 nodes, built from there), `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`; more looks are [recipes](https://github.com/GrafeoDB/kosmeo/tree/main/recipes) |
 | `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>`, `finish()` (ends a run early; see below) |
 | `LayoutResult` | `positions` (a pair per node in 2D), `drawn_as`, `drawn_reason`, `chosen` (engine and routing, `place`, and what the layout chose on its own: the focus node and rings of `focus`, the group source and count of `grouped`, the work against the `budget`, `classic`'s `gravity`), `group_bounds` (`grouped`: a box per group), `group` (`grouped`: each node's group, the index of its box), and the `measures` |
 | `LayoutError` | See [Errors](#errors) |

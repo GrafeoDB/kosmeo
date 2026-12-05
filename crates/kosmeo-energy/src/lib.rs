@@ -2,8 +2,8 @@
 //!
 //! The energy engine (design sections 4 to 6): every criterion of a good drawing is a weighted term of one energy,
 //! started from a planar drawing or Pivot MDS and minimised by annealing (the lab's reference) or by SGD and Adam
-//! (the interactive path). It draws the two-phase presets, `stress`, `springs`, `focus` and `grouped` (below 1,000
-//! nodes), and the 2.5D and 3D modes. You probably want the `kosmeo` crate, which picks the engine for a preset.
+//! (the interactive path). It draws the two-phase presets, `stress`, `springs`, `focus` and `grouped` (annealed below
+//! 1,000 nodes, built from there), and the 2.5D and 3D modes. You probably want the `kosmeo` crate, which picks the engine for a preset.
 //!
 //! ## Modules
 //!
@@ -66,8 +66,8 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
 /// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
 /// isn't a finite number of 0 or more;
-/// [`LayoutError::TooLarge`] for `focus` and `grouped` in 2D, or any preset with `settings.focus` or
-/// `settings.grouped`, from the exact limit up (1,000 nodes), for `springs` from the lower of `exact_below` and [`EXACT_CAP`] up (its
+/// [`LayoutError::TooLarge`] for any other preset with `settings.focus` or `settings.grouped` in 2D from
+/// [`PLANNED_LIMIT`] up (`focus` and `grouped` are built there), for `springs` from the lower of `exact_below` and [`EXACT_CAP`] up (its
 /// repel term compares every pair), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
 /// source the input lacks.
 pub fn create_with(
@@ -76,16 +76,16 @@ pub fn create_with(
     mut settings: presets::Settings,
 ) -> Result<Box<dyn Engine>> {
     let layout = options.preset.name_in(options.dimensions);
-    if let Some(option) = unsupported(options) {
+    let space = options.dimensions == kosmeo_core::Dimensions::Three;
+    // focus and grouped count every crossing exactly, so from 1,000 nodes they are built as their 3D forms are
+    let built = matches!(options.preset, Preset::Focus | Preset::Grouped)
+        && input.node_count > PLANNED_LIMIT;
+    if let Some(option) = unsupported(options, space || built) {
         return Err(LayoutError::Unsupported { option, layout });
     }
-    let space = options.dimensions == kosmeo_core::Dimensions::Three;
-    // focus and grouped count every crossing exactly; above the exact limit a run would take minutes to hours, and
-    // the scale work (multilevel annealing) isn't built, so they say so instead of drawing something else
-    let planned = matches!(options.preset, Preset::Focus | Preset::Grouped)
-        || settings.focus.is_some()
-        || settings.grouped.is_some();
-    if planned && !space && input.node_count > PLANNED_LIMIT {
+    // Focus or group settings on another preset have no built form: a run would take minutes to hours
+    let planned = settings.focus.is_some() || settings.grouped.is_some();
+    if planned && !space && !built && input.node_count > PLANNED_LIMIT {
         return Err(LayoutError::TooLarge {
             layout,
             node_count: input.node_count,
@@ -108,15 +108,15 @@ pub fn create_with(
             limit: exact.saturating_sub(1),
         });
     }
-    // `orbit` is placed at create and `islands` steps `classic` 3D runs (spec 3b, 2.7, 2.8); `kosmeo`, `stress` and
-    // `springs` anneal their own energy in space
-    if space {
-        return if options.preset == Preset::Focus {
-            orbit::create(input, options, &settings.focus.unwrap_or_default())
-        } else if options.preset != Preset::Grouped {
-            space::create(input, options, &settings)
-        } else {
-            islands::create(input, options, &settings.grouped.unwrap_or_default())
+    // `orbit` is placed at create and `islands` steps `classic` runs (spec 3b, 2.7, 2.8), in 3D and as the built 2D
+    // forms; `kosmeo`, `stress` and `springs` anneal their own energy in space
+    if space || built {
+        return match options.preset {
+            Preset::Focus => orbit::create(input, options, &settings.focus.unwrap_or_default()),
+            Preset::Grouped => {
+                islands::create(input, options, &settings.grouped.unwrap_or_default())
+            }
+            _ => space::create(input, options, &settings),
         };
     }
     if let Some(grouped) = &settings.grouped {
@@ -336,10 +336,7 @@ const BOOTSTRAP_SHARE: u64 = 4;
 /// floor phase alone (forests apart).
 pub const AUTO_BAND: u32 = 50;
 
-/// The most nodes `focus` and `grouped` take: below the exact limit (`pairs::EXACT_BELOW`). They count every crossing
-/// exactly, so above it a run would take minutes to hours, and the multilevel annealing that would serve larger graphs
-/// isn't built; they refuse rather than hand the graph to `classic`, which draws neither rings nor groups.
-pub const PLANNED_LIMIT: u32 = 999;
+pub use kosmeo_core::pairs::PLANNED_LIMIT;
 
 /// The most nodes this engine takes (the top of the shared test ladder). Every pair's hop distance is kept only below
 /// `LayoutOptions::exact_below` (1,000 unless set, at most [`EXACT_CAP`]); from there up, edges plus pivots (design
@@ -358,12 +355,12 @@ fn weights(settings: &presets::Settings, options: &LayoutOptions) -> Weights {
         .raw(&options.term_weights)
 }
 
-/// The first option set that this engine doesn't honour yet. The 3D forms also refuse what has no meaning there (spec
-/// 3b, 2.1): a frame, a given start, a numeric budget (several runs share it, or none steps), the term weights and the
-/// plane's packing options.
-fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
-    use kosmeo_core::{Dimensions, Hide, Place, Switch, WorkBudget};
-    let space = options.dimensions == Dimensions::Three;
+/// The first option set that this engine doesn't honour yet. The 3D forms and the built 2D `focus` and `grouped`
+/// (`formed`) also refuse what has no meaning there (spec 3b, 2.1): a frame, a given start, a numeric budget (several
+/// runs share it, or none steps), the term weights and the plane's packing options.
+fn unsupported(options: &LayoutOptions, formed: bool) -> Option<&'static str> {
+    use kosmeo_core::{Hide, Place, Switch, WorkBudget};
+    let space = formed;
     [
         ("previous", options.previous.is_some()),
         ("pinned", options.pinned.is_some()),

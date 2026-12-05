@@ -1,6 +1,8 @@
-//! `islands`: `grouped` in 3D (spec 3b, section 2.8). Each group's induced subgraph is laid out on its own with
-//! `classic` 3D, then the group graph (one node per group, an edge where groups link) for the centres. The centres are
-//! scaled uniformly to the least scale at which every two group balls are at least L apart, and each group is placed
+//! `islands`: `grouped` in 3D (spec 3b, section 2.8), and `grouped` in 2D from 1,000 nodes, where the energy engine
+//! would take hours. Each group's induced subgraph is laid out on its own with `classic` in the run's dimensions, then
+//! the group graph (one node per group, an edge where groups link) for the centres. The centres are
+//! scaled uniformly to the least scale at which every two group balls (discs in 2D) are at least L apart, and each
+//! group is placed
 //! at its centre, so groups sit next to the groups they link to. The runs are stepped in turn, the group graph first
 //! (every frame then has the groups' real centres, not its coarse level's) and then the groups in group order, and
 //! progress counts them all.
@@ -10,18 +12,18 @@ use std::collections::BTreeSet;
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
-use kosmeo_core::measure3::{self, Point3};
+use kosmeo_core::measure3;
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
 use kosmeo_core::{
     BudgetUse, Chosen, Dimensions, Engine, Graph, GraphInput, LayoutOptions, LayoutResult, Preset,
-    Progress, Result, Step,
+    Progress, Result, Shape, Step, measure,
 };
 
 use crate::grouped::{self, GroupSettings, Groups};
 
-/// Starts `islands` on `input`: the groups from `settings.source`, one `classic` 3D run per group and one for the
-/// group graph, all made here so a refusal comes before the first step.
+/// Starts `islands` on `input`: the groups from `settings.source`, one `classic` run per group and one for the group
+/// graph, all made here so a refusal comes before the first step.
 ///
 /// # Errors
 ///
@@ -53,7 +55,6 @@ pub(crate) fn create(
     }
     let classic = LayoutOptions {
         preset: Preset::Classic,
-        dimensions: Dimensions::Three,
         measures: Some(false),
         ..options.clone()
     };
@@ -64,6 +65,12 @@ pub(crate) fn create(
                 .size
                 .as_ref()
                 .map(|size| nodes.iter().map(|&v| size[v]).collect()),
+            // 3D ignores captions; in 2D each group's run clears them
+            caption: input
+                .caption
+                .as_ref()
+                .filter(|_| options.dimensions == Dimensions::Two)
+                .map(|caption| nodes.iter().map(|&v| caption[v]).collect()),
             ..GraphInput::new(index(nodes.len()), edges)
         };
         runs.push(kosmeo_multilevel::create(&part, &classic)?);
@@ -76,7 +83,13 @@ pub(crate) fn create(
         .chain([count as f64])
         .collect();
     let mut islands = Islands {
-        radius: Boxes::new(input).radius,
+        dims: if options.dimensions == Dimensions::Three {
+            3
+        } else {
+            2
+        },
+        shape: options.shape,
+        boxes: Boxes::new(input),
         graph,
         groups,
         members,
@@ -93,18 +106,24 @@ pub(crate) fn create(
     Ok(Box::new(islands))
 }
 
+/// Why a 2D `grouped` was built as `islands` rather than annealed.
+const BUILT: &str = "grouped from 1,000 nodes: each group laid out with classic, the groups placed apart by how they link (islands in 2D)";
+
 fn index(count: usize) -> u32 {
     u32::try_from(count).expect("node and group counts fit in u32")
 }
 
 /// An `islands` run: the group runs and the group graph's, stepped in turn.
 struct Islands {
+    /// 2 or 3: the coordinates per node.
+    dims: usize,
+    shape: Shape,
     graph: Graph,
     groups: Groups,
     /// Per group, its nodes in node order (a run's node i is `members[g][i]`).
     members: Vec<Vec<usize>>,
-    /// Per node, its sphere radius.
-    radius: Vec<f64>,
+    /// Per node, its box; its radius is the node's disc or sphere.
+    boxes: Boxes,
     /// The group runs in group order, then the group graph's.
     runs: Vec<Box<dyn Engine>>,
     /// Per run, its share of the progress: its node count.
@@ -139,44 +158,65 @@ impl Islands {
         }
     }
 
-    /// The groups placed from the runs' current positions: per node its position, per group its ball's centre and
-    /// radius. Each ball is centred on its group's mean, its radius the farthest node's distance plus that node's
-    /// radius; the group graph's centres are scaled by the least factor that keeps every two balls L apart (O(G^2)
-    /// for G groups). Centred on the bounding box.
-    fn place(&self) -> (Vec<Point3>, Vec<(Point3, f64)>) {
+    /// The groups placed from the runs' positions, `dims` floats per node. Each ball (a disc in 2D) is centred on its
+    /// group's mean, its radius the farthest node's distance plus that node's radius; the group graph's centres are
+    /// scaled by the least factor that keeps every two balls L apart (O(G^2) for G groups). Centred on the bounding
+    /// box. A finished 2D run places each group's result, which clears its overlaps, so the whole is clean too.
+    fn place(&self) -> Vec<f64> {
+        let d = self.dims;
+        let clean = d == 2 && self.at == self.runs.len();
         let count = self.members.len();
-        let mut p = vec![[0.0; 3]; self.radius.len()];
+        let radius = &self.boxes.radius;
+        let mut p = vec![0.0; radius.len() * d];
         let mut balls = Vec::with_capacity(count);
         for (g, nodes) in self.members.iter().enumerate() {
-            let at = self.runs[g].positions().as_chunks::<3>().0;
+            let result;
+            let at = if clean {
+                result = self.runs[g].result().positions;
+                result.as_slice()
+            } else {
+                self.runs[g].positions()
+            };
             let size = nodes.len() as f64;
             let mut centre = [0.0; 3];
-            for q in at {
-                for axis in 0..3 {
+            for q in at.chunks_exact(d) {
+                for axis in 0..d {
                     centre[axis] += f64::from(q[axis]) / size;
                 }
             }
             let mut reach = 0.0_f64;
-            for (q, &v) in at.iter().zip(nodes) {
-                p[v] = std::array::from_fn(|axis| f64::from(q[axis]) - centre[axis]);
-                reach = reach.max(norm(&p[v]) + self.radius[v]);
+            for (q, &v) in at.chunks_exact(d).zip(nodes) {
+                let mut square = 0.0;
+                for axis in 0..d {
+                    let x = f64::from(q[axis]) - centre[axis];
+                    p[v * d + axis] = x;
+                    square += x * x;
+                }
+                reach = reach.max(square.sqrt() + radius[v]);
             }
             balls.push(reach);
         }
-        let centres: Vec<Point3> = self.runs[count]
+        let centres: Vec<f64> = self.runs[count]
             .positions()
-            .as_chunks::<3>()
-            .0
             .iter()
-            .map(|q| q.map(f64::from))
+            .map(|&x| f64::from(x))
             .collect();
+        let apart = |a: usize, b: usize| {
+            (0..d)
+                .map(|axis| {
+                    let x = centres[a * d + axis] - centres[b * d + axis];
+                    x * x
+                })
+                .sum::<f64>()
+                .sqrt()
+        };
         // shortcut: every pair of groups, O(G^2); a grid would serve thousands of groups, if a caller ever has them
         let mut scale = 1.0_f64;
         let mut first = true;
         for a in 0..count {
             for b in a + 1..count {
                 // Centres that coincide give no direction to part them along; they would only blow the scale up
-                let apart = norm(&sub(&centres[a], &centres[b]));
+                let apart = apart(a, b);
                 if apart < 1e-6 * self.edge_length {
                     continue;
                 }
@@ -185,43 +225,27 @@ impl Islands {
                 first = false;
             }
         }
-        let placed: Vec<Point3> = centres.iter().map(|c| c.map(|x| x * scale)).collect();
         for (v, &g) in self.groups.of.iter().enumerate() {
-            let c = placed[g as usize];
-            p[v] = std::array::from_fn(|axis| p[v][axis] + c[axis]);
+            for axis in 0..d {
+                p[v * d + axis] += centres[g as usize * d + axis] * scale;
+            }
         }
         let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for q in &p {
-            for axis in 0..3 {
+        for q in p.chunks_exact(d) {
+            for axis in 0..d {
                 low[axis] = low[axis].min(q[axis]);
                 high[axis] = high[axis].max(q[axis]);
             }
         }
-        let mid: Point3 = std::array::from_fn(|axis| {
-            if p.is_empty() {
-                0.0
-            } else {
-                f64::midpoint(low[axis], high[axis])
+        if !p.is_empty() {
+            for q in p.chunks_exact_mut(d) {
+                for axis in 0..d {
+                    q[axis] -= f64::midpoint(low[axis], high[axis]);
+                }
             }
-        });
-        for q in &mut p {
-            *q = std::array::from_fn(|axis| q[axis] - mid[axis]);
         }
-        let balls = placed
-            .iter()
-            .zip(balls)
-            .map(|(c, r)| (std::array::from_fn(|axis| c[axis] - mid[axis]), r))
-            .collect();
-        (p, balls)
+        p
     }
-}
-
-fn sub(a: &Point3, b: &Point3) -> Point3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn norm(v: &Point3) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
 #[allow(
@@ -250,14 +274,8 @@ impl Engine for Islands {
     }
 
     fn positions(&self) -> &[f32] {
-        self.flat.get_or_init(|| {
-            self.place()
-                .0
-                .iter()
-                .flatten()
-                .map(|&x| narrow(x))
-                .collect()
-        })
+        self.flat
+            .get_or_init(|| self.place().iter().map(|&x| narrow(x)).collect())
     }
 
     /// The runs' fractions weighted by their node counts; iterations and plans summed.
@@ -298,29 +316,50 @@ impl Engine for Islands {
     }
 
     fn result(&self) -> LayoutResult {
-        let n = self.radius.len();
-        let (p, _) = self.place();
-        let mut m = if self.measures {
-            measure3::measure(
-                &p,
-                &self.graph,
-                &Pairs::of(&self.graph),
-                &self.radius,
-                self.edge_length,
-                &mut Budget::new(self.result_budget),
-            )
+        let n = self.boxes.radius.len();
+        let flat = self.place();
+        let mut budget = Budget::new(self.result_budget);
+        let (m, group_bounds) = if self.dims == 3 {
+            let p: Vec<[f64; 3]> = flat.as_chunks::<3>().0.to_vec();
+            let m = self.measures.then(|| {
+                let pairs = Pairs::of(&self.graph);
+                measure3::measure(
+                    &p,
+                    &self.graph,
+                    &pairs,
+                    &self.boxes.radius,
+                    self.edge_length,
+                    &mut budget,
+                )
+            });
+            (m, grouped::bounds(&self.groups, &p, &self.boxes.radius))
         } else {
-            kosmeo_core::Measures::default()
+            let p: Vec<[f64; 2]> = flat.as_chunks::<2>().0.to_vec();
+            let m = self.measures.then(|| {
+                let pairs = Pairs::of(&self.graph);
+                measure::measure(
+                    &p,
+                    &self.graph,
+                    &pairs,
+                    &self.boxes,
+                    self.shape,
+                    self.edge_length,
+                    &mut budget,
+                )
+            });
+            (m, grouped::bounds(&self.groups, &p, &self.boxes.radius))
         };
+        let mut m = m.unwrap_or_default();
         m.steps = self.progress().iterations;
         LayoutResult {
-            positions: p.iter().flatten().map(|&x| narrow(x)).collect(),
+            positions: flat.iter().map(|&x| narrow(x)).collect(),
             layer: vec![0; n],
             opacity: vec![1.0; n],
-            group_bounds: grouped::bounds(&self.groups, &p, &self.radius),
+            group_bounds,
             group: Some(self.groups.of.clone()),
             missed: missed(&m, 0),
             measures: m,
+            drawn_reason: if self.dims == 2 { BUILT } else { "" },
             chosen: Chosen {
                 engine: "force",
                 group_source: Some(self.groups.source.name()),
@@ -349,9 +388,18 @@ impl Engine for Islands {
 
 #[cfg(test)]
 mod tests {
+    use kosmeo_core::measure3::Point3;
     use kosmeo_core::{LayoutError, Place, Start, WorkBudget};
 
     use super::*;
+
+    fn sub(a: &Point3, b: &Point3) -> Point3 {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    fn norm(v: &Point3) -> f64 {
+        (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    }
 
     fn islands() -> LayoutOptions {
         LayoutOptions {

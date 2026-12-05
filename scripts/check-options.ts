@@ -285,7 +285,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
 }
 
 {
-  // focus and grouped: drawn on the energy engine below 1,000 nodes whatever exactBelow says, refused from there
+  // focus and grouped: annealed on the energy engine below 1,000 nodes whatever exactBelow says, built from there
   const draw = (preset: string, more: (o: any) => void = () => {}) => {
     const options = new Options();
     options.preset = preset;
@@ -316,13 +316,14 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   const n = 1000;
   const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
   for (const preset of ["focus", "grouped"]) {
+    const options = new Options();
+    options.preset = preset;
+    const run = new Layout(n, ring, options);
+    while (!run.step(1000)) {}
+    const result = run.result();
     expect(
-      `${preset} is refused from 1,000 nodes, not drawn as classic`,
-      throws(() => {
-        const options = new Options();
-        options.preset = preset;
-        new Layout(n, ring, options);
-      }, /at most 999 nodes/),
+      `${preset} from 1,000 nodes is built, not drawn as classic, and says so`,
+      result.drawnAs === preset && result.drawnReason.includes("from 1,000 nodes") && result.chosen.engine === run.engine,
     );
   }
 }
@@ -355,10 +356,10 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   );
   const n = 1000;
   const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
-  const large = caught(make("focus", () => {}, n, ring));
+  const large = caught(make("springs", (o) => (o.detail = "full"), n, ring));
   expect(
     "TooLarge carries { layout, limit, nodeCount }",
-    kosmeoError(large, "TooLarge") && JSON.stringify(large.detail) === '{"layout":"focus","limit":999,"nodeCount":1000}',
+    kosmeoError(large, "TooLarge") && JSON.stringify(large.detail) === '{"layout":"springs","limit":999,"nodeCount":1000}',
   );
   const wrong = caught(make("classic", (o) => (o.hideRelayout = 3)));
   expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "hideRelayout");

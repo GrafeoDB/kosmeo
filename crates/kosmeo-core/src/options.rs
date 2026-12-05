@@ -109,7 +109,7 @@ named_enum! {
         /// spectral start (Pivot MDS on large graphs): the lab's spectral+springs.
         Springs = "springs",
         /// A focus node in the middle (`main_node`, else the top node by PageRank), every other node on a ring by
-        /// its hops or rank (`focus_rings`). Energy engine, 2D, below 1,000 nodes; slow from a few hundred nodes.
+        /// its hops or rank (`focus_rings`). Annealed below 1,000 nodes (slow from a few hundred), built as `orbit` is from there.
         Focus = "focus",
         /// Edges flowing one way in layers.
         Layered = "layered",

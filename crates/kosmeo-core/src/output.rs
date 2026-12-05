@@ -146,6 +146,9 @@ pub struct Chosen {
     /// The goals the caller set (a dial, a weight, `compactness` or `shape`), by what the layout that drew it did with
     /// them; empty lists when none was set.
     pub goals: Goals,
+    /// Whether the run takes [`crate::Engine::drag`] and [`crate::Engine::release`] (`classic` in 2D, an energy preset
+    /// drawn by it included); known at create.
+    pub drag: bool,
 }
 
 /// What a layout does with a goal (a term's dial or weight, `compactness` or `shape`).

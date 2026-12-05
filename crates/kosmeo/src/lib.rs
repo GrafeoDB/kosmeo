@@ -123,7 +123,16 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
         }),
         reason,
         goals: goals_of(options, drawn, input),
+        drag: drags(options, input.node_count),
     }))
+}
+
+/// Whether a run of `options` on `n` nodes takes [`Engine::drag`]: `classic` in 2D, an energy preset drawn by it
+/// included, without `hide`.
+pub fn drags(options: &LayoutOptions, n: u32) -> bool {
+    route(options, n as usize).0 == Preset::Classic
+        && options.dimensions == Dimensions::Two
+        && options.hide == Hide::None
 }
 
 /// The runs of the 2.5D mode at most: the whole graph's layout, the visible part kept still, and two relayouts.
@@ -147,6 +156,21 @@ struct Drawn {
     reason: &'static str,
     /// The goals the caller set, by what the drawing layout does with them (`chosen.goals`).
     goals: Goals,
+    /// Whether it drags (`chosen.drag`).
+    drag: bool,
+}
+
+impl Drawn {
+    /// A drag's refusal, naming the layout, where it doesn't drag.
+    fn refused(&self) -> Result<()> {
+        if self.drag {
+            return Ok(());
+        }
+        Err(LayoutError::Unsupported {
+            option: "drag",
+            layout: self.name,
+        })
+    }
 }
 
 impl Engine for Drawn {
@@ -170,6 +194,17 @@ impl Engine for Drawn {
         self.inner.finish();
     }
 
+    // Only a run that reports `drag` reaches its engine, which drags
+    fn drag(&mut self, node: u32, x: f32, y: f32) -> Result<()> {
+        self.refused()?;
+        self.inner.drag(node, x, y)
+    }
+
+    fn release(&mut self, node: u32, unpin: bool) -> Result<()> {
+        self.refused()?;
+        self.inner.release(node, unpin)
+    }
+
     fn result(&self) -> LayoutResult {
         let inner = self.inner.result();
         // The hidden layer's account of the drawing wins over the routing's: `drawnAs` already names the engine
@@ -186,6 +221,7 @@ impl Engine for Drawn {
                 place: self.place,
                 gravity: self.gravity,
                 goals: self.goals.clone(),
+                drag: self.drag,
                 ..inner.chosen.clone()
             },
             ..inner
@@ -515,6 +551,63 @@ mod tests {
                 feature: "layered"
             })
         );
+    }
+
+    #[test]
+    fn drag_is_reported_at_create_and_refused_where_it_isnt_built() {
+        let ring = |n: u32| GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
+        let check = |options: LayoutOptions, n: u32, drags_too: bool| {
+            let input = ring(n);
+            assert_eq!(drags(&options, n), drags_too, "{:?}", options.preset);
+            let mut run = create_layout(&input, &options).unwrap();
+            let held = run.drag(0, 10.0, 10.0);
+            if drags_too {
+                assert_eq!(held, Ok(()));
+            } else {
+                let layout = route(&options, n as usize).0.name_in(options.dimensions);
+                let refused = Err(LayoutError::Unsupported {
+                    option: "drag",
+                    layout,
+                });
+                assert_eq!(held, refused, "{layout}");
+                assert_eq!(run.release(0, true), refused, "{layout}");
+            }
+            while !run.step(1000).done {}
+            let result = run.result();
+            assert_eq!(result.chosen.drag, drags_too, "{:?}", options.preset);
+            if drags_too {
+                assert_eq!(result.positions[..2], [10.0, 10.0]);
+            }
+        };
+        let quick = |preset| LayoutOptions {
+            steps_per_node: 5,
+            ..LayoutOptions::preset(preset)
+        };
+        check(quick(Preset::Classic), 60, true);
+        // An energy preset drawn by classic from exact_below nodes drags; below it, it doesn't
+        let routed = LayoutOptions {
+            detail: Detail::Fast,
+            ..quick(Preset::Kosmeo)
+        };
+        check(routed, 1_000, true);
+        for preset in [
+            Preset::Kosmeo,
+            Preset::Tree,
+            Preset::Circle,
+            Preset::Multilevel,
+        ] {
+            check(quick(preset), 60, false);
+        }
+        let space = LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..quick(Preset::Classic)
+        };
+        check(space, 60, false);
+        let hidden = LayoutOptions {
+            hide: Hide::Auto,
+            ..quick(Preset::Classic)
+        };
+        check(hidden, 60, false);
     }
 
     #[test]

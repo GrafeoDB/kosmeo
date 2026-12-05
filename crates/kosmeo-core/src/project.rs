@@ -499,10 +499,10 @@ pub fn turn(p: &mut [Point], angle: f64, share: f64) {
 }
 
 /// Stretches `p` towards `frame`'s aspect about the origin, keeping the area, by `share` of [`fill_frame`]'s stretch
-/// (at most `FRAME_STRETCH` along an axis).
-pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64) {
+/// (at most `FRAME_STRETCH` along an axis). Returns the factor x was multiplied by (y was divided by it), 1 for none.
+pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64) -> f64 {
     if p.len() < 2 {
-        return;
+        return 1.0;
     }
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for q in p.iter() {
@@ -512,19 +512,21 @@ pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64) {
         }
     }
     let (width, height) = (hi[0] - lo[0], hi[1] - lo[1]);
-    if width > 0.0 && height > 0.0 {
-        let full = ((frame[0] / frame[1]) / (width / height))
-            .sqrt()
-            .clamp(1.0 / FRAME_STRETCH, FRAME_STRETCH);
-        let stretch = if share < 1.0 {
-            1.0 + (full - 1.0) * share
-        } else {
-            full
-        };
-        for q in p.iter_mut() {
-            *q = [q[0] * stretch, q[1] / stretch];
-        }
+    if !(width > 0.0 && height > 0.0) {
+        return 1.0;
     }
+    let full = ((frame[0] / frame[1]) / (width / height))
+        .sqrt()
+        .clamp(1.0 / FRAME_STRETCH, FRAME_STRETCH);
+    let stretch = if share < 1.0 {
+        1.0 + (full - 1.0) * share
+    } else {
+        full
+    };
+    for q in p.iter_mut() {
+        *q = [q[0] * stretch, q[1] / stretch];
+    }
+    stretch
 }
 
 /// A grid over `rects` with cells their mean width or height, whichever is larger (at least 1).

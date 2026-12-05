@@ -1,6 +1,7 @@
 //! The trait every engine implements (design section 2.4): a layout advanced in steps, so a caller can draw
 //! progress frames and stop at its own time cap. No engine reads a clock.
 
+use crate::error::{LayoutError, Result};
 use crate::output::{BudgetUse, LayoutResult};
 
 /// One call's outcome.
@@ -67,4 +68,34 @@ pub trait Engine {
     /// with `chosen.stopped` the share of the planned work it ran. A done run, or a layout placed at create, has
     /// nothing to stop. A run nobody stops never calls it, so its bytes don't depend on it.
     fn finish(&mut self) {}
+
+    /// Holds `node` at `[x, y]`, in the coordinates the caller draws (`positions()` before done, `result()` after),
+    /// and lets the graph follow (a live drag): every later frame and the result show it there, and it stays pinned
+    /// there until [`Engine::release`] unpins it. On a done run the nodes near it relax again: `step` reports not done
+    /// until they settle. Only `classic` in 2D drags; the others refuse with [`LayoutError::Unsupported`] (the layout
+    /// named by the facade).
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::Unsupported`] where dragging isn't built, [`LayoutError::OptionOutOfRange`] for a node past
+    /// the last or a coordinate that isn't finite.
+    fn drag(&mut self, _node: u32, _x: f32, _y: f32) -> Result<()> {
+        Err(DRAG_UNSUPPORTED)
+    }
+
+    /// Ends a drag of `node`: it stays pinned where it was dragged, or with `unpin` is free again (a pin the caller
+    /// gave too), and the nodes near it relax again. A node neither dragged nor pinned is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::drag`].
+    fn release(&mut self, _node: u32, _unpin: bool) -> Result<()> {
+        Err(DRAG_UNSUPPORTED)
+    }
 }
+
+/// The refusal of an engine that doesn't drag; the facade names the layout.
+pub const DRAG_UNSUPPORTED: LayoutError = LayoutError::Unsupported {
+    option: "drag",
+    layout: "",
+};

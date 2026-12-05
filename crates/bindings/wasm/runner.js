@@ -53,7 +53,7 @@ function create(Layout, nodeCount, edges, options, resumeFrom) {
  */
 export function runner(classes) {
   return async function runLayout(nodeCount, edges, options, run = {}) {
-    const { sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, stop, resumeFrom } = run;
+    const { sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, stop, resumeFrom, control } = run;
     // NaN or Infinity would never yield, so nothing outside the loop, an abort included, would get a turn
     if (!Number.isFinite(sliceMs)) {
       throw Object.assign(new Error(`invalid option sliceMs: expected a finite number, got ${sliceMs}`), {
@@ -64,6 +64,12 @@ export function runner(classes) {
     }
     if (signal?.aborted) throw aborted();
     const layout = create(classes(), nodeCount, edges, options, resumeFrom);
+    // The caller's handlers run only while the loop awaits pause(), so a drag lands between chunks
+    if (control) {
+      control.canDrag = layout.canDrag;
+      control.drag = (node, x, y) => layout.drag(node, x, y);
+      control.release = (node, unpin) => layout.release(node, unpin);
+    }
     try {
       const energy = layout.engine === "energy";
       let chunk = 1;
@@ -103,6 +109,15 @@ export function runner(classes) {
       }
       return layout.result();
     } finally {
+      if (control) {
+        control.drag = control.release = () => {
+          throw Object.assign(new Error("the run is over: drag a finished layout with a Layout of your own"), {
+            name: "KosmeoError",
+            code: "InvalidState",
+            detail: {},
+          });
+        };
+      }
       layout.free();
     }
   };

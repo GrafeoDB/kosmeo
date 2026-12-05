@@ -572,9 +572,10 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
         names(&chosen.goals.ignored)
     );
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{}}}",
         quoted(chosen.engine),
-        quoted(chosen.place)
+        quoted(chosen.place),
+        chosen.drag
     )
 }
 
@@ -747,6 +748,7 @@ pub struct Layout {
     done: bool,
     types: Vec<String>,
     engine: &'static str,
+    drags: bool,
 }
 
 #[wasm_bindgen]
@@ -963,7 +965,43 @@ impl Layout {
             done: false,
             types: given.types.unwrap_or_default(),
             engine: kosmeo::engine_of(&options, node_count),
+            drags: kosmeo::drags(&options, node_count),
         })
+    }
+
+    /// Whether the layout takes `drag` and `release` (`classic` in 2D, an energy preset drawn by it included, without
+    /// `hide`), as `result().chosen.drag` reports it: known before the first pointer move.
+    #[wasm_bindgen(getter, js_name = canDrag)]
+    pub fn can_drag(&self) -> bool {
+        self.drags
+    }
+
+    /// Holds `node` at `x`, `y` in the coordinates being drawn (`positions()` before done, `result()` after) and
+    /// lets the graph follow: every later frame and the result show it there, and it stays pinned there until
+    /// `release(node, true)`. On a done layout the nodes near it relax again, so `step` returns `false` until they
+    /// settle; `progress().fraction` stays 1.
+    ///
+    /// # Errors
+    ///
+    /// Throws a `KosmeoError`: `Unsupported` where the layout doesn't drag (see `canDrag`), `OptionOutOfRange` for a
+    /// node past the last or a coordinate that isn't finite.
+    #[wasm_bindgen(js_name = drag)]
+    pub fn drag_node(&mut self, node: u32, x: f32, y: f32) -> Result<(), KosmeoError> {
+        self.run.drag(node, x, y)?;
+        self.done = false;
+        Ok(())
+    }
+
+    /// Ends a drag of `node`: it stays pinned where it was dragged, or with `unpin` is free again (a pin from
+    /// `pinned` too), and the nodes near it relax again. A node neither dragged nor pinned is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// As `drag`.
+    pub fn release(&mut self, node: u32, unpin: Option<bool>) -> Result<(), KosmeoError> {
+        self.run.release(node, unpin.unwrap_or(false))?;
+        self.done = false;
+        Ok(())
     }
 
     /// The engine that runs the layout, as `result().chosen.engine` names it: `"energy"` (`step(1)` is one annealing

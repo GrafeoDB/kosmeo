@@ -61,6 +61,15 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | `UnknownName`, `UnknownPreset`, `UnknownTerm` | A name nobody knows |
 | `InvalidOption` | Bindings only: an option of the wrong shape or type |
 
+### Live drag
+
+`drag(node, x, y)` holds a node at `x`, `y` in the coordinates being drawn (`positions()` before done, `result()` after) and lets the graph follow. Every later frame and the result show the node exactly there, and it stays pinned there: `release(node)` ends the drag and keeps the pin, and `release(node, true)` frees it (a pin from `pinned` too). A node neither dragged nor pinned is left as it is.
+
+- **While the layout runs**, the node is held from the next iteration (on a coarse level, the node there that holds it), and the rest of the run goes on as planned.
+- **After done**, a drag or an unpin reopens a short relax around the node. The nodes up to 3 hops away move (each hop a third less), in whole rings while they number at most 1,000; every other node stays exactly where it was drawn, in `positions()` and `result()`. `step` returns not done until the relax settles: at most 100 iterations per `drag` or unpin call, fewer once the moves die down. `progress().fraction` stays 1, and the units count into `chosen.budget`.
+
+Only `classic` in 2D drags, an energy preset drawn by it from `exactBelow` included, without `hide`. `chosen.drag` (and `Layout.canDrag`, at create) says so; elsewhere `drag` and `release` throw `Unsupported`. A node past the last is `OptionOutOfRange` (`node`), and a coordinate that isn't finite is `OptionOutOfRange` (`drag`). The same calls (create, every `drag`, `release` and `step(n)`, `n` included) give the same bytes.
+
 ## Core types
 
 | Type | Role |
@@ -68,7 +77,7 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | `GraphInput` | The graph: `GraphInput::new(node_count, edges)` with edges as `[[from, to], ...]` index pairs |
 | `LayoutOptions` | `LayoutOptions::preset(Preset)` or `LayoutOptions::default()`; fields for seed, dimensions, compactness, frame, start, dials and more |
 | `Preset` | The 12 presets: `Kosmeo`, `Classic`, `Multilevel`, `Springs`, `Stress`, `Focus`, `Grouped` (annealed below 1,000 nodes, built from there), `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`; more looks are [recipes](https://github.com/GrafeoDB/kosmeo/tree/main/recipes) |
-| `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>`, `finish()` (ends a run early; see below) |
+| `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>`, `finish()` (ends a run early; see below), `drag(node, x, y)` and `release(node, unpin)` (a live drag; see [Live drag](#live-drag)) |
 | `LayoutResult` | `positions` (a pair per node in 2D), `drawn_as`, `drawn_reason`, `chosen` (engine and routing, `place`, and what the layout chose on its own: the focus node and rings of `focus`, the group source and count of `grouped`, the work against the `budget`, `classic`'s `gravity`), `group_bounds` (`grouped`: a box per group), `group` (`grouped`: each node's group, the index of its box), and the `measures` |
 | `LayoutError` | See [Errors](#errors) |
 
@@ -138,7 +147,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 
 ## WASM package
 
-`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. An `Options` takes no other keys: setting an unknown one throws a `TypeError` in strict-mode code (every ES module), and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
+`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. `run.canDrag`, `run.drag(node, x, y)` and `run.release(node, unpin?)` drag a node live (see [Live drag](#live-drag)). An `Options` takes no other keys: setting an unknown one throws a `TypeError` in strict-mode code (every ES module), and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
 
 ### Runner
 
@@ -146,7 +155,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 runLayout(nodeCount, edges, options, run?): Promise<LayoutResult>
 ```
 
-Runs a layout without blocking the thread it is on: the main thread, a Worker or Node, one loop with no DOM use. The first three arguments are the `Layout` constructor's, with the same checks; `run` is `{ sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, resumeFrom }`. It resolves to what `result()` gives after a direct create, step to done; the caller owns that result and frees it, as with the direct API. `kosmeo`, `kosmeo/wasm`, `kosmeo/asset` and `kosmeo/js` export it, each bound to its own classes. The main entry's rejects until `init()` has resolved (there is no `Options` to pass before), and `kosmeo/wasm`'s and `kosmeo/asset`'s need `init()` like their classes.
+Runs a layout without blocking the thread it is on: the main thread, a Worker or Node, one loop with no DOM use. The first three arguments are the `Layout` constructor's, with the same checks; `run` is `{ sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, resumeFrom, control }`. It resolves to what `result()` gives after a direct create, step to done; the caller owns that result and frees it, as with the direct API. `kosmeo`, `kosmeo/wasm`, `kosmeo/asset` and `kosmeo/js` export it, each bound to its own classes. The main entry's rejects until `init()` has resolved (there is no `Options` to pass before), and `kosmeo/wasm`'s and `kosmeo/asset`'s need `init()` like their classes.
 
 | Option | Meaning |
 | --- | --- |
@@ -156,6 +165,7 @@ Runs a layout without blocking the thread it is on: the main thread, a Worker or
 | `frames` | `false`: no `onFrame` calls, the same slicing (for reduced motion) |
 | `signal` | An `AbortSignal`: an abort stops the run at the next chunk and rejects with a `DOMException` named `"AbortError"`; an aborted signal rejects at once, creating no run |
 | `stop` | An `AbortSignal`: an abort ends the run early at the next chunk (`run.finish()`) and resolves with the finished result of the work done, `chosen.stopped` set |
+| `control` | An object the runner fills before the first chunk: `canDrag`, and `drag` and `release` on the live layout, which take effect at the next chunk. Once the run is freed (done, aborted or failed) they throw `InvalidState`; to drag a finished layout, drive a `Layout` of your own |
 | `resumeFrom` | Positions, such as the last frame's, passed as `previous` with no pins (and the caller's `Options` left as it came): `classic` starts from them in the caller's coordinates, its mean move held to `moveKind`'s cap. The presets that take no `previous` refuse it with `Unsupported` |
 
 A chunk is the engine's own unit: `step(1)`, one iteration, on `classic` and `multilevel`; 16 annealing moves on the energy presets (about one force iteration at 5,000 nodes); the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.

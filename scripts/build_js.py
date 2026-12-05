@@ -79,11 +79,12 @@ CODES = [
     "UnknownPreset",
     "UnknownTerm",
     "InvalidOption",
+    "InvalidState",
 ]
 ERROR_TYPES = f"""
 /** A KosmeoError's `code`: the Rust error's variant, or "InvalidOption" for an option of the wrong shape or type. */
 export type KosmeoErrorCode = {" | ".join(f'"{code}"' for code in CODES)};
-/** What the Layout constructor throws; once a layout starts, nothing throws. */
+/** What the Layout constructor throws, and `drag` and `release`; once a layout starts, nothing else throws. */
 export interface KosmeoError extends Error {{
   name: "KosmeoError";
   code: KosmeoErrorCode;
@@ -221,6 +222,21 @@ export interface RunOptions {
   stop?: AbortSignal;
   /** The positions to start from, passed as `previous` with no pins (`classic`); other presets refuse it. */
   resumeFrom?: Float32Array | number[] | null;
+  /**
+   * An object the runner fills before the first chunk: `canDrag` and the live layout's `drag` and `release`, which
+   * take effect at the next chunk. Once the run is freed (done, aborted or failed) they throw `InvalidState`: drag a
+   * finished layout with a `Layout` of your own.
+   */
+  control?: Partial<RunControl>;
+}
+/** What runLayout puts in `run.control`. */
+export interface RunControl {
+  /** Whether the layout drags, as `Layout.canDrag`. */
+  canDrag: boolean;
+  /** `Layout.drag` on the live layout. */
+  drag(node: number, x: number, y: number): void;
+  /** `Layout.release` on the live layout. */
+  release(node: number, unpin?: boolean): void;
 }
 /**
  * Lays out a graph in slices, yielding to the event loop between them: the constructor's arguments, then how to run.

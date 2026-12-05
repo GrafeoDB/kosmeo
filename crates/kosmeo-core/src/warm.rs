@@ -31,6 +31,8 @@ pub struct Warm {
     pub cap: f64,
     /// Which nodes the run places; with [`Place::New`] every placed node is pinned.
     pub place: Place,
+    /// The caller's own pins (`pinned`), which `place: "new"` widens to every placed node in [`Warm::pinned`].
+    pub caller: Vec<bool>,
 }
 
 /// `count` spots in rings around `centre`, as grafeo-ui's `seedAround` places them: rings from [`FIRST_RING`] times
@@ -154,6 +156,7 @@ impl Warm {
             return Ok(None);
         }
         // Placing only the new nodes: every placed node is held exactly, as a pinned one
+        let caller = pinned.clone();
         let pinned = match options.place {
             Place::All => pinned,
             Place::New => (0..n).map(|v| !lacks(v)).collect(),
@@ -168,6 +171,7 @@ impl Warm {
                 MoveKind::Hide => hide,
             }),
             place: options.place,
+            caller,
         }))
     }
 

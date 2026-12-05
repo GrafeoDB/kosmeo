@@ -7,6 +7,7 @@ use kosmeo_core::measure::hard_overlaps;
 use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult};
 
 use super::*;
+use crate::run::{DRAG_CAP, DRAG_HOPS};
 
 const PRESETS: [Preset; 2] = [Preset::Classic, Preset::Multilevel];
 
@@ -1368,4 +1369,251 @@ fn a_framed_ring_does_not_flip_between_frames_once_turned() {
         largest < 10.0,
         "a frame turned {largest} degrees from the one before"
     );
+}
+
+/// The live drag (T4): positions as f32 bits, a node's spot in them, and the hops from `from` on `input`.
+fn bits(p: &[f32]) -> Vec<u32> {
+    p.iter().map(|x| x.to_bits()).collect()
+}
+
+fn spot(p: &[f32], v: usize) -> [f32; 2] {
+    [p[2 * v], p[2 * v + 1]]
+}
+
+fn hops_from(input: &GraphInput, from: usize) -> Vec<u32> {
+    let graph = Graph::new(input);
+    let mut hops = vec![u32::MAX; graph.node_count()];
+    hops[from] = 0;
+    let mut ring = vec![from];
+    for h in 1.. {
+        let mut next = Vec::new();
+        for &u in &ring {
+            for &w in graph.neighbours(u) {
+                if hops[w as usize] == u32::MAX {
+                    hops[w as usize] = h;
+                    next.push(w as usize);
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        ring = next;
+    }
+    hops
+}
+
+#[test]
+fn a_held_node_is_at_its_target_in_every_frame_on_coarse_levels_and_the_finest() {
+    // Above SMALL, so the run has coarse levels; framed and not, so the turn's map is held too
+    let input = ringed(400);
+    for frame in [None, Some([640.0, 400.0])] {
+        let options = LayoutOptions {
+            frame,
+            push_cap: frame.map(|_| 0.5),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let mut engine = create(&input, &options).unwrap();
+        let mut levels = std::collections::BTreeSet::new();
+        let at = spot(engine.positions(), 3);
+        let mut target = [at[0] + 5.0, at[1] - 3.0];
+        loop {
+            levels.insert(engine.progress().level);
+            // A pointer that keeps moving a little, back and forth
+            target[0] += if levels.len() % 2 == 0 { 0.5 } else { -0.5 };
+            engine.drag(3, target[0], target[1]).unwrap();
+            assert_eq!(spot(engine.positions(), 3), target, "{frame:?}");
+            let done = engine.step(1).done;
+            assert_eq!(spot(engine.positions(), 3), target, "{frame:?}");
+            if done {
+                break;
+            }
+        }
+        assert!(levels.len() > 2, "{levels:?}");
+        assert_eq!(spot(&engine.result().positions, 3), target, "{frame:?}");
+        // The neighbours followed: node 4 ends nearer the held node than in the same run without the drag
+        let p = engine.result().positions;
+        let plain = run(&input, &options).positions;
+        let gap = |p: &[f32]| {
+            math::hypot(
+                f64::from(spot(p, 4)[0] - target[0]),
+                f64::from(spot(p, 4)[1] - target[1]),
+            )
+        };
+        assert!(
+            gap(&p) < gap(&plain) / 2.0,
+            "{frame:?}: {} {}",
+            gap(&p),
+            gap(&plain)
+        );
+    }
+}
+
+#[test]
+fn a_drag_after_done_moves_only_the_region_and_ends_within_its_cap() {
+    let input = ringed(120);
+    let options = LayoutOptions::preset(Preset::Classic);
+    let mut engine = create(&input, &options).unwrap();
+    while !engine.step(1000).done {}
+    let before = engine.result();
+    let units = before.chosen.budget.unwrap().units;
+    let hops = hops_from(&input, 10);
+    let far = |p: &[f32]| -> Vec<u32> {
+        (0..120)
+            .filter(|&v| hops[v] > DRAG_HOPS)
+            .flat_map(|v| bits(&p[2 * v..2 * v + 2]))
+            .collect()
+    };
+    let kept = far(&before.positions);
+    let at = spot(&before.positions, 10);
+    let mut iterations = 0;
+    for k in 1..=30 {
+        let target = [at[0] + 0.1 * 55.0 * k as f32, at[1]];
+        engine.drag(10, target[0], target[1]).unwrap();
+        let step = engine.step(1);
+        let progress = engine.progress();
+        assert_eq!(progress.fraction, 1.0);
+        assert!(!step.done, "a drag reopens");
+        assert_eq!(spot(engine.positions(), 10), target);
+        assert_eq!(far(engine.positions()), kept, "drag {k}");
+        iterations = progress.iterations;
+    }
+    engine.release(10, false).unwrap();
+    let mut steps = 0;
+    while !engine.step(1).done {
+        steps += 1;
+        assert_eq!(far(engine.positions()), kept);
+    }
+    assert!(steps < DRAG_CAP as usize, "{steps}");
+    let after = engine.result();
+    assert_eq!(far(&after.positions), kept);
+    assert_eq!(
+        spot(&after.positions, 10),
+        [at[0] + 0.1 * 55.0 * 30.0, at[1]]
+    );
+    // The region moved, its units counted, and the node stays pinned after more steps
+    assert!(
+        (0..120).any(|v| hops[v] == 1 && spot(&after.positions, v) != spot(&before.positions, v))
+    );
+    let used = after.chosen.budget.unwrap();
+    assert!(used.units > units && used.planned >= used.units, "{used:?}");
+    assert!(engine.progress().iterations > iterations);
+    assert!(engine.step(1000).done);
+    assert_eq!(
+        spot(&engine.result().positions, 10),
+        spot(&after.positions, 10)
+    );
+}
+
+#[test]
+fn the_same_drags_give_the_same_bytes() {
+    let input = ringed(400);
+    let once = || {
+        let mut engine = create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+        let mut frames = Vec::new();
+        for k in 0..400 {
+            if k % 7 == 0 {
+                engine.drag(5, 10.0 * k as f32, -3.0).unwrap();
+            }
+            let done = engine.step(1).done;
+            frames.push(bits(engine.positions()));
+            if done && k > 300 {
+                break;
+            }
+        }
+        engine.release(5, true).unwrap();
+        while !engine.step(1).done {}
+        frames.push(bits(&engine.result().positions));
+        frames
+    };
+    assert_eq!(once(), once());
+}
+
+#[test]
+fn unpin_frees_a_node_and_reopens_the_relax() {
+    let input = ringed(120);
+    let mut engine = create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+    while !engine.step(1000).done {}
+    let at = spot(&engine.result().positions, 20);
+    let target = [at[0] + 200.0, at[1] + 200.0];
+    engine.drag(20, target[0], target[1]).unwrap();
+    while !engine.step(1000).done {}
+    assert_eq!(spot(&engine.result().positions, 20), target);
+    // Unpinned, it is pulled back towards its neighbours
+    engine.release(20, true).unwrap();
+    assert!(!engine.step(0).done);
+    while !engine.step(1000).done {}
+    let freed = spot(&engine.result().positions, 20);
+    let back = |q: [f32; 2]| math::hypot(f64::from(q[0] - at[0]), f64::from(q[1] - at[1]));
+    assert!(back(freed) < back(target), "{freed:?}");
+    // A node neither dragged nor pinned: nothing happens
+    engine.release(50, true).unwrap();
+    assert!(engine.step(0).done);
+}
+
+#[test]
+fn a_dragged_pin_moves_and_the_other_pins_stay() {
+    let input = ringed(120);
+    let (first, grown, previous) = expansion(&input, 7, 30);
+    // place: "new" keeps every placed node; a caller pin with place: "all" is held the same way
+    for place in [Place::New, Place::All] {
+        let mut pinned = vec![false; 150];
+        pinned[..120].fill(place == Place::New);
+        pinned[40] = true;
+        pinned[41] = true;
+        let options = LayoutOptions {
+            previous: Some(previous.clone()),
+            pinned: Some(pinned),
+            place,
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let mut engine = create(&grown, &options).unwrap();
+        engine.step(1);
+        let target = [spot(&first, 40)[0] + 30.0, spot(&first, 40)[1]];
+        engine.drag(40, target[0], target[1]).unwrap();
+        while !engine.step(1).done {
+            assert_eq!(spot(engine.positions(), 40), target);
+            assert_eq!(spot(engine.positions(), 41), spot(&first, 41), "{place:?}");
+        }
+        let p = engine.result().positions;
+        assert_eq!(spot(&p, 40), target);
+        assert_eq!(spot(&p, 41), spot(&first, 41));
+        if place == Place::New {
+            let others: Vec<usize> = (0..120).filter(|&v| v != 40).collect();
+            assert!(others.iter().all(|&v| spot(&p, v) == spot(&first, v)));
+        }
+    }
+}
+
+#[test]
+fn drag_refuses_where_it_isnt_built_and_bad_input() {
+    let input = ringed(60);
+    let refused = |options: LayoutOptions| {
+        let mut engine = create(&input, &options).unwrap();
+        (engine.drag(0, 1.0, 1.0), engine.release(0, true))
+    };
+    for options in [
+        LayoutOptions::preset(Preset::Multilevel),
+        LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..LayoutOptions::preset(Preset::Classic)
+        },
+    ] {
+        let (drag, release) = refused(options);
+        assert_eq!(drag, Err(kosmeo_core::engine::DRAG_UNSUPPORTED));
+        assert_eq!(release, Err(kosmeo_core::engine::DRAG_UNSUPPORTED));
+    }
+    let mut engine = create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+    assert!(matches!(
+        engine.drag(60, 0.0, 0.0),
+        Err(LayoutError::OptionOutOfRange { option: "node", .. })
+    ));
+    assert!(matches!(
+        engine.drag(0, f32::NAN, 0.0),
+        Err(LayoutError::OptionOutOfRange { option: "drag", .. })
+    ));
+    assert!(matches!(
+        engine.release(60, true),
+        Err(LayoutError::OptionOutOfRange { option: "node", .. })
+    ));
 }

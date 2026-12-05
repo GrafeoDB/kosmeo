@@ -22,11 +22,12 @@ $ErrorActionPreference = "Stop"
 if ($OutDir -notmatch '^[A-Za-z]:[\\/]$') { $OutDir = $OutDir.TrimEnd('\', '/') }
 # The entries: folder in the package (empty for the root), kosmeo-wasm's features, and the gzipped bytes its module
 # may take. 320 KiB per engine entry; `kosmeo/energy` holds the force engine too (the energy crate uses it)
-# The all-engines entry is gated at 384 KiB on its own (380 KiB before focus and grouped from 1,000 nodes, 376 KiB
+# The all-engines entry is gated at 390 KiB on its own (384 KiB before live drag, 380 KiB before focus and grouped
+# from 1,000 nodes, 376 KiB
 # before the review fixes and hide in 3D, 360 KiB
 # before the 3D energy engine)
 $Entries = @(
-    @{ Dir = ""; Features = "energy,multilevel,layered"; MaxGzip = 393216 },
+    @{ Dir = ""; Features = "energy,multilevel,layered"; MaxGzip = 399360 },
     @{ Dir = "energy"; Features = "energy,multilevel"; MaxGzip = 327680 },
     @{ Dir = "force"; Features = "multilevel"; MaxGzip = 327680 },
     @{ Dir = "layered"; Features = "layered"; MaxGzip = 327680 }

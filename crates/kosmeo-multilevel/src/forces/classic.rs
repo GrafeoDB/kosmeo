@@ -88,6 +88,8 @@ pub struct ClassicForces<const D: usize> {
     fixed: Vec<bool>,
     /// Whether the repulsion is summed for the moving nodes alone, one tree walk each (see [`Self::walking_moving`]).
     walk_moving: bool,
+    /// Per node, the share of its step it takes (a drag's falloff); empty when every node takes all of it.
+    share: Vec<f64>,
     /// Per node, the repulsion of the iteration in progress (kept to reuse its memory).
     pushes: Vec<[f64; D]>,
     /// The force evaluations of the last iteration.
@@ -120,6 +122,7 @@ impl<const D: usize> ClassicForces<D> {
             efficiency: 1.0,
             fixed: Vec::new(),
             walk_moving: false,
+            share: Vec::new(),
             pushes: Vec::new(),
             evaluations: 0,
         }
@@ -141,6 +144,22 @@ impl<const D: usize> ClassicForces<D> {
             walk_moving: true,
             ..self
         }
+    }
+
+    /// The same run with each node taking `share` of its step: a drag's falloff, the global speed set as before.
+    #[must_use]
+    pub fn sharing(self, share: Vec<f64>) -> Self {
+        Self { share, ..self }
+    }
+
+    /// Holds the nodes `fixed` marks from the next iteration on (see [`Self::fixing`]).
+    pub fn set_fixed(&mut self, fixed: Vec<bool>) {
+        self.fixed = fixed;
+    }
+
+    /// The share of its step node `v` takes.
+    fn share_of(&self, v: usize) -> f64 {
+        self.share.get(v).copied().unwrap_or(1.0)
     }
 
     /// Whether `v` is held, in a loop compiled once with fixed nodes and once without, so a run without any pays
@@ -267,7 +286,7 @@ impl<const D: usize> ClassicForces<D> {
             let force = self.force[v];
             let f2 = squared(&force);
             self.convergence[v] = (speed * f2 / damp).sqrt().min(1.0);
-            let step = speed / self.settings.slow_down;
+            let step = speed / self.settings.slow_down * self.share_of(v);
             for axis in 0..D {
                 p[v][axis] += force[axis] * step;
             }
@@ -312,7 +331,7 @@ impl<const D: usize> ClassicForces<D> {
         let (mut moved, mut energy) = (0.0, 0.0);
         for v in 0..p.len() {
             let (swing, _) = self.swing(v);
-            let step = self.speed / (1.0 + (self.speed * swing).sqrt());
+            let step = self.speed / (1.0 + (self.speed * swing).sqrt()) * self.share_of(v);
             let force = self.force[v];
             for axis in 0..D {
                 p[v][axis] += force[axis] * step;

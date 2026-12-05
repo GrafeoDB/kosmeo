@@ -11,10 +11,10 @@ description = "The energy engine of kosmeo: weighted terms minimised by annealin
 
 [dependencies]
 kosmeo-core.workspace = true
+# `islands` lays out each group and the group graph with `classic` 3D
+kosmeo-multilevel.workspace = true
 
 [dev-dependencies]
-# For the ladder example's `classic` rows
-kosmeo-multilevel.workspace = true
 kosmeo-test-graphs = { path = "../kosmeo-test-graphs" }
 
 [lints]

@@ -3,7 +3,7 @@
 //! (design sections 4.1 and 4.2). Ported from `Scene` in `lab/energy.py`.
 
 use kosmeo_core::geometry::Point;
-use kosmeo_core::grid::{Grid, Rect, segment_rect};
+use kosmeo_core::grid::{Grid, Rect, Segments, segment_rect};
 use kosmeo_core::math;
 use kosmeo_core::{Shape, Term};
 
@@ -11,6 +11,7 @@ use crate::prepared::Prepared;
 use crate::terms;
 use crate::terms::focus::RingTerm;
 use crate::terms::group::GroupTerm;
+use crate::terms::sums::{self, Sums};
 use crate::weights::Weights;
 
 /// The state the local energy reads.
@@ -37,13 +38,19 @@ pub struct Scene {
     /// The node boxes, for the clearance terms.
     pub node_grid: Grid,
     /// The edges' bounding boxes, for the crossing and clearance terms.
-    pub edge_grid: Grid,
+    pub edge_grid: Segments,
     /// The largest node radius and the largest half caption height: how far a query must reach for any node.
     pub reach: [f64; 2],
+    /// Whether any node has a caption; without one `label` is 0 and asks no query.
+    pub captions: bool,
+    /// The pair terms per node and per edge, kept current: a move's old place reads them.
+    pub sums: Sums,
     /// `focus`: the rings each node is held on.
     pub rings: Option<RingTerm>,
     /// `grouped`: the groups each node is kept with.
     pub groups: Option<GroupTerm>,
+    /// Whether a move's crossings are counted even with their terms off, for a run that keeps no move adding one.
+    pub held: bool,
 }
 
 impl Scene {
@@ -66,6 +73,7 @@ impl Scene {
             boxes.radius.iter().copied().fold(0.0, f64::max),
             boxes.caption.iter().map(|c| c[1] / 2.0).fold(0.0, f64::max),
         ];
+        let captions = boxes.caption.iter().any(|c| c[0] > 0.0);
         let mut scene = Self {
             prepared,
             p,
@@ -77,10 +85,13 @@ impl Scene {
             area,
             previous: None,
             node_grid: Grid::new(&[], edge_length),
-            edge_grid: Grid::new(&[], edge_length),
+            edge_grid: Segments::new(&[], edge_length),
             reach,
+            captions,
+            sums: Sums::default(),
             rings: None,
             groups: None,
+            held: false,
         };
         scene.unit = scene.regress();
         scene.rebuild();
@@ -94,21 +105,28 @@ impl Scene {
 
     /// Edge `e`'s bounding box where it is now.
     pub fn edge_rect(&self, e: usize) -> Rect {
-        let [a, b] = self.prepared.edges[e];
-        segment_rect(self.p[a as usize], self.p[b as usize])
+        let [a, b] = self.edge_ends(e);
+        segment_rect(a, b)
+    }
+
+    /// Where edge `e` runs, from its first end to its second.
+    pub fn edge_ends(&self, e: usize) -> [Point; 2] {
+        self.prepared.edges[e].map(|end| self.p[end as usize])
     }
 
     /// Both grids from the current positions, cells one edge length wide.
     fn rebuild(&mut self) {
         let nodes: Vec<Rect> = (0..self.p.len()).map(|u| self.node_rect(u)).collect();
-        let edges: Vec<Rect> = (0..self.prepared.edges.len())
-            .map(|e| self.edge_rect(e))
+        let edges: Vec<[Point; 2]> = (0..self.prepared.edges.len())
+            .map(|e| self.edge_ends(e))
             .collect();
         self.node_grid = Grid::new(&nodes, self.edge_length);
-        self.edge_grid = Grid::new(&edges, self.edge_length);
+        self.edge_grid = Segments::new(&edges, self.edge_length);
+        self.sums = Sums::build(self);
     }
 
-    /// Node `v` moved from `old` to where it is now, and the move is kept: its box and its edges move in the grids.
+    /// Node `v` moved from `old` to where it is now, and the move is kept: the sums follow, and its box and its edges
+    /// move in the grids.
     ///
     /// # Panics
     ///
@@ -120,16 +138,20 @@ impl Scene {
             self.node_rect(v),
             self.prepared.incident[v]
                 .iter()
-                .map(|&e| self.edge_rect(e as usize))
+                .map(|&e| self.edge_ends(e as usize))
                 .collect::<Vec<_>>(),
         );
         self.p[v] = new;
+        let mut kept = std::mem::take(&mut self.sums);
+        kept.moved(self, v, old);
+        self.sums = kept;
         let id = u32::try_from(v).expect("node indices come from a u32 node count");
         self.node_grid.remove(id, &before.0);
         self.node_grid.insert(id, &self.node_rect(v));
-        for (&e, old_rect) in self.prepared.incident[v].iter().zip(&before.1) {
-            self.edge_grid.remove(e, old_rect);
-            self.edge_grid.insert(e, &self.edge_rect(e as usize));
+        for (&e, &[a, b]) in self.prepared.incident[v].iter().zip(&before.1) {
+            self.edge_grid.remove(e, a, b);
+            let [a, b] = self.edge_ends(e as usize);
+            self.edge_grid.insert(e, a, b);
         }
     }
 
@@ -210,64 +232,115 @@ impl Scene {
         }
     }
 
-    /// Every term node `v`'s place changes, weighted and divided by its natural count.
+    /// Every term node `v`'s place changes, weighted and divided by its natural count, where it is now.
     pub fn local(&self, v: usize) -> f64 {
+        self.score(v, false, |_| false)
+            .map_or(0.0, |score| score.energy)
+    }
+
+    /// Node `v`'s local energy and its edges' crossings. `kept`: `v` is where the sums were last kept, so the pair
+    /// terms read them; otherwise they are queried. The terms come cheapest first, the crossings last, and `stop` is
+    /// asked with the running sum after each: once it says stop the score is `None`. Every term is at least 0 with a
+    /// weight at least 0, so the sum never falls below a partial one, and a move that can't be kept stops early.
+    pub fn score(&self, v: usize, kept: bool, stop: impl Fn(f64) -> bool) -> Option<Score> {
         let (w, norm) = (&self.weights, &self.prepared.norm);
         let on = |term: Term| w.get(term) != 0.0;
         let mut energy = 0.0;
-        if on(Term::Stress) {
-            energy += w.get(Term::Stress) * terms::stress::stress(self, v) / norm.pairs;
+        macro_rules! add {
+            ($value:expr) => {{
+                energy += $value;
+                if stop(energy) {
+                    return None;
+                }
+            }};
         }
-        if on(Term::Repel) {
-            energy += w.get(Term::Repel) * terms::stress::repel(self, v) / norm.all_pairs;
-        }
-        if on(Term::Node) {
-            energy += w.get(Term::Node) * terms::clearance::node(self, v) / norm.nodes;
-        }
-        if on(Term::NodeEdge) {
-            energy += w.get(Term::NodeEdge) * terms::clearance::node_edge(self, v) / norm.nodes;
-        }
-        if on(Term::Label) {
-            energy += w.get(Term::Label) * terms::clearance::label(self, v) / norm.nodes;
-        }
-        if on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge) {
-            let [crossings, shallow, close] = terms::crossing::edges(self, v);
-            energy += (w.get(Term::Cross) * crossings
-                + w.get(Term::CrossAngle) * shallow
-                + w.get(Term::EdgeEdge) * close)
-                / norm.edges;
-        }
+        let sums = kept.then(|| self.sums.local(self, v));
+        let pairs = |slot: usize| -> i64 {
+            if let Some((node, _)) = sums {
+                return node[slot];
+            }
+            match slot {
+                sums::NODE => sums::node(self, v, |_, _| {}),
+                sums::NODE_EDGE => sums::node_edge_at(self, v),
+                sums::LABEL => sums::label_at(self, v),
+                _ => sums::stress(self, v, |_, _| {}),
+            }
+        };
         if on(Term::Length) {
-            energy += w.get(Term::Length) * terms::stress::length(self, v) / norm.edges;
-        }
-        if on(Term::Angle) || on(Term::Fan) {
-            let [angle, fan] = terms::angle::around(self, v);
-            energy += (w.get(Term::Angle) * angle + w.get(Term::Fan) * fan) / norm.nodes;
+            add!(w.get(Term::Length) * terms::stress::length(self, v) / norm.edges);
         }
         if on(Term::Shape) {
-            energy += w.get(Term::Shape) * terms::shape::shape(self, v) / norm.nodes;
+            add!(w.get(Term::Shape) * terms::shape::shape(self, v) / norm.nodes);
         }
         if on(Term::Centre) {
-            energy += w.get(Term::Centre) * terms::centre::centre(self, v) / norm.importance;
+            add!(w.get(Term::Centre) * terms::centre::centre(self, v) / norm.importance);
         }
         if on(Term::Stability) {
-            energy += w.get(Term::Stability) * terms::stability::stability(self, v) / norm.nodes;
+            add!(w.get(Term::Stability) * terms::stability::stability(self, v) / norm.nodes);
         }
         if on(Term::Sibling) {
-            energy += w.get(Term::Sibling) * terms::sibling::sibling(self, v) / norm.sibling;
+            add!(w.get(Term::Sibling) * terms::sibling::sibling(self, v) / norm.sibling);
         }
         if let Some(rings) = &self.rings
             && rings.weight != 0.0
         {
-            energy += rings.weight * terms::focus::ring(self, rings, v) / norm.nodes;
+            add!(rings.weight * terms::focus::ring(self, rings, v) / norm.nodes);
         }
         if let Some(groups) = &self.groups
             && groups.weight != 0.0
         {
-            energy += groups.weight * terms::group::group(self, groups, v) / norm.nodes;
+            add!(groups.weight * terms::group::group(self, groups, v) / norm.nodes);
         }
-        energy
+        if on(Term::Stress) {
+            add!(w.get(Term::Stress) * (pairs(sums::STRESS) as f64 / sums::QS) / norm.pairs);
+        }
+        if on(Term::Angle) || on(Term::Fan) {
+            let [angle, fan] = terms::angle::around(self, v);
+            add!((w.get(Term::Angle) * angle + w.get(Term::Fan) * fan) / norm.nodes);
+        }
+        if on(Term::Node) {
+            add!(w.get(Term::Node) * (pairs(sums::NODE) as f64 / sums::Q) / norm.nodes);
+        }
+        if on(Term::Label) && self.captions {
+            add!(w.get(Term::Label) * (pairs(sums::LABEL) as f64 / sums::Q) / norm.nodes);
+        }
+        if on(Term::NodeEdge) {
+            add!(w.get(Term::NodeEdge) * (pairs(sums::NODE_EDGE) as f64 / sums::Q) / norm.nodes);
+        }
+        if on(Term::Repel) {
+            add!(w.get(Term::Repel) * terms::stress::repel(self, v) / norm.all_pairs);
+        }
+        let mut crossings = 0;
+        if self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge) {
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "fixed-point sums far below 2^53 in practice"
+            )]
+            let weigh = |[crossed, shallow, close]: [i64; 3]| {
+                (w.get(Term::Cross) * crossed as f64
+                    + w.get(Term::CrossAngle) * (shallow as f64 / sums::Q)
+                    + w.get(Term::EdgeEdge) * (close as f64 / sums::Q))
+                    / norm.edges
+            };
+            let edges = match sums {
+                Some((_, edges)) => edges,
+                // Inside the query: the weighted sums so far, on top of the terms before, only grow
+                None => sums::crossings_until(self, v, |s| stop(energy + weigh(s)))?,
+            };
+            crossings = edges[sums::CROSSED];
+            add!(weigh(edges));
+        }
+        Some(Score { energy, crossings })
     }
+}
+
+/// A node's local energy and the crossings on its edges, from [`Scene::score`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Score {
+    /// The weighted, normalised sum of its terms.
+    pub energy: f64,
+    /// The crossings on its edges (0 when no crossing term is on and the crossings are not held).
+    pub crossings: i64,
 }
 
 #[cfg(test)]

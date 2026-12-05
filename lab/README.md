@@ -22,10 +22,10 @@ The Python prototype of the layout energy in the design note: the place where yo
 
 ## Requirements
 
-Python with `numpy`, `networkx` and `scipy`, and Graphviz (`neato`, `sfdp`) on `PATH`.
+Python with `numpy`, `networkx` and `scipy`, and Graphviz (`neato`, `sfdp`) on `PATH`. The lab has no project file, so `uv` brings the packages in per run: put `uv run --with numpy --with networkx --with scipy` before each `python` command in this file, as in
 
 ```bash
-uv pip install numpy networkx scipy
+uv run --with numpy --with networkx --with scipy python test_energy.py
 ```
 
 ## Running a round

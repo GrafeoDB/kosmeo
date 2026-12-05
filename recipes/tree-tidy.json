@@ -1,0 +1,22 @@
+{
+  "name": "tree-tidy",
+  "about": "The tidy tree: parents centred over their children, mirrored subtrees drawn mirrored.",
+  "preset": "tree",
+  "options": {
+    "treeStyle": "tidy"
+  },
+  "measured": {
+    "sample": {
+      "crossings": 123,
+      "overlaps": 0,
+      "nodeEdge": 24,
+      "hash": "8730a1034b34c9dd"
+    },
+    "karate": {
+      "crossings": 62,
+      "overlaps": 0,
+      "nodeEdge": 129,
+      "hash": "b212901b0b845c3c"
+    }
+  }
+}

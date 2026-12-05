@@ -1,0 +1,23 @@
+{
+  "name": "tree",
+  "about": "A tree from a root, each depth a row.",
+  "preset": "tree",
+  "options": {
+    "treeStyle": "compact",
+    "treeDirection": "auto"
+  },
+  "measured": {
+    "sample": {
+      "crossings": 69,
+      "overlaps": 0,
+      "nodeEdge": 83,
+      "hash": "26942c41f38f0c02"
+    },
+    "karate": {
+      "crossings": 62,
+      "overlaps": 0,
+      "nodeEdge": 128,
+      "hash": "2f143cfa3d51a6be"
+    }
+  }
+}

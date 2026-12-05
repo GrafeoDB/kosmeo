@@ -1,0 +1,22 @@
+{
+  "name": "tree-compact",
+  "about": "The compact tree, which is `tree` itself: each node aligned with a median neighbour, rows packed narrow.",
+  "preset": "tree",
+  "options": {
+    "treeStyle": "compact"
+  },
+  "measured": {
+    "sample": {
+      "crossings": 69,
+      "overlaps": 0,
+      "nodeEdge": 83,
+      "hash": "26942c41f38f0c02"
+    },
+    "karate": {
+      "crossings": 62,
+      "overlaps": 0,
+      "nodeEdge": 128,
+      "hash": "2f143cfa3d51a6be"
+    }
+  }
+}

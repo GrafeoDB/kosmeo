@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use layout::{
-    Atlas, Dimensions, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions, Measures,
-    Preset, Start, Switch, Term, WorkBudget,
+    Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
+    Measures, Preset, Start, Switch, Term, WorkBudget,
 };
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
@@ -71,22 +71,13 @@ fn terms(by_name: Option<BTreeMap<String, f32>>) -> PyResult<Vec<(Term, f32)>> {
         .collect()
 }
 
-/// `None` (the preset's), `"spectral"`, `"planar"`, or a list of `(x, y)`.
+/// `None` (the preset's), `"preset"`, `"auto"`, `"spectral"`, `"planar"`, `"pivot"`, or a list of `(x, y)`.
 fn start(given: Option<&Bound<'_, PyAny>>) -> PyResult<Start> {
     let Some(given) = given else {
         return Ok(Start::Preset);
     };
     if let Ok(name) = given.extract::<String>() {
-        return match name.as_str() {
-            "preset" => Ok(Start::Preset),
-            "spectral" => Ok(Start::Spectral),
-            "planar" => Ok(Start::Planar),
-            "pivot" => Ok(Start::Pivot),
-            other => Err(to_py(LayoutError::UnknownName {
-                option: "start",
-                name: other.to_owned(),
-            })),
-        };
+        return name.parse().map_err(to_py);
     }
     Ok(Start::Given(pairs::<f32>(given, "start")?.concat()))
 }
@@ -156,9 +147,12 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 }
 
 /// Lays out `node_count` nodes and `edges` as `(source, target)` pairs. Without `preset`, the layout is
-/// `kosmeo`; `classic` has parameters similar to forceatlas2, and a 3D name (`ball`) is an alias in 3D. Options set here win over the
-/// preset's: `dials` and `weights` by term name, `compactness`, and `start` (`"spectral"`, `"planar"` or a list of
-/// `(x, y)`). Returns a dict: `positions`
+/// `kosmeo`, or with `engine` (`"energy"`, `"force"` or `"layered"`) that engine's neutral preset (`kosmeo`, `classic`,
+/// `layered`); a preset with an `engine` must be that engine's. `classic` is the classic force-directed look, and a 3D name
+/// (`ball`) is an alias in 3D. Options set here win over the
+/// preset's: `dials` and `term_weights` by term name, `compactness`, and `start` (`"preset"`, `"auto"`, `"spectral"`, `"planar"`, `"pivot"` or a
+/// list of `(x, y)`; `chosen["start"]` is `{"name", "area", "reason"}` on the energy presets, `reason` `None` unless
+/// `"auto"`). Returns a dict: `positions`
 /// (a list of `(x, y)`), `measures`, `target` and `floor` (L² per node) and `missed` (a list of `(goal, count)`).
 /// Also: `size` (each node's radius), `edge_length`, `motion` (`"fast"` or `"smooth"`), `max_iterations` and
 /// `result_budget` (candidate checks for the result's projection and measures). `budget`: `"auto"` (the default) or a
@@ -170,12 +164,14 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
 /// lengths, or `"hide"`, 1.5). `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
 /// a previous position exactly still and places only the others; `chosen["place"]` reports it, and with `hide`
-/// `chosen["hide"]["relayout"]` is `None` (no relayout contest ran). `tree_style` (`tree` only): `"compact"` (the default, as dot packs it) or `"tidy"`.
+/// `chosen["hide"]["relayout"]` is `None` (no relayout contest ran). `tree_style` (`tree` only): `"compact"` (the default: each node aligned with a median neighbour, rows packed) or `"tidy"`.
+/// `layering` (`layered` and `stack`): `"auto"` (the default: `"breadth"` when more than a tenth of the edges close
+/// cycles, else `"longest-path"`), `"longest-path"` or `"breadth"`, reported in `chosen["layering"]`.
 /// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
-/// into them), `group` (per node, for `grouped`). `hide` (2.5D): `None`, `"auto"` or `{"node": name, "edge": name}`;
+/// into them), `group` (per node, for `grouped`). `hide` (2.5D, and in 3D one band behind): `None`, `"auto"` or `{"node": name, "edge": name}`;
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
-/// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `False` by default for now) with `band_width`, `detail`
-/// (`"auto"` or `"full"`) with `exact_below`, `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
+/// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `"auto"` by default, always banded past 4:1; `chosen["subtree_rows"]["reason"]` is `"wide"`, `"auto"` or `"on"`) with `band_width`, `detail`
+/// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
 /// `hide_score_budget`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`; `chosen` reports `focus` (`{"node", "rings"}`) and `grouped` (`{"source": "group", "node_type" or "communities", "groups"}`), or `None`. The dict also holds `layer`,
 /// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the chosen type and its candidates, or `None`) and
 /// `group_bounds`, `hide_candidates` and `hidden_types` (lists of the same dicts), and `drawn_as` with `drawn_reason`
@@ -183,25 +179,25 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// root of the tree layouts. `ring_weight` (`focus`) and `group_weight` (`grouped`): the weights of the terms that hold
 /// nodes on their ring and groups in their region. `group` in the dict: `grouped`'s group number per node (its box's
 /// index in `group_bounds`), else `None`. `on_progress`: called with the run's fraction done (0 to 1, exactly 1 at the
-/// end) after every batch of steps. ForceAtlas2's options on `classic` (ignored by the other presets):
-/// `edge_weights` (per edge, finite and at least 0; named so because `weights` are the energy terms'; the other
-/// presets refuse it) with `edge_weight_influence` (1), `hubs` (`"neutral"`, `"outside"` for dissuade hubs, or
-/// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards LinLog), `gravity` (`"auto"`, 0.05, or a number;
-/// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `strong_gravity` (`True`), `pack_components`
-/// (`True`) with `pack_gap` (1, in edge lengths) and `theta` (0.9). Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
+/// end) after every batch of steps. `classic`'s force options (ignored by the other presets):
+/// `edge_weights` (per edge, finite and at least 0; the other
+/// presets refuse it) with `edge_weight_power` (1), `hubs` (`"neutral"`, `"outside"` for hubs pushed outward, or
+/// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards logarithmic attraction), `gravity` (`"auto"`, 0.05, or a number;
+/// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `gravity_grows` (`True`), `pack` (1: the other
+/// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9). Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
 #[pyfunction(name = "layout")]
 #[pyo3(signature = (
-    node_count, edges, preset = "kosmeo", seed = 7, *, captions = None, edge_types = None, start = None,
-    dials = None, weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
+    node_count, edges, preset = None, seed = 7, *, engine = None, captions = None, edge_types = None, start = None,
+    dials = None, term_weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
     edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, measures = None,
-    previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, dimensions = None,
+    previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, layering = None, dimensions = None,
     types = None, node_types = None, group = None, hide = None, derived_cap = None, focus_rings = None,
     leaf_stacking = None, block_width = None, subtree_rows = None, band_width = None, detail = None, exact_below = None, most_hidden_nodes = None,
     most_hidden_edges = None, hide_relayout = None, hide_score_budget = None, simplex_up_to = None,
     equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
-    edge_weights = None, edge_weight_influence = None, hubs = None, cluster_separation = None, gravity = None,
-    strong_gravity = None, pack_components = None, pack_gap = None, theta = None,
+    edge_weights = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
+    gravity_grows = None, pack = Some(1.0), theta = None,
     on_progress = None
 ))]
 #[allow(
@@ -212,13 +208,14 @@ fn layout_graph<'py>(
     py: Python<'py>,
     node_count: u32,
     edges: &Bound<'py, PyAny>,
-    preset: &str,
+    preset: Option<&str>,
     seed: u64,
+    engine: Option<&str>,
     captions: Option<&Bound<'py, PyAny>>,
     edge_types: Option<Vec<u32>>,
     start: Option<&Bound<'py, PyAny>>,
     dials: Option<BTreeMap<String, f32>>,
-    weights: Option<BTreeMap<String, f32>>,
+    term_weights: Option<BTreeMap<String, f32>>,
     compactness: Option<f32>,
     steps_per_node: u32,
     project: bool,
@@ -237,6 +234,7 @@ fn layout_graph<'py>(
     move_kind: Option<&str>,
     place: Option<&str>,
     tree_style: Option<&str>,
+    layering: Option<&str>,
     dimensions: Option<u32>,
     types: Option<Vec<String>>,
     node_types: Option<Vec<u32>>,
@@ -265,13 +263,12 @@ fn layout_graph<'py>(
     ring_weight: Option<f32>,
     group_weight: Option<f32>,
     edge_weights: Option<Vec<f32>>,
-    edge_weight_influence: Option<f64>,
+    edge_weight_power: Option<f64>,
     hubs: Option<&str>,
     cluster_separation: Option<f64>,
     gravity: Option<&Bound<'py, PyAny>>,
-    strong_gravity: Option<bool>,
-    pack_components: Option<bool>,
-    pack_gap: Option<f64>,
+    gravity_grows: Option<bool>,
+    pack: Option<f64>,
     theta: Option<f64>,
     on_progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -283,10 +280,10 @@ fn layout_graph<'py>(
         node_type: node_types,
         group,
         size,
-        weight: edge_weights,
+        edge_weights,
         ..GraphInput::new(node_count, pairs::<u32>(edges, "edges")?)
     };
-    let defaults = LayoutOptions::named(preset).map_err(to_py)?;
+    let defaults = named(preset, engine)?;
     let options = LayoutOptions {
         edge_length: edge_length.unwrap_or(defaults.edge_length),
         motion: motion
@@ -300,21 +297,17 @@ fn layout_graph<'py>(
         frame: frame.map(|(width, height)| [width, height]),
         push_cap,
         measures,
-        atlas: Atlas {
-            hubs: hubs
-                .map(str::parse)
-                .transpose()
-                .map_err(to_py)?
-                .unwrap_or(defaults.atlas.hubs),
-            cluster_separation: cluster_separation.unwrap_or(defaults.atlas.cluster_separation),
-            gravity: gravity_of(gravity)?,
-            strong_gravity: strong_gravity.unwrap_or(defaults.atlas.strong_gravity),
-            edge_weight_influence: edge_weight_influence
-                .unwrap_or(defaults.atlas.edge_weight_influence),
-            pack_components: pack_components.unwrap_or(defaults.atlas.pack_components),
-            pack_gap: pack_gap.unwrap_or(defaults.atlas.pack_gap),
-            theta: theta.unwrap_or(defaults.atlas.theta),
-        },
+        hubs: hubs
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.hubs),
+        cluster_separation: cluster_separation.unwrap_or(defaults.cluster_separation),
+        gravity: gravity_of(gravity)?,
+        gravity_grows: gravity_grows.unwrap_or(defaults.gravity_grows),
+        edge_weight_power: edge_weight_power.unwrap_or(defaults.edge_weight_power),
+        pack,
+        theta: theta.unwrap_or(defaults.theta),
         previous: previous.map(|p| p.into_iter().flat_map(|(x, y)| [x, y]).collect()),
         pinned,
         anchor,
@@ -333,6 +326,11 @@ fn layout_graph<'py>(
             .transpose()
             .map_err(to_py)?
             .unwrap_or(defaults.tree_style),
+        layering: layering
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.layering),
         dimensions: match dimensions {
             None => defaults.dimensions,
             Some(2) => Dimensions::Two,
@@ -385,7 +383,7 @@ fn layout_graph<'py>(
         seed,
         start: self::start(start)?,
         dials: terms(dials)?,
-        weights: terms(weights)?,
+        term_weights: terms(term_weights)?,
         compactness,
         steps_per_node,
         project,
@@ -449,6 +447,7 @@ fn layout_graph<'py>(
         Some(width) => {
             let bands = PyDict::new(py);
             bands.set_item("band_width", width)?;
+            bands.set_item("reason", result.chosen.band_reason.unwrap_or("auto"))?;
             chosen.set_item("subtree_rows", bands)?;
         }
         None => chosen.set_item("subtree_rows", py.None())?,
@@ -471,6 +470,7 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("circle", py.None())?,
     }
+    chosen.set_item("layering", result.chosen.layering)?;
     match result.chosen.tree_direction {
         Some(direction) => {
             let tree = PyDict::new(py);
@@ -517,6 +517,23 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("gravity", py.None())?,
     }
+    match result.chosen.start {
+        Some(name) => {
+            let start = PyDict::new(py);
+            start.set_item("name", name)?;
+            start.set_item("area", result.chosen.area)?;
+            start.set_item("reason", result.chosen.start_reason)?;
+            chosen.set_item("start", start)?;
+        }
+        None => chosen.set_item("start", py.None())?,
+    }
+    // `layout()` runs to the end, so a run is never stopped here; the key keeps the shape of the other bindings
+    chosen.set_item("stopped", py.None())?;
+    let goals = PyDict::new(py);
+    goals.set_item("honoured", &result.chosen.goals.honoured)?;
+    goals.set_item("fixed", &result.chosen.goals.fixed)?;
+    goals.set_item("ignored", &result.chosen.goals.ignored)?;
+    chosen.set_item("goals", goals)?;
     out.set_item("chosen", chosen)?;
     out.set_item("drawn_reason", result.drawn_reason)?;
     out.set_item("measures", measures_dict(py, &result.measures)?)?;
@@ -673,11 +690,72 @@ fn hidden_dict<'py>(
     Ok(dict)
 }
 
+/// A preset's goals, every term then `compactness`: a list of dicts `{"goal", "value", "status"}`, `value` the preset's
+/// own weight or compactness (weights `None` off the energy presets), `status` `"honoured"`, `"fixed"` or `"ignored"`. A 3D
+/// name (`ball`) implies `dimensions` 3. Raises `ValueError` for an unknown name or `dimensions` other than 2 or 3, and
+/// `NotImplementedError` for a preset that refuses the dimensions, each with `code` and `detail`.
+#[pyfunction(name = "preset_dials", signature = (name, dimensions = None))]
+fn preset_dials<'py>(
+    py: Python<'py>,
+    name: &str,
+    dimensions: Option<u32>,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
+    let defaults = LayoutOptions::named(name).map_err(to_py)?;
+    let dimensions = match dimensions {
+        None => defaults.dimensions,
+        Some(2) => Dimensions::Two,
+        Some(3) => Dimensions::Three,
+        Some(_) => return Err(invalid("dimensions", "dimensions is 2 or 3".to_owned())),
+    };
+    layout::preset_dials(defaults.preset, dimensions)
+        .map_err(to_py)?
+        .iter()
+        .map(|d| {
+            let dict = PyDict::new(py);
+            dict.set_item("goal", d.goal)?;
+            dict.set_item("value", d.value)?;
+            dict.set_item("status", d.status.name())?;
+            Ok(dict)
+        })
+        .collect()
+}
+
+/// The name a layout goes by in these dimensions, from its 2D or its 3D name: `layout_name("tree", 3)` is `"cone"`,
+/// `layout_name("cone", 2)` is `"tree"`; a layout without a 3D name keeps its name. Raises `ValueError` for an unknown
+/// name or `dimensions` other than 2 or 3, with `code` and `detail`.
+#[pyfunction(name = "layout_name")]
+fn layout_name(name: &str, dimensions: u32) -> PyResult<&'static str> {
+    let dimensions = match dimensions {
+        2 => Dimensions::Two,
+        3 => Dimensions::Three,
+        _ => return Err(invalid("dimensions", "dimensions is 2 or 3".to_owned())),
+    };
+    Ok(Preset::parse(name).map_err(to_py)?.0.name_in(dimensions))
+}
+
+/// The options of `preset`, or of `engine`'s neutral preset without one; a preset another engine draws is refused.
+fn named(preset: Option<&str>, engine: Option<&str>) -> PyResult<LayoutOptions> {
+    let Some(engine) = engine else {
+        return LayoutOptions::named(preset.unwrap_or("kosmeo")).map_err(to_py);
+    };
+    let kind = EngineKind::parse(engine).map_err(to_py)?;
+    let options = LayoutOptions::named(preset.unwrap_or(kind.neutral().name())).map_err(to_py)?;
+    if !kind.owns(options.preset) {
+        return Err(invalid(
+            "engine",
+            "the preset is drawn by another engine; give one of them".to_owned(),
+        ));
+    }
+    Ok(options)
+}
+
 /// kosmeo's native module; `import kosmeo` re-exports it.
 #[pymodule]
 #[pyo3(name = "_kosmeo")]
 fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(layout_graph, module)?)?;
+    module.add_function(wrap_pyfunction!(preset_dials, module)?)?;
+    module.add_function(wrap_pyfunction!(layout_name, module)?)?;
     module.add(
         "PRESETS",
         Preset::ALL.iter().map(|p| p.name()).collect::<Vec<_>>(),

@@ -51,6 +51,12 @@ impl Graph {
         self.neighbours.len() / 2
     }
 
+    /// Whether the graph has no cycle: its distinct edges number its nodes less its components.
+    #[must_use]
+    pub fn is_forest(&self) -> bool {
+        self.edge_count() + self.components().len() == self.node_count()
+    }
+
     /// The neighbours of `v`, sorted by index.
     pub fn neighbours(&self, v: usize) -> &[u32] {
         &self.neighbours[self.offsets[v] as usize..self.offsets[v + 1] as usize]

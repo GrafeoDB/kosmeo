@@ -173,7 +173,7 @@ impl<const D: usize> Tree<D> {
 
     /// The sum over the other nodes `u` of `mass[u] (p[v] - p[u]) / d²`, d their distance: a repulsion falling off as
     /// 1 / d, before its coefficient. A cell of side s at distance d from `p[v]` counts as one body when s / d <
-    /// `theta` (Barnes and Hut's test; graphology's 2 s / d < theta makes its 0.5 a 0.25 here); `theta` 0 is
+    /// `theta` (Barnes and Hut's test); `theta` 0 is
     /// exact. A cell holding `v` never counts as one body for it, whatever `theta` (from 1 / √D, 0.71 in 2D and 0.58
     /// in 3D, its centre can be far enough from `v` to pass the test). Nodes on `v`'s own spot are skipped.
     pub fn repulsion(&self, p: &[[f64; D]], mass: &[f64], v: usize, theta: f64) -> [f64; D] {

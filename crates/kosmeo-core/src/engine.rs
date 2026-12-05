@@ -61,4 +61,10 @@ pub trait Engine {
     fn budget(&self) -> Option<BudgetUse> {
         None
     }
+
+    /// Ends the run where it stands, for a caller that stops it early (on its own clock, say): the run takes its
+    /// last scale step, `step` reports done from here and `result()` is the finished, clean layout of the work done,
+    /// with `chosen.stopped` the share of the planned work it ran. A done run, or a layout placed at create, has
+    /// nothing to stop. A run nobody stops never calls it, so its bytes don't depend on it.
+    fn finish(&mut self) {}
 }

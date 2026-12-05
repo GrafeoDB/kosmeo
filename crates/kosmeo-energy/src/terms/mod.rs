@@ -13,6 +13,7 @@ pub mod shape;
 pub mod sibling;
 pub mod stability;
 pub mod stress;
+pub mod sums;
 
 /// The clearances, in edge lengths: node boxes, a node to an edge, two edges, an edge to a caption.
 pub const DELTA_NODE: f64 = 0.4;

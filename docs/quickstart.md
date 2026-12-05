@@ -12,7 +12,7 @@ cargo add kosmeo
 use kosmeo::{GraphInput, LayoutOptions, Preset};
 
 let graph = GraphInput::new(3, vec![[0, 1], [1, 2]]);
-let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Spectral))?;
+let result = kosmeo::layout(&graph, &LayoutOptions::preset(Preset::Kosmeo))?;
 // result.positions holds [x0, y0, x1, y1, x2, y2] for 2D
 ```
 
@@ -40,7 +40,7 @@ import init, { Layout, Options } from "kosmeo";
 
 await init();
 const options = new Options();
-options.preset = "spectral";
+options.preset = "kosmeo";
 
 const run = new Layout(3, new Uint32Array([0, 1, 1, 2]), options);
 while (!run.step(100)) {
@@ -97,16 +97,27 @@ Pages that refuse WebAssembly still lay out: the `kosmeo` entry falls back to a 
 
 The `kosmeo` and `kosmeo/wasm` entries carry the module inlined as base64, so a bundler has no file to resolve. `kosmeo/asset` is the same WASM build with the module as a separate file, `kosmeo_bg.wasm`, which `init()` fetches and compiles while it downloads (`WebAssembly.instantiateStreaming`); this skips decoding about 1 MB of base64 before the first step, which matters most in a Worker. Bundlers that handle `new URL("...", import.meta.url)` (Vite, webpack 5, Rollup with a URL plugin) copy the file. A server that sends it without the `application/wasm` MIME type still works, through a slower fallback. In Node, pass the bytes: `await init({ module_or_path: readFileSync(...) })`.
 
+Each engine also has an entry of its own, so a page loads only the engine it draws. Each comes in the same forms as `kosmeo` (`kosmeo/energy`, `kosmeo/energy/wasm`, `kosmeo/energy/asset`, `kosmeo/energy/js`) with the same API:
+
+| Entry | Draws | Module, gzipped |
+| --- | --- | --- |
+| `kosmeo` | every preset | 392 KB |
+| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"`, `kosmeo` and `stress`) switch to from 1,000 nodes | 300 KB |
+| `kosmeo/force` | `classic`, `multilevel` | 190 KB |
+| `kosmeo/layered` | `layered`, `tree`, `radial`, `balloon`, `circle` | 239 KB |
+
+The 3D names follow their 2D preset. A preset of another engine throws a `KosmeoError` with code `EngineNotEnabled` whose message names the entry to import, and `presetNames()` lists only the entry's presets. `entryOf(name)` from `kosmeo/entries` (plain JavaScript, no module) gives `"energy"`, `"force"` or `"layered"` for a preset or 3D name, for code that imports an entry per layout.
+
 ## Python
 
 ```bash
-uv pip install kosmeo
+uv add kosmeo
 ```
 
 ```python
 import kosmeo
 
-result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="spectral")
+result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
 ```
 
 An edge is any pair: a tuple, a list (as JSON loads it) or a numpy row, and the same holds for `captions` and a `start` of points.
@@ -115,7 +126,7 @@ networkx and igraph graphs lay out directly: `kosmeo.networkx.layout(G)` returns
 
 ## Errors
 
-Bad input is refused when the layout starts, with the index and lengths involved: an edge naming a missing node (`LayoutError::EdgeOutOfRange`), an array of the wrong length (`LayoutError::LengthMismatch`), an option outside its range (`LayoutError::OptionOutOfRange`), a preset whose engine is compiled out (`LayoutError::EngineNotEnabled`), a layout not built yet (`LayoutError::NotImplemented`) and graphs over 20,000 nodes (`LayoutError::TooLarge`). Once a layout starts, stepping it and reading its result don't fail.
+Bad input is refused when the layout starts, with the index and lengths involved: an edge naming a missing node (`LayoutError::EdgeOutOfRange`), an array of the wrong length (`LayoutError::LengthMismatch`), an option outside its range (`LayoutError::OptionOutOfRange`), a preset whose engine is compiled out (`LayoutError::EngineNotEnabled`), a layout not built yet (`LayoutError::NotImplemented`) and graphs too large for the preset's engine (`LayoutError::TooLarge`: `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, the energy engine's presets past 20,000). Once a layout starts, stepping it and reading its result don't fail.
 
 Each error has a stable code, the variant's name (`error.code()` in Rust). In JavaScript the `Layout` constructor throws a `KosmeoError` with `code` and `detail`:
 

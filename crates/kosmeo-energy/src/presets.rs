@@ -9,9 +9,11 @@ use crate::grouped::GroupSettings;
 /// The start a preset uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresetStart {
+    /// The start and area picked by the graph (see [`kosmeo_core::Start::Auto`]).
+    Auto,
     /// The planar start, outer face away from the main node.
     Planar,
-    /// The plain planar start, as `compact` and `smooth` were picked with.
+    /// The plain planar start (not centred); kept for the triangle work, no preset uses it.
     PlainPlanar,
     /// The spectral start.
     Spectral,
@@ -51,41 +53,23 @@ pub fn settings(preset: Preset) -> Result<Settings> {
         dials: Vec::new(),
         weights: Vec::new(),
         compactness,
-        start: PresetStart::Planar,
-        focus: None,
-        grouped: None,
-    };
-    // compact and smooth: picked at cross 40 and cross_angle 10 before the centre term existed (design section 10)
-    let picked = |extra: &[(Term, f32)], compactness| Settings {
-        dials: Vec::new(),
-        weights: [
-            (Term::Cross, 2680.0),
-            (Term::CrossAngle, 670.0),
-            (Term::Centre, 0.0),
-        ]
-        .iter()
-        .chain(extra)
-        .copied()
-        .collect(),
-        compactness,
-        start: PresetStart::PlainPlanar,
+        start: PresetStart::Auto,
         focus: None,
         grouped: None,
     };
     Ok(match preset {
         Preset::Kosmeo => two_phase(0.5),
-        Preset::Tight => two_phase(1.0),
-        Preset::Spectral => Settings {
-            dials: vec![(Term::Length, 1.0), (Term::Cross, 0.35)],
-            weights: Vec::new(),
+        // Spring-electrical: repel all pairs, pull edges short, no stress; from the spectral start (the lab's
+        // spectral+springs)
+        Preset::Springs => Settings {
+            dials: vec![(Term::Stress, 0.0), (Term::Length, 1.0)],
+            weights: vec![(Term::Repel, 2380.0)],
             compactness: 0.3,
             start: PresetStart::Spectral,
             focus: None,
             grouped: None,
         },
-        Preset::Compact => picked(&[], 0.67),
-        Preset::Smooth => picked(&[(Term::Angle, 850.0), (Term::Sibling, 223.53)], 0.41),
-        // Stress with light node clearance, from Pivot MDS, as neato
+        // Stress with light node clearance, from Pivot MDS (after neato)
         Preset::Stress => Settings {
             dials: Vec::new(),
             weights: Term::ALL

@@ -12,8 +12,16 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# One feature per engine, as on kosmeo: build-wasm builds the package's all-engines entry with the defaults and each
+# engine entry (`kosmeo/energy`, `kosmeo/force`, `kosmeo/layered`) with its own set
+[features]
+default = ["energy", "multilevel", "layered"]
+energy = ["kosmeo/energy"]
+multilevel = ["kosmeo/multilevel"]
+layered = ["kosmeo/layered"]
+
 [dependencies]
-kosmeo = { workspace = true, features = ["energy", "multilevel", "layered"] }
+kosmeo = { workspace = true }
 wasm-bindgen.workspace = true
 
 [lints]

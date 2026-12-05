@@ -1,4 +1,4 @@
-//! Crossing reduction within layers, as dot's mincross: long edges become chains of virtual nodes, one per layer
+//! Crossing reduction within layers (after Gansner et al. 1993): long edges become chains of virtual nodes, one per layer
 //! they cross. Two starting orders, breadth first from the sources and from the sinks, each get a few iterations; the
 //! better one then gets up to [`ITERATIONS`], stopping after [`QUIT`] without real gain. An iteration sweeps down or
 //! up, placing each layer's nodes at the weighted median of their neighbours in the layer before, then swaps
@@ -6,11 +6,11 @@
 //! both ways. The order with the fewest crossings is kept (a tie moves to the newer). Crossings between two layers are
 //! counted exactly in O(E log V) (Barth, Jünger and Mutzel 2004).
 
-/// Iterations from each starting order (dot: `MIN(4, MaxIter)`).
+/// Iterations from each starting order.
 pub const START_ITERATIONS: usize = 4;
-/// Iterations from the better start at most (dot's `MaxIter`, `mclimit` 1).
+/// Iterations from the better start at most.
 pub const ITERATIONS: usize = 24;
-/// Iterations without real gain before stopping (dot's `MinQuit`).
+/// Iterations without real gain before stopping.
 pub const QUIT: usize = 8;
 /// A gain counts as real below this share of the best so far (dot's `Convergence`).
 const CONVERGENCE: f64 = 0.995;
@@ -71,11 +71,25 @@ impl Layered {
 
     /// The nodes per layer, ordered for few crossings.
     pub fn order(&self) -> Vec<Vec<u32>> {
-        self.order_with(crate::layers::SIMPLEX_UP_TO)
+        self.order_with(crate::layers::SIMPLEX_UP_TO, 1.0)
     }
 
-    /// [`Layered::order`] with equal swaps up to `equal_up_to` nodes (the option `equal_swaps_up_to`).
-    pub fn order_with(&self, equal_up_to: usize) -> Vec<Vec<u32>> {
+    /// [`Layered::order`] with equal swaps up to `equal_up_to` nodes (the option `equal_swaps_up_to`), and
+    /// [`ITERATIONS`] and [`QUIT`] times `sweeps` (the `cross` dial), held to 0 to 10 (NaN is 0).
+    pub fn order_with(&self, equal_up_to: usize, sweeps: f64) -> Vec<Vec<u32>> {
+        let sweeps = if sweeps.is_nan() {
+            0.0
+        } else {
+            sweeps.clamp(0.0, 10.0)
+        };
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a dial of at most 10 times a small count"
+        )]
+        let scaled = |count: usize| (count as f64 * sweeps).round() as usize;
+        let (iterations, quit) = (scaled(ITERATIONS), scaled(QUIT));
         let n = self.layer.len();
         let depth = self
             .layer
@@ -104,7 +118,7 @@ impl Layered {
                 transpose(&mut layers, &up, &down, false);
                 (layers, START_ITERATIONS)
             } else {
-                (best.clone(), ITERATIONS)
+                (best.clone(), iterations)
             };
             let mut count = total_crossings(&layers, &down);
             if count <= least {
@@ -113,7 +127,7 @@ impl Layered {
             }
             let mut idle = 0;
             for iteration in 0..rounds {
-                if count == 0 || idle >= QUIT {
+                if count == 0 || idle >= quit {
                     break;
                 }
                 idle += 1;
@@ -412,6 +426,14 @@ mod tests {
             down[a as usize].push(b);
         }
         assert_eq!(total_crossings(&layers, &down), 0);
+    }
+
+    #[test]
+    fn sweeps_past_the_dials_range_end() {
+        let layered = Layered::new(&[0, 0, 1, 1], &[[0, 3], [1, 2]]);
+        let capped = layered.order_with(0, 10.0);
+        assert_eq!(layered.order_with(0, f64::INFINITY), capped);
+        assert_eq!(layered.order_with(0, f64::NAN), layered.order_with(0, 0.0));
     }
 
     #[test]

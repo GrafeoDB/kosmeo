@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use kosmeo_core::math;
+use kosmeo_core::{GraphInput, math};
 use std::fmt::Write;
 
 use kosmeo_core::rng::Rng;
@@ -144,6 +144,370 @@ pub fn clustered(nodes: u32, edges: u32) -> Clustered {
         out.kinds.push(kind);
     }
     out
+}
+
+/// grafeo-ui's `deepTreeResult` (its `demo/sample.ts`), the edges `[parent, child]` in its order: from the root, each
+/// node of the frontier gets 2 to 4 children and each child joins the next frontier with chance 0.4, all drawn from
+/// mulberry32 seeded with `nodes * 31 + 13`; a level where none joins goes on from its last node. Deep rather than wide
+/// (29 levels at 1,000 nodes).
+pub fn deep_tree(nodes: u32) -> Vec<[u32; 2]> {
+    let mut rng = Mulberry32(nodes.wrapping_mul(31).wrapping_add(13));
+    let mut edges = Vec::new();
+    let mut frontier = vec![0];
+    let mut count = 1;
+    while count < nodes {
+        let mut next = Vec::new();
+        for &parent in &frontier {
+            let children = 2 + rng.below(3);
+            for _ in 0..children {
+                if count >= nodes {
+                    break;
+                }
+                edges.push([parent, count]);
+                count += 1;
+                if rng.next() < 0.4 {
+                    next.push(count - 1);
+                }
+            }
+        }
+        frontier = if next.is_empty() {
+            vec![count - 1]
+        } else {
+            next
+        };
+    }
+    edges
+}
+
+/// grafeo-ui's `dagResult` (its `demo/sample.ts`): about 1.5 edges per node, each from the lower node to the higher, no
+/// pair twice, drawn from mulberry32 seeded with `nodes * 37 + 11`.
+pub fn dag(nodes: u32) -> Vec<[u32; 2]> {
+    let mut rng = Mulberry32(nodes.wrapping_mul(37).wrapping_add(11));
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "1.5 times a node count, rounded"
+    )]
+    // Below 4 nodes 1.5 a node is more pairs than exist
+    let wanted = ((f64::from(nodes) * 1.5).round() as usize)
+        .min(nodes as usize * nodes.saturating_sub(1) as usize / 2);
+    let mut seen = std::collections::HashSet::new();
+    let mut edges = Vec::with_capacity(wanted);
+    while edges.len() < wanted {
+        let (a, b) = (rng.below(nodes), rng.below(nodes));
+        if a != b && seen.insert(u64::from(a.min(b)) * u64::from(nodes) + u64::from(a.max(b))) {
+            edges.push([a.min(b), a.max(b)]);
+        }
+    }
+    edges
+}
+
+/// grafeo-ui's `communitiesResult` (its `demo/sample.ts`): a planted partition of round(sqrt(nodes)) groups of uneven
+/// size, `edges` distinct edges, 90% inside a group and 10% between, drawn from mulberry32 seeded with
+/// `nodes * 31 + edges + 5`. Returns the edges and each node's group.
+pub fn communities(nodes: u32, edges: u32) -> (Vec<[u32; 2]>, Vec<u32>) {
+    let mut rng = Mulberry32(seed(nodes, edges).wrapping_add(5));
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the square root of a node count, and shares of it"
+    )]
+    let (k, mut sizes) = {
+        let k = (f64::from(nodes).sqrt().round() as u32).max(2);
+        let weights: Vec<f64> = (0..k)
+            .map(|_| {
+                let r = rng.next();
+                1.0 + 5.0 * r * r
+            })
+            .collect();
+        let total: f64 = weights.iter().sum();
+        let sizes: Vec<u32> = weights
+            .iter()
+            .map(|w| ((w / total * f64::from(nodes)).floor() as u32).max(2))
+            .collect();
+        (k, sizes)
+    };
+    // Tiny graphs: the floor of 2 a group can sum past the nodes; the largest groups give way, the first of equals
+    let mut over = sizes.iter().sum::<u32>().saturating_sub(nodes);
+    while over > 0 {
+        let Some(big) = (0..sizes.len()).rev().max_by_key(|&g| sizes[g]) else {
+            break;
+        };
+        sizes[big] -= 1;
+        over -= 1;
+    }
+    // What the rounding left over goes round the groups, one node each
+    let mut left = nodes.saturating_sub(sizes.iter().sum());
+    let mut g = 0;
+    while left > 0 {
+        sizes[g] += 1;
+        g = (g + 1) % k as usize;
+        left -= 1;
+    }
+    let start: Vec<u32> = sizes
+        .iter()
+        .scan(0, |at, &size| {
+            let here = *at;
+            *at += size;
+            Some(here)
+        })
+        .collect();
+    let mut group = vec![0; nodes as usize];
+    for ((&from, &size), g) in start.iter().zip(&sizes).zip(0_u32..) {
+        group[from as usize..(from + size) as usize].fill(g);
+    }
+    let wanted = u64::from(edges).min(u64::from(nodes) * u64::from(nodes.saturating_sub(1)) / 2);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    while (out.len() as u64) < wanted {
+        let a = rng.below(nodes);
+        let g = group[a as usize] as usize;
+        let inside = rng.next() < 0.9;
+        let b = if inside {
+            start[g] + rng.below(sizes[g])
+        } else {
+            rng.below(nodes)
+        };
+        if a == b || (!inside && group[b as usize] as usize == g) {
+            continue;
+        }
+        if seen.insert(u64::from(a.min(b)) * u64::from(nodes) + u64::from(a.max(b))) {
+            out.push([a, b]);
+        }
+    }
+    (out, group)
+}
+
+/// grafeo-ui's home sample: 34 nodes, 67 edges (18 people, 6 companies, 6 cities, 4 AI systems).
+pub const SAMPLE: [[u32; 2]; 67] = [
+    [0, 7],
+    [0, 3],
+    [0, 12],
+    [0, 1],
+    [1, 2],
+    [2, 4],
+    [3, 2],
+    [6, 5],
+    [5, 7],
+    [5, 0],
+    [7, 8],
+    [8, 9],
+    [8, 10],
+    [8, 11],
+    [11, 13],
+    [12, 13],
+    [12, 14],
+    [13, 15],
+    [14, 8],
+    [16, 0],
+    [17, 0],
+    [0, 18],
+    [1, 18],
+    [2, 18],
+    [3, 18],
+    [4, 18],
+    [5, 21],
+    [6, 21],
+    [7, 22],
+    [8, 19],
+    [9, 19],
+    [10, 19],
+    [11, 19],
+    [12, 20],
+    [13, 20],
+    [14, 20],
+    [15, 20],
+    [16, 22],
+    [17, 23],
+    [0, 24],
+    [1, 24],
+    [2, 24],
+    [3, 26],
+    [4, 28],
+    [5, 24],
+    [6, 24],
+    [7, 24],
+    [8, 25],
+    [9, 25],
+    [10, 25],
+    [11, 28],
+    [12, 26],
+    [13, 26],
+    [14, 26],
+    [15, 29],
+    [16, 29],
+    [17, 27],
+    [18, 24],
+    [19, 25],
+    [20, 26],
+    [21, 24],
+    [22, 28],
+    [23, 27],
+    [1, 30],
+    [1, 31],
+    [20, 32],
+    [6, 33],
+];
+
+/// Zachary's karate club: 34 nodes, 78 edges.
+pub const KARATE: [[u32; 2]; 78] = [
+    [0, 1],
+    [0, 2],
+    [0, 3],
+    [0, 4],
+    [0, 5],
+    [0, 6],
+    [0, 7],
+    [0, 8],
+    [0, 10],
+    [0, 11],
+    [0, 12],
+    [0, 13],
+    [0, 17],
+    [0, 19],
+    [0, 21],
+    [0, 31],
+    [1, 2],
+    [1, 3],
+    [1, 7],
+    [1, 13],
+    [1, 17],
+    [1, 19],
+    [1, 21],
+    [1, 30],
+    [2, 3],
+    [2, 7],
+    [2, 8],
+    [2, 9],
+    [2, 13],
+    [2, 27],
+    [2, 28],
+    [2, 32],
+    [3, 7],
+    [3, 12],
+    [3, 13],
+    [4, 6],
+    [4, 10],
+    [5, 6],
+    [5, 10],
+    [5, 16],
+    [6, 16],
+    [8, 30],
+    [8, 32],
+    [8, 33],
+    [9, 33],
+    [13, 33],
+    [14, 32],
+    [14, 33],
+    [15, 32],
+    [15, 33],
+    [18, 32],
+    [18, 33],
+    [19, 33],
+    [20, 32],
+    [20, 33],
+    [22, 32],
+    [22, 33],
+    [23, 25],
+    [23, 27],
+    [23, 29],
+    [23, 32],
+    [23, 33],
+    [24, 25],
+    [24, 27],
+    [24, 31],
+    [25, 31],
+    [26, 29],
+    [26, 33],
+    [27, 33],
+    [28, 31],
+    [28, 33],
+    [29, 32],
+    [29, 33],
+    [30, 32],
+    [30, 33],
+    [31, 32],
+    [31, 33],
+    [32, 33],
+];
+
+/// One of the lab's seven graphs.
+pub struct LabGraph {
+    /// Its name in the lab.
+    pub name: String,
+    /// The graph, with its caption widths (12 high).
+    pub input: GraphInput,
+    /// The crossings of the lab's reference force layout (networkx with grafeo-ui's settings).
+    pub reference: u32,
+    /// The crossings of Graphviz sfdp.
+    pub sfdp: u32,
+}
+
+/// The lab's seven graphs (`data/lab.txt`), in its order: sample, grid, tree, clustered, sparse, florentine, karate.
+/// The lab's sample differs from [`SAMPLE`] in one edge (17-23 for 17-18).
+///
+/// # Panics
+///
+/// If the file is malformed; it is checked in, and the tests read it.
+#[must_use]
+pub fn lab() -> Vec<LabGraph> {
+    let mut graphs = Vec::new();
+    let mut lines = include_str!("../data/lab.txt").lines().peekable();
+    while let Some(head) = lines.next() {
+        let words: Vec<&str> = head.split(' ').collect();
+        let number = |i: usize| words[i].parse::<u32>().expect("a count");
+        let widths = lines
+            .next()
+            .expect("captions follow the head")
+            .split(' ')
+            .map(|w| [w.parse().expect("a width"), 12.0])
+            .collect();
+        let mut edges = Vec::new();
+        while let Some(line) = lines.next_if(|line| !line.starts_with("graph")) {
+            let (a, b) = line.split_once(' ').expect("an edge");
+            edges.push([a.parse().expect("a node"), b.parse().expect("a node")]);
+        }
+        graphs.push(LabGraph {
+            name: words[1].to_owned(),
+            input: GraphInput {
+                caption: Some(widths),
+                ..GraphInput::new(number(2), edges)
+            },
+            reference: number(3),
+            sfdp: number(4),
+        });
+    }
+    graphs
+}
+
+/// The lab's sample with its types (`data/lab-sample-typed.txt`): four kinds of node and six relationship types,
+/// with its caption widths; the edges of [`lab`]'s sample, in another order.
+///
+/// # Panics
+///
+/// If the file is malformed; it is checked in, and the tests read it.
+#[must_use]
+pub fn lab_sample_typed() -> GraphInput {
+    let rows: Vec<Vec<u32>> = include_str!("../data/lab-sample-typed.txt")
+        .lines()
+        .skip(1)
+        .map(|line| {
+            line.split(' ')
+                .map(|x| x.parse().expect("a number"))
+                .collect()
+        })
+        .collect();
+    let (node_type, widths, rows) = (rows[0].clone(), &rows[1], &rows[2..]);
+    GraphInput {
+        node_type: Some(node_type),
+        edge_type: Some(rows.iter().map(|r| r[2]).collect()),
+        #[allow(clippy::cast_precision_loss, reason = "caption widths are small")]
+        caption: Some(widths.iter().map(|&w| [w as f32, 12.0]).collect()),
+        ..GraphInput::new(
+            u32::try_from(widths.len()).expect("small"),
+            rows.iter().map(|r| [r[0], r[1]]).collect(),
+        )
+    }
 }
 
 /// FNV-1a, 64 bits, over `bytes`.
@@ -331,6 +695,40 @@ mod tests {
                 clustered_want,
                 "clustered {nodes}/{edges}"
             );
+        }
+    }
+
+    #[test]
+    fn deep_tree_matches_grafeo_uis() {
+        // grafeo-ui's deepTreeResult(1000), hashed as gnm's edges are
+        let edges = deep_tree(1_000);
+        assert_eq!(gnm_hash(&edges), 0xcb06_a6dd_a783_7119);
+        let mut depth = vec![0; 1_000];
+        for [parent, child] in edges {
+            depth[child as usize] = depth[parent as usize] + 1;
+        }
+        assert_eq!(depth.iter().max(), Some(&29));
+    }
+
+    #[test]
+    fn dag_and_communities_match_grafeo_uis() {
+        assert_eq!(gnm_hash(&dag(500)), 0xa2fe_29b8_5b7e_6907);
+        let (edges, group) = communities(9_001, 36_004);
+        assert_eq!(gnm_hash(&edges), 0x8c60_e633_73ce_4465);
+        assert_eq!(group.iter().max(), Some(&94));
+        assert_eq!(
+            gnm_hash(&communities(1_000, 4_000).0),
+            0x9a83_ce3a_bb83_ed5f
+        );
+    }
+
+    #[test]
+    fn tiny_dags_and_communities_end() {
+        assert_eq!(dag(1).len(), 0);
+        assert_eq!(dag(2), [[0, 1]]);
+        assert_eq!(dag(3).len(), 3);
+        for n in 0..=10 {
+            assert_eq!(communities(n, 2 * n).1.len(), n as usize, "{n}");
         }
     }
 

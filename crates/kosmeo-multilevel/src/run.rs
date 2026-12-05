@@ -11,15 +11,15 @@ use kosmeo_core::measure3;
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::{
-    MAX_PASSES, OUTLIER_SHARE, fill_frame, fit_scale, missed, pack_components, project,
-    project_in_frame, pull_outliers,
+    MAX_PASSES, OUTLIER_SHARE, fill_frame, fit_scale, frame_turn, missed, pack_components, project,
+    project_in_frame, pull_outliers, stretch, turn,
 };
 use kosmeo_core::rng::Rng;
 use kosmeo_core::warm::Warm;
 use kosmeo_core::{BudgetUse, Engine, Graph, GraphInput, Place, Progress, Shape, Step, WorkBudget};
 
 use crate::coarsen::{Level, coarsen};
-use crate::forces::fa2::{ForceAtlas2, Settings};
+use crate::forces::classic::{ClassicForces, Settings};
 use crate::forces::spring::Spring;
 use crate::space::{cast, in_ball, length, sub};
 
@@ -31,8 +31,8 @@ pub const FULL_PROJECTION: usize = 2000;
 /// The forces of a preset.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Model {
-    /// ForceAtlas2 with these settings; each level gets graphology's slow-down for its own node count.
-    Atlas(Settings),
+    /// `classic`'s forces with these settings; each level gets the slow-down for its own node count.
+    Classic(Settings),
     /// Spring-electrical.
     Spring,
 }
@@ -161,7 +161,7 @@ impl Default for Space {
 /// The forces of a level in progress.
 #[derive(Debug, Clone)]
 enum Forces<const D: usize> {
-    Atlas(ForceAtlas2<D>),
+    Classic(ClassicForces<D>),
     Spring(Spring<D>),
 }
 
@@ -216,7 +216,14 @@ pub struct Run<const D: usize> {
     total_iterations: u32,
     /// Candidates still to run after this one, and the best finished so far with its crossings and nodes on edges.
     left: u32,
-    best: Option<((u32, u32), Vec<[f64; D]>)>,
+    best: Option<((u32, u32), Vec<[f64; D]>, Option<Turned>)>,
+    /// With a frame, in the plane and not warm: the turn onto the frame's long side, fixed once on the finest level so
+    /// its frames and the result turn alike (see [`Turned`]).
+    turned: Option<Turned>,
+    /// The result, once the run is done: the done frame is its positions, and `result()` builds it once.
+    finished: std::cell::OnceCell<LayoutResult>,
+    /// A run ended by [`Engine::finish`]: the share of its work it ran.
+    stopped: Option<f32>,
     ran: u64,
     done: bool,
     energy: f64,
@@ -262,6 +269,25 @@ pub struct Run<const D: usize> {
     /// at its origin ([`Warm::origins`]).
     origins: Option<Vec<Point>>,
 }
+
+/// The turn a framed run's result makes onto the frame's long side, fixed on the finest level: at its first iteration
+/// when the run has coarser levels (their work has set the shape), else once the level has run half its plan or
+/// [`TURN_BY`] iterations, whichever is fewer. The frames ease into it over `over` iterations from `from`, so the last
+/// frames and the result turn alike.
+#[derive(Debug, Clone, Copy)]
+struct Turned {
+    angle: f64,
+    from: u32,
+    over: u32,
+}
+
+/// The share of its plan a single-level run runs before its turn is fixed, and the share its frames ease over; each
+/// at most a count of iterations, as a level that converges ends well inside its plan (`multilevel` at 1,000 nodes ran
+/// 74 of 500).
+const TURN_AT: u32 = 2;
+const TURN_BY: u32 = 32;
+const EASE_OVER: u32 = 4;
+const EASE_BY: u32 = 16;
 
 #[allow(
     clippy::cast_possible_truncation,
@@ -326,6 +352,9 @@ impl<const D: usize> Run<D> {
             iterations: 0,
             total_iterations: 0,
             best: None,
+            turned: None,
+            finished: std::cell::OnceCell::new(),
+            stopped: None,
             ran: 0,
             // Under two nodes, or without edges, there are no forces to balance: the start is the result
             done: n < 2 || input.edges.is_empty(),
@@ -351,7 +380,7 @@ impl<const D: usize> Run<D> {
             free: n,
             parts,
             pack_gap: finish.pack.unwrap_or(0.0),
-            weighted: input.weight.as_ref().map(|weight| {
+            weighted: input.edge_weights.as_ref().map(|weight| {
                 input
                     .edges
                     .iter()
@@ -471,6 +500,7 @@ impl<const D: usize> Run<D> {
         };
         self.p = start;
         self.level = self.levels.len();
+        self.turned = None;
         let first = if self.settled() {
             crate::GIVEN_STEP
         } else {
@@ -603,9 +633,9 @@ impl<const D: usize> Run<D> {
     fn forces_at(&self, step: f64) -> Forces<D> {
         let graph = self.graph_at(self.level);
         match self.plan.model {
-            Model::Atlas(settings) => {
+            Model::Classic(settings) => {
                 let weight = self.weighted.as_deref().map(|w| self.level_weights(w));
-                let fa2 = ForceAtlas2::new(
+                let forces = ClassicForces::new(
                     graph,
                     weight.as_deref(),
                     Settings {
@@ -613,12 +643,12 @@ impl<const D: usize> Run<D> {
                         ..settings
                     },
                 );
-                Forces::Atlas(match self.pinned() {
+                Forces::Classic(match self.pinned() {
                     Some(pinned) if self.origins.is_some() => {
-                        fa2.fixing(pinned.clone()).walking_moving()
+                        forces.fixing(pinned.clone()).walking_moving()
                     }
-                    Some(pinned) => fa2.fixing(pinned.clone()),
-                    None => fa2,
+                    Some(pinned) => forces.fixing(pinned.clone()),
+                    None => forces,
                 })
             }
             Model::Spring => {
@@ -714,9 +744,9 @@ impl<const D: usize> Run<D> {
             &self.levels[self.level - 1].graph
         };
         let (moved, energy, cost) = match &mut self.forces {
-            Forces::Atlas(fa2) => {
-                let (moved, energy) = fa2.iterate(&mut self.p);
-                (moved, energy, fa2.evaluations())
+            Forces::Classic(forces) => {
+                let (moved, energy) = forces.iterate(&mut self.p);
+                (moved, energy, forces.evaluations())
             }
             Forces::Spring(spring) => {
                 let (moved, energy) = spring.iterate(&mut self.p, graph);
@@ -842,17 +872,18 @@ impl<const D: usize> Run<D> {
             if self
                 .best
                 .as_ref()
-                .is_none_or(|(least, _)| (count, hits) < *least)
+                .is_none_or(|(least, ..)| (count, hits) < *least)
             {
-                self.best = Some(((count, hits), self.p.clone()));
+                self.best = Some(((count, hits), self.p.clone(), self.turned));
             }
         }
         if self.left > 0 {
             self.left -= 1;
             self.begin();
         } else {
-            if let Some((_, best)) = self.best.take() {
+            if let Some((_, best, turned)) = self.best.take() {
                 self.p = best;
+                self.turned = turned;
             }
             self.done = true;
         }
@@ -972,7 +1003,7 @@ impl<const D: usize> Run<D> {
 
     /// The smaller components packed near the main body.
     fn packed(&self, mut p: Vec<[f64; D]>) -> Vec<[f64; D]> {
-        // A few far pieces would set a fit's scale (FA2's gravity keeps them close; spring forces have none)
+        // A few far pieces would set a fit's scale (`classic`'s gravity keeps them close; spring forces have none)
         if D == 2 {
             let mut flat: Vec<Point> = p.iter().map(cast).collect();
             pack_components(&mut flat, &self.parts, self.pack_gap * self.edge_length);
@@ -983,12 +1014,59 @@ impl<const D: usize> Run<D> {
     }
 
     fn flatten(&self) -> Vec<f32> {
-        let p = if self.level == 0 {
+        // Done: the frame is the result, so a caller's last frame jumps to nothing
+        if self.done {
+            return self.finished().positions.clone();
+        }
+        let mut p = if self.level == 0 {
             self.output()
         } else {
             self.coarse_frame()
         };
+        if let (Some(turned), Some(frame), true) = (self.turned, self.frame, self.level == 0) {
+            let ease = (f64::from(self.iterations.saturating_sub(turned.from))
+                / f64::from(turned.over))
+            .min(1.0);
+            let mut flat: Vec<Point> = p.iter().map(cast).collect();
+            // As the result: the outliers in, so they don't jump at done
+            pull_outliers(&mut flat);
+            turn(&mut flat, turned.angle, ease);
+            stretch(&mut flat, frame, ease);
+            p = flat.iter().map(cast).collect();
+        }
         p.iter().flatten().map(|&x| narrow(x)).collect()
+    }
+
+    /// Fixes the turn of a framed run in the plane (not warm) on the finest level (see [`Turned`]).
+    fn fix_turn(&mut self) {
+        let Some(frame) = self.frame else {
+            return;
+        };
+        if D != 2 || self.warmed.is_some() || self.turned.is_some() || self.level != 0 || self.done
+        {
+            return;
+        }
+        let plan = self.limits.first().copied().unwrap_or(0);
+        if self.levels.is_empty() && self.iterations < (plan / TURN_AT).min(TURN_BY) {
+            return;
+        }
+        self.turned = Some(Turned {
+            angle: self.turn_now(frame),
+            from: self.iterations,
+            over: (plan / EASE_OVER).clamp(1, EASE_BY),
+        });
+    }
+
+    /// The turn `result()` makes from the current positions: [`frame_turn`] after the outliers are pulled in.
+    fn turn_now(&self, frame: [f64; 2]) -> f64 {
+        let mut p: Vec<Point> = self.output().iter().map(cast).collect();
+        pull_outliers(&mut p);
+        frame_turn(&p, frame)
+    }
+
+    /// The result of a done run, built once.
+    fn finished(&self) -> &LayoutResult {
+        self.finished.get_or_init(|| self.build_result())
     }
 
     /// The result in space: no frame; grown for room (not around pins), then overlapping spheres pushed apart, the
@@ -1037,6 +1115,7 @@ impl<const D: usize> Run<D> {
             measures: m,
             chosen: kosmeo_core::Chosen {
                 budget: self.budget(),
+                stopped: self.stopped,
                 ..kosmeo_core::Chosen::default()
             },
             ..LayoutResult::default()
@@ -1094,7 +1173,7 @@ pub(crate) fn separate_new(p: &mut [Point], boxes: &Boxes, old: &[bool], budget:
 }
 
 /// `place: "new"`: how far a new node may end from its origin, in edge lengths. The relax alone puts leaves of a node at
-/// the kept graph's edge 14 to 71 L out (its whole repulsion against one edge); ForceAtlas2 in grafeo-ui, 4 to 21 L.
+/// the kept graph's edge 14 to 71 L out (its whole repulsion against one edge); grafeo-ui's layout, 4 to 21 L.
 pub const PLACE_REACH: f64 = 2.0;
 
 #[cfg(test)]
@@ -1143,7 +1222,7 @@ fn room_in_space(
 /// their centres (all of it the free one's when the other is `fixed`; two fixed ones stay), pass after pass over the
 /// pairs the grid finds, until none overlaps, `space.sphere_passes` have run or `budget` runs out; each pair ends
 /// `space.sphere_gap` of its radii past touching.
-fn separate_spheres(
+pub fn separate_spheres(
     p: &mut [[f64; 3]],
     radius: &[f64],
     fixed: &[bool],
@@ -1354,6 +1433,7 @@ impl<const D: usize> Engine for Run<D> {
         let mut units = 0;
         while !self.done {
             self.iterate();
+            self.fix_turn();
             units += self.p.len();
             if units >= n as usize {
                 break;
@@ -1408,6 +1488,27 @@ impl<const D: usize> Engine for Run<D> {
     }
 
     fn result(&self) -> LayoutResult {
+        if self.done {
+            return self.finished().clone();
+        }
+        self.build_result()
+    }
+
+    /// A force run is clean at any iteration: the result's room check and projection finish it as they finish a
+    /// run that converged.
+    fn finish(&mut self) {
+        if self.done {
+            return;
+        }
+        self.stopped = Some(self.shown);
+        self.done = true;
+        self.shown = 1.0;
+        self.flat = std::cell::OnceCell::new();
+    }
+}
+
+impl<const D: usize> Run<D> {
+    fn build_result(&self) -> LayoutResult {
         if D != 2 {
             return self.result_in_space();
         }
@@ -1446,7 +1547,14 @@ impl<const D: usize> Engine for Run<D> {
             // Drawn after a fit to the frame: the layout is shaped to fill it, growing for room changes nothing there,
             // and the projection works as drawn
             pull_outliers(&mut p);
-            fill_frame(&mut p, frame);
+            // The turn fixed on the finest level, which the frames eased into; a run done before it fixes it now
+            match self.turned {
+                Some(turned) => {
+                    turn(&mut p, turned.angle, 1.0);
+                    stretch(&mut p, frame, 1.0);
+                }
+                None => fill_frame(&mut p, frame),
+            }
             if let (Some(_), Some(cap)) = (self.project, self.push_cap) {
                 project_in_frame(
                     &mut p,
@@ -1515,6 +1623,7 @@ impl<const D: usize> Engine for Run<D> {
             drawn_reason: "",
             chosen: kosmeo_core::Chosen {
                 budget: self.budget(),
+                stopped: self.stopped,
                 ..kosmeo_core::Chosen::default()
             },
             missed: missed(&m, 0),

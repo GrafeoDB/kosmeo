@@ -88,7 +88,7 @@ pub struct Measures {
     pub view_crossings: u32,
     /// 3D: of those, the ones whose edges are apart in depth by at least a node's diameter.
     pub depth_separated: u32,
-    /// 3D: the extent along the smallest principal axis over that along the largest.
+    /// 3D: the shortest extent along the three principal axes over the longest, from 0 (flat) to 1.
     pub thickness: f32,
 }
 
@@ -96,7 +96,7 @@ pub struct Measures {
 /// `None` elsewhere. Every choice has an option that pins it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chosen {
-    /// The engine that drew it: `"energy"`, `"multilevel"` or `"layered"` (pinned by `detail` and the preset).
+    /// The engine that drew it: `"energy"`, `"force"` or `"layered"` (pinned by `detail` and the preset).
     pub engine: &'static str,
     /// Which nodes were placed, `"all"` or `"new"` (set by the facade from `place`).
     pub place: &'static str,
@@ -104,12 +104,17 @@ pub struct Chosen {
     pub block_width: Option<u32>,
     /// `tree` with subtree rows: the band width kept in L, `Some(0)` for no bands (`band_width`).
     pub band_width: Option<u32>,
+    /// `tree` with subtree rows: why it is banded or not: `"wide"` (wider than 4:1, or three times the frame's aspect:
+    /// always banded), `"auto"` (auto's pick) or `"on"` (asked for).
+    pub band_reason: Option<&'static str>,
     /// `hide` in a fresh run: whether the visible part was relaid out rather than kept still (`hide_relayout`).
     pub hide_relayout: Option<bool>,
     /// `circle`: the start order kept, `"depth-first"`, `"greedy"` or `"input"` (`circle_start`).
     pub circle_start: Option<&'static str>,
     /// `circle`: whether nodes an edge skims were lifted off the ring (`circle_lift`).
     pub circle_lift: Option<bool>,
+    /// `layered` and `stack`: how nodes were put on layers, `"longest-path"` or `"breadth"` (`layering`).
+    pub layering: Option<&'static str>,
     /// `tree`: the way it grows, `"down"` or `"right"` (`tree_direction`).
     pub tree_direction: Option<&'static str>,
     /// `focus`: the node in the middle, the top node by PageRank unless given (`main_node`).
@@ -121,11 +126,73 @@ pub struct Chosen {
     pub group_source: Option<&'static str>,
     /// `grouped`: the number of groups.
     pub groups: Option<u32>,
+    /// The energy presets in 2D: the start the run began from, `"planar"`, `"classic"`, `"spectral"`, `"pivot"`,
+    /// `"rings"`, `"groups"`, `"spiral"` (no edges), `"given"` or `"origin"` (one node).
+    pub start: Option<&'static str>,
+    /// The energy presets in 2D: how the run reached its area, `"schedule"` (a floor phase, then the main phase;
+    /// the main phase alone at compactness 1),
+    /// `"one"` (one phase) or `"floor"` (the floor phase, then one scale step).
+    pub area: Option<&'static str>,
+    /// `start: Auto`: why it picked its start and area, `"size"` or `"forest"`.
+    pub start_reason: Option<&'static str>,
     /// The iterative engines: the work the run did against its budget (`budget`); `None` for the layouts placed at
     /// create.
     pub budget: Option<BudgetUse>,
     /// `classic`: the gravity it ran with (`gravity`); `None` for the other layouts.
     pub gravity: Option<GravityUse>,
+    /// A run ended early by [`crate::Engine::finish`]: the share of its planned work it ran (0 to 1); `None` for a
+    /// run that ran to its end. A stopped run's bytes depend on when it was stopped, so it isn't reproducible.
+    pub stopped: Option<f32>,
+    /// The goals the caller set (a dial, a weight, `compactness` or `shape`), by what the layout that drew it did with
+    /// them; empty lists when none was set.
+    pub goals: Goals,
+}
+
+/// What a layout does with a goal (a term's dial or weight, `compactness` or `shape`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalUse {
+    /// Applied as an input: the dial or weight changes the layout. A goal set to 0 (off) counts as honoured
+    /// everywhere.
+    Honoured,
+    /// Met by the layout's construction whatever the value; the dial changes nothing.
+    Fixed,
+    /// Not applied, even where the result happens to meet it (`missed` reports what is measured as unmet).
+    Ignored,
+}
+
+impl GoalUse {
+    /// `"honoured"`, `"fixed"` or `"ignored"`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Honoured => "honoured",
+            Self::Fixed => "fixed",
+            Self::Ignored => "ignored",
+        }
+    }
+}
+
+/// The goals a caller set, by goal name (a term's name, `"compactness"` or `"shape"`), in [`crate::Term::ALL`] order
+/// with `compactness` last.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Goals {
+    /// Applied as inputs.
+    pub honoured: Vec<&'static str>,
+    /// Met by construction; the value changes nothing.
+    pub fixed: Vec<&'static str>,
+    /// Not applied.
+    pub ignored: Vec<&'static str>,
+}
+
+/// One goal of a preset, as `preset_dials` lists it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DialUse {
+    /// A term's name, or `"compactness"`.
+    pub goal: &'static str,
+    /// The preset's own value: a term's weight, or the compactness; `None` where the layout has no such value.
+    pub value: Option<f64>,
+    /// What the layout does with the goal.
+    pub status: GoalUse,
 }
 
 /// The gravity a `classic` run used.

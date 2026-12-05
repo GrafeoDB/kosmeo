@@ -6,7 +6,9 @@ use crate::budget::Budget;
 use crate::geometry::{Point, cross};
 use crate::graph::Graph;
 use crate::grid::{Grid, Rect, segment_rect};
+use crate::grid3::{Grid3, point_segment, segment_segment};
 use crate::math;
+use crate::measure::{EDGE_CLEARANCE, EDGE_EDGE_GAP};
 use crate::output::Measures;
 use crate::pairs::Pairs;
 
@@ -149,8 +151,9 @@ fn eigen(mut m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
     ([m[0][0], m[1][1], m[2][2]], vectors)
 }
 
-/// The extent along the smallest principal axis over the extent along the largest: 1 for a ball or cube, 0 for a
-/// flat layout, and 0 for a single spot.
+/// The shortest extent along the three principal axes over the longest, from 0 to 1: 1 for a ball or cube, 0 for a
+/// flat layout, and 0 for a single spot. With tied principal variances (a cube) the axes are the coordinate axes, so
+/// a turned cube reads thinner than one along them.
 pub fn thickness(p: &[Point3]) -> f64 {
     let n = p.len() as f64;
     if p.is_empty() {
@@ -171,16 +174,7 @@ pub fn thickness(p: &[Point3]) -> f64 {
             }
         }
     }
-    let (values, vectors) = eigen(covariance);
-    let (mut small, mut large) = (0, 0);
-    for k in 1..3 {
-        if values[k] < values[small] {
-            small = k;
-        }
-        if values[k] > values[large] {
-            large = k;
-        }
-    }
+    let (_, vectors) = eigen(covariance);
     let extent = |axis: usize| {
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for q in p {
@@ -190,9 +184,12 @@ pub fn thickness(p: &[Point3]) -> f64 {
         }
         hi - lo
     };
-    let widest = extent(large);
+    // The extents are compared, not the variances: the axis of least variance can reach further end to end than the
+    // axis of most (1.047 on the 3D gate)
+    let extents = [extent(0), extent(1), extent(2)];
+    let widest = extents.iter().copied().fold(0.0, f64::max);
     if widest > 0.0 {
-        extent(small) / widest
+        extents.iter().copied().fold(f64::INFINITY, f64::min) / widest
     } else {
         0.0
     }
@@ -268,10 +265,64 @@ pub fn sphere_overlaps_of(
     pairs
 }
 
+/// The clutter of a layout in space, `[nodes near edges, near edge pairs]`: node and edge pairs, the node not an end
+/// of the edge, where the node's sphere comes within `node_gap` of the edge; and edge pairs without a shared end that
+/// come within `edge_gap` of each other. Each candidate spends one check of `budget`; once it runs out, no further
+/// edge starts.
+pub fn clutter(
+    p: &[Point3],
+    edges: &[[u32; 2]],
+    radius: &[f64],
+    [node_gap, edge_gap]: [f64; 2],
+    budget: &mut Budget,
+) -> [u32; 2] {
+    let reach = radius.iter().copied().fold(0.0, f64::max) + node_gap;
+    let (mut nodes, mut lines) = (
+        Grid3::new(reach, p.len()),
+        Grid3::new(edge_gap, edges.len()),
+    );
+    for (v, q) in (0..).zip(p) {
+        nodes.insert(v, q, q);
+    }
+    for (e, &[a, b]) in (0..).zip(edges) {
+        lines.insert(e, &p[a as usize], &p[b as usize]);
+    }
+    let mut count = [0, 0];
+    let mut near = Vec::new();
+    for (i, &[a, b]) in edges.iter().enumerate() {
+        if budget.ran_out() {
+            break;
+        }
+        let (pa, pb) = (&p[a as usize], &p[b as usize]);
+        nodes.near(pa, pb, reach, &mut near);
+        for &v in &near {
+            count[0] += u32::from(
+                budget.spend(1)
+                    && v != a
+                    && v != b
+                    && point_segment(&p[v as usize], pa, pb) < radius[v as usize] + node_gap,
+            );
+        }
+        lines.near(pa, pb, edge_gap, &mut near);
+        for &j in near.iter().filter(|&&j| j as usize > i) {
+            let [c, d] = edges[j as usize];
+            count[1] += u32::from(
+                budget.spend(1)
+                    && a != c
+                    && a != d
+                    && b != c
+                    && b != d
+                    && segment_segment(pa, pb, &p[c as usize], &p[d as usize]) < edge_gap,
+            );
+        }
+    }
+    count
+}
+
 /// Measures a 3D layout at `p`: the view crossings, their separation in depth and the thickness, sphere overlaps (in
-/// `node_overlaps`), stress and the edge lengths as the plane measures take them (lengths in units of `edge_length`).
-/// The plane-only measures (crossings, angles, areas, captions, nodes on edges) stay at their empty values: no edges
-/// cross in space. Spends `budget` on the overlaps and the view; once it runs out the view's counts are extrapolated
+/// `node_overlaps`), the clutter in space at the plane measures' gaps (`node_edge`, `edge_edge`, see [`clutter`]),
+/// stress and the edge lengths as the plane measures take them (lengths in units of `edge_length`). The plane-only
+/// measures (crossings, angles, areas, captions) stay at their empty values: no edges cross in space. Spends `budget` on the overlaps and the view; once it runs out the view's counts are extrapolated
 /// from the share of edge pairs covered and [`Measures::partial`] is set.
 pub fn measure(
     p: &[Point3],
@@ -294,6 +345,15 @@ pub fn measure(
     m.node_overlaps =
         u32::try_from(sphere_overlaps(p, radius, &mut overlaps).len()).unwrap_or(u32::MAX);
     budget.reclaim(&overlaps);
+    let mut near = budget.split(0.5);
+    [m.node_edge, m.edge_edge] = clutter(
+        p,
+        &edges,
+        radius,
+        [EDGE_CLEARANCE, EDGE_EDGE_GAP],
+        &mut near,
+    );
+    budget.reclaim(&near);
     let (crossings, separated, done) = view(p, &edges, radius, budget);
     let covered = if done < edges.len() {
         let left = (edges.len() - done) as f64 / edges.len() as f64;
@@ -303,7 +363,7 @@ pub fn measure(
     };
     m.view_crossings = round_count(f64::from(crossings) / covered);
     m.depth_separated = round_count(f64::from(separated) / covered);
-    m.partial = overlaps.ran_out() || budget.ran_out();
+    m.partial = overlaps.ran_out() || near.ran_out() || budget.ran_out();
     m.thickness = narrow(thickness(p));
     if edges.is_empty() {
         return m;
@@ -467,6 +527,22 @@ mod tests {
             thickness(&slab)
         );
         assert_eq!(thickness(&[[1.0, 2.0, 3.0]; 4]), 0.0);
+        // Two outliers along y: y has the least variance but the longest reach (3 against x's 2), which read 1.5
+        let mut reach: Vec<Point3> = (0..20)
+            .map(|i| {
+                [
+                    f64::from(i & 1) * 2.0 - 1.0,
+                    0.0,
+                    f64::from((i >> 1) & 1) - 0.5,
+                ]
+            })
+            .collect();
+        reach.extend([[0.0, 1.5, 0.0], [0.0, -1.5, 0.0]]);
+        assert!(
+            (thickness(&reach) - 1.0 / 3.0).abs() < 1e-9,
+            "{}",
+            thickness(&reach)
+        );
     }
 
     #[test]

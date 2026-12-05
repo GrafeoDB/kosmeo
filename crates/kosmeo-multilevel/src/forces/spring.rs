@@ -1,4 +1,4 @@
-//! The spring-electrical model of Hu (2005), as Graphviz sfdp runs it, for `multilevel`: attraction `d² / K` along
+//! The spring-electrical model of Hu (2005), for `multilevel`: attraction `d² / K` along
 //! edges, repulsion `C K² / d` between every pair by Barnes-Hut, a weak pull towards the centre, and every node
 //! moved a common step along its force, the step set by Hu's adaptive cooling. Lengths are in units of the natural
 //! spring length K = 1.
@@ -8,12 +8,12 @@ use kosmeo_core::Graph;
 use crate::barnes_hut::Tree;
 use crate::space::{length, sub};
 
-/// The relative strength of repulsion (Hu's C; sfdp's default).
+/// The relative strength of repulsion (Hu's C).
 pub const REPULSION: f64 = 0.2;
-/// Barnes-Hut accuracy (side over distance); looser than `classic`'s 0.5, as sfdp's forces need less (chosen by
+/// Barnes-Hut accuracy (side over distance); looser than `classic`'s 0.5, as these forces need less (chosen by
 /// measurement on the ladder).
 pub const THETA: f64 = 0.6;
-/// A weak pull towards the centre, over the square root of the node count, which sfdp lacks: without it components
+/// A weak pull towards the centre, over the square root of the node count: without it components
 /// and nodes without edges drift ever further apart (107 edge lengths for two rings and five lone nodes). Chosen on
 /// the lab graphs and clustered 1,000 / 4,000, where it also lowered crossings (199,035 to 194,670) and stress.
 pub const GRAVITY: f64 = 0.3;
@@ -103,7 +103,7 @@ impl<const D: usize> Spring<D> {
         }
         let (mut moved, mut energy) = (0.0, 0.0);
         for (v, (q, force)) in p.iter_mut().zip(&self.force).enumerate() {
-            // A pinned node's force counts nowhere, as in fa2, so the adaptive step follows only the nodes that move
+            // A pinned node's force counts nowhere, as in `classic`, so the adaptive step follows only the nodes that move
             if self.fixed.get(v).is_some_and(|&pin| pin) {
                 continue;
             }

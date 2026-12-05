@@ -7,6 +7,15 @@ use crate::graph::Graph;
 
 /// Graphs with fewer nodes than this keep every pair (the exact mode, design section 6.3).
 pub const EXACT_BELOW: usize = 1_000;
+
+/// The most nodes the exact mode (every pair, the preset's own start) runs on, whatever `exact_below` says: its hop
+/// table grows with the square of the nodes, about 50 MB at the cap.
+pub const EXACT_CAP: u32 = 5_000;
+
+/// The most nodes `focus` and `grouped` anneal in 2D: below [`EXACT_BELOW`]. They count every crossing exactly, so a
+/// larger run would take minutes to hours; from 1,000 nodes they are built as their 3D forms are (rings placed apart,
+/// groups laid out with `classic` and placed apart), in the plane.
+pub const PLANNED_LIMIT: u32 = 999;
 /// Pivots above the exact limit (Brandes and Pich's Pivot MDS uses 50 to 100).
 pub const PIVOTS: usize = 50;
 

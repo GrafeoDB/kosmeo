@@ -1,0 +1,30 @@
+{
+  "name": "smooth",
+  "about": "Even angles and sibling spacing over few crossings, for a calm look. Close to the former `smooth` preset, not identical.",
+  "preset": "kosmeo",
+  "options": {
+    "dials": {
+      "cross": 0.199,
+      "cross_angle": 0.3495,
+      "centre": 0,
+      "angle": 0.7474,
+      "sibling": 0.588
+    },
+    "compactness": 0.41,
+    "start": "planar"
+  },
+  "measured": {
+    "sample": {
+      "crossings": 14,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "0ded0aaffa7af981"
+    },
+    "karate": {
+      "crossings": 26,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "7ea820ca5d811be0"
+    }
+  }
+}

@@ -19,7 +19,7 @@ def layout(graph, *, size=None, weight=None, edge_type=None, **options):
     `size` names a node attribute holding each node's radius (every node must have it); `edge_type` names an edge
     attribute whose values become edge types. `weight` (`classic` only) names an edge attribute holding each edge's
     weight (every edge must have it); unset, the edges are unweighted. Every other keyword goes to `kosmeo.layout`
-    (`preset`, `seed`, `edge_length`, `frame`, `edge_weight_influence`, `on_progress`, ...).
+    (`preset`, `seed`, `edge_length`, `frame`, `edge_weight_power`, `on_progress`, ...).
     """
     nodes = list(graph.nodes)
     index = {node: i for i, node in enumerate(nodes)}

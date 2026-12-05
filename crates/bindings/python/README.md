@@ -4,13 +4,13 @@ Graph layout for node-link views, from Rust: one call, named presets, 2D and 3D.
 [kosmeo](https://github.com/GrafeoDB/kosmeo) crates.
 
 ```bash
-uv pip install kosmeo
+uv add kosmeo
 ```
 
 ```python
 import kosmeo
 
-result = kosmeo.layout(3, [(0, 1), (1, 2)], preset="spectral")
+result = kosmeo.layout(3, [(0, 1), (1, 2)], preset="kosmeo")
 positions = result["positions"]
 ```
 
@@ -19,7 +19,7 @@ positions = result["positions"]
 Install the extra for your library, then pass its graph directly. Positions come back in the library's own form.
 
 ```bash
-uv pip install "kosmeo[networkx]"    # or "kosmeo[igraph]"
+uv add "kosmeo[networkx]"    # or "kosmeo[igraph]"
 ```
 
 ```python
@@ -44,9 +44,9 @@ ig.plot(g, layout=layout)
 
 ## Presets
 
-Without `preset`, the layout is `kosmeo`. `classic` has parameters similar to forceatlas2. A 3D name such as `ball` is an alias for its 2D preset (`circle`) in 3D. `kosmeo.PRESETS` lists every name.
+Without `preset`, the layout is `kosmeo`. `classic` is the classic force-directed look. A 3D name such as `ball` is an alias for its 2D preset (`circle`) in 3D. `kosmeo.PRESETS` lists every name.
 
-`spectral` and `stress` lay out on their own; the planar-start presets (`kosmeo` and others) need `start=` positions until the planar start is ported, and the other engines raise `NotImplementedError` for now.
+More looks, such as the former `spectral`, `compact` and `smooth` presets, are [recipes](https://github.com/GrafeoDB/kosmeo/tree/main/recipes): JSON files of a preset and its options. Their option names are the JavaScript ones; pass them in snake case (`treeStyle` is `tree_style`).
 
 ## License
 

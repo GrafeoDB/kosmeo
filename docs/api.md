@@ -34,7 +34,7 @@ Starts a layout and hands back the engine, so the caller drives `step(n)` itself
 | Engine | A unit | `auto` | A number |
 | --- | --- | --- | --- |
 | Force (`classic`, `multilevel`, 2D and 3D) | One force evaluation: each Barnes-Hut node-body pair, plus one per node and one per edge, each iteration | `AUTO_UNITS`, 92,000,000: what 9,001 nodes at 4 edges per node spend, so a run that fits keeps the layout it had without a budget and larger graphs stop at it | Checked between iterations: a run may pass it by the one iteration that crossed it |
-| Energy (`kosmeo`, `tight`, `spectral`, `compact`, `smooth`, `stress`, `focus`, `grouped`) | One annealing move | The schedule as set (`steps_per_node`) | The schedule shortened to the most moves per node that fit; below one move per node, the run stops at it |
+| Energy (`kosmeo`, `stress`, `springs`, `focus`, `grouped`) | One annealing move | The schedule as set (`steps_per_node`) | The schedule shortened to the most moves per node that fit; below one move per node, the run stops at it |
 | Layered (`tree`, `layered`, `radial`, `balloon`, `circle`) | None: placed at create | Accepted | `Unsupported` |
 
 The force engine plans the budget across its levels, coarse levels first and few iterations on the finest, again at each level's start from the units actually spent, so a cut run is the best layout for that work rather than a converged run stopped halfway. Graphs that converge sooner stop sooner. Small graphs run 4 candidates; each gets an equal share of what is left when it starts. In the 2.5D mode the budget is the whole call's: the whole graph's layout and the relayouts of the visible part share what is left the same way. `max_iterations` stays a hard cap per level; whichever limit comes first applies. For the behaviour before the budget, pass a large number.
@@ -54,8 +54,8 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | `DialOutOfRange` | A dial is outside 0 to 1 |
 | `OptionOutOfRange` | A numeric option is outside its range, including a `main_node` past the last node |
 | `Unsupported` | An option the preset's engine doesn't honour yet |
-| `TooLarge` | More nodes than the preset's engine takes |
-| `NotImplemented` | A layout not built yet (`springs`) |
+| `TooLarge` | More nodes than the preset's engine takes: focus or group settings on another preset in 2D from 1,000 (Rust `create_with`), `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, the presets the energy engine draws past 20,000 |
+| `NotImplemented` | A layout not built yet |
 | `EngineNotEnabled` | The preset's engine is compiled out |
 | `NoPrevious` | A pinned or anchor node without a `previous` position |
 | `UnknownName`, `UnknownPreset`, `UnknownTerm` | A name nobody knows |
@@ -67,8 +67,8 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | --- | --- |
 | `GraphInput` | The graph: `GraphInput::new(node_count, edges)` with edges as `[[from, to], ...]` index pairs |
 | `LayoutOptions` | `LayoutOptions::preset(Preset)` or `LayoutOptions::default()`; fields for seed, dimensions, compactness, frame, start, dials and more |
-| `Preset` | The named presets: `Kosmeo`, `Classic`, `Tight`, `Spectral`, `Compact`, `Smooth`, `Stress`, `Multilevel`, `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`, `Focus`, `Grouped` (2D, below 1,000 nodes) (plus the planned `Springs`) |
-| `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>` |
+| `Preset` | The 12 presets: `Kosmeo`, `Classic`, `Multilevel`, `Springs`, `Stress`, `Focus`, `Grouped` (annealed below 1,000 nodes, built from there), `Layered`, `Tree`, `Radial`, `Balloon`, `Circle`; more looks are [recipes](https://github.com/GrafeoDB/kosmeo/tree/main/recipes) |
+| `Engine` | The steppable layout: `step(n) -> Step`, `positions() -> &[f32]`, `result() -> LayoutResult`, `progress() -> Progress`, `budget() -> Option<BudgetUse>`, `finish()` (ends a run early; see below) |
 | `LayoutResult` | `positions` (a pair per node in 2D), `drawn_as`, `drawn_reason`, `chosen` (engine and routing, `place`, and what the layout chose on its own: the focus node and rings of `focus`, the group source and count of `grouped`, the work against the `budget`, `classic`'s `gravity`), `group_bounds` (`grouped`: a box per group), `group` (`grouped`: each node's group, the index of its box), and the `measures` |
 | `LayoutError` | See [Errors](#errors) |
 
@@ -76,37 +76,69 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 
 ## Options worth knowing
 
+- **`engine`**: `"energy"`, `"force"` or `"layered"`, given instead of a preset: the engine with its neutral settings (`kosmeo`, `classic`, `layered`), to set its dials from there. With a preset it must be that preset's engine, else `InvalidOption`; an unknown name is `UnknownName`. Rust: `LayoutOptions::preset(EngineKind::Multilevel.neutral())`.
 - **`preset`**: the named preset; the default is `kosmeo`.
 - **`seed`**: deterministic, the same input and seed give the same positions.
-- **`dimensions`**: `Two` or `Three` (`classic` and `multilevel` for now); a 3D preset name is the 2D preset with `dimensions: 3`.
+- **`dimensions`**: `Two` or `Three`, on every preset (each 3D form in [presets](presets.md#3d)); a 3D preset name is the 2D preset with `dimensions: 3`.
 - **`frame`** (WASM `frameWidth` and `frameHeight`): turns the layout's main axis onto the frame's long side and stretches it at most 1.09 towards the frame's aspect, so layouts fit the view as drawn.
-- **`start`**: `Start::Pivot` starts large graphs from Pivot MDS refined by stress SGD; the planar-start presets take their start passed in as positions.
+- **`start`**: the energy presets' start, by name in JS and Python: `"preset"` (the default, the preset's own), `"auto"` (`kosmeo`'s own: the start and annealing area by the graph's size, see [presets](presets.md)), `"spectral"`, `"planar"` or `"pivot"` (Pivot MDS refined by stress SGD); Rust and Python also take positions (`Start::Given`). A chosen start stays at every size, where a preset's own gives way to the pivot start from the lower of `exact_below` and 5,000 nodes up (`"auto"` keeps its pick). `chosen.start` reports `{ name, area, reason }` on the energy presets, `reason` `null` unless the start was `"auto"`.
 - **`previous`, `pinned`, `anchor`, `moveKind`**: a warm start for `classic`: pinned nodes keep their exact positions, new nodes start in rings around the anchor or beside their placed neighbours.
+- **`layering`** (`layered` and `stack`): `"auto"` (the default), `"longest-path"` or `"breadth"`. The longest path keeps every edge pointing down, after reversing the edges that close cycles; breadth puts each node at its hops from its component's root, so every edge stays within a layer or goes to the next. `"auto"` takes breadth when more than a tenth of the edges close cycles (the input carries no real direction), else the longest path; `chosen.layering` reports the one used. Past 20 virtual nodes per node (long edges split per layer), the ordering leaves long edges out and draws them straight. Rust `LayoutOptions::layering`, Python `layering=`.
 - **`place`**: `"all"` (the default) or `"new"`, incremental placement with `previous`: every node that has a previous position stays exactly where it was (bit for bit, in every frame and in `result()`, with `frame` and `pushCap` too), and only the new nodes are placed. They are seeded around the anchor or beside their placed neighbours and relax with `classic`'s forces on the whole graph without coarsening, at most 100 iterations (fewer when they settle, and fewer under a numeric `budget`). Until the relax is done, `positions()` shows each new node at its origin (the anchor, else its first kept neighbour, else its seed); the last frame and `result()` show the relaxed places, so a caller tweens the new nodes out from the origin while nothing else moves. Each new node is placed within 2 L of its origin (L the edge length), then moved apart from overlapping nodes, which can carry it further. Overlaps are cleared as far as the separation can within its pass limit, and the remaining count is reported in `measures` (`clash`, Rust `node_overlaps`). It works whatever layout drew the kept positions: a caller such as grafeo-ui calls `classic` with `place: "new"` after a `tree`, `circle` or any other layout, since the previous positions are only coordinates. `pinned` and `moveKind` change nothing with it. Refused with `Unsupported` on a preset not drawn as `classic` in 2D (in 3D, on `multilevel`, the layered presets, and the energy presets below `exactBelow`); with `OptionOutOfRange` (option `place`) without a `previous` position for any node; an unknown value is `UnknownName`. `chosen.place` (Python `chosen["place"]`) reports it. With `hide`, hidden nodes that have a previous position stay exactly there too, and new hidden nodes are placed at their visible neighbours' centre when the relax is done; `drawnReason` is `"hide: new nodes placed, the others kept (place: new)"` and `chosen.hide.relayout` is `null` (Python `None`), as no relayout contest runs. `hide: { node, edge }` keeps the caller's hidden types, unscored (`score` 0, as on a cold run); with hide `"auto"` and no types, an expansion may change the hidden type; pass the previous `hiddenTypes` to keep it.
 - **`main_node`** (WASM `mainNode`): the middle of `focus`, the root of the tree layouts; the top node by PageRank when unset.
 - **`ring_weight`, `group_weight`** (WASM `ringWeight`, `groupWeight`): the weights of the terms that hold `focus`'s nodes on their ring (50,000) and `grouped`'s groups in their region (10,000,000), per node.
 
-## ForceAtlas2 options (`classic`)
+## Goals across engines
 
-`classic` is ForceAtlas2 as graphology-layout-forceatlas2 runs it with `inferSettings`; these options set what that layout lets a caller set. In Rust they are the fields of `LayoutOptions::atlas` (an `Atlas`). Every default is today's value, so a layout without them is byte for byte the one before. They apply wherever `classic` draws: in 2D and 3D, with `previous`, `place: "new"` and `hide`, and for the energy presets drawn as `classic` from `exactBelow` nodes. The other presets ignore them, except the edge weights, which they refuse.
+The goals a caller sets (a term's dial or weight, `compactness`, or `shape`) are inputs on the energy engine. Elsewhere a layout may meet a goal by construction, whatever the value, or not apply it; where it applies one, it reads the dial, not a raw weight. `result().chosen.goals` lists the goals the run's options set, by what the layout that drew it did with them: `{ honoured, fixed, ignored }`, each an array of goal names (Python `chosen["goals"]`, a dict of lists; Rust `Chosen::goals`). The lists are empty when no goal was set. A goal switched off (its weight 0, else its dial 0) counts as honoured everywhere. An energy preset drawn as `classic` (`springs` from `exactBelow` nodes, or with `detail: "fast"`) reports `classic`'s column, so a `cross` dial set there shows as ignored.
+
+`presetDials(name, dimensions?)` (Python `kosmeo.preset_dials(name, dimensions=2)`, Rust `kosmeo::preset_dials(preset, dimensions)`) lists a preset's goals, every term and then `compactness`: `{ goal, value, status }`, with `value` the preset's own weight or compactness (weights `null` off the energy presets) and `status` `"honoured"`, `"fixed"` or `"ignored"`. A 3D name implies `dimensions` 3. A preset that refuses the dimensions throws `Unsupported`, and an unknown name throws `UnknownPreset`.
+
+What each layout does with each goal, from `presetDials` (honoured: applied as an input; fixed: met by construction, the value changes nothing; -: ignored). A `fixed` that a measure can check (overlaps, nodes on edges, edges through captions, crossings) is checked by a test on random graphs and random trees. The table is for any graph; on a forest, `tree`, `radial` and `balloon` guarantee no crossings, and `tree` no edge through a caption, which `chosen.goals` reports as fixed.
+
+`compactness` has one scale on every engine: 1 is the tightest the layout allows, 0 the loosest. The energy engine sets its area target from it (3.6 times larger at 0 than at 1), the force engine its room cap, the layered engine its L (from the largest node plus the edge gap at 1 to three times that at 0). Unset, a force layout sits at about 0.05 and a layered one at about 0.38 for nodes without a size, the `value` `presetDials` gives. On `layered`, the `cross` dial sets how long the crossing sweeps run: higher lowers crossings on most graphs, not on every one.
+
+| Goal | `classic`, `multilevel` | `kosmeo`, `stress`, `springs`, `focus`, `grouped` | `layered` | `tree` | `radial`, `balloon` | `circle` | `classic 3D`, `multilevel 3D` | `kosmeo 3D`, `stress 3D`, `springs 3D` | `orbit` | `stack`, `ball` | `cone`, `onion`, `bubble` | `islands` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `stress` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
+| `node` | fixed | honoured | fixed | fixed | fixed | fixed | fixed | honoured | fixed | fixed | fixed | fixed |
+| `node_edge` | fixed | honoured | - | - | - | - | - | honoured | - | - | - | - |
+| `edge_edge` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
+| `label` | - | honoured | - | - | - | - | - | - | - | - | - | - |
+| `cross` | - | honoured | honoured | - | - | - | - | - | - | - | - | - |
+| `cross_angle` | - | honoured | - | - | fixed | - | - | - | - | - | - | - |
+| `angle` | - | honoured | - | - | fixed | - | - | - | - | - | - | - |
+| `fan` | - | honoured | - | - | fixed | - | - | - | - | - | - | - |
+| `length` | fixed | honoured | fixed | fixed | fixed | - | fixed | honoured | fixed | fixed | fixed | fixed |
+| `sibling` | - | honoured | - | fixed | fixed | - | - | honoured | - | - | fixed | - |
+| `centre` | - | honoured | - | fixed | fixed | - | - | honoured | fixed | - | - | - |
+| `shape` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
+| `stability` | - | honoured | - | - | - | - | - | - | - | - | - | - |
+| `depth` | - | - | - | - | - | - | - | - | - | - | - | - |
+| `anchor` | - | - | - | - | - | - | - | - | - | - | - | - |
+| `repel` | fixed | honoured | - | - | - | - | fixed | honoured | - | - | - | - |
+| `compactness` | honoured | honoured | honoured | honoured | honoured | honoured | honoured | honoured | - | honoured | honoured | - |
+
+## Force options (`classic`)
+
+`classic` is the classic force-directed look, with the settings grafeo-ui's layout infers; these options set what that layout lets a caller set. In Rust they are fields of `LayoutOptions`. Every default is today's value, so a layout without them is byte for byte the one before. They apply wherever `classic` draws: in 2D and 3D, with `previous`, `place: "new"` and `hide`, and for the energy presets drawn as `classic` (`springs` from `exactBelow` nodes, or with `detail: "fast"`). The other presets ignore them, except the edge weights, which they refuse.
 
 | Rust (WASM, Python) | Default | Meaning |
 | --- | --- | --- |
-| `GraphInput::weight` (`weights`, `edge_weights=`) | none: every edge 1 | Per edge, its weight, finite and at least 0: attraction is scaled by `weight^edgeWeightInfluence` and each node's mass is 1 plus its weighted degree. Parallel and reversed edges are drawn as one with the mean of their weights; on coarse levels an edge weighs the mean of the input edges it stands for, so all weights 1 is the unweighted layout. Refused with `Unsupported` (option `weight`) on a preset not drawn as `classic`, until the energy engine takes weights. Python names it `edge_weights` because its `weights=` are the energy terms' weights; the networkx and igraph adapters take `weight="attr"`, an edge attribute every edge must have |
-| `atlas.edge_weight_influence` (`edgeWeightInfluence`, `edge_weight_influence=`) | 1 | The power of the weights in the attraction, finite, at least 0; 0 leaves the attraction unweighted (the masses still count the weights) |
-| `atlas.hubs` (`hubs`) | `"neutral"` | `"neutral"`: ForceAtlas2's attraction. `"outside"`: ForceAtlas2's dissuade hubs (outbound attraction distribution), attraction at a node times the mean mass over its mass, which pushes hubs out. `"centre"`: kosmeo's own mode, not ForceAtlas2's, the attraction times the node's mass over the mean mass, which draws hubs in. Another name is `UnknownName` |
-| `atlas.cluster_separation` (`clusterSeparation`, `cluster_separation=`) | 0 | 0 to 1: a blend from linear attraction towards LinLog's `ln(1 + d)`, which separates clusters |
-| `atlas.gravity` (`gravity`), `None` for auto | `"auto"` (0.05) | The pull towards the centre, `"auto"` or a finite number at least 0 (WASM: another type is `InvalidOption`). `chosen.gravity` reports `{ value, auto }` on `classic` (Python `chosen["gravity"]`, Rust `Chosen::gravity`), `null` on the other presets |
-| `atlas.strong_gravity` (`strongGravity`, `strong_gravity=`) | `true` | Gravity growing with the distance from the centre (ForceAtlas2's strong gravity); `false` pulls with the same force at any distance |
-| `atlas.pack_components` (`packComponents`, `pack_components=`) | `true` | The smaller components and isolated nodes packed in near the main body; `false` leaves them where gravity holds them |
-| `atlas.pack_gap` (`packGap`, `pack_gap=`) | 1 | With packing: how far outside the main body's circle the other components sit, in edge lengths, finite, at least 0 |
-| `atlas.theta` (`theta`) | 0.9 | The Barnes-Hut accuracy, finite, at least 0, 0 summing every pair: a cell counts as one body for a leaf's nodes when its side over its distance to the leaf's box is below it. graphology's `barnesHutTheta` 0.5 compares twice the side per node, about 0.25 here. `multilevel` keeps its own 0.6 |
+| `GraphInput::edge_weights` (`edgeWeights`, `edge_weights=`) | none: every edge 1 | Per edge, its weight, finite and at least 0: attraction is scaled by `weight^edgeWeightPower` and each node's mass is 1 plus its weighted degree. Parallel and reversed edges are drawn as one with the mean of their weights; on coarse levels an edge weighs the mean of the input edges it stands for, so all weights 1 is the unweighted layout. Refused with `Unsupported` (option `edge_weights`) on a preset not drawn as `classic`, until the energy engine takes weights. Python names it `edge_weights` because its `weights=` are the energy terms' weights; the networkx and igraph adapters take `weight="attr"`, an edge attribute every edge must have |
+| `edge_weight_power` (`edgeWeightPower`, `edge_weight_power=`) | 1 | The power of the weights in the attraction, finite, at least 0; 0 leaves the attraction unweighted (the masses still count the weights) |
+| `hubs` | `"neutral"` | `"neutral"`: plain attraction. `"outside"`: hubs pushed outward, the attraction at a node times the mean mass over its mass. `"centre"`: hubs drawn in, the attraction times the node's mass over the mean mass. Another name is `UnknownName` |
+| `cluster_separation` (`clusterSeparation`, `cluster_separation=`) | 0 | 0 to 1: a blend from linear attraction towards logarithmic attraction, `ln(1 + d)`, which separates clusters |
+| `gravity`, `None` for auto | `"auto"` (0.05 in 2D, 0.2 in 3D) | The pull towards the centre, `"auto"` or a finite number at least 0; in 3D the auto value is 0.2 so `classic` holds a round form, and an explicit value wins (WASM: another type is `InvalidOption`). `chosen.gravity` reports `{ value, auto }` on `classic` (Python `chosen["gravity"]`, Rust `Chosen::gravity`), `null` on the other presets |
+| `gravity_grows` (`gravityGrows`, `gravity_grows=`) | `true` | Gravity growing with the distance from the centre; `false` pulls with the same force at any distance |
+| `pack` (`pack`, `pack=`) | 1 | The smaller components and isolated nodes packed in near the main body, this many edge lengths outside its circle, finite, at least 0; `null` (Python and Rust `None`) leaves them where gravity holds them |
+| `theta` | 0.9 | The Barnes-Hut accuracy, finite, at least 0, 0 summing every pair: a cell counts as one body for a leaf's nodes when its side over its distance to the leaf's box is below it. `multilevel` keeps its own 0.6 |
 
-Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_influence`, `cluster_separation`, `gravity`, `pack_gap`, `theta`).
+Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_power`, `cluster_separation`, `gravity`, `pack`, `theta`).
 
 ## WASM package
 
-`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"multilevel"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`.
+`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. An `Options` takes no other keys: setting an unknown one throws a `TypeError` in strict-mode code (every ES module), and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
 
 ### Runner
 
@@ -123,6 +155,7 @@ Runs a layout without blocking the thread it is on: the main thread, a Worker or
 | `frameMs` | Frames come at least this many milliseconds apart, and always at a level change of the force engine |
 | `frames` | `false`: no `onFrame` calls, the same slicing (for reduced motion) |
 | `signal` | An `AbortSignal`: an abort stops the run at the next chunk and rejects with a `DOMException` named `"AbortError"`; an aborted signal rejects at once, creating no run |
+| `stop` | An `AbortSignal`: an abort ends the run early at the next chunk (`run.finish()`) and resolves with the finished result of the work done, `chosen.stopped` set |
 | `resumeFrom` | Positions, such as the last frame's, passed as `previous` with no pins (and the caller's `Options` left as it came): `classic` starts from them in the caller's coordinates, its mean move held to `moveKind`'s cap. The presets that take no `previous` refuse it with `Unsupported` |
 
 A chunk is the engine's own unit: `step(1)`, one iteration, on `classic` and `multilevel`; 16 annealing moves on the energy presets (about one force iteration at 5,000 nodes); the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.

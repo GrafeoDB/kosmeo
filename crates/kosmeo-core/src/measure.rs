@@ -14,7 +14,7 @@ use crate::shape::Shape;
 /// A node closer than its radius plus this to an edge it doesn't touch sits on that edge (the lab's `R + 3`).
 pub const EDGE_CLEARANCE: f64 = 3.0;
 /// Edges that neither meet nor cross and come closer than this are counted as too close.
-const EDGE_EDGE_GAP: f64 = 4.0;
+pub const EDGE_EDGE_GAP: f64 = 4.0;
 /// Edges at a node closer than this angle, in degrees, are counted as too close.
 const MIN_ANGLE: f64 = 25.0;
 

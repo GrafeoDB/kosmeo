@@ -1,5 +1,5 @@
 //! Layer assignment: each node to a layer, every edge pointing at least one layer down. Network simplex (Gansner,
-//! Koutsofios, North and Vo 1993, as dot; incremental as Graphviz runs it) finds the layering with the shortest total edge
+//! Koutsofios, North and Vo 1993; incremental) finds the layering with the shortest total edge
 //! span; longest path, its start, is linear and serves above [`SIMPLEX_UP_TO`] nodes. Edges are those of an acyclic
 //! graph (see [`crate::cycles`]); repeated edges weigh more, self-loops are ignored.
 
@@ -51,7 +51,7 @@ pub fn simplex_full(n: usize, edges: &[[u32; 2]]) -> Vec<u32> {
 
 /// The ranks network simplex gives `n` nodes joined by `(tail, head, weight, minlen)` edges (acyclic): every head
 /// at least `minlen` past its tail, the weighted sum of `rank(head) - rank(tail)` least, the lowest rank 0. Used for
-/// coordinates as dot uses it (`crate::coords::simplex`).
+/// coordinates too (`crate::coords::simplex`).
 pub fn ranks(n: usize, edges: &[(u32, u32, i64, i64)]) -> Vec<i64> {
     let rank = Dag::with_lengths(n, edges).network_simplex_balanced(true);
     let low = rank.iter().copied().min().unwrap_or(0);

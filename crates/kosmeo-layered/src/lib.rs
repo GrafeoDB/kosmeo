@@ -2,7 +2,8 @@
 //!
 //! The layered engine (design section 6.4): cycles removed, nodes assigned to layers, the order within each layer
 //! chosen for few crossings, then coordinates. It draws the planned layered layout and the three trees (tidy, radial
-//! and balloon), and gives the circle its order around the rim. You probably want the `kosmeo` crate.
+//! and balloon), and gives the circle its order around the rim; in 3D, their forms `ball`, `cone`, `stack`, `onion`
+//! and `bubble`. You probably want the `kosmeo` crate.
 //!
 //! ## Modules
 //!
@@ -20,37 +21,54 @@ pub mod cycles;
 pub mod layers;
 pub mod order;
 pub mod ring;
+mod space;
 pub mod trees;
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::measure;
+use kosmeo_core::measure3::{self, Point3};
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
 use kosmeo_core::{
-    Dimensions, Engine, Graph, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Progress,
-    Result, Shape, Step, Switch, TreeStyle, math,
+    Dimensions, Engine, Graph, GraphInput, Hide, Layering, LayoutError, LayoutOptions, Preset,
+    Progress, Result, Shape, Step, Switch, Term, TreeStyle, math,
 };
 
-/// Between two nodes in a row, beyond their boxes, in edge lengths (as dot's `nodesep` is half its `ranksep`).
+/// Between two nodes in a row, beyond their boxes, in edge lengths (half the row gap).
 pub const NODE_GAP: f64 = 0.5;
 /// Between two trees of a forest, in edge lengths.
 pub const TREE_GAP: f64 = 1.0;
 /// Beside a virtual node (a long edge passing through a layer), in edge lengths.
 pub const EDGE_GAP: f64 = 0.25;
 
-/// Starts a layout of `input` with the layered engine.
+/// Starts a layout of `input` with the layered engine. With `dimensions: 3` it draws the 3D forms: `ball`
+/// (`circle`), `cone` (`tree`), `stack` (`layered`), `onion` (`radial`) and `bubble` (`balloon`). `compactness` sets
+/// the L it places with (from the largest node plus the edge gap at 1 to three times that at 0), and on `layered` the `cross` dial how long the crossing sweeps run.
 ///
 /// # Errors
 ///
-/// [`LayoutError::Unsupported`] for an option this engine doesn't honour yet, and [`LayoutError::NotImplemented`]
-/// for the presets of another engine.
+/// [`LayoutError::Unsupported`] for an option this engine doesn't honour yet (in 3D: a frame, `previous`, `pinned`,
+/// `anchor`, `hide`, a numeric budget, the plane's leaf and subtree packing set on, `circle_lift` and
+/// `tree_direction: Right`, named by the 3D name), and [`LayoutError::NotImplemented`] for the presets of another
+/// engine.
 pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
+    if options.dimensions == Dimensions::Three {
+        let layout = options.preset.name_in(options.dimensions);
+        if let Some(option) = space::refused(options) {
+            return Err(LayoutError::Unsupported { option, layout });
+        }
+        return match options.preset {
+            Preset::Tree | Preset::Layered | Preset::Radial | Preset::Balloon | Preset::Circle => {
+                Ok(Box::new(Placed::new(input, options)))
+            }
+            _ => Err(LayoutError::NotImplemented { layout }),
+        };
+    }
     let layout = options.preset.name();
     if let Some(option) = [
-        ("dimensions", options.dimensions != Dimensions::Two),
         ("previous", options.previous.is_some()),
         ("pinned", options.pinned.is_some()),
         ("anchor", options.anchor.is_some()),
@@ -76,6 +94,8 @@ struct Placed {
     graph: Graph,
     boxes: Boxes,
     p: Vec<Point>,
+    /// The positions of a 3D form; `p` is empty then.
+    space: Option<Vec<Point3>>,
     flat: Vec<f32>,
     edge_length: f64,
     result_budget: u64,
@@ -96,7 +116,28 @@ impl Placed {
         let graph = Graph::new(input);
         let boxes = Boxes::new(input);
         let n = graph.node_count();
-        let length = f64::from(options.edge_length);
+        let unit = f64::from(options.edge_length);
+        let length = pitch(&boxes.radius, unit, options.compactness);
+        if options.dimensions == Dimensions::Three {
+            let (p, start, breadth) = space::place(input, &graph, &boxes.radius, length, options);
+            let flat = p.iter().flatten().map(|&x| narrow(x)).collect();
+            return Self {
+                graph,
+                boxes,
+                p: Vec::new(),
+                space: Some(p),
+                flat,
+                edge_length: unit,
+                result_budget: options.result_budget,
+                measures: options.measures.unwrap_or(true),
+                chosen: kosmeo_core::Chosen {
+                    engine: "layered",
+                    circle_start: start,
+                    layering: breadth.map(layering_name),
+                    ..kosmeo_core::Chosen::default()
+                },
+            };
+        }
         let half: Vec<f64> = (0..n)
             .map(|v| boxes.radius[v].max(boxes.caption[v][0] / 2.0))
             .collect();
@@ -107,7 +148,11 @@ impl Placed {
         let stacking =
             (options.leaf_stacking != Switch::Off).then_some(trees::stack::Stacking::Fan);
         let mut p = match options.preset {
-            Preset::Layered => layered(input, &half, length, options),
+            Preset::Layered => {
+                let (p, breadth) = layered(input, &graph, &half, length, options);
+                chosen.layering = Some(layering_name(breadth));
+                p
+            }
             Preset::Circle => {
                 let (p, start) = circle(input, &boxes.radius, &half, length, options);
                 chosen.circle_start = Some(start);
@@ -115,9 +160,11 @@ impl Placed {
                 p
             }
             Preset::Tree => {
-                let (p, width, band) = tree_choose(input, &graph, &half, length, options, stacking);
+                let (p, width, band, reason) =
+                    tree_choose(input, &graph, &half, length, options, stacking);
                 chosen.block_width = stacking.map(|_| width);
-                chosen.band_width = (options.subtree_rows != Switch::Off).then_some(band);
+                chosen.band_width = reason.map(|_| band);
+                chosen.band_reason = reason;
                 let (p, direction) = directed(p, &half, &input.edges, options);
                 chosen.tree_direction = Some(direction);
                 p
@@ -138,8 +185,9 @@ impl Placed {
             graph,
             boxes,
             p,
+            space: None,
             flat,
-            edge_length: length,
+            edge_length: unit,
             result_budget: options.result_budget,
             measures: options.measures.unwrap_or(options.frame.is_none()),
             chosen,
@@ -201,7 +249,7 @@ fn tree(
     p
 }
 
-/// The aspect (width over height) a stacked tree aims for without a frame.
+/// The aspect (width over height) a stacked tree aims for without a frame, and a wrapped `layered` drawing.
 const ASPECT: f64 = 4.0 / 3.0;
 /// Leaves to a block's top row the search for the aspect tries; past the widest block, no stacking.
 const ACROSS: [usize; 14] = [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192];
@@ -225,10 +273,11 @@ pub fn tree_stacked(
 /// Band widths, in L, the search for subtree rows tries; past the widest drawing, no bands.
 const BANDS: [u32; 14] = [4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384];
 
-/// [`tree_stacked`] with subtree rows (`subtree_rows`): the drawing with the block width kept (0 for none) and the
-/// band width kept in L (0 for none). The band width is searched for the drawing nearest the frame's aspect (or
-/// [`ASPECT`]), or taken from `band_width`; with `subtree_rows: Auto` the bands are kept only when they beat the
-/// drawing without by the same key as leaf blocks.
+/// [`tree_stacked`] with subtree rows (`subtree_rows`): the drawing with the block width kept (0 for none), the
+/// band width kept in L (0 for none) and why (`None` with `subtree_rows: Off`). The band width is searched for the
+/// drawing nearest the frame's aspect (or [`ASPECT`]), or taken from `band_width`; with `subtree_rows: Auto` the bands
+/// are kept only when they beat the drawing without by the same key as leaf blocks, except for a drawing more than
+/// [`WRAP_ABOVE`] times that aspect, which is always banded, unscored (`layered`'s rule).
 fn tree_choose(
     input: &GraphInput,
     graph: &Graph,
@@ -236,10 +285,10 @@ fn tree_choose(
     length: f64,
     options: &LayoutOptions,
     stacking: Option<trees::stack::Stacking>,
-) -> (Vec<Point>, u32, u32) {
+) -> (Vec<Point>, u32, u32, Option<&'static str>) {
     let (p, width, stack) = tree_blocks(input, graph, half, length, options, stacking);
     if options.subtree_rows == Switch::Off {
-        return (p, width, 0);
+        return (p, width, 0, None);
     }
     let forest = trees::forest(input, graph, options.main_node.map(|m| m as usize));
     let target = options
@@ -255,7 +304,13 @@ fn tree_choose(
         }
         [high[0] - low[0], (high[1] - low[1]).max(1e-9)]
     };
-    let widest = extent(&p)[0] / length;
+    let [w, h] = extent(&p);
+    let widest = w / length;
+    let reason = match options.subtree_rows {
+        Switch::On => "on",
+        _ if w / h > WRAP_ABOVE * target => "wide",
+        _ => "auto",
+    };
     let candidates: Vec<u32> = match options.band_width {
         Some(band) => vec![band.max(1)],
         None => BANDS
@@ -271,6 +326,7 @@ fn tree_choose(
     // after two widths that don't improve
     let mut best: Option<(f64, u32, Vec<Point>)> = None;
     let mut worse = 0;
+    let walks = Walks::default();
     for band in candidates {
         let banded = rows(
             &forest,
@@ -279,6 +335,7 @@ fn tree_choose(
             options,
             stack,
             Some(f64::from(band) * length),
+            &walks,
         );
         let score = miss(&banded);
         if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
@@ -293,13 +350,13 @@ fn tree_choose(
     }
     match best {
         Some((_, band, banded))
-            if options.subtree_rows == Switch::On
+            if reason != "auto"
                 || quality(&banded, half, &input.edges, options.frame, false)
                     < quality(&p, half, &input.edges, options.frame, false) =>
         {
-            (banded, width, band)
+            (banded, width, band, Some(reason))
         }
-        _ => (p, width, 0),
+        _ => (p, width, 0, Some(reason)),
     }
 }
 
@@ -356,7 +413,15 @@ fn tree_blocks(
     let mut best: Option<(f64, usize, Vec<Point>)> = None;
     let mut worse = 0;
     for across in widths(options, widest) {
-        let p = rows(&forest, half, length, options, Some((across, style)), None);
+        let p = rows(
+            &forest,
+            half,
+            length,
+            options,
+            Some((across, style)),
+            None,
+            &Walks::default(),
+        );
         let score = miss(&p);
         if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
             best = Some((score, across, p));
@@ -376,7 +441,15 @@ fn tree_blocks(
     }
     // Never worse than no blocks in the tree's own style (Steven, 2026-12-01): kept only when it puts fewer nodes
     // on edges (with a frame: fewer overlaps plus nodes on edges as drawn), then when it is narrower
-    let plain = rows(&forest, half, length, options, None, None);
+    let plain = rows(
+        &forest,
+        half,
+        length,
+        options,
+        None,
+        None,
+        &Walks::default(),
+    );
     match best {
         Some((_, across, stacked))
             if quality(&stacked, half, &input.edges, options.frame, false)
@@ -633,6 +706,14 @@ const RESTACK: usize = 4;
 /// set, and each part's root's subtrees in bands at most `band` wide when set ([`bands::banded`]), the parts side by
 /// side. A parent whose leaves found no room in its block (the layout left it far off the block) keeps its leaves in
 /// the row, and the tree is laid out again, up to [`RESTACK`] times.
+/// The compact walks of subtrees by their root, kept across the band widths [`tree_choose`] tries (a subtree's walk
+/// doesn't depend on the band): each as `(node, x)` for the subtree's own nodes.
+type Walks = std::cell::RefCell<std::collections::HashMap<usize, Vec<(u32, f64)>>>;
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the forest, its spacing, how it is stacked and the walks kept"
+)]
 fn rows(
     forest: &trees::Forest,
     half: &[f64],
@@ -640,10 +721,11 @@ fn rows(
     options: &LayoutOptions,
     stack: Option<(usize, trees::stack::Stacking)>,
     band: Option<f64>,
+    walks: &Walks,
 ) -> Vec<Point> {
     let mut skip = vec![false; half.len()];
     for _ in 0..RESTACK {
-        let (p, overflow) = rows_once(forest, half, length, options, stack, band, &skip);
+        let (p, overflow) = rows_once(forest, half, length, options, stack, band, &skip, walks);
         if overflow.is_empty() {
             return p;
         }
@@ -651,13 +733,13 @@ fn rows(
             skip[v] = true;
         }
     }
-    rows_once(forest, half, length, options, stack, band, &skip).0
+    rows_once(forest, half, length, options, stack, band, &skip, walks).0
 }
 
 /// [`rows`] once, with the parents `skip` marks unstacked: the positions and the parents whose leaves found no room.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the forest, its spacing and how it is stacked"
+    reason = "the forest, its spacing, how it is stacked and the walks kept"
 )]
 fn rows_once(
     forest: &trees::Forest,
@@ -667,6 +749,7 @@ fn rows_once(
     stack: Option<(usize, trees::stack::Stacking)>,
     band: Option<f64>,
     skip: &[bool],
+    walks: &Walks,
 ) -> (Vec<Point>, Vec<usize>) {
     let n = half.len();
     let gap = NODE_GAP * length;
@@ -725,10 +808,24 @@ fn rows_once(
         let separable = plan.is_some() || options.tree_style == TreeStyle::Tidy;
         let sub = |top: usize| {
             if separable {
-                std::borrow::Cow::Borrowed(x.as_slice())
-            } else {
-                std::borrow::Cow::Owned(walk(top))
+                return std::borrow::Cow::Borrowed(x.as_slice());
             }
+            let mut walks = walks.borrow_mut();
+            let kept = walks.entry(top).or_insert_with(|| {
+                let full = walk(top);
+                let mut own = Vec::new();
+                let mut stack = vec![top];
+                while let Some(v) = stack.pop() {
+                    own.push((u32::try_from(v).expect("nodes fit in u32"), full[v]));
+                    stack.extend(laid.children[v].iter().map(|&c| c as usize));
+                }
+                own
+            });
+            let mut full = vec![0.0; n];
+            for &(v, at) in kept.iter() {
+                full[v as usize] = at;
+            }
+            std::borrow::Cow::Owned(full)
         };
         let bands = band.and_then(|band| {
             bands::banded(
@@ -777,7 +874,7 @@ fn rows_once(
     (p, overflow)
 }
 
-/// The tree under `root` placed as dot would: its depths as layers, each in depth-first order (so no edges cross),
+/// The tree under `root` placed after dot's layout: its depths as layers, each in depth-first order (so no edges cross),
 /// then Brandes and Köpf.
 fn compact(
     forest: &trees::Forest,
@@ -857,7 +954,7 @@ fn centre_parents(layers: &[Vec<u32>], edges: &[[u32; 2]], half: &[f64], gap: f6
     }
 }
 
-/// The most nodes of the auxiliary graph (nodes, virtual ones included, plus edges) that dot's x-positioning runs on;
+/// The most nodes of the auxiliary graph (nodes, virtual ones included, plus edges) that network-simplex coordinates run on;
 /// above, Brandes and Köpf. Set from measurement (experiment 33): a tree of 2,000 nodes takes 54 ms natively, 3,000
 /// 119 ms, 10,000 1.8 s.
 pub const X_SIMPLEX_UP_TO: usize = 4_000;
@@ -1022,19 +1119,85 @@ fn point_segment(q: Point, a: Point, b: Point) -> f64 {
     math::hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy)
 }
 
-fn layered(input: &GraphInput, half: &[f64], length: f64, options: &LayoutOptions) -> Vec<Point> {
-    let n = half.len();
+/// More virtual nodes than this per real node (long edges split one per layer they cross) and the ordering leaves
+/// the long edges out, so its work follows the graph, not the square of its depth; they are drawn straight.
+pub const VIRTUAL_CAP: usize = 20;
+
+/// The layers of `layered` and `stack` and the edges their ordering sees, each pointing down one layer or more:
+/// [`Layering`] picks hops from the roots or the longest path (cycles broken first), and past [`VIRTUAL_CAP`] only
+/// the edges to the next layer are kept. Also whether the layers are hops (breadth).
+pub(crate) fn layering(
+    input: &GraphInput,
+    graph: &Graph,
+    options: &LayoutOptions,
+) -> (Vec<u32>, Vec<[u32; 2]>, bool) {
+    let n = graph.node_count();
     let flip = cycles::reversed(n, &input.edges);
-    let oriented: Vec<[u32; 2]> = input
-        .edges
+    let edges = input.edges.iter().zip(&flip).filter(|([a, b], _)| a != b);
+    let reversed = edges.clone().filter(|(_, f)| **f).count();
+    let breadth = match options.layering {
+        Layering::Breadth => true,
+        Layering::LongestPath => false,
+        Layering::Auto => reversed * 10 > edges.clone().count(),
+    };
+    let (layer, oriented): (Vec<u32>, Vec<[u32; 2]>) = if breadth {
+        let depth = trees::forest(input, graph, options.main_node.map(|m| m as usize)).depth;
+        let oriented = edges
+            .filter(|([a, b], _)| depth[*a as usize] != depth[*b as usize])
+            .map(|(&[a, b], _)| {
+                if depth[a as usize] < depth[b as usize] {
+                    [a, b]
+                } else {
+                    [b, a]
+                }
+            })
+            .collect();
+        (depth, oriented)
+    } else {
+        let oriented: Vec<[u32; 2]> = edges
+            .map(|(&[a, b], &f)| if f { [b, a] } else { [a, b] })
+            .collect();
+        (
+            layers::assign_up_to(n, &oriented, options.simplex_up_to as usize),
+            oriented,
+        )
+    };
+    let virtual_nodes: usize = oriented
         .iter()
-        .zip(&flip)
-        .filter(|([a, b], _)| a != b)
-        .map(|(&[a, b], &f)| if f { [b, a] } else { [a, b] })
-        .collect();
-    let layer = layers::assign_up_to(n, &oriented, options.simplex_up_to as usize);
+        .map(|&[a, b]| (layer[b as usize] - layer[a as usize]) as usize - 1)
+        .sum();
+    let oriented = if virtual_nodes > VIRTUAL_CAP * n {
+        oriented
+            .into_iter()
+            .filter(|&[a, b]| layer[b as usize] == layer[a as usize] + 1)
+            .collect()
+    } else {
+        oriented
+    };
+    (layer, oriented, breadth)
+}
+
+/// How far past [`ASPECT`] (or the frame's aspect, for `tree`) a `layered` drawing or a tree may run before it wraps.
+const WRAP_ABOVE: f64 = 3.0;
+
+/// `layered`'s positions, and whether its layers are hops (breadth). A drawing more than [`WRAP_ABOVE`] times
+/// [`ASPECT`] wide wraps as text does: cut along x into equal panels, stacked top to bottom two edge lengths apart,
+/// as many as bring it nearest [`ASPECT`]. Each node keeps its place within its panel, so only the edges across a
+/// cut grow.
+fn layered(
+    input: &GraphInput,
+    graph: &Graph,
+    half: &[f64],
+    length: f64,
+    options: &LayoutOptions,
+) -> (Vec<Point>, bool) {
+    let n = half.len();
+    let (layer, oriented, breadth) = layering(input, graph, options);
     let split = order::Layered::new(&layer, &oriented);
-    let rows = split.order_with(options.equal_swaps_up_to as usize);
+    let sweeps = options
+        .dial(Term::Cross)
+        .map_or(1.0, |dial| kosmeo_core::options::dialled(1.0, dial));
+    let rows = split.order_with(options.equal_swaps_up_to as usize, sweeps);
     let mut widths = half.to_vec();
     widths.resize(split.layer.len(), 0.0);
     let x = coordinates(
@@ -1046,9 +1209,45 @@ fn layered(input: &GraphInput, half: &[f64], length: f64, options: &LayoutOption
         EDGE_GAP * length,
         options.x_simplex_up_to as usize,
     );
-    (0..n)
-        .map(|v| [x[v], -f64::from(layer[v]) * length])
-        .collect()
+    let (low, high) = x[..n]
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| {
+            (l.min(x), h.max(x))
+        });
+    let deepest = layer.iter().copied().max().unwrap_or(0);
+    let height = (f64::from(deepest) * length).max(length);
+    let band = height + 2.0 * length;
+    let panels = if n > 0 && high - low > WRAP_ABOVE * ASPECT * height {
+        ((high - low) / (ASPECT * band)).sqrt().ceil()
+    } else {
+        1.0
+    };
+    let wide = (high - low) / panels;
+    let p = (0..n)
+        .map(|v| {
+            let s = if panels > 1.0 {
+                ((x[v] - low) / wide).floor().min(panels - 1.0)
+            } else {
+                0.0
+            };
+            [x[v] - s * wide, -f64::from(layer[v]) * length - s * band]
+        })
+        .collect();
+    (p, breadth)
+}
+
+/// `chosen.layering`'s name for breadth layers or not.
+fn layering_name(breadth: bool) -> &'static str {
+    if breadth { "breadth" } else { "longest-path" }
+}
+
+/// The L the layout is placed with: `edge_length`, or with `compactness` set, from its floor (the largest node's
+/// diameter plus the edge gap) at 1 to three times it at 0, about nine times the area, as on the other engines.
+fn pitch(radius: &[f64], edge_length: f64, compactness: Option<f32>) -> f64 {
+    compactness.map_or(edge_length, |c| {
+        let largest = radius.iter().fold(0.0_f64, |most, &r| most.max(2.0 * r));
+        (largest + EDGE_GAP * edge_length) * math::powf(3.0, 1.0 - f64::from(c))
+    })
 }
 
 /// Centred on the origin, as the other engines' output.
@@ -1092,7 +1291,16 @@ impl Engine for Placed {
 
     fn result(&self) -> LayoutResult {
         let n = self.graph.node_count();
-        let m = if self.measures && n > 0 {
+        let m = if let Some(p) = self.space.as_ref().filter(|_| self.measures && n > 0) {
+            measure3::measure(
+                p,
+                &self.graph,
+                &Pairs::of(&self.graph),
+                &self.boxes.radius,
+                self.edge_length,
+                &mut Budget::new(self.result_budget),
+            )
+        } else if self.measures && n > 0 && self.space.is_none() {
             measure(
                 &self.p,
                 &self.graph,

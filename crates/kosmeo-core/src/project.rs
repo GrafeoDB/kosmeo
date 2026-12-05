@@ -6,7 +6,7 @@
 
 use crate::boxes::Boxes;
 use crate::budget::Budget;
-use crate::geometry::{Point, point_segment};
+use crate::geometry::{Point, cross, point_segment};
 use crate::graph::Graph;
 use crate::grid::{Grid, Rect, grow, segment_rect};
 use crate::math;
@@ -46,23 +46,66 @@ pub fn project(
     fixed: &[bool],
     budget: &mut Budget,
 ) -> Projection {
+    project_until(p, graph, boxes, push, fixed, budget, 1, |_| false).0
+}
+
+/// [`project`], asking `stop` after every `every`-th pass: once it says stop, the projection ends there (its box-only
+/// passes skipped) and the second value is `true`. The room check uses it to give up as soon as the projection has
+/// tangled the layout past its line.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "project's arguments plus the stop check and its spacing"
+)]
+pub fn project_until(
+    p: &mut [Point],
+    graph: &Graph,
+    boxes: &Boxes,
+    push: Option<(Shape, f64)>,
+    fixed: &[bool],
+    budget: &mut Budget,
+    every: u32,
+    mut stop: impl FnMut(&[Point]) -> bool,
+) -> (Projection, bool) {
     let edges = graph.edges();
     let mut done = Projection::default();
     if let Some((shape, area)) = push {
         done.pushed = into_shape(p, shape, area, fixed);
     }
+    // Kept for box-only passes: a pass moves nodes off edges after it separates boxes, and those moves push nodes into
+    // each other, so passes cut short by the budget (or still cycling at the last) can leave more overlaps than they
+    // found (999 nodes: 6 became 44); the box-only passes end with none
+    let mut finish = budget.split(FINISH_SHARE);
+    let mut moved = 0;
     for pass in 1..=MAX_PASSES {
         done.passes = pass;
         let escape = pass >= CYCLE_FROM;
-        let moved = separate_boxes(p, boxes, fixed, budget)
+        moved = separate_boxes(p, boxes, fixed, budget)
             + clear_edges(p, &edges, boxes, fixed, escape, budget);
         if moved == 0 || budget.ran_out() {
             break;
         }
+        if pass.is_multiple_of(every.max(1)) && stop(p) {
+            budget.reclaim(&finish);
+            return (done, true);
+        }
     }
     done.cut_short = budget.ran_out();
-    done
+    // A pass the budget cut short may have found nothing yet: the finish still has its own share
+    if moved > 0 || done.cut_short {
+        // At most as many passes as the projection's: an unlimited budget must still end
+        for _ in 0..MAX_PASSES {
+            if separate_boxes(p, boxes, fixed, &mut finish) == 0 || finish.ran_out() {
+                break;
+            }
+        }
+        done.cut_short |= finish.ran_out();
+    }
+    budget.reclaim(&finish);
+    (done, false)
 }
+
+/// The share of [`project`]'s budget kept for its box-only passes.
+const FINISH_SHARE: f64 = 0.2;
 
 /// How many times the frame projection fits and projects again at most: each projection widens the extent, so the
 /// fit shrinks and the boxes grow in layout units.
@@ -166,13 +209,12 @@ pub const OUTLIER_SHARE: f64 = 0.01;
 /// How far past that circle, as a share of its radius, an outlier is pulled in to.
 pub const OUTLIER_MARGIN: f64 = 0.1;
 
-/// Pulls the few far nodes in, so they don't set the fit and shrink everything else: nodes beyond the circle around the
-/// median that holds all but [`OUTLIER_SHARE`] of them are moved straight towards its centre, to [`OUTLIER_MARGIN`] of
-/// its radius past it. Radial, not per axis, so the outline stays round instead of growing corners.
-pub fn pull_outliers(p: &mut [Point]) {
+/// The circle around the per-axis median that holds all but [`OUTLIER_SHARE`] of the nodes, [`OUTLIER_MARGIN`] wider:
+/// its centre and radius. `None` below 20 nodes, where a share of them is no tail.
+fn outlier_circle(p: &[Point]) -> Option<(Point, f64)> {
     let n = p.len();
     if n < 20 {
-        return;
+        return None;
     }
     #[allow(
         clippy::cast_possible_truncation,
@@ -192,7 +234,16 @@ pub fn pull_outliers(p: &mut [Point]) {
         .map(|q| math::hypot(q[0] - centre[0], q[1] - centre[1]))
         .collect();
     reach.sort_by(f64::total_cmp);
-    let limit = reach[n - 1 - cut] * (1.0 + OUTLIER_MARGIN);
+    Some((centre, reach[n - 1 - cut] * (1.0 + OUTLIER_MARGIN)))
+}
+
+/// Pulls the few far nodes in, so they don't set the fit and shrink everything else: nodes beyond the circle around the
+/// median that holds all but [`OUTLIER_SHARE`] of them are moved straight towards its centre, to [`OUTLIER_MARGIN`] of
+/// its radius past it. Radial, not per axis, so the outline stays round instead of growing corners.
+pub fn pull_outliers(p: &mut [Point]) {
+    let Some((centre, limit)) = outlier_circle(p) else {
+        return;
+    };
     for q in p.iter_mut() {
         let r = math::hypot(q[0] - centre[0], q[1] - centre[1]);
         if r > limit {
@@ -203,6 +254,130 @@ pub fn pull_outliers(p: &mut [Point]) {
             ];
         }
     }
+}
+
+/// How far along the way to a spot a far node tries to go, nearest the spot first.
+pub const TAIL_STEPS: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
+
+/// The tail fix: the far nodes [`pull_outliers`] would move are pulled in only as far as they go without a new
+/// crossing, a box on another box or a node on an edge. Each tries spots on the way to the circle's edge (radially)
+/// and to its neighbours' centre, and takes the one nearest the centre that passes; farthest first. The crossing
+/// count never rises: only a moved node's own edges change, and a spot is kept only when they cross no more edges
+/// than before. Each node's tries are paid from `budget` before they start; once it runs out the rest stay.
+pub fn pull_tail(p: &mut [Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut Budget) {
+    let Some((centre, limit)) = outlier_circle(p) else {
+        return;
+    };
+    let reach = |q: Point| math::hypot(q[0] - centre[0], q[1] - centre[1]);
+    let mut far: Vec<usize> = (0..p.len()).filter(|&v| reach(p[v]) > limit).collect();
+    let mut ends = vec![Vec::new(); p.len()];
+    for &[a, b] in edges {
+        ends[a as usize].push(b as usize);
+        ends[b as usize].push(a as usize);
+    }
+    // Farthest first, the first of equals first; picked each round, as a sort would add a sort's code for a few nodes
+    while let Some(next) =
+        (0..far.len()).min_by(|&a, &b| reach(p[far[b]]).total_cmp(&reach(p[far[a]])))
+    {
+        let v = far.remove(next);
+        let (at, own) = (p[v], &ends[v]);
+        // Every spot checks each box and edge, and the node's own edges against every node and edge
+        if !budget.spend(tail_checks(p.len(), edges.len(), own.len())) {
+            return;
+        }
+        let before = tail_crossings(p, edges, own, v, at);
+        let out = reach(at);
+        let mut spots = vec![[
+            centre[0] + (at[0] - centre[0]) * limit / out,
+            centre[1] + (at[1] - centre[1]) * limit / out,
+        ]];
+        if !own.is_empty() {
+            #[allow(clippy::cast_precision_loss, reason = "a node's degree")]
+            let degree = own.len() as f64;
+            spots.push([
+                own.iter().map(|&u| p[u][0]).sum::<f64>() / degree,
+                own.iter().map(|&u| p[u][1]).sum::<f64>() / degree,
+            ]);
+        }
+        // The first spot nearest the centre that passes
+        let mut best: Option<(Point, f64)> = None;
+        for spot in spots {
+            for t in TAIL_STEPS {
+                let q = [at[0] + (spot[0] - at[0]) * t, at[1] + (spot[1] - at[1]) * t];
+                let near = reach(q);
+                if near < best.map_or(out, |(_, near)| near)
+                    && tail_clear(p, edges, boxes, own, v, q)
+                    && tail_crossings(p, edges, own, v, q) <= before
+                {
+                    best = Some((q, near));
+                }
+            }
+        }
+        if let Some((q, _)) = best {
+            p[v] = q;
+        }
+    }
+}
+
+/// The checks one far node's tries in [`pull_tail`] take: two spots of [`TAIL_STEPS`] each, every node and edge
+/// against the node and each of its `degree` edges.
+pub fn tail_checks(nodes: usize, edges: usize, degree: usize) -> u64 {
+    u64::try_from(2 * TAIL_STEPS.len() * (nodes + edges) * (1 + degree)).unwrap_or(u64::MAX)
+}
+
+/// The crossings node `v`'s own edges (to `ends`) make with the others, with `v` at `q`.
+fn tail_crossings(p: &[Point], edges: &[[u32; 2]], ends: &[usize], v: usize, q: Point) -> usize {
+    let mut count = 0;
+    for &u in ends {
+        for &[from, to] in edges {
+            let (from, to) = (from as usize, to as usize);
+            if from != v && to != v && cross(q, p[u], p[from], p[to]) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// Whether node `v` at `q` keeps its box off the others, off every edge not its own, and its own edges (to `ends`)
+/// off every other node.
+fn tail_clear(
+    p: &[Point],
+    edges: &[[u32; 2]],
+    boxes: &Boxes,
+    ends: &[usize],
+    v: usize,
+    q: Point,
+) -> bool {
+    let own = boxes.extent(v, q);
+    for (u, &at) in p.iter().enumerate() {
+        let other = boxes.extent(u, at);
+        if u != v
+            && own[0] < other[1]
+            && other[0] < own[1]
+            && own[2] < other[3]
+            && other[2] < own[3]
+        {
+            return false;
+        }
+    }
+    for &[from, to] in edges {
+        let (from, to) = (from as usize, to as usize);
+        if from != v
+            && to != v
+            && point_segment(q, p[from], p[to]) < boxes.radius[v] + EDGE_CLEARANCE
+        {
+            return false;
+        }
+    }
+    for &w in ends {
+        for (u, &at) in p.iter().enumerate() {
+            if u != v && u != w && point_segment(at, q, p[w]) < boxes.radius[u] + EDGE_CLEARANCE {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// How far outside the main body's circle the other components are packed, in edge lengths.
@@ -266,16 +441,30 @@ pub const FRAME_STRETCH: f64 = 1.09;
 /// the frame's long side, which changes no distance, angle or crossing; then a stretch towards the frame's aspect that
 /// keeps the area, at most `FRAME_STRETCH` along an axis, which keeps every crossing.
 pub fn fill_frame(p: &mut [Point], frame: [f64; 2]) {
+    let angle = frame_turn(p, frame);
+    turn(p, angle, 1.0);
+    stretch(p, frame, 1.0);
+}
+
+/// The centre (mean) of `p`, which holds at least one point.
+fn centre_of(p: &[Point]) -> Point {
     let n = p.len() as f64;
-    if p.len() < 2 {
-        return;
-    }
-    let centre = [
+    [
         p.iter().map(|q| q[0]).sum::<f64>() / n,
         p.iter().map(|q| q[1]).sum::<f64>() / n,
-    ];
+    ]
+}
+
+/// The angle [`fill_frame`] turns `p` by: its main axis onto the frame's long side (0 under two points). A run that
+/// draws frames takes it once and keeps it, so its frames and its result turn alike: taken afresh, the axis of a
+/// near-square layout swings by up to 90 degrees between frames.
+pub fn frame_turn(p: &[Point], frame: [f64; 2]) -> f64 {
+    if p.len() < 2 {
+        return 0.0;
+    }
+    let centre = centre_of(p);
     let (mut xx, mut yy, mut xy) = (0.0, 0.0, 0.0);
-    for q in p.iter() {
+    for q in p {
         let (x, y) = (q[0] - centre[0], q[1] - centre[1]);
         xx += x * x;
         yy += y * y;
@@ -283,16 +472,40 @@ pub fn fill_frame(p: &mut [Point], frame: [f64; 2]) {
     }
     // The main axis's angle, turned onto x (or y, for a frame taller than wide)
     let axis = 0.5 * math::atan2(2.0 * xy, xx - yy);
-    let turn = if frame[0] >= frame[1] {
+    if frame[0] >= frame[1] {
         -axis
     } else {
         std::f64::consts::FRAC_PI_2 - axis
-    };
-    let (cos, sin) = (math::cos(turn), math::sin(turn));
-    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    }
+}
+
+/// Turns `p` by `share` of `angle` about its centre, and moves the centre `share` of the way to the origin: at a share
+/// of 1, the turn [`fill_frame`] makes, centred as it centres; below 1, a frame easing into it.
+pub fn turn(p: &mut [Point], angle: f64, share: f64) {
+    if p.len() < 2 {
+        return;
+    }
+    let centre = centre_of(p);
+    let (cos, sin) = (math::cos(angle * share), math::sin(angle * share));
+    let keep = [centre[0] * (1.0 - share), centre[1] * (1.0 - share)];
     for q in p.iter_mut() {
         let (x, y) = (q[0] - centre[0], q[1] - centre[1]);
         *q = [x * cos - y * sin, x * sin + y * cos];
+        // At a share of 1 nothing is added, so the result is the full turn's to the bit
+        if share < 1.0 {
+            *q = [q[0] + keep[0], q[1] + keep[1]];
+        }
+    }
+}
+
+/// Stretches `p` towards `frame`'s aspect about the origin, keeping the area, by `share` of [`fill_frame`]'s stretch
+/// (at most `FRAME_STRETCH` along an axis).
+pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64) {
+    if p.len() < 2 {
+        return;
+    }
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for q in p.iter() {
         for axis in 0..2 {
             lo[axis] = lo[axis].min(q[axis]);
             hi[axis] = hi[axis].max(q[axis]);
@@ -300,9 +513,14 @@ pub fn fill_frame(p: &mut [Point], frame: [f64; 2]) {
     }
     let (width, height) = (hi[0] - lo[0], hi[1] - lo[1]);
     if width > 0.0 && height > 0.0 {
-        let stretch = ((frame[0] / frame[1]) / (width / height))
+        let full = ((frame[0] / frame[1]) / (width / height))
             .sqrt()
             .clamp(1.0 / FRAME_STRETCH, FRAME_STRETCH);
+        let stretch = if share < 1.0 {
+            1.0 + (full - 1.0) * share
+        } else {
+            full
+        };
         for q in p.iter_mut() {
             *q = [q[0] * stretch, q[1] / stretch];
         }
@@ -804,6 +1022,31 @@ mod tests {
         let [x, y] = p[98];
         assert!((x - y).abs() < 1e-12, "the direction is kept: {x}, {y}");
         assert!(math::hypot(x, y) <= 1.0 + OUTLIER_MARGIN + 1e-9, "{x}, {y}");
+    }
+
+    #[test]
+    fn the_tail_pull_stops_short_of_a_new_crossing() {
+        // 34 nodes on the left half of a ring, an edge across x = 60, and a far node whose one edge goes to the ring's
+        // bottom: pulled straight in, that edge would cross the one at x = 60, so it stops on the way to its neighbour
+        let mut p: Vec<Point> = (0..34)
+            .map(|i| {
+                let a = (100.0 + 160.0 * f64::from(i) / 33.0).to_radians();
+                [100.0 * math::cos(a), 100.0 * math::sin(a)]
+            })
+            .collect();
+        p.extend([[60.0, -70.0], [60.0, -20.0], [0.0, -100.0], [1000.0, 0.0]]);
+        let edges = [[34, 35], [36, 37]];
+        let boxes = Boxes::new(&GraphInput::new(38, edges.to_vec()));
+        let count = |p: &[Point]| crossings(p, &edges, &mut Budget::new(u64::MAX)).unwrap();
+        assert_eq!(count(&p), 0);
+        let before = p.clone();
+        let mut held = p.clone();
+        pull_tail(&mut held, &edges, &boxes, &mut Budget::new(0));
+        assert_eq!(held, before, "no budget, no move");
+        pull_tail(&mut p, &edges, &boxes, &mut Budget::unlimited());
+        assert_eq!(&p[..37], &before[..37], "only the far node moves");
+        assert!(p[37][0] < 500.0, "pulled in: {:?}", p[37]);
+        assert_eq!(count(&p), 0, "no new crossing: {:?}", p[37]);
     }
 
     #[test]

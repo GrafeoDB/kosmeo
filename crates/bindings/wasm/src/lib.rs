@@ -6,13 +6,13 @@
 //! loads the plain-JavaScript build of the same engine (planned, design section 13).
 //!
 //! The preset is named on every `Layout`; `"kosmeo"` is the library's default and `"classic"` has parameters
-//! similar to forceatlas2. A 3D name such as `"ball"` is an alias for its 2D preset in 3D.
+//! the classic force-directed look. A 3D name such as `"ball"` is an alias for its 2D preset in 3D.
 //!
 //! ```js
 //! import init, { Layout } from "kosmeo";
 //! await init();
 //! const options = new Options();
-//! options.preset = "spectral";
+//! options.preset = "kosmeo";
 //! const run = new Layout(3, new Uint32Array([0, 1, 1, 2]), options);
 //! while (!run.step(100)) postMessage(run.positions());
 //! const { positions, missed } = run.result(); // projected: the positions to keep
@@ -26,8 +26,8 @@
 use std::fmt::Write as _;
 
 use kosmeo::{
-    Atlas, Chosen, Dimensions, Engine, Field, GraphInput, HiddenType, Hide, LayoutError,
-    LayoutOptions, Switch, WorkBudget,
+    Chosen, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
+    LayoutOptions, Preset, Switch, Term, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -43,6 +43,8 @@ extern "C" {
     fn reflect_set(target: &JsValue, key: &JsValue, value: &JsValue) -> bool;
     #[wasm_bindgen(js_namespace = Uint32Array, js_name = from)]
     fn uint32_array(values: &[u32]) -> JsValue;
+    #[wasm_bindgen(js_namespace = Object, js_name = keys)]
+    fn object_keys(target: &JsValue) -> Vec<String>;
 }
 
 /// What the constructor throws: a JavaScript `Error` named `"KosmeoError"`, its message the Rust error's, with `code`
@@ -78,7 +80,62 @@ impl KosmeoError {
 
 impl From<LayoutError> for KosmeoError {
     fn from(error: LayoutError) -> Self {
-        Self::new(error.code(), &error.to_string(), &error.fields())
+        let message = match error {
+            LayoutError::EngineNotEnabled { layout, feature } => {
+                format!(
+                    "the {layout} layout is drawn by {}; this is {ENTRY}",
+                    entries_with(feature)
+                )
+            }
+            _ => error.to_string(),
+        };
+        Self::new(error.code(), &message, &error.fields())
+    }
+}
+
+/// This build's entry in the npm package, from the engines it was built with (build-wasm builds each entry with its
+/// own features: `kosmeo/energy` with energy and multilevel).
+const ENTRY: &str = if cfg!(all(
+    feature = "energy",
+    feature = "multilevel",
+    feature = "layered"
+)) {
+    "kosmeo"
+} else if cfg!(feature = "energy") {
+    "kosmeo/energy"
+} else if cfg!(feature = "layered") {
+    "kosmeo/layered"
+} else {
+    "kosmeo/force"
+};
+
+/// The package entries built with a feature of kosmeo.
+fn entries_with(feature: &str) -> &'static str {
+    match feature {
+        "energy" => "kosmeo/energy (or kosmeo, every engine)",
+        "multilevel" => "kosmeo/force, kosmeo/energy (or kosmeo, every engine)",
+        _ => "kosmeo/layered (or kosmeo, every engine)",
+    }
+}
+
+/// The feature of kosmeo whose engine draws `preset`, and whether this build has it.
+fn engine_feature(preset: Preset) -> (&'static str, bool) {
+    match preset.engine() {
+        EngineKind::Energy => ("energy", cfg!(feature = "energy")),
+        EngineKind::Multilevel => ("multilevel", cfg!(feature = "multilevel")),
+        EngineKind::Layered | EngineKind::Composite => ("layered", cfg!(feature = "layered")),
+    }
+}
+
+/// `EngineNotEnabled` for a preset this build doesn't draw.
+fn drawn(preset: Preset) -> Result<(), KosmeoError> {
+    match engine_feature(preset) {
+        (_, true) => Ok(()),
+        (feature, false) => Err(LayoutError::EngineNotEnabled {
+            layout: preset.name(),
+            feature,
+        }
+        .into()),
     }
 }
 
@@ -114,8 +171,11 @@ fn camel(name: &str) -> String {
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// The preset or its 3D name; `"kosmeo"` when unset.
+    /// The preset or its 3D name; `"kosmeo"` when unset, or the `engine`'s neutral preset.
     pub preset: Option<String>,
+    /// `"energy"`, `"force"` or `"layered"`: without `preset`, the engine with its neutral settings (`kosmeo`,
+    /// `classic`, `layered`); with one, it must be the preset's engine (`InvalidOption` otherwise).
+    pub engine: Option<String>,
     /// The seed; 7 when unset.
     pub seed: Option<u32>,
     /// Each node's caption `[width, height]`, flat.
@@ -125,7 +185,7 @@ pub struct Options {
     /// The ideal edge length, the unit of `size` and `captions`; 55 when unset.
     #[wasm_bindgen(js_name = edgeLength)]
     pub edge_length: Option<f32>,
-    /// 0 to 1: 1 the tightest area with room, 0 the loosest.
+    /// 0 to 1: 1 the tightest area with room, 0 about nine times it, on every engine.
     pub compactness: Option<f32>,
     /// `"fast"` or `"smooth"`; the preset's when unset.
     pub motion: Option<String>,
@@ -172,10 +232,17 @@ pub struct Options {
     /// has a previous position exactly still and places only the others. Frames show the new nodes at their origin
     /// (the anchor, else their first kept neighbour, else their seed) until the relax is done.
     pub place: Option<String>,
-    /// `tree` only: `"compact"` (the default: as dot packs it, narrower on irregular trees) or `"tidy"` (parents
+    /// `tree` only: `"compact"` (the default: each node aligned with a median neighbour, rows packed, narrower on irregular trees) or `"tidy"` (parents
     /// centred, mirrored subtrees mirrored).
     #[wasm_bindgen(js_name = treeStyle)]
     pub tree_style: Option<String>,
+    /// The energy presets' start: `"preset"` (the default: the preset's own), `"auto"` (`kosmeo`'s own: below 50 nodes
+    /// the planar start, from 50 `classic`'s result, a forest the planar start keeping no move that adds a crossing;
+    /// `result().chosen.start` reports it), `"spectral"`, `"planar"` or `"pivot"`.
+    pub start: Option<String>,
+    /// `layered` and `stack`: `"auto"` (the default: `"breadth"` when more than a tenth of the edges close cycles,
+    /// else `"longest-path"`), `"longest-path"` or `"breadth"`; `result().chosen.layering` reports the one used.
+    pub layering: Option<String>,
     /// `tree` and `radial`: a node's leaves in a block of short rows under it (no nodes on edges). `"auto"` (the
     /// default) sizes it for the frame's aspect and keeps it only when it beats the drawing without blocks; `true` or
     /// `"on"` always stacks; `false` or `"off"` keeps every leaf in its row or on its ring.
@@ -184,18 +251,21 @@ pub struct Options {
     /// With leaf stacking: leaves to a block's top row; searched when unset.
     #[wasm_bindgen(js_name = blockWidth)]
     pub block_width: Option<u32>,
-    /// `tree`: a root's child subtrees wrapped into bands under it. `false` (the default for now) keeps one row;
-    /// `"auto"` sizes the bands for the frame's aspect and keeps them only when they beat the drawing without; `true`
-    /// always bands.
+    /// `tree`: a root's child subtrees wrapped into bands under it. `"auto"` (the default) sizes the bands for the
+    /// frame's aspect and keeps them only when they beat the drawing without, except past 4:1 (three times the frame's
+    /// aspect), where the tree is always banded; `true` always bands; `false` keeps one row. `result().chosen.subtreeRows`
+    /// reports the band width and why.
     #[wasm_bindgen(js_name = subtreeRows)]
     pub subtree_rows: JsValue,
     /// With subtree rows: the widest a band may be, in L; searched when unset.
     #[wasm_bindgen(js_name = bandWidth)]
     pub band_width: Option<u32>,
-    /// `"auto"` (the default): the energy presets are drawn as `"classic"` from `exactBelow` nodes; `"full"` keeps
-    /// the energy engine at any size.
+    /// `"auto"` (the default): the energy engine at any size, but `springs` is drawn as `"classic"` from `exactBelow`
+    /// nodes; `"full"` keeps `springs` too (it refuses there); `"fast"` draws the energy presets but `focus` and
+    /// `grouped` as `"classic"` from `exactBelow` nodes.
     pub detail: Option<String>,
-    /// With `detail: "auto"`: the node count from which the energy presets are drawn as `"classic"`; 1,000 when unset.
+    /// The node count from which `springs` (and with `detail: "fast"` the energy presets) are drawn as `"classic"`;
+    /// 1,000 when unset.
     #[wasm_bindgen(js_name = exactBelow)]
     pub exact_below: Option<u32>,
     /// `hide: "auto"`: the largest share of the nodes a type may hide and still be chosen; 0.5 when unset.
@@ -217,7 +287,7 @@ pub struct Options {
     /// `layered`: the most nodes the ordering swaps neighbours with equal crossings for; 1,000 when unset.
     #[wasm_bindgen(js_name = equalSwapsUpTo)]
     pub equal_swaps_up_to: Option<u32>,
-    /// `tree` compact and `layered`: the most nodes plus edges dot-style coordinates run on; 4,000 when unset.
+    /// `tree` compact and `layered`: the most nodes plus edges network-simplex coordinates run on; 4,000 when unset.
     #[wasm_bindgen(js_name = xSimplexUpTo)]
     pub x_simplex_up_to: Option<u32>,
     /// `circle`: the most nodes the ring order is sifted for; 2,000 when unset.
@@ -246,31 +316,31 @@ pub struct Options {
     /// that by communities it finds.
     pub group: Option<Vec<u32>>,
     /// `classic` only: per edge, its weight (finite, at least 0); parallel edges are drawn as one with the mean of
-    /// their weights. The other presets refuse it (`Unsupported`), so no weight is silently ignored. Python names it
-    /// `edge_weights`, as its `weights` are the energy terms' weights.
-    pub weights: Option<Vec<f32>>,
+    /// their weights. The other presets refuse it (`Unsupported`), so no weight is silently ignored.
+    #[wasm_bindgen(js_name = edgeWeights)]
+    pub edge_weights: Option<Vec<f32>>,
     /// `classic`: each edge's attraction is scaled by its weight to this power, at least 0; 1 when unset.
-    #[wasm_bindgen(js_name = edgeWeightInfluence)]
-    pub edge_weight_influence: Option<f64>,
-    /// `classic`: `"neutral"` (the default, ForceAtlas2's attraction), `"outside"` (ForceAtlas2's dissuade hubs) or
+    #[wasm_bindgen(js_name = edgeWeightPower)]
+    pub edge_weight_power: Option<f64>,
+    /// `classic`: `"neutral"` (the default, plain attraction), `"outside"` (hubs pushed outward) or
     /// `"centre"` (kosmeo's own: hubs drawn inwards).
     pub hubs: Option<String>,
-    /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards LinLog (1).
+    /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards logarithmic attraction (1).
     #[wasm_bindgen(js_name = clusterSeparation)]
     pub cluster_separation: Option<f64>,
-    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05 as graphology's `inferSettings`) or a
+    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05) or a
     /// number at least 0; `result().chosen.gravity` reports it.
     pub gravity: JsValue,
-    /// `classic`: gravity growing with distance (ForceAtlas2's strong gravity); `true` when unset.
-    #[wasm_bindgen(js_name = strongGravity)]
-    pub strong_gravity: Option<bool>,
-    /// `classic`: the smaller components packed in near the main body; `true` when unset.
-    #[wasm_bindgen(js_name = packComponents)]
-    pub pack_components: Option<bool>,
-    /// `classic`, with `packComponents`: how far outside the main body the other components sit, in edge lengths;
-    /// 1 when unset.
-    #[wasm_bindgen(js_name = packGap)]
-    pub pack_gap: Option<f64>,
+    /// `classic`: gravity growing with distance; `true` when unset.
+    #[wasm_bindgen(js_name = gravityGrows)]
+    pub gravity_grows: Option<bool>,
+    /// Dials from 0 to 1 per term, by term name (`{ cross: 0.8, stress: 0 }`): 0 switches the term off, 0.5 keeps the
+    /// preset's weight, 1 is ten times it. An unknown name is `UnknownTerm`, a value off 0 to 1 `DialOutOfRange`.
+    /// `result().chosen.goals` reports what the layout did with each.
+    pub dials: JsValue,
+    /// `classic`: the smaller components packed in near the main body, this far outside it in edge lengths (at
+    /// least 0); `null` leaves them where gravity holds them. 1 when unset.
+    pub pack: JsValue,
     /// `classic`: the Barnes-Hut accuracy, tested per leaf, at least 0 (0 sums every pair); 0.9 when unset.
     pub theta: Option<f64>,
     /// The type to put on a lower layer (2.5D): `null` or unset for none, `"auto"`, or `{ node?, edge? }` with type
@@ -335,6 +405,78 @@ fn gravity_of(value: &JsValue) -> Result<Option<f64>, KosmeoError> {
     })
 }
 
+/// `classic`'s packing gap from a number or `null` (no packing); unset is the default, 1.
+fn pack_of(value: &JsValue) -> Result<Option<f64>, KosmeoError> {
+    if value.is_undefined() {
+        return Ok(Some(1.0));
+    }
+    if value.is_null() {
+        return Ok(None);
+    }
+    value.as_f64().map(Some).ok_or_else(|| {
+        KosmeoError::invalid(
+            "pack",
+            "pack is a number at least 0, or null for no packing",
+        )
+    })
+}
+
+/// The options of `preset`, or of `engine`'s neutral preset without one; a preset another engine draws is refused.
+fn named(preset: Option<&str>, engine: Option<&str>) -> Result<LayoutOptions, KosmeoError> {
+    let Some(engine) = engine else {
+        return Ok(LayoutOptions::named(preset.unwrap_or("kosmeo"))?);
+    };
+    let kind = EngineKind::parse(engine)?;
+    let options = LayoutOptions::named(preset.unwrap_or(kind.neutral().name()))?;
+    if !kind.owns(options.preset) {
+        return Err(KosmeoError::invalid(
+            "engine",
+            "the preset is drawn by another engine; give one of them",
+        ));
+    }
+    Ok(options)
+}
+
+/// The dials from an object of term names to numbers; unset or `null` is none.
+fn dials_of(value: &JsValue) -> Result<Vec<(Term, f32)>, KosmeoError> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(Vec::new());
+    }
+    let wrong = || {
+        KosmeoError::invalid(
+            "dials",
+            "dials is an object of term names to numbers from 0 to 1",
+        )
+    };
+    if !value.is_object() {
+        return Err(wrong());
+    }
+    object_keys(value)
+        .iter()
+        .map(|name| {
+            let term: Term = name.parse()?;
+            let dial = reflect_get(value, &JsValue::from_str(name))
+                .ok()
+                .and_then(|v| v.as_f64())
+                .ok_or_else(wrong)?;
+            // Checked before narrowing, so a dial just past 1 is not rounded into range
+            if !(0.0..=1.0).contains(&dial) {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "reported only; the value is refused"
+                )]
+                return Err(LayoutError::DialOutOfRange {
+                    term: term.name(),
+                    value: dial as f32,
+                }
+                .into());
+            }
+            #[allow(clippy::cast_possible_truncation, reason = "a dial is 0 to 1")]
+            Ok((term, dial as f32))
+        })
+        .collect()
+}
+
 /// An auto switch from `true`, `false`, `"auto"`, `"on"` or `"off"`; unset is `"auto"`.
 fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoError> {
     if value.is_undefined() || value.is_null() {
@@ -352,16 +494,19 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
     Ok(Switch::parse(option, &text)?)
 }
 
-/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth } | null, hide: { relayout, reason } | null,
+/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { relayout, reason } | null,
 /// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
-/// gravity: { value, auto } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
+/// gravity: { value, auto } | null, start: { name, area, reason } | null, stopped: { early, fraction } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
 fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let leaf = chosen
         .block_width
         .map_or("null".to_owned(), |w| format!("{{\"blockWidth\":{w}}}"));
-    let bands = chosen
-        .band_width
-        .map_or("null".to_owned(), |w| format!("{{\"bandWidth\":{w}}}"));
+    let bands = chosen.band_width.map_or("null".to_owned(), |w| {
+        format!(
+            "{{\"bandWidth\":{w},\"reason\":{}}}",
+            quoted(chosen.band_reason.unwrap_or("auto"))
+        )
+    });
     let hide = match chosen.hide_relayout {
         _ if !hidden => "null".to_owned(),
         Some(relayout) => format!("{{\"relayout\":{relayout},\"reason\":{}}}", quoted(reason)),
@@ -379,6 +524,7 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
         .map_or("null".to_owned(), |direction| {
             format!("{{\"direction\":{}}}", quoted(direction))
         });
+    let layering = chosen.layering.map_or("null".to_owned(), quoted);
     let focus = chosen.focus_node.map_or("null".to_owned(), |node| {
         format!(
             "{{\"node\":{node},\"rings\":{}}}",
@@ -407,11 +553,95 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
     let gravity = chosen.gravity.map_or("null".to_owned(), |used| {
         format!("{{\"value\":{},\"auto\":{}}}", used.value, used.auto)
     });
+    let stopped = chosen.stopped.map_or("null".to_owned(), |fraction| {
+        format!("{{\"early\":true,\"fraction\":{fraction}}}")
+    });
+    let start = chosen.start.map_or("null".to_owned(), |name| {
+        format!(
+            "{{\"name\":{},\"area\":{},\"reason\":{}}}",
+            quoted(name),
+            chosen.area.map_or("null".to_owned(), quoted),
+            chosen.start_reason.map_or("null".to_owned(), quoted)
+        )
+    });
+    let names = |list: &[&str]| list.iter().map(|g| quoted(g)).collect::<Vec<_>>().join(",");
+    let goals = format!(
+        "{{\"honoured\":[{}],\"fixed\":[{}],\"ignored\":[{}]}}",
+        names(&chosen.goals.honoured),
+        names(&chosen.goals.fixed),
+        names(&chosen.goals.ignored)
+    );
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals}}}",
         quoted(chosen.engine),
         quoted(chosen.place)
     )
+}
+
+/// A preset's goals, every term then `compactness`: `{ goal, value, status }`, `value` the preset's own weight or
+/// compactness (weights `null` off the energy presets), `status` `"honoured"`, `"fixed"` or `"ignored"`. The name may be a 3D
+/// name (`ball`), which implies `dimensions` 3; `dimensions` defaults to the name's.
+///
+/// # Errors
+///
+/// `UnknownPreset` for an unknown name, `InvalidOption` for `dimensions` other than 2 or 3, `Unsupported` for a preset
+/// that refuses the dimensions, `EngineNotEnabled` for a preset of an engine this entry doesn't hold.
+#[wasm_bindgen(js_name = presetDials)]
+pub fn preset_dials(name: &str, dimensions: Option<u32>) -> Result<JsValue, KosmeoError> {
+    let defaults = LayoutOptions::named(name)?;
+    drawn(defaults.preset)?;
+    let dimensions = match dimensions {
+        None => defaults.dimensions,
+        Some(2) => Dimensions::Two,
+        Some(3) => Dimensions::Three,
+        Some(_) => return Err(KosmeoError::invalid("dimensions", "dimensions is 2 or 3")),
+    };
+    let dials = kosmeo::preset_dials(defaults.preset, dimensions)?;
+    let items: Vec<String> = dials
+        .iter()
+        .map(|d| {
+            let value = d.value.map_or("null".to_owned(), |v| v.to_string());
+            format!(
+                "{{\"goal\":{},\"value\":{value},\"status\":{}}}",
+                quoted(d.goal),
+                quoted(d.status.name())
+            )
+        })
+        .collect();
+    Ok(json_parse(&format!("[{}]", items.join(","))))
+}
+
+/// The name a layout goes by in these dimensions, from its 2D or its 3D name: `layoutName("tree", 3)` is `"cone"`,
+/// `layoutName("cone", 2)` is `"tree"`; a layout without a 3D name keeps its name.
+///
+/// # Errors
+///
+/// `UnknownPreset` for an unknown name, `InvalidOption` for `dimensions` other than 2 or 3, `EngineNotEnabled` for a
+/// preset of an engine this entry doesn't hold.
+#[wasm_bindgen(js_name = layoutName)]
+pub fn layout_name(name: &str, dimensions: u32) -> Result<String, KosmeoError> {
+    let dimensions = match dimensions {
+        2 => Dimensions::Two,
+        3 => Dimensions::Three,
+        _ => return Err(KosmeoError::invalid("dimensions", "dimensions is 2 or 3")),
+    };
+    let preset = Preset::parse(name)?.0;
+    drawn(preset)?;
+    Ok(preset.name_in(dimensions).to_owned())
+}
+
+/// Every preset this entry draws as `{ name, name3d }`, `name3d` its 3D name or `null` where it keeps its name in 3D.
+#[wasm_bindgen(js_name = presetNames)]
+pub fn preset_names() -> JsValue {
+    let items: Vec<String> = Preset::ALL
+        .iter()
+        .filter(|&&p| engine_feature(p).1)
+        .map(|p| {
+            let name3d = p.name_3d().map_or("null".to_owned(), quoted);
+            format!("{{\"name\":{},\"name3d\":{name3d}}}", quoted(p.name()))
+        })
+        .collect();
+    json_parse(&format!("[{}]", items.join(",")))
 }
 
 /// `hide` as the engine takes it: the names resolved through `types`.
@@ -546,10 +776,10 @@ impl Layout {
             node_type: given.node_type,
             edge_type: given.edge_type,
             group: given.group,
-            weight: given.weights,
+            edge_weights: given.edge_weights,
             ..GraphInput::new(node_count, edges.as_chunks::<2>().0.to_vec())
         };
-        let defaults = LayoutOptions::named(given.preset.as_deref().unwrap_or("kosmeo"))?;
+        let defaults = named(given.preset.as_deref(), given.engine.as_deref())?;
         let dimensions = match given.dimensions {
             None => defaults.dimensions,
             Some(2) => Dimensions::Two,
@@ -590,29 +820,23 @@ impl Layout {
             project: given.project.unwrap_or(defaults.project),
             push_cap: given.push_cap,
             measures: given.measures,
-            atlas: Atlas {
-                hubs: given
-                    .hubs
-                    .as_deref()
-                    .map(str::parse)
-                    .transpose()?
-                    .unwrap_or(defaults.atlas.hubs),
-                cluster_separation: given
-                    .cluster_separation
-                    .unwrap_or(defaults.atlas.cluster_separation),
-                gravity: gravity_of(&given.gravity)?,
-                strong_gravity: given
-                    .strong_gravity
-                    .unwrap_or(defaults.atlas.strong_gravity),
-                edge_weight_influence: given
-                    .edge_weight_influence
-                    .unwrap_or(defaults.atlas.edge_weight_influence),
-                pack_components: given
-                    .pack_components
-                    .unwrap_or(defaults.atlas.pack_components),
-                pack_gap: given.pack_gap.unwrap_or(defaults.atlas.pack_gap),
-                theta: given.theta.unwrap_or(defaults.atlas.theta),
-            },
+            hubs: given
+                .hubs
+                .as_deref()
+                .map(str::parse)
+                .transpose()?
+                .unwrap_or(defaults.hubs),
+            cluster_separation: given
+                .cluster_separation
+                .unwrap_or(defaults.cluster_separation),
+            gravity: gravity_of(&given.gravity)?,
+            gravity_grows: given.gravity_grows.unwrap_or(defaults.gravity_grows),
+            edge_weight_power: given
+                .edge_weight_power
+                .unwrap_or(defaults.edge_weight_power),
+            pack: pack_of(&given.pack)?,
+            dials: dials_of(&given.dials)?,
+            theta: given.theta.unwrap_or(defaults.theta),
             previous: given.previous,
             pinned: given
                 .pinned
@@ -636,6 +860,16 @@ impl Layout {
                 .map(str::parse)
                 .transpose()?
                 .unwrap_or(defaults.tree_style),
+            start: match given.start.as_deref() {
+                Some(name) => name.parse()?,
+                None => defaults.start,
+            },
+            layering: given
+                .layering
+                .as_deref()
+                .map(str::parse)
+                .transpose()?
+                .unwrap_or(defaults.layering),
             dimensions,
             hide,
             leaf_stacking: if given.leaf_stacking.is_undefined() || given.leaf_stacking.is_null() {
@@ -733,11 +967,8 @@ impl Layout {
     }
 
     /// The engine that runs the layout, as `result().chosen.engine` names it: `"energy"` (`step(1)` is one annealing
-    /// move), `"multilevel"` (`step(1)` is one force iteration) or `"layered"` (placed at create).
-    #[wasm_bindgen(
-        getter,
-        unchecked_return_type = "\"energy\" | \"multilevel\" | \"layered\""
-    )]
+    /// move), `"force"` (`step(1)` is one force iteration) or `"layered"` (placed at create).
+    #[wasm_bindgen(getter, unchecked_return_type = "\"energy\" | \"force\" | \"layered\"")]
     pub fn engine(&self) -> String {
         self.engine.to_owned()
     }
@@ -746,6 +977,16 @@ impl Layout {
     pub fn step(&mut self, n: u32) -> bool {
         self.done = self.run.step(n).done;
         self.done
+    }
+
+    /// Ends the run where it stands, for a caller that stops it early (on its own clock, say): the run takes its last
+    /// scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done, and
+    /// `result().chosen.stopped` reports `{ early: true, fraction }`. From 50 nodes `kosmeo` returns its `classic`
+    /// start instead when that crosses less. A run nobody stops gives the same bytes on every machine; a stopped one
+    /// depends on when it was stopped. On a done run it does nothing.
+    pub fn finish(&mut self) {
+        self.run.finish();
+        self.done = self.run.step(0).done;
     }
 
     /// How far the run is: `{ fraction, iterations, expectedIterations, level, levels }`. `fraction` climbs from 0 to
@@ -862,8 +1103,8 @@ pub struct Finished {
     /// the high corner.
     #[wasm_bindgen(js_name = groupBounds)]
     pub group_bounds: Vec<f32>,
-    /// The preset that drew the layout: the one asked for, or the one it was routed to (an energy preset from
-    /// 1,000 nodes is drawn as `"classic"`).
+    /// The preset that drew the layout: the one asked for, or the one it was routed to (`springs` from `exactBelow`
+    /// nodes, and with `detail: "fast"` the other energy presets but `focus` and `grouped`, are drawn as `"classic"`).
     #[wasm_bindgen(js_name = drawnAs)]
     pub drawn_as: String,
     /// Why it was drawn as another preset; empty when it wasn't.
@@ -909,15 +1150,54 @@ impl Finished {
     }
 
     /// What the automatic settings chose, to read or to pin for a reproducible run: `{ engine: "energy" |
-    /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth } |
+    /// "force" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth, reason: "wide" | "auto" | "on" } |
     /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
-    /// units, planned, auto, cut } | null, gravity: { value, auto } | null }`. Each part is set by the layouts it
-    /// applies to; `budget` by the iterative ones: the units spent (exact), the units planned, whether the budget was
-    /// `"auto"`, and whether the budget, not convergence, ended the run; `gravity` by `classic`: the gravity it ran
-    /// with and whether it was `"auto"`.
+    /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null,
+    /// layering: "longest-path" | "breadth" | null, stopped: { early, fraction } | null, goals: { honoured, fixed,
+    /// ignored } }`.
+    /// Each part is set by the layouts it applies to; `budget` by the iterative ones: the units spent (exact), the
+    /// units planned, whether the budget was `"auto"`, and whether the budget, not convergence, ended the run;
+    /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `start` by the energy presets: the
+    /// start (`"planar"`, `"classic"`, `"pivot"`, ...), the area mode (`"schedule"`, `"one"` or `"floor"`) and, with
+    /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`); `stopped` by a run ended early with `finish()`: the
+    /// share of its planned work it ran; `layering` by `layered` and `stack`: how nodes were put on layers; `goals`
+    /// always: the goals the options set (terms with a dial or weight, then `compactness`), by what the drawing layout
+    /// does with each.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `kosmeo/entries` (entries.js, plain JavaScript) names the engine entry of every preset and 3D name as
+    /// `Preset::engine` does: `islands` runs classic 3D, but the energy crate builds it, so `kosmeo/energy` draws it.
+    #[test]
+    fn entry_of_follows_the_presets_engines() {
+        let listed: Vec<(&str, &str)> = include_str!("../entries.js")
+            .lines()
+            .filter_map(|line| {
+                let (name, entry) = line.trim().strip_suffix("\",")?.split_once(": \"")?;
+                Some((name, entry))
+            })
+            .collect();
+        let mut expected: Vec<(&str, &str)> = Preset::ALL
+            .iter()
+            .flat_map(|&p| {
+                [Some(p.name()), p.name_3d()]
+                    .into_iter()
+                    .flatten()
+                    .map(move |name| (name, p.engine().name()))
+            })
+            .collect();
+        assert_eq!(Preset::ALL.len(), 12);
+        let mut sorted = listed.clone();
+        sorted.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(sorted, expected);
     }
 }

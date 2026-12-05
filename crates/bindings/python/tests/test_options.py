@@ -1,5 +1,9 @@
 """The 0.1.0 option surface: hide, types, groups, dimensions and the extra result fields."""
 
+import json
+import re
+from pathlib import Path
+
 import kosmeo
 import pytest
 
@@ -57,9 +61,9 @@ def test_the_result_names_the_preset_that_drew_it():
     out = kosmeo.layout(4, EDGES, "tree")
     assert (out["drawn_as"], out["drawn_reason"]) == ("tree", "")
     ring = [(v, (v + 1) % 1000) for v in range(1000)]
-    routed = kosmeo.layout(1000, ring, "spectral", measures=False)
+    routed = kosmeo.layout(1000, ring, "springs", measures=False)
     assert routed["drawn_as"] == "classic" and routed["drawn_reason"]
-    assert "springs" in kosmeo.PRESETS
+    assert "springs" in kosmeo.PRESETS and len(kosmeo.PRESETS) == 12
     assert out["hide_candidates"] == [] and out["hidden_types"] == []
 
 
@@ -75,10 +79,12 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     assert tree["chosen"]["engine"] == "layered" and tree["chosen"]["leaf_stacking"] is not None
     flat = kosmeo.layout(4, EDGES, "tree", leaf_stacking=False)
     assert flat["chosen"]["leaf_stacking"] is None
-    routed = kosmeo.layout(4, EDGES, "spectral", exact_below=3)
-    assert routed["drawn_as"] == "classic" and routed["chosen"]["engine"] == "multilevel"
-    full = kosmeo.layout(4, EDGES, "spectral", exact_below=3, detail="full")
-    assert full["chosen"]["engine"] == "energy"
+    routed = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3, detail="fast")
+    assert routed["drawn_as"] == "classic" and routed["chosen"]["engine"] == "force"
+    kept = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3)
+    assert kept["drawn_as"] == "kosmeo" and kept["chosen"]["engine"] == "energy"
+    springs = kosmeo.layout(4, EDGES, "springs", exact_below=3)
+    assert springs["drawn_as"] == "classic" and springs["chosen"]["engine"] == "force"
     ring = kosmeo.layout(4, EDGES, "circle", circle_start="greedy")
     assert ring["chosen"]["circle"] == {"start": "greedy", "lift": False}
     lifted = kosmeo.layout(4, EDGES, "circle", circle_lift=True)
@@ -87,7 +93,7 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
         kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
 
 
-def test_focus_and_grouped_lay_out_below_1000_nodes_and_report_what_they_chose():
+def test_focus_and_grouped_report_what_they_chose_and_are_built_from_1000_nodes():
     focus = kosmeo.layout(4, EDGES, "focus", steps_per_node=30, exact_below=3)
     assert focus["drawn_as"] == "focus" and focus["chosen"]["engine"] == "energy"
     assert focus["chosen"]["focus"] == {"node": 2, "rings": 1}
@@ -97,10 +103,19 @@ def test_focus_and_grouped_lay_out_below_1000_nodes_and_report_what_they_chose()
     assert len(grouped["group_bounds"]) == 8 and grouped["chosen"]["focus"] is None
     ring = [(v, (v + 1) % 1000) for v in range(1000)]
     for preset in ("focus", "grouped"):
-        with pytest.raises(ValueError, match="999"):
-            kosmeo.layout(1000, ring, preset)
-        with pytest.raises(NotImplementedError, match="dimensions"):
-            kosmeo.layout(4, EDGES, preset, dimensions=3)
+        built = kosmeo.layout(1000, ring, preset)
+        assert built["drawn_as"] == preset and "from 1,000 nodes" in built["drawn_reason"]
+    # In 3D they are drawn by their 3D forms
+    assert kosmeo.layout(4, EDGES, "focus", dimensions=3)["drawn_as"] == "orbit"
+    assert kosmeo.layout(4, EDGES, "grouped", dimensions=3)["drawn_as"] == "islands"
+
+
+def test_layout_name_maps_between_the_2d_and_3d_names():
+    assert kosmeo.layout_name("tree", 3) == "cone"
+    assert kosmeo.layout_name("cone", 2) == "tree"
+    assert kosmeo.layout_name("kosmeo", 3) == "kosmeo"
+    with pytest.raises(ValueError, match="dimensions"):
+        kosmeo.layout_name("tree", 4)
 
 
 def coded(raised):
@@ -112,17 +127,23 @@ def coded(raised):
 def test_errors_carry_a_code_and_their_values():
     ring = [(v, (v + 1) % 1000) for v in range(1000)]
     with pytest.raises(ValueError) as too_large:
-        kosmeo.layout(1000, ring, "focus")
-    assert coded(too_large) == ("TooLarge", {"layout": "focus", "limit": 999, "node_count": 1000})
+        kosmeo.layout(1000, ring, "springs", detail="full")
+    assert coded(too_large) == ("TooLarge", {"layout": "springs", "limit": 999, "node_count": 1000})
     with pytest.raises(NotImplementedError) as unsupported:
-        kosmeo.layout(4, EDGES, "focus", dimensions=3)
-    assert coded(unsupported) == ("Unsupported", {"option": "dimensions", "layout": "focus"})
+        kosmeo.layout(4, EDGES, "stress", dimensions=3, frame=(300, 200))
+    assert coded(unsupported) == ("Unsupported", {"option": "frame", "layout": "stress"})
     with pytest.raises(ValueError) as unknown:
         kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
     assert coded(unknown) == ("UnknownName", {"option": "hide_relayout", "name": "sometimes"})
     with pytest.raises(ValueError) as invalid:
         kosmeo.layout(4, EDGES, "classic", hide_relayout=3)
     assert coded(invalid) == ("InvalidOption", {"option": "hide_relayout"})
+    with pytest.raises(ValueError, match="use kosmeo with compactness 1") as removed:
+        kosmeo.layout(4, EDGES, "tight")
+    assert coded(removed) == ("UnknownPreset", {"name": "tight"})
+    for name in ("spectral", "compact", "smooth"):
+        with pytest.raises(ValueError, match=f"recipes/{name}.json"):
+            kosmeo.layout(4, EDGES, name)
     with pytest.raises(ValueError) as out_of_range:
         kosmeo.layout(4, EDGES, "focus", main_node=19)
     code, detail = coded(out_of_range)
@@ -222,7 +243,7 @@ def test_place_new_with_hide_keeps_the_hidden_nodes_and_reports_no_relayout():
     assert out["hidden"]["type"] == "B"
 
 
-def test_forceatlas2_options_on_classic_and_their_refusals():
+def test_classic_force_options_and_their_refusals():
     ring = [(v, (v + 1) % 40) for v in range(40)] + [(0, 20), (5, 25)]
     plain = kosmeo.layout(40, ring, "classic")
     assert plain["chosen"]["gravity"] == {"value": 0.05, "auto": True}
@@ -233,7 +254,7 @@ def test_forceatlas2_options_on_classic_and_their_refusals():
         ("hubs", "outside"),
         ("cluster_separation", 1.0),
         ("gravity", 0.5),
-        ("strong_gravity", False),
+        ("gravity_grows", False),
         ("theta", 0.5),
     ]:
         out = kosmeo.layout(40, ring, "classic", **{option: value})
@@ -245,18 +266,18 @@ def test_forceatlas2_options_on_classic_and_their_refusals():
     assert kosmeo.layout(4, EDGES, "tree")["chosen"]["gravity"] is None
     with pytest.raises(NotImplementedError) as off_classic:
         kosmeo.layout(4, EDGES, "kosmeo", edge_weights=[1.0] * 4)
-    assert coded(off_classic) == ("Unsupported", {"option": "weight", "layout": "kosmeo"})
+    assert coded(off_classic) == ("Unsupported", {"option": "edge_weights", "layout": "kosmeo"})
     for option, value in [
         ("edge_weights", [1.0, -1.0, 1.0, 1.0]),
         ("cluster_separation", 2.0),
         ("gravity", -1.0),
-        ("edge_weight_influence", float("nan")),
-        ("pack_gap", float("inf")),
+        ("edge_weight_power", float("nan")),
+        ("pack", float("inf")),
         ("theta", -0.5),
     ]:
         with pytest.raises(ValueError) as refused:
             kosmeo.layout(4, EDGES, "classic", **{option: value})
-        expected = "weight" if option == "edge_weights" else option
+        expected = option
         assert (coded(refused)[0], coded(refused)[1]["option"]) == ("OptionOutOfRange", expected), (
             option
         )
@@ -306,3 +327,89 @@ def test_an_unknown_start_is_an_unknown_name():
     with pytest.raises(ValueError) as raised:
         kosmeo.layout(3, [(0, 1)], "classic", start="random")
     assert coded(raised) == ("UnknownName", {"option": "start", "name": "random"})
+
+
+def test_chosen_goals_and_preset_dials():
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    goals = kosmeo.layout(
+        30, ring, "kosmeo", dials={"cross": 0.8, "stress": 0.0}, exact_below=10, detail="fast"
+    )["chosen"]["goals"]
+    # Routed to classic: crossings go unapplied, a goal switched off counts as honoured
+    assert goals == {"honoured": ["stress"], "fixed": [], "ignored": ["cross"]}
+    assert kosmeo.layout(30, ring, "tree")["chosen"]["goals"] == {
+        "honoured": [],
+        "fixed": [],
+        "ignored": [],
+    }
+    dials = kosmeo.preset_dials("kosmeo")
+    assert [d["goal"] for d in dials][-1] == "compactness" and len(dials) == 18
+    assert all(
+        d["value"] is not None and d["status"] == "honoured" for d in dials if d["goal"] == "cross"
+    )
+    assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("cone")}["node"] == "fixed"
+    assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("stress", dimensions=3)}[
+        "cross"
+    ] == "ignored"
+    with pytest.raises(ValueError):
+        kosmeo.preset_dials("nope")
+
+
+def test_engine_picks_a_neutral_preset_and_must_own_the_preset():
+    ring = [(v, (v + 1) % 12) for v in range(12)]
+    for engine, preset in [("energy", "kosmeo"), ("force", "classic"), ("layered", "layered")]:
+        out = kosmeo.layout(12, ring, engine=engine, steps_per_node=5)
+        assert (out["drawn_as"], out["chosen"]["engine"]) == (preset, engine)
+    assert kosmeo.layout(12, ring, "circle", engine="layered")["drawn_as"] == "circle"
+    with pytest.raises(ValueError) as mismatch:
+        kosmeo.layout(12, ring, "kosmeo", engine="force")
+    assert coded(mismatch) == ("InvalidOption", {"option": "engine"})
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(12, ring, engine="multilevel")
+    assert coded(unknown) == ("UnknownName", {"option": "engine", "name": "multilevel"})
+
+
+def test_a_tree_past_four_to_one_is_banded_and_says_why():
+    broom = [(0, k) for k in range(1, 11)] + [
+        (k, 11 + 3 * (k - 1) + j) for k in range(1, 11) for j in range(3)
+    ]
+    banded = kosmeo.layout(41, broom, "tree", leaf_stacking=False)["chosen"]["subtree_rows"]
+    assert banded["reason"] == "wide" and banded["band_width"] > 0
+    assert (
+        kosmeo.layout(41, broom, "tree", leaf_stacking=False, subtree_rows=False)["chosen"][
+            "subtree_rows"
+        ]
+        is None
+    )
+
+
+RECIPES = sorted((Path(__file__).parents[4] / "recipes").glob("*.json"))
+
+
+@pytest.mark.parametrize("path", RECIPES, ids=lambda p: p.stem)
+def test_a_recipes_options_pass_in_snake_case(path):
+    recipe = json.loads(path.read_text(encoding="utf-8"))
+    options = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).lower(): v for k, v in recipe["options"].items()}
+    out = kosmeo.layout(4, EDGES, recipe["preset"], **options)
+    assert len(out["positions"]) == 4
+
+
+def test_the_recipes_are_found():
+    assert len(RECIPES) >= 17
+
+
+def test_the_energy_start_is_reported_and_auto_picks_by_size():
+    ring = [(v, (v + 1) % 40) for v in range(40)] + [(0, 20), (5, 25)]
+    small = kosmeo.layout(40, ring, "kosmeo")["chosen"]["start"]
+    assert small == {"name": "planar", "area": "one", "reason": "size"}
+    big = [(v, (v + 1) % 60) for v in range(60)] + [(0, 30), (7, 40)]
+    assert kosmeo.layout(60, big, "kosmeo", start="auto")["chosen"]["start"] == {
+        "name": "classic",
+        "area": "floor",
+        "reason": "size",
+    }
+    pinned = kosmeo.layout(40, ring, "kosmeo", start="pivot")["chosen"]["start"]
+    assert pinned == {"name": "pivot", "area": "schedule", "reason": None}
+    assert kosmeo.layout(4, EDGES, "tree")["chosen"]["start"] is None
+    assert kosmeo.layout(4, EDGES, "tree")["chosen"]["stopped"] is None
+    fast = kosmeo.layout(40, ring, "kosmeo", detail="fast", exact_below=10)
+    assert fast["chosen"]["engine"] == "force"

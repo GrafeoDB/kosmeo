@@ -357,6 +357,28 @@ for (const sliceMs of [Number.NaN, Number.POSITIVE_INFINITY]) {
     }
   })();
   expect("f. control throws InvalidState once the run is freed", after?.code === "InvalidState");
+  // A control that refuses `drag` fails the run before any step: the run is still freed, and `release` still closed
+  const fixed: any = Object.defineProperty({}, "drag", { value: null, enumerable: true });
+  const freedBefore = freed.size;
+  const refusal = await runLayout(n, edges, options("classic"), { control: fixed }).then(
+    () => null,
+    (error: any) => error,
+  );
+  const released = (() => {
+    try {
+      fixed.release(5, true);
+      return null;
+    } catch (error) {
+      return error;
+    }
+  })();
+  expect(
+    "f. a control that refuses drag rejects the run, frees it, and still closes release",
+    refusal instanceof TypeError &&
+      freed.size === freedBefore + 1 &&
+      [...freed].every((run) => run.__wbg_ptr === 0) &&
+      released?.code === "InvalidState",
+  );
   expect("f. every run freed", live() === 0);
 }
 

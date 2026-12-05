@@ -7,8 +7,8 @@
     "sample": {
       "crossings": 112,
       "overlaps": 0,
-      "nodeEdge": 12,
-      "hash": "d38e761c4602a6a6"
+      "nodeEdge": 11,
+      "hash": "5b0553df6a3f3a4f"
     },
     "karate": {
       "crossings": 237,

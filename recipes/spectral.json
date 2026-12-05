@@ -12,10 +12,10 @@
   },
   "measured": {
     "sample": {
-      "crossings": 12,
+      "crossings": 16,
       "overlaps": 0,
       "nodeEdge": 0,
-      "hash": "30f09cd83268e5fe"
+      "hash": "0b7f8537e657b8f3"
     },
     "karate": {
       "crossings": 28,

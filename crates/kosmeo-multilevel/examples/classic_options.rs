@@ -1,4 +1,4 @@
-//! The FA2 gate for `classic`'s ForceAtlas2 options: each option at its default and at one or two other values, on
+//! The gate for `classic`'s force options: each option at its default and at one or two other values, on
 //! the shared ladder's 1,000 / 4,000 and 9,001 / 36,004 graphs (docs/test-graphs.md), both families, 5 seeds, drawn
 //! as graph-ui draws them: radius min(14, 5 + 1.5 sqrt(degree)) px, no captions, fitted to a 1440 by 900 stage. Each
 //! measure is the median over the seeds, defined as graph-ui's ladder (tests/e2e/ladder.spec.ts) defines it:
@@ -7,11 +7,11 @@
 //! the minor principal spread over the major. Time is native, create to `result()`.
 //!
 //! ```text
-//! cargo run --release -p kosmeo-multilevel --example fa2_options [-- --fa2 FILE] [--seeds 5] [--only 1000]
+//! cargo run --release -p kosmeo-multilevel --example classic_options [-- --reference FILE] [--seeds 5] [--only 1000]
 //! ```
 //!
-//! `--fa2 FILE` adds graph-ui's ForceAtlas2 medians from its `ladder-fa2-reference.json` above each block; rows from
-//! 5,000 nodes up ran to FA2's 3 s cap.
+//! `--reference FILE` adds graph-ui's reference medians from its `ladder-ref.json` (in `.claude/ref`) above each block; rows from
+//! 5,000 nodes up ran to the reference's 3 s cap.
 
 use std::time::Instant;
 
@@ -102,7 +102,7 @@ fn median(mut values: Vec<f64>) -> f64 {
     }
 }
 
-/// graph-ui's ForceAtlas2 medians for `family` at `size` ("1,000 / 4,000"): crossings, overlaps, hits, stress,
+/// graph-ui's reference medians for `family` at `size` ("1,000 / 4,000"): crossings, overlaps, hits, stress,
 /// aspect and ms, read from its reference file without a JSON library (the file is flat and machine-written).
 fn reference(text: &str, family: &str, size: &str) -> Option<[f64; 6]> {
     let row = text.split("\"family\"").skip(1).find(|row| {
@@ -138,37 +138,25 @@ fn rows() -> Vec<Row> {
         ("default", |_| {}, false),
         ("weights (influence 1)", |_| {}, true),
         (
-            "weights, edgeWeightInfluence 2",
-            |o| o.atlas.edge_weight_influence = 2.0,
+            "weights, edgeWeightPower 2",
+            |o| o.edge_weight_power = 2.0,
             true,
         ),
-        ("hubs outside", |o| o.atlas.hubs = Hubs::Outside, false),
-        ("hubs centre", |o| o.atlas.hubs = Hubs::Centre, false),
+        ("hubs outside", |o| o.hubs = Hubs::Outside, false),
+        ("hubs centre", |o| o.hubs = Hubs::Centre, false),
         (
             "clusterSeparation 0.5",
-            |o| o.atlas.cluster_separation = 0.5,
+            |o| o.cluster_separation = 0.5,
             false,
         ),
-        (
-            "clusterSeparation 1",
-            |o| o.atlas.cluster_separation = 1.0,
-            false,
-        ),
-        ("gravity 1", |o| o.atlas.gravity = Some(1.0), false),
-        ("gravity 0.005", |o| o.atlas.gravity = Some(0.005), false),
-        (
-            "strongGravity false",
-            |o| o.atlas.strong_gravity = false,
-            false,
-        ),
-        (
-            "packComponents false",
-            |o| o.atlas.pack_components = false,
-            false,
-        ),
-        ("packGap 3", |o| o.atlas.pack_gap = 3.0, false),
-        ("theta 0.5", |o| o.atlas.theta = 0.5, false),
-        ("theta 1.2", |o| o.atlas.theta = 1.2, false),
+        ("clusterSeparation 1", |o| o.cluster_separation = 1.0, false),
+        ("gravity 1", |o| o.gravity = Some(1.0), false),
+        ("gravity 0.005", |o| o.gravity = Some(0.005), false),
+        ("gravityGrows false", |o| o.gravity_grows = false, false),
+        ("pack null", |o| o.pack = None, false),
+        ("pack 3", |o| o.pack = Some(3.0), false),
+        ("theta 0.5", |o| o.theta = 0.5, false),
+        ("theta 1.2", |o| o.theta = 1.2, false),
         ("pushCap 0.5", |o| o.push_cap = Some(0.5), false),
     ]
 }
@@ -192,7 +180,7 @@ fn main() {
             .filter(|n| [1_000, 9_001].contains(n))
             .expect("--only takes 1000 or 9001")
     });
-    let fa2 = flag("--fa2").and_then(|path| std::fs::read_to_string(path).ok());
+    let medians = flag("--reference").and_then(|path| std::fs::read_to_string(path).ok());
     println!(
         "| row | family | nodes / edges | crossings | overlaps | hits | stress | aspect | time s |"
     );
@@ -223,17 +211,13 @@ fn main() {
             #[allow(clippy::cast_possible_truncation, reason = "radii of a few pixels")]
             let size: Vec<f32> = radius.iter().map(|&r| r as f32).collect();
             let size_label = format!("{} / {}", thousands(nodes), thousands(edges));
-            if let Some(m) = fa2
+            if let Some(m) = medians
                 .as_deref()
                 .and_then(|text| reference(text, family, &size_label))
             {
-                let note = if nodes >= 5_000 {
-                    " (FA2 cap-bound)"
-                } else {
-                    ""
-                };
+                let note = if nodes >= 5_000 { " (cap-bound)" } else { "" };
                 println!(
-                    "| FA2 3 s{note} | {family} | {size_label} | {:.0} | {:.0} | {:.0} | {:.3} | {:.2} | {:.2} browser |",
+                    "| reference 3 s{note} | {family} | {size_label} | {:.0} | {:.0} | {:.0} | {:.3} | {:.2} | {:.2} browser |",
                     m[0],
                     m[1],
                     m[2],
@@ -246,7 +230,7 @@ fn main() {
             for (name, set, weighted) in rows() {
                 let input = GraphInput {
                     size: Some(size.clone()),
-                    weight: weighted.then(|| weight.clone()),
+                    edge_weights: weighted.then(|| weight.clone()),
                     ..plain.clone()
                 };
                 let mut found: [Vec<f64>; 6] = Default::default();

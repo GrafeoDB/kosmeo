@@ -7,8 +7,20 @@ use crate::graph::Graph;
 
 /// Graphs with fewer nodes than this keep every pair (the exact mode, design section 6.3).
 pub const EXACT_BELOW: usize = 1_000;
-/// Pivots above the exact limit (Brandes and Pich's Pivot MDS uses 50 to 100).
+
+/// The most nodes the exact mode (every pair, the preset's own start) runs on, whatever `exact_below` says: its hop
+/// table grows with the square of the nodes, about 50 MB at the cap.
+pub const EXACT_CAP: u32 = 5_000;
+
+/// The most nodes `focus` and `grouped` anneal in 2D: below [`EXACT_BELOW`]. They count every crossing exactly, so a
+/// larger run would take minutes to hours; from 1,000 nodes they are built as their 3D forms are (rings placed apart,
+/// groups laid out with `classic` and placed apart), in the plane.
+pub const PLANNED_LIMIT: u32 = 999;
+/// Pivots above the exact limit (Brandes and Pich's Pivot MDS uses 50 to 100); `tuning`'s `pivots` by default.
 pub const PIVOTS: usize = 50;
+/// [`PIVOTS`] as the tuning key holds it.
+pub const PIVOTS_KEY: u32 = 50;
+const _: () = assert!(PIVOTS == PIVOTS_KEY as usize);
 
 /// The pairs stress measures, and their hop distances.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,15 +64,15 @@ fn breadth_first(graph: &Graph, source: usize, row: &mut [u16]) {
 impl Pairs {
     /// The pairs for this graph: every pair below [`EXACT_BELOW`] nodes, edges and [`PIVOTS`] pivots from there up.
     pub fn of(graph: &Graph) -> Self {
-        Self::exact_below(graph, EXACT_BELOW)
+        Self::exact_below(graph, EXACT_BELOW, PIVOTS)
     }
 
-    /// [`Pairs::of`] with `exact_below` in place of [`EXACT_BELOW`].
-    pub fn exact_below(graph: &Graph, exact_below: usize) -> Self {
+    /// [`Pairs::of`] with `exact_below` and `pivots` in place of [`EXACT_BELOW`] and [`PIVOTS`].
+    pub fn exact_below(graph: &Graph, exact_below: usize, pivots: usize) -> Self {
         if graph.node_count() < exact_below {
             Self::all(graph)
         } else {
-            Self::pivots(graph, PIVOTS)
+            Self::pivots(graph, pivots)
         }
     }
 

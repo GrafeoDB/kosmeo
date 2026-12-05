@@ -2,8 +2,8 @@
 //!
 //! The energy engine (design sections 4 to 6): every criterion of a good drawing is a weighted term of one energy,
 //! started from a planar drawing or Pivot MDS and minimised by annealing (the lab's reference) or by SGD and Adam
-//! (the interactive path). It draws the two-phase presets, `stress`, `focus` and `grouped` (below 1,000 nodes), and
-//! the 2.5D and 3D modes. You probably want the `kosmeo` crate, which picks the engine for a preset.
+//! (the interactive path). It draws the two-phase presets, `stress`, `springs`, `focus` and `grouped` (annealed below
+//! 1,000 nodes, built from there), and the 2.5D and 3D modes. You probably want the `kosmeo` crate, which picks the engine for a preset.
 //!
 //! ## Modules
 //!
@@ -19,22 +19,28 @@
 mod fixture;
 pub mod focus;
 pub mod grouped;
+mod islands;
 pub mod modes;
 pub mod optimise;
+mod orbit;
 #[cfg(test)]
 mod planned_tests;
 pub mod prepared;
 pub mod presets;
+mod restarts;
 pub mod scene;
+mod space;
 pub mod start;
 pub mod terms;
 pub mod weights;
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
-use kosmeo_core::{Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start};
+use kosmeo_core::{
+    BudgetUse, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start, WorkBudget,
+};
 
-use crate::optimise::anneal::{Annealing, Finish, RANGE, min_area};
+use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, min_area};
 use crate::prepared::Prepared;
 use crate::presets::PresetStart;
 use crate::scene::Scene;
@@ -49,7 +55,11 @@ use crate::weights::Weights;
 ///
 /// As [`create_with`], and [`LayoutError::NotImplemented`] for presets of other engines.
 pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
-    create_with(input, options, presets::settings(options.preset)?)
+    let settings = presets::settings(options.preset)?;
+    if options.restarts > 1 {
+        return Ok(Box::new(restarts::Restarts::new(input, options, settings)?));
+    }
+    create_with(input, options, settings)
 }
 
 /// [`create`] with `settings` in place of the preset's own: you can set every weight, start and constant the preset
@@ -61,24 +71,26 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
 /// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
 /// isn't a finite number of 0 or more;
-/// [`LayoutError::TooLarge`] for `focus` and `grouped`, or any preset with `settings.focus` or `settings.grouped`,
-/// from the exact limit up (1,000 nodes), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
+/// [`LayoutError::TooLarge`] for any other preset with `settings.focus` or `settings.grouped` in 2D from
+/// [`PLANNED_LIMIT`] up (`focus` and `grouped` are built there), for `springs` from the lower of `exact_below` and [`EXACT_CAP`] up (its
+/// repel term compares every pair), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
 /// source the input lacks.
 pub fn create_with(
     input: &GraphInput,
     options: &LayoutOptions,
     mut settings: presets::Settings,
 ) -> Result<Box<dyn Engine>> {
-    let layout = options.preset.name();
-    if let Some(option) = unsupported(options) {
+    let layout = options.preset.name_in(options.dimensions);
+    let space = options.dimensions == kosmeo_core::Dimensions::Three;
+    // focus and grouped count every crossing exactly, so from 1,000 nodes they are built as their 3D forms are
+    let built = matches!(options.preset, Preset::Focus | Preset::Grouped)
+        && input.node_count > PLANNED_LIMIT;
+    if let Some(option) = unsupported(options, space || built) {
         return Err(LayoutError::Unsupported { option, layout });
     }
-    // focus and grouped count every crossing exactly; above the exact limit a run would take minutes to hours, and
-    // the scale work (multilevel annealing) isn't built, so they say so instead of drawing something else
-    let planned = matches!(options.preset, Preset::Focus | Preset::Grouped)
-        || settings.focus.is_some()
-        || settings.grouped.is_some();
-    if planned && input.node_count > PLANNED_LIMIT {
+    // Focus or group settings on another preset have no built form: a run would take minutes to hours
+    let planned = settings.focus.is_some() || settings.grouped.is_some();
+    if planned && !space && !built && input.node_count > PLANNED_LIMIT {
         return Err(LayoutError::TooLarge {
             layout,
             node_count: input.node_count,
@@ -92,9 +104,18 @@ pub fn create_with(
             limit: NODE_LIMIT,
         });
     }
+    // springs repels every pair at every size, so it ends with the exact mode (5,001 nodes ran 7,973 s of steps)
+    let exact = options.exact_below.min(options.tuning.exact_cap);
+    if options.preset == Preset::Springs && input.node_count >= exact {
+        return Err(LayoutError::TooLarge {
+            layout,
+            node_count: input.node_count,
+            limit: exact.saturating_sub(1),
+        });
+    }
     if let Some(grouped) = &settings.grouped {
         // The group term divides by the region (a region of 0 makes its energy infinite or NaN), and a gap must be a
-        // distance
+        // distance; checked before the built forms too
         let out = |option, value, range| LayoutError::OptionOutOfRange {
             option,
             value,
@@ -107,8 +128,19 @@ pub fn create_with(
             return Err(out("gap", grouped.gap, "a finite number, 0 or more"));
         }
     }
-    let exact_below = options.exact_below.min(EXACT_CAP) as usize;
-    let prepared = Prepared::exact_below(input, exact_below);
+    // `orbit` is placed at create and `islands` steps `classic` runs (spec 3b, 2.7, 2.8), in 3D and as the built 2D
+    // forms; `kosmeo`, `stress` and `springs` anneal their own energy in space
+    if space || built {
+        return match options.preset {
+            Preset::Focus => orbit::create(input, options, &settings.focus.unwrap_or_default()),
+            Preset::Grouped => {
+                islands::create(input, options, &settings.grouped.unwrap_or_default())
+            }
+            _ => space::create(input, options, &settings),
+        };
+    }
+    let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
+    let prepared = Prepared::exact_below(input, exact_below, &options.tuning);
     let n = prepared.n();
     if let Some(main) = options.main_node
         && main as usize >= n
@@ -144,14 +176,49 @@ pub fn create_with(
     let edge_length = f64::from(options.edge_length);
     // A computed start, grown to the target area so the run starts at its size
     let scaled = |mut p: Vec<Point>| {
-        let target = min_area(&prepared, edge_length) * math::powf(RANGE, 1.0 - compactness);
+        let target = min_area(&prepared, edge_length)
+            * math::powf(options.tuning.area_range, 1.0 - compactness);
         let grow = (target / options.shape.area(&p).max(1e-9)).sqrt();
         for q in &mut p {
             *q = [q[0] * grow, q[1] * grow];
         }
         p
     };
-    let start: Vec<Point> = match (&options.start, settings.start, &rings, &groups) {
+    // `start: Auto`: the start and the area by the graph's size, and forests apart
+    let auto = matches!(
+        (&options.start, settings.start),
+        (Start::Auto, _) | (Start::Preset, PresetStart::Auto)
+    );
+    let pick = (auto && n >= 2 && !edgeless).then(|| {
+        if prepared.graph.is_forest() {
+            (Area::Floor, Crossings::Held, "forest")
+        } else if n < options.tuning.auto_band as usize {
+            (Area::One, Crossings::Free, "size")
+        } else {
+            (Area::Floor, Crossings::Free, "size")
+        }
+    });
+    let planar = || {
+        let centred = !matches!(
+            (&options.start, settings.start),
+            (Start::Preset, PresetStart::PlainPlanar)
+        );
+        start::planar::planar(
+            &prepared.graph,
+            &prepared.importance,
+            centred,
+            options.seed,
+            edge_length,
+        )
+    };
+    // The classic start's use of a numeric budget, which the annealing then gets less of
+    let mut bootstrap = None;
+    let (start, started): (Vec<Point>, &'static str) = match (
+        &options.start,
+        settings.start,
+        &rings,
+        &groups,
+    ) {
         (Start::Given(flat), ..) => {
             if flat.len() != 2 * n {
                 return Err(LayoutError::LengthMismatch {
@@ -161,50 +228,74 @@ pub fn create_with(
                     got: flat.len(),
                 });
             }
-            flat.as_chunks::<2>()
+            let given = flat
+                .as_chunks::<2>()
                 .0
                 .iter()
                 .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
-                .collect()
+                .collect();
+            (given, "given")
         }
         // A single node has nowhere to go but the origin
-        _ if n < 2 => vec![[0.0; 2]; n],
+        _ if n < 2 => (vec![[0.0; 2]; n], "origin"),
+        // From the band's edge up, classic's result: the force engine untangles at any size in seconds, and the floor
+        // phase refines it
+        _ if pick.is_some_and(|(area, crossings, _)| {
+            area == Area::Floor && crossings == Crossings::Free
+        }) =>
+        {
+            let classic = LayoutOptions {
+                seed: options.seed,
+                // A numeric budget bounds the whole call: classic takes a fixed share, the annealing the rest
+                budget: match options.budget {
+                    WorkBudget::Units(units) => WorkBudget::Units((units / BOOTSTRAP_SHARE).max(1)),
+                    WorkBudget::Auto => WorkBudget::Auto,
+                },
+                ..LayoutOptions::preset(Preset::Classic)
+            };
+            let mut run = kosmeo_multilevel::create(input, &classic)?;
+            while !run.step(1000).done {}
+            bootstrap = run.budget().filter(|_| classic.budget != WorkBudget::Auto);
+            let p = run
+                .result()
+                .positions
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
+                .collect();
+            (p, "classic")
+        }
+        _ if pick.is_some() => (planar(), "planar"),
         // Both are O(n + m) plus the pivot start, so they stay at any size
         (Start::Preset, PresetStart::Rings, Some((rings, _)), _) => {
-            scaled(focus::start(&prepared.graph, rings))
+            (scaled(focus::start(&prepared.graph, rings)), "rings")
         }
         (Start::Preset, PresetStart::Groups, _, Some((groups, chosen))) => {
             let pivot = start::pivot_mds::pivot_mds(&prepared.graph, options.seed);
-            scaled(grouped::start(groups, pivot, chosen))
+            (scaled(grouped::start(groups, pivot, chosen)), "groups")
         }
         // The seed spiral, grown to the target area by the run's last scale step
-        _ if edgeless => scaled(kosmeo_core::geometry::spiral(n)),
+        _ if edgeless => (scaled(kosmeo_core::geometry::spiral(n)), "spiral"),
         // The ring and group starts need their settings; without them, the pivot start
         (Start::Pivot, ..)
-        | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => {
-            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed))
-        }
+        | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => (
+            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
+            "pivot",
+        ),
         // From the exact limit up a preset's own start gives way to the pivot start (17.1); a chosen planar one stays
-        (Start::Preset, ..) if n >= exact_below => {
-            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed))
-        }
-        (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => {
-            scaled(start::spectral::spectral(&prepared.graph))
-        }
+        (Start::Preset, ..) if n >= exact_below => (
+            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
+            "pivot",
+        ),
+        (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => (
+            scaled(start::spectral::spectral(&prepared.graph)),
+            "spectral",
+        ),
         // In the lab's frame, not grown to the target: the scale steps take it there, as in the lab
-        (Start::Planar, ..)
-        | (Start::Preset, PresetStart::Planar | PresetStart::PlainPlanar, ..) => {
-            let centred = !matches!(
-                (&options.start, settings.start),
-                (Start::Preset, PresetStart::PlainPlanar)
-            );
-            start::planar::planar(
-                &prepared.graph,
-                &prepared.importance,
-                centred,
-                options.seed,
-                edge_length,
-            )
+        (Start::Planar | Start::Auto, ..)
+        | (Start::Preset, PresetStart::Auto | PresetStart::Planar | PresetStart::PlainPlanar, ..) => {
+            (planar(), "planar")
         }
     };
     let mut scene = Scene::new(prepared, start, weights, options.shape, edge_length);
@@ -212,39 +303,53 @@ pub fn create_with(
         rings.map(|(rings, chosen)| RingTerm::new(rings, chosen.weight, &scene.p, edge_length));
     scene.groups =
         groups.map(|(groups, chosen)| GroupTerm::new(groups, &chosen, &scene.p, scene.shape));
-    Ok(Box::new(Annealing::new(
-        scene,
-        compactness,
-        if edgeless { 0 } else { options.steps_per_node },
-        f64::from(options.floor_cap),
-        options.seed,
-        Finish {
-            project: options.project,
-            result_budget: options.result_budget,
-            frame: options.frame.map(|frame| frame.map(f64::from)),
-            push_cap: options.push_cap.map(f64::from),
-            measures: options.measures.unwrap_or(options.frame.is_none()),
-        },
-        match options.budget {
-            kosmeo_core::WorkBudget::Auto => None,
-            kosmeo_core::WorkBudget::Units(moves) => Some(moves),
-        },
-    )))
+    let (area, crossings, reason) = pick.map_or(
+        (Area::Schedule, Crossings::Free, None),
+        |(area, crossings, reason)| (area, crossings, Some(reason)),
+    );
+    Ok(Box::new(
+        Annealing::new(
+            scene,
+            area,
+            crossings,
+            compactness,
+            if edgeless { 0 } else { options.steps_per_node },
+            f64::from(options.floor_cap),
+            options.seed,
+            Finish {
+                project: options.project,
+                result_budget: options.result_budget,
+                frame: options.frame.map(|frame| frame.map(f64::from)),
+                push_cap: options.push_cap.map(f64::from),
+                measures: options.measures.unwrap_or(options.frame.is_none()),
+            },
+            match options.budget {
+                WorkBudget::Auto => None,
+                WorkBudget::Units(moves) => {
+                    Some(moves.saturating_sub(bootstrap.map_or(0, |b: BudgetUse| b.units)))
+                }
+            },
+        )
+        .started(started, reason)
+        .after(bootstrap),
+    ))
 }
 
-/// The most nodes `focus` and `grouped` take: below the exact limit (`pairs::EXACT_BELOW`). They count every crossing
-/// exactly, so above it a run would take minutes to hours, and the multilevel annealing that would serve larger graphs
-/// isn't built; they refuse rather than hand the graph to `classic`, which draws neither rings nor groups.
-pub const PLANNED_LIMIT: u32 = 999;
+/// Under a numeric budget, the classic start of `start: Auto` from the band's edge takes one unit in this many.
+const BOOTSTRAP_SHARE: u64 = 4;
+
+/// `start: Auto`'s band edge: below this many nodes the planar start and one phase, from it `classic`'s result and the
+/// floor phase alone (forests apart).
+pub const AUTO_BAND: u32 = kosmeo_core::options::Tuning::DEFAULT.auto_band;
+
+pub use kosmeo_core::pairs::PLANNED_LIMIT;
 
 /// The most nodes this engine takes (the top of the shared test ladder). Every pair's hop distance is kept only below
 /// `LayoutOptions::exact_below` (1,000 unless set, at most [`EXACT_CAP`]); from there up, edges plus pivots (design
 /// 17.1), so memory stays linear up to the limit.
 pub const NODE_LIMIT: u32 = 20_000;
 
-/// The most nodes the exact mode (every pair, the preset's own start) runs on, whatever `exact_below` says: its hop
-/// table grows with the square of the nodes, about 50 MB here.
-pub const EXACT_CAP: u32 = 5_000;
+pub use kosmeo_core::pairs::EXACT_CAP;
 
 /// The weights of a layout: the defaults, the preset's dials and raw weights, then the caller's dials (relative to
 /// the preset's weight) and raw weights.
@@ -253,14 +358,16 @@ fn weights(settings: &presets::Settings, options: &LayoutOptions) -> Weights {
         .dials(&settings.dials)
         .raw(&settings.weights)
         .dials(&options.dials)
-        .raw(&options.weights)
+        .raw(&options.term_weights)
 }
 
-/// The first option set that this engine doesn't honour yet.
-fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
-    use kosmeo_core::{Dimensions, Hide};
+/// The first option set that this engine doesn't honour yet. The 3D forms and the built 2D `focus` and `grouped`
+/// (`formed`) also refuse what has no meaning there (spec 3b, 2.1): a frame, a given start, a numeric budget (several
+/// runs share it, or none steps), the term weights and the plane's packing options.
+fn unsupported(options: &LayoutOptions, formed: bool) -> Option<&'static str> {
+    use kosmeo_core::{Hide, Place, Switch, WorkBudget};
+    let space = formed;
     [
-        ("dimensions", options.dimensions != Dimensions::Two),
         ("previous", options.previous.is_some()),
         ("pinned", options.pinned.is_some()),
         ("anchor", options.anchor.is_some()),
@@ -271,6 +378,19 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
         ),
         ("hide", options.hide != Hide::None),
         ("max_iterations", options.max_iterations.is_some()),
+        ("frame", space && options.frame.is_some()),
+        ("place", space && options.place == Place::New),
+        ("start", space && options.start != Start::Preset),
+        ("budget", space && options.budget != WorkBudget::Auto),
+        ("ring_weight", space && options.ring_weight.is_some()),
+        ("group_weight", space && options.group_weight.is_some()),
+        (
+            "leaf_stacking",
+            space && options.leaf_stacking == Switch::On,
+        ),
+        ("block_width", space && options.block_width.is_some()),
+        ("subtree_rows", space && options.subtree_rows == Switch::On),
+        ("band_width", space && options.band_width.is_some()),
     ]
     .into_iter()
     .find_map(|(option, set)| set.then_some(option))
@@ -279,7 +399,7 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use kosmeo_core::pairs::EXACT_BELOW;
-    use kosmeo_core::{Dimensions, Hide, Term};
+    use kosmeo_core::{Hide, Term};
 
     use super::*;
 
@@ -292,26 +412,37 @@ mod tests {
             };
             weights(&presets::settings(preset).unwrap(), &options).get(term)
         };
-        assert_eq!(dial(Preset::Compact, Term::Cross), 2680.0);
+        assert_eq!(dial(Preset::Springs, Term::Repel), 2380.0);
         // A term the preset switched off stays off; a raw weight turns it on
         assert_eq!(dial(Preset::Stress, Term::Cross), 0.0);
-        let spectral = presets::settings(Preset::Spectral).unwrap();
-        let own = weights(&spectral, &LayoutOptions::preset(Preset::Spectral));
-        assert!((dial(Preset::Spectral, Term::Cross) - own.get(Term::Cross)).abs() < 1e-6);
+        let springs = presets::settings(Preset::Springs).unwrap();
+        let own = weights(&springs, &LayoutOptions::preset(Preset::Springs));
+        assert!((dial(Preset::Springs, Term::Length) - own.get(Term::Length)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn springs_resolves_to_the_labs_spectral_springs_weights() {
+        let settings = presets::settings(Preset::Springs).unwrap();
+        assert_eq!(settings.start, presets::PresetStart::Spectral);
+        assert_eq!(settings.compactness, 0.3);
+        let w = weights(&settings, &LayoutOptions::preset(Preset::Springs));
+        assert_eq!(w.get(Term::Stress), 0.0);
+        assert!((w.get(Term::Length) - 335.0).abs() < 1e-6);
+        assert_eq!(w.get(Term::Repel), 2380.0);
+        assert_eq!(w.get(Term::Cross), 10720.0);
+        // A stress dial leaves it off; a raw stress weight turns it on
+        let dialled = LayoutOptions {
+            dials: vec![(Term::Stress, 0.5)],
+            ..LayoutOptions::preset(Preset::Springs)
+        };
+        assert_eq!(weights(&settings, &dialled).get(Term::Stress), 0.0);
     }
 
     #[test]
     fn options_this_engine_ignores_are_refused() {
         let input = GraphInput::new(2, vec![[0, 1]]);
-        let base = || LayoutOptions::preset(Preset::Spectral);
+        let base = || LayoutOptions::preset(Preset::Kosmeo);
         let cases = [
-            (
-                LayoutOptions {
-                    dimensions: Dimensions::Three,
-                    ..base()
-                },
-                "dimensions",
-            ),
             (
                 LayoutOptions {
                     previous: Some(vec![0.0; 4]),
@@ -370,19 +501,46 @@ mod tests {
                 create(&input, &options).err(),
                 Some(LayoutError::Unsupported {
                     option,
-                    layout: "spectral"
+                    layout: "kosmeo"
                 })
             );
         }
     }
 
     #[test]
+    fn springs_is_refused_from_the_exact_limit_up() {
+        let options = |exact_below| LayoutOptions {
+            exact_below,
+            ..LayoutOptions::preset(Preset::Springs)
+        };
+        let too_large = |node_count, limit| {
+            Some(LayoutError::TooLarge {
+                layout: "springs",
+                node_count,
+                limit,
+            })
+        };
+        let at = |n| GraphInput::new(n, Vec::new());
+        assert_eq!(
+            create(&at(1_000), &options(1_000)).err(),
+            too_large(1_000, 999)
+        );
+        // The exact mode's cap holds whatever exact_below says
+        assert_eq!(
+            create(&at(EXACT_CAP), &options(20_000)).err(),
+            too_large(EXACT_CAP, EXACT_CAP - 1)
+        );
+        assert!(create(&at(20), &options(21)).is_ok());
+        assert_eq!(create(&at(21), &options(21)).err(), too_large(21, 20));
+    }
+
+    #[test]
     fn a_graph_past_the_node_limit_is_refused_before_any_allocation() {
         let input = GraphInput::new(NODE_LIMIT + 1, Vec::new());
         assert_eq!(
-            create(&input, &LayoutOptions::preset(Preset::Spectral)).err(),
+            create(&input, &LayoutOptions::preset(Preset::Kosmeo)).err(),
             Some(LayoutError::TooLarge {
-                layout: "spectral",
+                layout: "kosmeo",
                 node_count: NODE_LIMIT + 1,
                 limit: NODE_LIMIT
             })
@@ -407,24 +565,38 @@ mod tests {
         assert!(run.positions().iter().all(|x| x.is_finite()));
     }
 
-    /// The start positions of `kosmeo` on a 30-node graph with this `exact_below` and start.
-    fn start_at(exact_below: u32, start: Start) -> Vec<f32> {
+    /// The start positions of `kosmeo`, its own start set to `own`, on a 30-node graph with this `exact_below` and
+    /// start.
+    fn start_at(own: PresetStart, exact_below: u32, start: Start) -> Vec<f32> {
         let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
         let options = LayoutOptions {
             exact_below,
             start,
             ..LayoutOptions::preset(Preset::Kosmeo)
         };
-        create(&input, &options).unwrap().positions().to_vec()
+        let settings = presets::Settings {
+            start: own,
+            ..presets::settings(Preset::Kosmeo).unwrap()
+        };
+        create_with(&input, &options, settings)
+            .unwrap()
+            .positions()
+            .to_vec()
     }
 
     #[test]
     fn the_preset_start_gives_way_to_the_pivot_start_from_exact_below() {
-        assert_eq!(start_at(10, Start::Preset), start_at(10, Start::Pivot));
-        assert_ne!(
-            start_at(1_000, Start::Preset),
-            start_at(1_000, Start::Pivot)
-        );
+        let at = |exact_below, start| start_at(PresetStart::Planar, exact_below, start);
+        assert_eq!(at(10, Start::Preset), at(10, Start::Pivot));
+        assert_ne!(at(1_000, Start::Preset), at(1_000, Start::Pivot));
+    }
+
+    #[test]
+    fn kosmeos_auto_start_follows_the_band_not_exact_below() {
+        // 30 nodes sit below the band, so the start is the planar one whatever exact_below says
+        let at = |exact_below, start| start_at(PresetStart::Auto, exact_below, start);
+        assert_eq!(at(10, Start::Preset), at(10, Start::Planar));
+        assert_ne!(at(10, Start::Preset), at(10, Start::Pivot));
     }
 
     #[test]
@@ -438,14 +610,150 @@ mod tests {
                 start,
                 ..LayoutOptions::preset(Preset::Kosmeo)
             };
-            create(&input, &options).unwrap().positions().to_vec()
+            let settings = presets::Settings {
+                start: PresetStart::Planar,
+                ..presets::settings(Preset::Kosmeo).unwrap()
+            };
+            create_with(&input, &options, settings)
+                .unwrap()
+                .positions()
+                .to_vec()
         };
         assert_eq!(start(Start::Preset), start(Start::Pivot));
     }
 
     #[test]
     fn an_explicit_planar_start_stays_planar_from_exact_below() {
-        assert_eq!(start_at(10, Start::Planar), start_at(1_000, Start::Planar));
+        let at = |exact_below| start_at(PresetStart::Auto, exact_below, Start::Planar);
+        assert_eq!(at(10), at(1_000));
+    }
+
+    #[test]
+    fn a_run_stopped_early_comes_back_clean_and_says_so() {
+        let n = 1_000;
+        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, n * 5 / 2));
+        let mut classic =
+            kosmeo_multilevel::create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+        while !classic.step(1_000).done {}
+        let classic = classic.result().measures.crossings;
+        // At 1 % the guard is what keeps it at classic's; at 10 % the run has moved on
+        for at in [0.01_f32, 0.1] {
+            let mut run = create(&input, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();
+            while run.progress().fraction < at {
+                run.step(100);
+            }
+            run.finish();
+            assert!(run.step(1).done, "a finished run is done");
+            let stopped = run.result();
+            assert_eq!(stopped.measures.node_overlaps, 0, "at {at}");
+            assert!(
+                stopped.measures.crossings <= classic,
+                "at {at}: {} against classic's {classic}",
+                stopped.measures.crossings
+            );
+            let fraction = stopped.chosen.stopped.expect("reported");
+            assert!((at..at + 0.05).contains(&fraction), "at {at}: {fraction}");
+            assert_eq!(
+                run.positions(),
+                &stopped.positions[..],
+                "the last frame is the result"
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_stopped_with_more_crossings_than_its_classic_start_returns_the_start() {
+        // A 20 x 20 grid: classic draws it without crossings, and 200 moves into the hot start one has appeared
+        let w = 20_u32;
+        let mut edges = Vec::new();
+        for v in 0..w * w {
+            if v % w + 1 < w {
+                edges.push([v, v + 1]);
+            }
+            if v + w < w * w {
+                edges.push([v, v + w]);
+            }
+        }
+        let input = GraphInput::new(w * w, edges.clone());
+        let count = |flat: &[f32]| {
+            let p: Vec<Point> = flat
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|q| [f64::from(q[0]), f64::from(q[1])])
+                .collect();
+            kosmeo_core::measure::crossings(
+                &p,
+                &edges,
+                &mut kosmeo_core::budget::Budget::unlimited(),
+            )
+            .unwrap()
+        };
+        let mut classic =
+            kosmeo_multilevel::create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+        while !classic.step(1_000).done {}
+        let start = classic.result().measures.crossings;
+        let mut run = create(&input, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();
+        run.step(200);
+        assert!(
+            count(run.positions()) > start,
+            "the stopped layout crosses more than the start"
+        );
+        run.finish();
+        let result = run.result();
+        assert_eq!(result.chosen.start, Some("classic"));
+        assert_eq!(result.measures.crossings, start);
+        assert_eq!(count(&result.positions), start);
+    }
+
+    #[test]
+    fn a_run_nobody_stops_is_not_reported_stopped_and_finish_after_done_changes_nothing() {
+        let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
+        let mut run = create(&input, &LayoutOptions::preset(Preset::Kosmeo)).unwrap();
+        while !run.step(1_000).done {}
+        let done = run.result();
+        assert_eq!(done.chosen.stopped, None);
+        run.finish();
+        assert_eq!(run.result(), done);
+    }
+
+    #[test]
+    fn a_budget_of_units_bounds_the_classic_start_too() {
+        let (n, m) = (60, 120);
+        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, m));
+        let units = 4_000;
+        let options = LayoutOptions {
+            budget: kosmeo_core::WorkBudget::Units(units),
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        let mut run = create(&input, &options).unwrap();
+        while !run.step(1000).done {}
+        let chosen = run.result().chosen;
+        assert_eq!(chosen.start, Some("classic"));
+        let spent = chosen.budget.unwrap();
+        // The force engine may pass its share by the one iteration that crossed it: at most a unit per node and edge
+        assert!(
+            spent.cut && spent.units <= units + u64::from(n) + m as u64,
+            "{spent:?}"
+        );
+    }
+
+    #[test]
+    fn a_forest_keeps_no_move_that_adds_a_crossing_with_the_crossing_terms_off() {
+        // A tree with parents spread over the earlier nodes, so moves have crossings to make
+        let edges: Vec<[u32; 2]> = (1..60_u32).map(|v| [(v * 7 + 3) % v, v]).collect();
+        let input = GraphInput::new(60, edges);
+        let options = LayoutOptions {
+            term_weights: vec![
+                (Term::Cross, 0.0),
+                (Term::CrossAngle, 0.0),
+                (Term::EdgeEdge, 0.0),
+            ],
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        let mut run = create(&input, &options).unwrap();
+        while !run.step(1_000).done {}
+        assert_eq!(run.result().measures.crossings, 0);
     }
 
     #[test]

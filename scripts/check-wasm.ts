@@ -1,8 +1,12 @@
 // Checks the built WASM package (crates/bindings/wasm/pkg) on the real engine: a 30-node grid laid out to the end
-// with spectral gives finite positions that moved, long captions and big nodes make the layout wider, and the finished
-// result is projected: no node boxes overlap, and the goals it missed come back as a list.
-// Run after ./scripts/build-wasm.sh: node scripts/check-wasm.ts
-import init, { Layout, Options } from "../crates/bindings/wasm/pkg/kosmeo.js";
+// with kosmeo gives finite positions that moved, long captions and big nodes make the layout wider, and the finished
+// result is projected: no node boxes overlap, and the goals it missed come back as a list. Then every engine entry
+// (`kosmeo/energy`, `kosmeo/force`, `kosmeo/layered`) in each of its forms draws a preset of its own, refuses one of
+// another engine with EngineNotEnabled naming the entry that draws it, and lists in presetNames() what `kosmeo/entries`
+// says it draws. Run after ./scripts/build-wasm.sh: node scripts/check-wasm.ts
+import { readFileSync } from "node:fs";
+import init, { Layout, Options, presetNames } from "../crates/bindings/wasm/pkg/kosmeo.js";
+import { entryOf } from "../crates/bindings/wasm/pkg/entries.js";
 
 await init();
 
@@ -17,7 +21,7 @@ for (let y = 0; y < 6; y++) {
 
 function run(captions: Float32Array | undefined, size: Float32Array | undefined) {
   const options = new Options();
-  options.preset = "spectral";
+  options.preset = "kosmeo";
   options.compactness = 0.3;
   options.captions = captions;
   options.size = size;
@@ -57,8 +61,52 @@ let steps = 0;
 while (!counted.step(30) && steps < 10000) steps++;
 if (steps >= 10000) failures.push("classic with maxIterations 50 never finished");
 if (!counted.result().positions.every(Number.isFinite)) failures.push("classic gave positions that are not finite");
+
+// The engine entries: what each draws, one preset of its own to draw, and the presets it must refuse
+const pkg = new URL("../crates/bindings/wasm/pkg/", import.meta.url);
+const every: string[] = presetNames().map((p: { name: string }) => p.name);
+const ENTRIES: [string, string[], string][] = [["energy", ["energy", "force"], "kosmeo"], ["force", ["force"], "classic"], ["layered", ["layered"], "tree"]];
+const kosmeoError = (build: () => unknown, code: string, text: string): boolean => {
+  try {
+    build();
+    return false;
+  } catch (e) {
+    return e?.name === "KosmeoError" && e.code === code && String(e.message).includes(text);
+  }
+};
+let forms = 0;
+for (const [dir, engines, own] of ENTRIES) {
+  const draws = every.filter((name) => engines.includes(entryOf(name)));
+  const refused = every.filter((name) => !draws.includes(name));
+  for (const form of ["index.js", "wasm.js", "asset/index.js", "js/index.js"]) {
+    const where = `kosmeo/${dir} (${form})`;
+    const entry = await import(new URL(`${dir}/${form}`, pkg).href);
+    await entry.default(form.startsWith("asset/") ? { module_or_path: readFileSync(new URL(`${dir}/asset/kosmeo_bg.wasm`, pkg)) } : undefined);
+    const names = entry.presetNames().map((p: { name: string }) => p.name);
+    if (names.join() !== draws.join()) failures.push(`${where}: presetNames() is ${names.join()}, expected ${draws.join()}`);
+    const options = new entry.Options();
+    options.preset = own;
+    const run = new entry.Layout(30, new Uint32Array(edges), options);
+    let calls = 0;
+    while (!run.step(1000) && calls < 10000) calls++;
+    if (calls >= 10000) failures.push(`${where}: ${own} never finished`);
+    if (!run.result().positions.every(Number.isFinite)) failures.push(`${where}: ${own} gave positions that are not finite`);
+    for (const name of refused) {
+      const other = new entry.Options();
+      other.preset = name;
+      const message = `kosmeo/${entryOf(name)}`;
+      if (!kosmeoError(() => new entry.Layout(30, new Uint32Array(edges), other), "EngineNotEnabled", message))
+        failures.push(`${where}: ${name} is not refused with EngineNotEnabled naming ${message}`);
+      if (!kosmeoError(() => entry.presetDials(name), "EngineNotEnabled", `this is kosmeo/${dir}`))
+        failures.push(`${where}: presetDials(${name}) is not refused with EngineNotEnabled`);
+      if (!kosmeoError(() => entry.layoutName(name, 3), "EngineNotEnabled", name)) failures.push(`${where}: layoutName(${name}) is not refused`);
+    }
+    forms++;
+  }
+}
 if (failures.length) {
   console.error("FAIL:", failures.join("; "));
   process.exit(1);
 }
 console.log(`ok: 30 nodes laid out, width ${width(plain.last).toFixed(0)}, with long captions ${width(long.last).toFixed(0)}`);
+console.log(`ok: ${forms} engine entry forms draw their own presets and refuse the others`);

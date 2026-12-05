@@ -1,0 +1,28 @@
+{
+  "name": "compact",
+  "about": "A tighter drawing with crossings weighed less; for small graphs in a small space. Close to the former `compact` preset, not identical.",
+  "preset": "kosmeo",
+  "options": {
+    "dials": {
+      "cross": 0.199,
+      "cross_angle": 0.3495,
+      "centre": 0
+    },
+    "compactness": 0.67,
+    "start": "planar"
+  },
+  "measured": {
+    "sample": {
+      "crossings": 11,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "d7cd8cf669aa1b72"
+    },
+    "karate": {
+      "crossings": 15,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "7cd27d38da860e1a"
+    }
+  }
+}

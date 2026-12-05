@@ -2,7 +2,7 @@
 // fields, the KosmeoError every throw is, progress(), and a sweep of accepted option sets on every preset that must
 // never throw after create. Run: node scripts/check-options.ts [ENTRY], ENTRY the build to check (the WASM entry
 // `crates/bindings/wasm/pkg/wasm.js` unless given; `index.js`, `js/index.js` and `asset/index.js` are the others).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -92,6 +92,46 @@ expect(
   }, /no type named/),
 );
 expect(
+  "a type no node carries is refused, as a typo would hide nothing",
+  throws(() => {
+    const options = typed();
+    options.hide = { node: "Knows" };
+    new Layout(4, edges, options);
+  }, /no node has type "Knows"/),
+);
+expect(
+  "a node type past the names in types is refused",
+  throws(() => {
+    const options = typed();
+    options.nodeType = new Uint32Array([0, 0, 0, 2]);
+    new Layout(4, edges, options);
+  }, /`nodeType` is 2; it must be an index into types/),
+);
+{
+  const options = new Options();
+  options.preset = "ball";
+  options.dimensions = 2;
+  let refused: any = null;
+  try {
+    new Layout(4, edges, options);
+  } catch (error) {
+    refused = error;
+  }
+  expect(
+    "a 3D name with dimensions 2 is Unsupported, naming both",
+    refused?.code === "Unsupported" && refused.detail.option === "dimensions" && refused.detail.layout === "ball",
+  );
+  options.tuning = { dragHops: 2, nope: 1 };
+  options.dimensions = 3;
+  refused = null;
+  try {
+    new Layout(4, edges, options);
+  } catch (error) {
+    refused = error;
+  }
+  expect("an unknown tuning key is named", refused?.code === "OptionOutOfRange" && refused.detail.key === "nope" && /"nope"/.test(refused.message));
+}
+expect(
   "dimensions other than 2 or 3 are refused",
   throws(() => {
     const options = new Options();
@@ -102,15 +142,15 @@ expect(
 
 expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === "tree" && result.drawnReason === "");
 {
-  // An energy preset from 1,000 nodes is drawn as classic, and says so
+  // springs from 1,000 nodes is drawn as classic, and says so
   const n = 1000;
   const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
   const options = new Options();
-  options.preset = "spectral";
+  options.preset = "springs";
   const big = new Layout(n, ring, options);
   while (!big.step(1000)) {}
   const routed = big.result();
-  expect('spectral at 1,000 nodes is drawn as "classic", with a reason', routed.drawnAs === "classic" && routed.drawnReason.length > 0);
+  expect('springs at 1,000 nodes is drawn as "classic", with a reason', routed.drawnAs === "classic" && routed.drawnReason.length > 0);
 }
 {
   const auto = hiddenOf("auto");
@@ -118,28 +158,130 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   expect("hiddenTypes lists the hidden type", Array.isArray(auto.hiddenTypes) && auto.hiddenTypes.length === 1);
   expect("without hide, hideCandidates and hiddenTypes are empty", result.hideCandidates.length === 0 && result.hiddenTypes.length === 0);
 }
-expect(
-  '"springs" is a known preset, not built yet',
-  throws(() => {
-    const options = new Options();
-    options.preset = "springs";
-    new Layout(4, edges, options);
-  }, /springs/),
-);
+{
+  const options = new Options();
+  options.preset = "springs";
+  const run = new Layout(4, edges, options);
+  while (!run.step(1000)) {}
+  const springs = run.result();
+  expect(
+    "springs lays out on the energy engine",
+    springs.positions.length === 8 && springs.drawnAs === "springs" && springs.chosen.engine === "energy",
+  );
+}
 
 {
   // What auto chose, in one shape: { engine, leafStacking, hide, circle }
   const c = result.chosen;
   expect("chosen names the engine and the tree's leaf blocks", c.engine === "layered" && c.leafStacking !== null && c.hide === null && c.circle === null);
   const small = new Options();
-  small.preset = "spectral";
+  small.preset = "kosmeo";
   small.exactBelow = 3;
+  const own = new Layout(4, edges, small);
+  while (!own.step(1000)) {}
+  const stayed = own.result();
+  expect(
+    "kosmeo stays on the energy engine past exactBelow, and chosen.start reports the auto start",
+    stayed.drawnAs === "kosmeo" && stayed.chosen.engine === "energy" && JSON.stringify(stayed.chosen.start) === '{"name":"planar","area":"one","reason":"size"}',
+  );
+  small.detail = "fast";
   const routed = new Layout(4, edges, small);
   while (!routed.step(1000)) {}
   const r = routed.result();
-  expect("exactBelow routes a small graph to classic, and chosen says so", r.drawnAs === "classic" && r.chosen.engine === "multilevel");
+  expect('detail "fast" routes from exactBelow to classic, and chosen says so', r.drawnAs === "classic" && r.chosen.engine === "force" && r.chosen.start === null);
+  // The goals the caller set, by what the drawing layout does with them: compactness is the energy's, not classic's
+  const goals = (preset: string, exactBelow?: number) => {
+    const o = new Options();
+    o.preset = preset;
+    o.compactness = 0.6;
+    if (exactBelow) {
+      o.exactBelow = exactBelow;
+      o.detail = "fast";
+    }
+    const run = new Layout(4, edges, o);
+    while (!run.step(1000)) {}
+    return JSON.stringify(run.result().chosen.goals);
+  };
+  expect("chosen.goals: compactness honoured below exactBelow", goals("kosmeo") === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
+  expect("chosen.goals: compactness honoured once routed to classic (its room cap)", goals("kosmeo", 3) === '{"honoured":["compactness"],"fixed":[],"ignored":[]}');
+  {
+    const o = new Options();
+    o.preset = "kosmeo";
+    o.dials = { cross: 0.8, stress: 0 };
+    const run = new Layout(4, edges, o);
+    while (!run.step(1000)) {}
+    expect("dials reach the energy engine and chosen.goals lists them", JSON.stringify(run.result().chosen.goals) === '{"honoured":["stress","cross"],"fixed":[],"ignored":[]}');
+    const bad = (dials: unknown) => () => {
+      const b = new Options();
+      b.dials = dials;
+      return new Layout(4, edges, b);
+    };
+    expect("an unknown dial name is UnknownTerm", throws(bad({ crossings: 0.5 }), /crossings/));
+    expect("a dial off 0 to 1 is refused", throws(bad({ cross: 2 }), /cross/));
+expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cross: 1.00000001 }), /cross/));
+    expect("a dial that isn't a number is InvalidOption", throws(bad({ cross: "high" }), /dials/));
+  }
+  {
+    const o = new Options();
+    let renamed;
+    try {
+      o.weights = new Float32Array(4).fill(1);
+    } catch (error) {
+      renamed = error;
+    }
+    expect("the removed weights is InvalidOption, renamed to edgeWeights", renamed?.code === "InvalidOption" && renamed.detail.renamed === "edgeWeights");
+    expect("an unknown option key throws instead of being dropped", throws(() => (o.edgeWieghts = new Float32Array(4)), /edgeWieghts|extensible/));
+  }
+  {
+    const drawn = (engine: string, preset?: string) => {
+      const o = new Options();
+      o.engine = engine;
+      if (preset) o.preset = preset;
+      const run = new Layout(4, edges, o);
+      while (!run.step(1000)) {}
+      const out = run.result();
+      return `${out.drawnAs} ${out.chosen.engine} ${run.engine}`;
+    };
+    expect("engine picks its neutral preset and chosen names it", drawn("energy") === "kosmeo energy energy" && drawn("force") === "classic force force" && drawn("layered") === "layered layered layered");
+    expect("engine with a preset it draws keeps the preset", drawn("layered", "circle") === "circle layered layered");
+    let mismatch;
+    try {
+      drawn("force", "kosmeo");
+    } catch (error) {
+      mismatch = error;
+    }
+    expect("engine with another engine's preset is InvalidOption", mismatch?.code === "InvalidOption");
+    expect("an unknown engine is UnknownName", throws(() => drawn("multilevel"), /multilevel/));
+  }
+  {
+    const layered = (graph: Uint32Array, layering?: string) => {
+      const o = new Options();
+      o.preset = "layered";
+      if (layering) o.layering = layering;
+      const run = new Layout(4, graph, o);
+      while (!run.step(1000)) {}
+      return run.result().chosen.layering;
+    };
+    // A 4-cycle closes one cycle in four edges; a path is a DAG
+    const ring = Uint32Array.from([0, 1, 1, 2, 2, 3, 3, 0]);
+    const path = Uint32Array.from([0, 1, 1, 2, 2, 3]);
+    expect("layering auto takes breadth where cycles carry no direction, the longest path on a DAG", layered(ring) === "breadth" && layered(path) === "longest-path");
+    expect("layering can be pinned", layered(ring, "longest-path") === "longest-path" && layered(path, "breadth") === "breadth");
+    expect("an unknown layering is UnknownName", throws(() => layered(path, "bfs"), /bfs/));
+  }
+  const dials = kosmeo.presetDials("kosmeo");
+  const cross = dials.find((d: { goal: string }) => d.goal === "cross");
+  expect("presetDials lists every term then compactness, with the preset's own values", dials.length === 18 && dials[17].goal === "compactness" && cross.status === "honoured" && cross.value > 0);
+  const cone = kosmeo.presetDials("cone");
+  expect("presetDials takes a 3D name, without weights off the energy presets but with the compactness the default equals", cone.slice(0, -1).every((d: { value: unknown }) => d.value === null) && typeof cone.at(-1).value === "number" && cone[1].goal === "node" && cone[1].status === "fixed");
+  expect("presetDials takes an energy preset in 3D, without the crossing terms", kosmeo.presetDials("stress", 3).find((d: { goal: string }) => d.goal === "cross").status === "ignored");
+  expect("presetDials refuses an unknown name", throws(() => kosmeo.presetDials("nope"), /nope/));
+  expect("layoutName maps between the 2D and 3D names", kosmeo.layoutName("tree", 3) === "cone" && kosmeo.layoutName("cone", 2) === "tree" && kosmeo.layoutName("cone", 3) === "cone" && kosmeo.layoutName("kosmeo", 3) === "kosmeo");
+  expect("layoutName refuses an unknown name and other dimensions", throws(() => kosmeo.layoutName("nope", 2), /nope/) && throws(() => kosmeo.layoutName("tree", 4), /dimensions/));
+  const names = kosmeo.presetNames();
+  expect("presetNames lists every preset with its 3D name or null", names.length === 12 && names.find((p: { name: string }) => p.name === "circle").name3d === "ball" && names.find((p: { name: string }) => p.name === "kosmeo").name3d === null);
   const full = new Options();
-  full.preset = "spectral";
+  full.preset = "kosmeo";
   full.exactBelow = 3;
   full.detail = "full";
   const kept = new Layout(4, edges, full);
@@ -183,7 +325,7 @@ expect(
 }
 
 {
-  // focus and grouped: drawn on the energy engine below 1,000 nodes whatever exactBelow says, refused from there
+  // focus and grouped: annealed on the energy engine below 1,000 nodes whatever exactBelow says, built from there
   const draw = (preset: string, more: (o: any) => void = () => {}) => {
     const options = new Options();
     options.preset = preset;
@@ -214,13 +356,14 @@ expect(
   const n = 1000;
   const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
   for (const preset of ["focus", "grouped"]) {
+    const options = new Options();
+    options.preset = preset;
+    const run = new Layout(n, ring, options);
+    while (!run.step(1000)) {}
+    const result = run.result();
     expect(
-      `${preset} is refused from 1,000 nodes, not drawn as classic`,
-      throws(() => {
-        const options = new Options();
-        options.preset = preset;
-        new Layout(n, ring, options);
-      }, /at most 999 nodes/),
+      `${preset} from 1,000 nodes is built, not drawn as classic, and says so`,
+      result.drawnAs === preset && result.drawnReason.includes("from 1,000 nodes") && result.chosen.engine === run.engine,
     );
   }
 }
@@ -253,14 +396,28 @@ expect(
   );
   const n = 1000;
   const ring = new Uint32Array(2 * n).map((_, i) => (i % 2 === 0 ? i / 2 : ((i - 1) / 2 + 1) % n));
-  const large = caught(make("focus", () => {}, n, ring));
+  const large = caught(make("springs", (o) => (o.detail = "full"), n, ring));
   expect(
     "TooLarge carries { layout, limit, nodeCount }",
-    kosmeoError(large, "TooLarge") && JSON.stringify(large.detail) === '{"layout":"focus","limit":999,"nodeCount":1000}',
+    kosmeoError(large, "TooLarge") && JSON.stringify(large.detail) === '{"layout":"springs","limit":999,"nodeCount":1000}',
   );
   const wrong = caught(make("classic", (o) => (o.hideRelayout = 3)));
   expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "hideRelayout");
-  expect("an unknown preset says its name", caught(make("bloom")).detail?.name === "bloom");
+  const bloom = caught(make("bloom"));
+  expect("an unknown preset says its name and lists the names", bloom.detail?.name === "bloom" && /the names are classic, .* circle, and in 3D orbit/.test(bloom.message));
+  const tight = caught(make("tight"));
+  expect("the removed tight names its replacement", kosmeoError(tight, "UnknownPreset") && /use kosmeo with compactness 1/.test(tight.message));
+  for (const name of ["spectral", "compact", "smooth"]) {
+    const gone = caught(make(name));
+    expect(`the removed ${name} points to its recipe`, kosmeoError(gone, "UnknownPreset") && gone.message.includes(`recipes/${name}.json`));
+  }
+  const planar = new Options();
+  planar.start = "planar";
+  const started = new Layout(4, edges, planar);
+  while (!started.step(1000)) {}
+  expect('start takes "planar"', started.result().positions.length === 8);
+  const start = caught(make("kosmeo", (o) => (o.start = "nope")));
+  expect("an unknown start is refused by name", kosmeoError(start, "UnknownName") && start.detail.option === "start");
   const main = caught(make("focus", (o) => (o.mainNode = 19)));
   expect("mainNode past the last node is refused", kosmeoError(main, "OptionOutOfRange") && main.detail.option === "main_node");
   const weight = caught(make("focus", (o) => (o.ringWeight = -3)));
@@ -356,6 +513,17 @@ expect(
 }
 
 {
+  // kosmeo, stress and springs in 3D anneal their own energy in space
+  const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
+  for (const preset of ["kosmeo", "stress", "springs"]) {
+    const layout = new Layout(30, ring, Object.assign(new Options(), { preset, dimensions: 3 }));
+    while (!layout.step(1000)) {}
+    const result = layout.result();
+    expect(`${preset} lays out in 3D without overlaps`, result.positions.length === 90 && result.clash === 0 && result.chosen.start.name === "pivot" && result.drawnAs === preset);
+  }
+}
+
+{
   // place: "new" keeps every node with a previous position still; classic in 2D only, and only with previous
   const caught = (build: () => unknown): any => {
     try {
@@ -413,7 +581,7 @@ expect(
 }
 
 {
-  // ForceAtlas2's options on classic: today's values by default, chosen.gravity reported, wrong values refused
+  // classic's force options: today's values by default, chosen.gravity reported, wrong values refused
   const caught = (build: () => unknown): any => {
     try {
       build();
@@ -443,11 +611,11 @@ expect(
   expect(
     "the defaults set by hand are the default layout",
     same(
-      draw((o) => Object.assign(o, { hubs: "neutral", clusterSeparation: 0, gravity: "auto", strongGravity: true, edgeWeightInfluence: 1, packComponents: true, packGap: 1, theta: 0.9 })).positions,
+      draw((o) => Object.assign(o, { hubs: "neutral", clusterSeparation: 0, gravity: "auto", gravityGrows: true, edgeWeightPower: 1, pack: 1, theta: 0.9 })).positions,
       plain.positions,
     ),
   );
-  expect("weights all 1 are the unweighted layout", same(draw((o) => (o.weights = new Float32Array(40).fill(1))).positions, plain.positions));
+  expect("edgeWeights all 1 are the unweighted layout", same(draw((o) => (o.edgeWeights = new Float32Array(40).fill(1))).positions, plain.positions));
   const hubPlain = draw(() => {}, hubbed).positions;
   for (const hubs of ["outside", "centre"]) {
     expect(`hubs ${hubs} changes the layout of a graph with a hub`, !same(draw((o) => (o.hubs = hubs), hubbed).positions, hubPlain));
@@ -455,17 +623,17 @@ expect(
   const tree = make("tree")();
   while (!tree.step(1000)) {}
   expect("chosen.gravity is null off classic", tree.result().chosen.gravity === null);
-  const weighted = caught(make("kosmeo", (o) => (o.weights = new Float32Array(40).fill(1))));
-  expect("weights on an energy preset are Unsupported", weighted?.code === "Unsupported" && weighted.detail.option === "weight" && weighted.detail.layout === "kosmeo");
-  const short = caught(make("classic", (o) => (o.weights = new Float32Array(3))));
-  expect("weights of the wrong length are LengthMismatch", short?.code === "LengthMismatch" && short.detail.what === "weight");
+  const weighted = caught(make("kosmeo", (o) => (o.edgeWeights = new Float32Array(40).fill(1))));
+  expect("edgeWeights on an energy preset are Unsupported", weighted?.code === "Unsupported" && weighted.detail.option === "edge_weights" && weighted.detail.layout === "kosmeo");
+  const short = caught(make("classic", (o) => (o.edgeWeights = new Float32Array(3))));
+  expect("edgeWeights of the wrong length are LengthMismatch", short?.code === "LengthMismatch" && short.detail.what === "edge_weights");
   for (const [option, value, name] of [
-    ["weights", new Float32Array(40).fill(-1), "weight"],
-    ["edgeWeightInfluence", -1, "edge_weight_influence"],
+    ["edgeWeights", new Float32Array(40).fill(-1), "edge_weights"],
+    ["edgeWeightPower", -1, "edge_weight_power"],
     ["clusterSeparation", 1.5, "cluster_separation"],
     ["gravity", -0.5, "gravity"],
     ["gravity", Number.POSITIVE_INFINITY, "gravity"],
-    ["packGap", Number.NaN, "pack_gap"],
+    ["pack", Number.NaN, "pack"],
     ["theta", -0.1, "theta"],
   ] as const) {
     const refused = caught(make("classic", (o) => (o[option] = value)));
@@ -521,9 +689,48 @@ expect(
 }
 
 {
+  // A tree far wider than tall is banded by default and says why; subtreeRows false keeps one row
+  const broom: number[] = [];
+  for (let k = 1; k <= 10; k++) {
+    broom.push(0, k);
+    for (let j = 0; j < 3; j++) broom.push(k, 11 + 3 * (k - 1) + j);
+  }
+  const wide = (rows?: boolean) => {
+    const o = new Options();
+    o.preset = "tree";
+    o.leafStacking = false;
+    if (rows !== undefined) o.subtreeRows = rows;
+    const run = new Layout(41, new Uint32Array(broom), o);
+    while (!run.step(1000)) {}
+    return run.result().chosen.subtreeRows;
+  };
+  const banded = wide();
+  expect('a tree past 4:1 is banded, reason "wide"', banded !== null && banded.reason === "wide" && banded.bandWidth > 0);
+  expect("subtreeRows false keeps one row", wide(false) === null);
+}
+
+{
+  // Every recipe's options pass straight into Options, and the recipe lays out
+  const folder = "recipes";
+  for (const file of readdirSync(folder).filter((f) => f.endsWith(".json"))) {
+    const recipe = JSON.parse(readFileSync(join(folder, file), "utf8"));
+    let ok = false;
+    try {
+      const options = Object.assign(new Options(), { preset: recipe.preset, ...recipe.options });
+      const run = new Layout(4, edges, options);
+      while (!run.step(1000)) {}
+      ok = run.result().positions.length === 8;
+    } catch (e) {
+      console.error(file, e);
+    }
+    expect(`the ${recipe.name} recipe's options are taken as they are`, ok);
+  }
+}
+
+{
   // A sweep: accepted option sets on every preset, to the end and result(), never throw; a refusal comes at create
   const presets = [
-    "classic", "kosmeo", "tight", "spectral", "compact", "smooth", "stress", "multilevel", "springs", "focus", "layered",
+    "classic", "kosmeo", "stress", "multilevel", "springs", "focus", "layered",
     "tree", "radial", "balloon", "grouped", "circle", "orbit", "stack", "cone", "onion", "bubble", "islands", "ball",
   ];
   const sets: Record<string, unknown>[] = [
@@ -538,11 +745,12 @@ expect(
     { dimensions: 3 },
     { previous: "previous", pinned: "pinned", anchor: 0 },
     { leafStacking: true, subtreeRows: true, circleLift: true, treeStyle: "tidy" },
+    { layering: "breadth" },
     { maxIterations: 1, motion: "smooth" },
     { detail: "full", exactBelow: 3 },
     { budget: 300 },
-    { hubs: "outside", clusterSeparation: 1, gravity: 0, strongGravity: false, packComponents: false, theta: 0 },
-    { weights: "weights", edgeWeightInfluence: 2, packGap: 3, gravity: "auto" },
+    { hubs: "outside", clusterSeparation: 1, gravity: 0, gravityGrows: false, pack: null, theta: 0 },
+    { edgeWeights: "edgeWeights", edgeWeightPower: 2, pack: 3, gravity: "auto" },
   ];
   const graphs: [string, number, Uint32Array][] = [
     ["four nodes", 4, edges],
@@ -562,7 +770,7 @@ expect(
           edges: new Uint32Array(pairs.length / 2).map((_, e) => e % 2),
           previous: new Float32Array(2 * count).map((_, i) => (i * 19) % 88),
           pinned: new Uint8Array(count).map((_, v) => (v === 0 ? 1 : 0)),
-          weights: new Float32Array(pairs.length / 2).fill(2),
+          edgeWeights: new Float32Array(pairs.length / 2).fill(2),
         };
         for (const [key, value] of Object.entries(set)) options[key] = typeof value === "string" && value in fill ? fill[value] : value;
         let run;
@@ -593,6 +801,43 @@ expect(
   }
   if (problems.length) console.error(problems.slice(0, 10).join("\n"));
   expect(`the sweep runs ${ran} accepted option sets to the end without a throw (${refused} refused at create)`, problems.length === 0 && ran > 300);
+}
+
+{
+  // tuning and restarts: echoed only when set, out of range refused, restarts off the annealing refused
+  const caught = (build: () => unknown): any => {
+    try {
+      build();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
+  const make = (preset: string, more: (o: any) => void = () => {}) => () => {
+    const options = new Options();
+    options.preset = preset;
+    more(options);
+    return new Layout(30, ring, options);
+  };
+  const finished = (build: () => any) => {
+    const run = build();
+    while (!run.step(1000)) {}
+    return run.result();
+  };
+  const plain = finished(make("classic"));
+  expect("chosen has no tuning or restarts by default", !("tuning" in plain.chosen) && !("restarts" in plain.chosen));
+  const tuned = finished(make("classic", (o) => (o.tuning = { dragHops: 2, placeReach: 2 })));
+  expect("chosen.tuning reports the keys set away from their default", JSON.stringify(tuned.chosen.tuning) === '{"dragHops":2}');
+  expect("a drag-only key leaves the layout's bytes alone", tuned.positions.every((x: number, i: number) => Object.is(x, plain.positions[i])));
+  const off = caught(make("classic", (o) => (o.tuning = { dragHops: 1.5 })));
+  expect("a tuning value off its range is OptionOutOfRange with the key", off?.code === "OptionOutOfRange" && off.detail.option === "dragHops");
+  const unknown = caught(make("classic", (o) => (o.tuning = { nope: 1 })));
+  expect("an unknown tuning key is OptionOutOfRange (tuning)", unknown?.code === "OptionOutOfRange" && unknown.detail.option === "tuning");
+  const kept = finished(make("kosmeo", (o) => (o.restarts = 2)));
+  expect("chosen.restarts reports the runs and the one kept", kept.chosen.restarts?.runs === 2 && [0, 1].includes(kept.chosen.restarts.kept));
+  const refused = caught(make("classic", (o) => (o.restarts = 2)));
+  expect("restarts on classic is Unsupported", refused?.code === "Unsupported" && refused.detail.option === "restarts");
 }
 
 if (failures.length) {

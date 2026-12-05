@@ -93,11 +93,14 @@ pub enum LayoutError {
     },
 
     /// A preset name nobody knows.
-    #[error("unknown preset {0:?}; see `Preset::ALL` for the names")]
+    #[error("unknown preset {0:?}; {hint}", hint = removed_preset(.0))]
     UnknownPreset(String),
 
     /// A term name nobody knows.
-    #[error("unknown term {0:?}; see `Term::ALL` for the names")]
+    #[error(
+        "unknown term {0:?}; the names are stress, node, node_edge, edge_edge, label, cross, cross_angle, angle, \
+         fan, length, sibling, centre, shape, stability, depth, anchor, repel"
+    )]
     UnknownTerm(String),
 
     /// The layout exists in the design but isn't built yet.
@@ -227,6 +230,25 @@ impl LayoutError {
             Self::EngineNotEnabled { layout, feature } => {
                 vec![("layout", text(layout)), ("feature", text(feature))]
             }
+        }
+    }
+}
+
+/// What an unknown preset name should be told: the replacement of a removed preset, else where the names are.
+fn removed_preset(name: &str) -> &'static str {
+    match name {
+        "tight" => "removed: use kosmeo with compactness 1",
+        "spectral" => {
+            "removed: see https://github.com/GrafeoDB/kosmeo/blob/main/recipes/spectral.json"
+        }
+        "compact" => {
+            "removed: see https://github.com/GrafeoDB/kosmeo/blob/main/recipes/compact.json"
+        }
+        "smooth" => "removed: see https://github.com/GrafeoDB/kosmeo/blob/main/recipes/smooth.json",
+        // Spelled out for the bindings' users; the options test holds it to `Preset::ALL` and the 3D names.
+        _ => {
+            "the names are classic, kosmeo, stress, multilevel, springs, focus, layered, tree, radial, balloon, \
+             grouped, circle, and in 3D orbit, stack, cone, onion, bubble, islands, ball"
         }
     }
 }

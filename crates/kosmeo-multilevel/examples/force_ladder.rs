@@ -157,11 +157,12 @@ fn main() {
             } else {
                 [1280.0, 800.0]
             });
-    // `--reference DIR`: also measure ForceAtlas2's positions (`fa2-{family}-{nodes}-{edges}.txt`, `x y` per node) the
+    // `--reference DIR` (`.claude/ref`, written by its `ref_ladder.sh`): also measure graph-ui's reference positions
+    // (`ref-{family}-{nodes}-{edges}.txt`, `x y` per node) the
     // same way, as drawn
     let reference = flag("--reference");
-    // `--fa2-seed S`: read the reference run from seed S instead (`fa2-{family}-{nodes}-{edges}-s{S}.txt`)
-    let fa2_seed = flag("--fa2-seed").map_or(String::new(), |s| format!("-s{s}"));
+    // `--reference-seed S`: read the reference run from seed S instead (`ref-{family}-{nodes}-{edges}-s{S}.txt`)
+    let reference_seed = flag("--reference-seed").map_or(String::new(), |s| format!("-s{s}"));
     // `--fit-only`: measured as drawn in the frame, but the layout isn't told the frame (a caller that fits it itself)
     let fit_only = args.iter().any(|a| a == "--fit-only");
     // `--no-project`: no projection in the result, to measure the spread alone
@@ -227,11 +228,11 @@ fn main() {
             let graph = Graph::new(&input);
             let boxes = Boxes {
                 caption: vec![[0.0; 2]; nodes as usize],
-                ..Boxes::new(&input)
+                ..Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT)
             };
             if let (Some(dir), Some(frame)) = (reference, frame)
                 && let Ok(text) = std::fs::read_to_string(format!(
-                    "{dir}/fa2-{family}-{nodes}-{edges}{fa2_seed}.txt"
+                    "{dir}/ref-{family}-{nodes}-{edges}{reference_seed}.txt"
                 ))
             {
                 let p: Vec<[f64; 2]> = text
@@ -255,7 +256,7 @@ fn main() {
                 .unwrap_or(0);
                 let (stress, aspect, fill, lopsided) = outline(&drawn, &degree, &pairs);
                 println!(
-                    "| FA2 | {family} | {nodes} / {edges} | 3.00 cap | - | - | {crossings} | {clashes} | {hits} | {stress:.3} | {aspect:.2} | {fill:.2} | {lopsided:.3} | {:.1} |",
+                    "| reference | {family} | {nodes} / {edges} | 3.00 cap | - | - | {crossings} | {clashes} | {hits} | {stress:.3} | {aspect:.2} | {fill:.2} | {lopsided:.3} | {:.1} |",
                     median_edge(&drawn, &graph.edges(), 1.0)
                 );
             }

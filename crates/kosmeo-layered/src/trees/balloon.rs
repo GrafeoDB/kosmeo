@@ -50,7 +50,7 @@ pub fn place(
         let nearest = |c: usize| nearest(c, v, &radius, &offset, half, length, gap);
         let fits = |r: f64| -> bool {
             kids.iter()
-                .map(|&c| 2.0 * asin(((radius[c] + gap / 2.0) / nearest(c).max(r)).min(1.0)))
+                .map(|&c| 2.0 * math::asin(((radius[c] + gap / 2.0) / nearest(c).max(r)).min(1.0)))
                 .sum::<f64>()
                 <= room
         };
@@ -157,7 +157,7 @@ fn arrange(kids: &[usize], radius: &[f64], far: &[f64], room: f64, gap: f64) -> 
     let sizes: Vec<f64> = kids
         .iter()
         .zip(far)
-        .map(|(&c, &d)| 2.0 * asin(((radius[c] + gap / 2.0) / d).min(1.0)))
+        .map(|(&c, &d)| 2.0 * math::asin(((radius[c] + gap / 2.0) / d).min(1.0)))
         .collect();
     let used: f64 = sizes.iter().sum();
     #[allow(clippy::cast_precision_loss, reason = "child counts are small")]
@@ -185,11 +185,6 @@ fn least(mut low: f64, mut high: f64, f: impl Fn(f64) -> f64) -> f64 {
         }
     }
     f64::midpoint(low, high)
-}
-
-/// asin through the core's atan2 (no platform asin: identical bytes everywhere).
-fn asin(x: f64) -> f64 {
-    math::atan2(x, (1.0 - x * x).max(0.0).sqrt())
 }
 
 #[cfg(test)]

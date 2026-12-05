@@ -18,10 +18,12 @@ fn tree(input: &GraphInput, options: &LayoutOptions) -> Vec<[f64; 2]> {
 
 /// `tree` with the tidy style and every leaf in its row, which the geometry tests below assume; [`compact`] for the
 /// default style.
+/// `tree`, tidy, one row per depth: no leaf blocks and no subtree bands (each has its own tests).
 fn preset() -> LayoutOptions {
     LayoutOptions {
         tree_style: kosmeo_core::TreeStyle::Tidy,
         leaf_stacking: kosmeo_core::Switch::Off,
+        subtree_rows: kosmeo_core::Switch::Off,
         ..LayoutOptions::preset(Preset::Tree)
     }
 }
@@ -119,7 +121,7 @@ fn nodes_in_a_row_keep_their_boxes_apart() {
         ..org_chart()
     };
     let p = tree(&input, &preset());
-    let boxes = kosmeo_core::boxes::Boxes::new(&input);
+    let boxes = kosmeo_core::boxes::Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT);
     let half = |v: usize| boxes.radius[v].max(boxes.caption[v][0] / 2.0);
     for a in 0..10 {
         for b in a + 1..10 {
@@ -367,7 +369,7 @@ fn circle_without_lift_is_a_true_circle_with_even_gaps() {
         [0, 7], [0, 3], [0, 12], [0, 1], [1, 2], [2, 4], [3, 2], [6, 5], [5, 7], [5, 0], [7, 8], [8, 9], [8, 10],
         [8, 11], [11, 13], [12, 13], [12, 14], [13, 15], [14, 8], [16, 0], [17, 0], [0, 18], [1, 18], [2, 18],
         [3, 18], [4, 18], [5, 21], [6, 21], [7, 22], [8, 19], [9, 19], [10, 19], [11, 19], [12, 20], [13, 20],
-        [14, 20], [15, 20], [16, 22], [17, 23], [0, 24], [1, 24], [2, 24], [3, 26], [4, 28], [5, 24], [6, 24],
+        [14, 20], [15, 20], [16, 22], [17, 18], [0, 24], [1, 24], [2, 24], [3, 26], [4, 28], [5, 24], [6, 24],
         [7, 24], [8, 25], [9, 25], [10, 25], [11, 28], [12, 26], [13, 26], [14, 26], [15, 29], [16, 29], [17, 27],
         [18, 24], [19, 25], [20, 26], [21, 24], [22, 28], [23, 27], [1, 30], [1, 31], [20, 32], [6, 33],
     ];
@@ -563,15 +565,18 @@ fn leaf_stacking_brings_a_folder_tree_near_the_aspect_with_nothing_on_an_edge() 
         }
         (high[0] - low[0]) / (high[1] - low[1])
     };
+    // Leaf blocks alone: no subtree bands on either side
     let flat = tree(
         &input,
         &LayoutOptions {
             leaf_stacking: kosmeo_core::Switch::Off,
+            subtree_rows: kosmeo_core::Switch::Off,
             ..LayoutOptions::preset(Preset::Tree)
         },
     );
     let stacking = LayoutOptions {
         leaf_stacking: kosmeo_core::Switch::Auto,
+        subtree_rows: kosmeo_core::Switch::Off,
         ..LayoutOptions::preset(Preset::Tree)
     };
     let stacked = tree(&input, &stacking);
@@ -702,4 +707,63 @@ fn a_numeric_budget_is_refused_and_auto_reports_none() {
         while !run.step(100).done {}
         assert_eq!(run.result().chosen.budget, None, "{preset:?}");
     }
+}
+
+#[test]
+fn layered_wraps_a_drawing_too_wide_for_the_frame() {
+    // grafeo-ui's dag-500 lays out 13 times as wide as tall; wrapped, it comes near the aspect
+    let input = GraphInput::new(500, kosmeo_test_graphs::dag(500));
+    let p = tree(&input, &layered());
+    let span = |k: usize| {
+        let (low, high) = p
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), q| {
+                (l.min(q[k]), h.max(q[k]))
+            });
+        high - low
+    };
+    let aspect = span(0) / span(1);
+    assert!((0.5..2.0).contains(&aspect), "{aspect}");
+}
+
+#[test]
+fn a_tree_wider_than_four_to_one_is_banded_and_says_why() {
+    // dag-500's spanning tree is 18 times as wide as tall in one row; banded, it comes near the aspect
+    let input = GraphInput::new(500, kosmeo_test_graphs::dag(500));
+    let run = |rows| {
+        let options = LayoutOptions {
+            subtree_rows: rows,
+            ..LayoutOptions::preset(Preset::Tree)
+        };
+        let mut run = create(&input, &options).expect("tree is built");
+        while !run.step(1_000).done {}
+        run.result()
+    };
+    let aspect = |p: &[f32]| {
+        let span = |k: usize| {
+            let (low, high) = p
+                .iter()
+                .skip(k)
+                .step_by(2)
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), &x| {
+                    (l.min(x), h.max(x))
+                });
+            high - low
+        };
+        span(0) / span(1)
+    };
+    let banded = run(kosmeo_core::Switch::Auto);
+    assert!(
+        (0.5..2.0).contains(&aspect(&banded.positions)),
+        "{}",
+        aspect(&banded.positions)
+    );
+    assert_eq!(banded.chosen.band_reason, Some("wide"));
+    assert!(banded.chosen.band_width.is_some_and(|w| w > 0));
+    let one_row = run(kosmeo_core::Switch::Off);
+    assert!(aspect(&one_row.positions) > 4.0);
+    assert_eq!(
+        (one_row.chosen.band_width, one_row.chosen.band_reason),
+        (None, None)
+    );
 }

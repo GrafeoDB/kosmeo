@@ -1,0 +1,20 @@
+{
+  "name": "balloon",
+  "about": "Each subtree on a small circle around its parent.",
+  "preset": "balloon",
+  "options": {},
+  "measured": {
+    "sample": {
+      "crossings": 112,
+      "overlaps": 0,
+      "nodeEdge": 11,
+      "hash": "5b0553df6a3f3a4f"
+    },
+    "karate": {
+      "crossings": 237,
+      "overlaps": 0,
+      "nodeEdge": 15,
+      "hash": "2d0e8c3e67e910a8"
+    }
+  }
+}

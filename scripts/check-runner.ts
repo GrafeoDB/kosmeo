@@ -2,7 +2,8 @@
 // done, result()) for classic, multilevel, stress, tree and circle at sliceMs 0.1, 6 and 100; an abort mid-run, an
 // abort before start, a refusal at create and an error in onFrame reject and leave no run alive; resumeFrom on classic
 // keeps the first resumed frame within moveKind "change"'s cap; frames come at least frameMs apart except at a level
-// change, and frames: false gives none; place "new" frames keep the kept nodes still and the new ones at the anchor.
+// change, and frames: false gives none; a stop resolves early with a clean result reported as stopped; place "new" frames keep the kept nodes still and the new ones at the anchor;
+// a live drag through a Layout after done and through `control` mid-run.
 // Runs are counted by spying on Layout.prototype's step and free: every run that stepped must have been freed, its
 // pointer cleared. Run after build-wasm: node scripts/check-runner.ts [ENTRY], ENTRY `crates/bindings/wasm/pkg/index.js`
 // unless given (`wasm.js`, `js/index.js` and `asset/index.js` are the others).
@@ -146,6 +147,18 @@ for (const [preset, n] of [["classic", 300], ["multilevel", 300], ["stress", 60]
   const outcome = await settle(runLayout(5000, graph(5000), options("classic"), { sliceMs: 2, signal: controller.signal }));
   expect("b. an abort from a timer rejects with AbortError, the run freed", outcome.error?.name === "AbortError" && live() === 0);
 }
+// A stop from a timer: resolves with the finished result of the work done, reported as stopped, the run freed
+{
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 30);
+  const outcome = await settle(runLayout(300, graph(300), options("kosmeo"), { sliceMs: 2, stop: controller.signal }));
+  const stopped = outcome.value?.chosen?.stopped;
+  expect(
+    "b. a stop resolves with a clean result, chosen.stopped { early, fraction } below 1, the run freed",
+    stopped?.early === true && stopped.fraction > 0 && stopped.fraction < 1 && outcome.value.clash === 0 && live() === 0,
+  );
+  outcome.value?.free();
+}
 // An abort before start: rejects before a timer turn, and no run is created
 {
   const before = stepped.size;
@@ -287,6 +300,64 @@ for (const sliceMs of [Number.NaN, Number.POSITIVE_INFINITY]) {
   nulled.value?.free();
   result.free();
   expect("e. both runs freed", live() === 0);
+}
+
+// f. Live drag: a direct Layout drags after done and the done result holds the node; tree refuses; runLayout's
+// control holds a node mid-run from the next frame and throws InvalidState once the run is freed
+{
+  const n = 300;
+  const edges = graph(n);
+  const run = new Layout(n, edges, options("classic"));
+  expect("f. classic reports canDrag", run.canDrag === true);
+  while (!run.step(1000)) {}
+  const first = run.result();
+  const target = [first.positions[0] + 40, first.positions[1]];
+  first.free();
+  run.drag(0, target[0], target[1]);
+  const reopened = !run.step(1) && run.progress().fraction === 1;
+  while (!run.step(1000)) {}
+  const held = run.result();
+  expect("f. a drag after done reopens with fraction 1 and the result holds the node", reopened && held.positions[0] === Math.fround(target[0]) && held.chosen.drag === true);
+  held.free();
+  run.free();
+  const tree = new Layout(n, edges, options("tree"));
+  const refused = (() => {
+    try {
+      tree.drag(0, 1, 1);
+      return null;
+    } catch (error) {
+      return error;
+    }
+  })();
+  expect("f. tree reports canDrag false and drag throws Unsupported", tree.canDrag === false && isKosmeoError(refused) && refused.code === "Unsupported");
+  tree.free();
+  const control: any = {};
+  let heldInFrame = false;
+  let dragged = false;
+  const result = await runLayout(n, edges, options("classic"), {
+    sliceMs: 0.1,
+    frameMs: 0,
+    control,
+    onFrame: ({ positions }: any) => {
+      if (dragged) heldInFrame ||= positions[2 * 5] === Math.fround(123.5) && positions[2 * 5 + 1] === Math.fround(-7.25);
+      if (!dragged && control.canDrag) {
+        control.drag(5, 123.5, -7.25);
+        dragged = true;
+      }
+    },
+  });
+  expect("f. runLayout control: a drag mid-run holds the node in the next frame and in the result", heldInFrame && result.positions[10] === Math.fround(123.5));
+  result.free();
+  const after = (() => {
+    try {
+      control.drag(5, 0, 0);
+      return null;
+    } catch (error) {
+      return error;
+    }
+  })();
+  expect("f. control throws InvalidState once the run is freed", after?.code === "InvalidState");
+  expect("f. every run freed", live() === 0);
 }
 
 if (failures.length) {

@@ -8,35 +8,72 @@ use std::f64::consts::TAU;
 use kosmeo_core::budget::{Budget, ROOM_BUDGET};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
+use kosmeo_core::options::Tuning;
 use kosmeo_core::output::{LayoutResult, Measures};
-use kosmeo_core::project::{fill_frame, missed, project, project_in_frame, pull_outliers};
+use kosmeo_core::project::{
+    fill_frame, frame_turn, missed, project, project_in_frame, project_until, pull_outliers,
+    pull_tail, stretch, turn,
+};
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{BudgetUse, Engine, Progress, Step};
 
 use crate::prepared::Prepared;
 use crate::scene::Scene;
-use crate::terms::DELTA_NODE;
 
 /// Compactness 0 is this many times the size floor, geometric in between (design section 4.4).
-pub const RANGE: f64 = 3.60;
+pub const RANGE: f64 = Tuning::DEFAULT.area_range;
 /// How much the size floor grows after a round without room.
-pub const FLOOR_STEP: f64 = 1.1;
+pub const FLOOR_STEP: f64 = Tuning::DEFAULT.floor_step;
 /// The share of the steps a run below compactness 1 spends first at compactness 1, to learn the floor.
-pub const FLOOR_PHASE: f64 = 0.3;
+pub const FLOOR_PHASE: f64 = Tuning::DEFAULT.floor_phase;
+/// The share of the steps a run in one phase ([`Area::One`], below the band) spends: twice the floor phase's, which
+/// brings the near-planar 34-node graphs back to their crossings before the band (sample 7 on 4 of 5 seeds, not 2).
+pub const ONE_PHASE: f64 = Tuning::DEFAULT.one_phase;
 /// Room checks per run, spread evenly (coordinator ruling 2026-11-30): 1.1^24 = 9.8, enough to reach an 8x cap.
 pub const FLOOR_CHECKS: usize = 24;
-/// The start is shrunk to this before the first scale step, so the layout grows into its size.
-const START_SCALE: f64 = 0.6;
-/// How far a move may jump at the start, in edge lengths; it shrinks to 0.07 over the run.
-const REACH: f64 = 1.6;
-/// Scale steps per run.
-const ROUNDS: usize = 8;
 /// Nodes outside the shape by more than this are reported as missing the shape goal.
-const OUTSIDE: f64 = 1.05;
+pub(crate) const OUTSIDE: f64 = 1.05;
+/// A room check's projection spends this share of [`ROOM_BUDGET`] at most.
+pub(crate) const ROOM_SHARE: u64 = 10;
+/// A room check counts the crossings its projection added every this many passes, and gives up once they pass the
+/// line.
+const ROOM_EVERY: u32 = 4;
+
+/// How a run reaches its area: the phases it runs and the moves per node of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Area {
+    /// Below compactness 1, a floor phase at compactness 1 that learns the size floor, then the main phase at the
+    /// run's compactness from the start again, with all its moves per node.
+    Schedule,
+    /// One phase at the run's compactness, the floor learned throughout, with [`ONE_PHASE`] of the moves.
+    One,
+    /// The floor phase alone, its share of the moves at compactness 1, then one scale step to the run's area.
+    Floor,
+}
+
+/// Which moves a run may keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crossings {
+    /// Any the Metropolis rule keeps.
+    Free,
+    /// None that adds a crossing (forests: their planar start has none).
+    Held,
+}
+
+impl Area {
+    /// The name `chosen.area` reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::One => "one",
+            Self::Floor => "floor",
+        }
+    }
+}
 
 /// The area the node boxes need, each grown by the node clearance: the size floor's starting estimate.
 pub fn min_area(prepared: &Prepared, edge_length: f64) -> f64 {
-    let gap = DELTA_NODE * edge_length;
+    let gap = prepared.tuning.delta_node * edge_length;
     (0..prepared.n())
         .map(|v| {
             let [left, right, top, bottom] = prepared.boxes.extent(v, [0.0, 0.0]);
@@ -94,8 +131,15 @@ pub struct Annealing {
     every: usize,
     check_every: usize,
     floor: f64,
+    /// The floor before its last growth and the move it grew at: frames ease to the new floor over the next check.
+    grew: Option<(f64, usize)>,
     cap: f64,
     sized: bool,
+    area: Area,
+    /// Whether a move that adds a crossing may be kept.
+    crossings: Crossings,
+    /// The start the run began from, and why `start: Auto` picked it (see [`kosmeo_core::Chosen::start`]).
+    started: (&'static str, Option<&'static str>),
     project: bool,
     result_budget: u64,
     frame: Option<[f64; 2]>,
@@ -108,16 +152,41 @@ pub struct Annealing {
     budget: Option<u64>,
     /// The moves of the schedule as set, before a budget shortened it.
     full: u64,
+    /// The budget the classic start spent before this run, reported with the run's own.
+    after: Option<BudgetUse>,
     energy: f64,
     flat: Vec<f32>,
+    /// A framed run's turn onto the frame's long side, fixed halfway through the main phase, so its frames and its
+    /// result turn alike (see [`Turned`]).
+    turned: Option<Turned>,
+    /// The result of a done run, built once: a done run's frame is its result.
+    finished: std::cell::OnceCell<LayoutResult>,
+    /// A run ended by [`Engine::finish`]: the share of its planned moves it ran.
+    stopped: Option<f32>,
+}
+
+/// The turn a framed run's result makes, fixed once the main phase has run half its moves: the frames ease into it
+/// over the next quarter, from move `from` over `over` moves.
+#[derive(Debug, Clone, Copy)]
+struct Turned {
+    angle: f64,
+    from: usize,
+    over: usize,
 }
 
 impl Annealing {
     /// A run from the scene's positions. Below compactness 1 it first learns the size floor (design section 4.4). A
     /// `budget` of moves shortens the schedule to the most moves per node that fit it, so a cut run anneals the whole
-    /// schedule faster rather than stopping halfway; below one move per node, the run stops at the budget.
+    /// schedule faster rather than stopping halfway; below one move per node, the run stops at the budget. `area` sets
+    /// the phases; with [`Crossings::Held`] no move that adds a crossing is kept.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the run's settings, each its own"
+    )]
     pub fn new(
-        scene: Scene,
+        mut scene: Scene,
+        area: Area,
+        crossings: Crossings,
         compactness: f64,
         steps_per_node: u32,
         floor_cap: f64,
@@ -125,6 +194,7 @@ impl Annealing {
         finish: Finish,
         budget: Option<u64>,
     ) -> Self {
+        scene.held = crossings == Crossings::Held;
         let estimate = min_area(&scene.prepared, scene.edge_length);
         let sized = scene.p.len() > 1;
         let start = scene.p.clone();
@@ -133,10 +203,10 @@ impl Annealing {
             start,
             seed,
             rng: Rng::new(seed),
-            phase: if sized && compactness < 1.0 {
-                Phase::Floor
-            } else {
-                Phase::Main
+            phase: match area {
+                Area::Schedule if sized && compactness < 1.0 => Phase::Floor,
+                Area::Floor if sized => Phase::Floor,
+                _ => Phase::Main,
             },
             compactness,
             steps_per_node: steps_per_node as usize,
@@ -145,8 +215,12 @@ impl Annealing {
             every: 1,
             check_every: 1,
             floor: estimate,
+            grew: None,
             cap: floor_cap * estimate,
             sized,
+            area,
+            crossings,
+            started: ("given", None),
             project: finish.project,
             result_budget: finish.result_budget,
             frame: finish.frame,
@@ -156,8 +230,12 @@ impl Annealing {
             planned: 0,
             budget,
             full: 0,
+            after: None,
             energy: 0.0,
             flat: Vec::new(),
+            turned: None,
+            finished: std::cell::OnceCell::new(),
+            stopped: None,
         };
         run.planned = run.schedule();
         run.full = run.planned;
@@ -181,15 +259,41 @@ impl Annealing {
         run
     }
 
+    /// Names the start the run began from, and why `start: Auto` picked it, for `chosen`.
+    #[must_use]
+    pub fn started(mut self, start: &'static str, reason: Option<&'static str>) -> Self {
+        self.started = (start, reason);
+        self
+    }
+
+    /// Adds the budget a start run spent before this one to what `chosen` reports.
+    #[must_use]
+    pub fn after(mut self, spent: Option<BudgetUse>) -> Self {
+        self.after = spent;
+        self
+    }
+
     /// The moves of the whole schedule at the current moves per node, the floor phase's included.
     fn schedule(&self) -> u64 {
         let n = self.scene.p.len() as u64;
-        let floor = if self.phase == Phase::Floor {
-            self.floor_steps() * n
-        } else {
-            0
-        };
-        self.main_steps() * n + floor
+        match self.area {
+            Area::Schedule if self.phase == Phase::Floor => {
+                (self.floor_steps() + self.main_steps()) * n
+            }
+            Area::Schedule => self.main_steps() * n,
+            Area::One | Area::Floor => self.phase_steps() * n,
+        }
+    }
+
+    /// The moves per node of the current phase.
+    fn phase_steps(&self) -> u64 {
+        match (self.area, self.phase) {
+            (_, Phase::Floor) => self.floor_steps(),
+            (Area::One, _) if self.main_steps() > 0 => {
+                self.share_steps(self.scene.prepared.tuning.one_phase)
+            }
+            _ => self.main_steps(),
+        }
     }
 
     /// What `focus` and `grouped` chose on their own: the focus node and the rings, the group source and the groups.
@@ -202,6 +306,10 @@ impl Annealing {
             rings: rings.and_then(|rings| u32::try_from(rings.radius.len() - 1).ok()),
             group_source: groups.map(|groups| groups.source.name()),
             groups: groups.and_then(|groups| u32::try_from(groups.count()).ok()),
+            start: Some(self.started.0),
+            area: Some(self.area.name()),
+            start_reason: self.started.1,
+            stopped: self.stopped,
             ..kosmeo_core::Chosen::default()
         }
     }
@@ -212,7 +320,7 @@ impl Annealing {
         } else {
             self.compactness
         };
-        self.floor * math::powf(RANGE, 1.0 - compactness)
+        self.floor * math::powf(self.scene.prepared.tuning.area_range, 1.0 - compactness)
     }
 
     /// Starts the current phase from the start positions, shrunk, with a fresh generator.
@@ -226,26 +334,23 @@ impl Annealing {
             ];
             for q in &mut p {
                 *q = [
-                    centre[0] + (q[0] - centre[0]) * START_SCALE,
-                    centre[1] + (q[1] - centre[1]) * START_SCALE,
+                    centre[0] + (q[0] - centre[0]) * self.scene.prepared.tuning.start_scale,
+                    centre[1] + (q[1] - centre[1]) * self.scene.prepared.tuning.start_scale,
                 ];
             }
         }
         self.scene.reset(p);
         self.rng = Rng::new(self.seed);
         self.energy = 0.0;
+        self.grew = None;
         #[allow(
             clippy::cast_possible_truncation,
             reason = "a step count per node, at most the u32 steps_per_node"
         )]
-        let per_node = if self.phase == Phase::Floor {
-            self.floor_steps()
-        } else {
-            self.main_steps()
-        } as usize;
+        let per_node = self.phase_steps() as usize;
         self.steps = per_node * self.scene.p.len();
         self.step = 0;
-        self.every = (self.steps / ROUNDS).max(1);
+        self.every = (self.steps / self.scene.prepared.tuning.rounds as usize).max(1);
         self.check_every = (self.steps / FLOOR_CHECKS).max(1);
         if self.steps == 0 {
             self.finish_phase();
@@ -254,13 +359,18 @@ impl Annealing {
 
     /// The floor phase's moves per node: a rounded share of the run's, at least one unless the run has none.
     fn floor_steps(&self) -> u64 {
+        self.share_steps(self.scene.prepared.tuning.floor_phase)
+    }
+
+    /// This share of the run's moves per node, rounded, at least one unless the run has none.
+    fn share_steps(&self, share: f64) -> u64 {
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a small positive step count"
         )]
-        let share = (self.steps_per_node as f64 * FLOOR_PHASE).round() as u64;
-        share.max(1).min(self.steps_per_node as u64)
+        let steps = (self.steps_per_node as f64 * share).round() as u64;
+        steps.max(1).min(self.steps_per_node as u64)
     }
 
     /// The main phase's moves per node; none for a single node, which has nowhere to go (it stays at the origin).
@@ -280,6 +390,15 @@ impl Annealing {
             self.scene.rescale(target, 0.0, f64::INFINITY);
         }
         match self.phase {
+            Phase::Floor if self.area == Area::Floor => {
+                // The floor phase alone: one scale step to the run's own area, then done
+                self.phase = Phase::Main;
+                if self.sized {
+                    let target = self.target();
+                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                }
+                self.phase = Phase::Done;
+            }
             Phase::Floor => {
                 self.phase = Phase::Main;
                 self.begin();
@@ -289,34 +408,50 @@ impl Annealing {
     }
 
     /// After a round: is there room? The projection, on a copy, must clear every hard overlap adding at most
-    /// max(2, 10 % of the crossings) crossings; otherwise the floor grows, up to its cap. The check spends at most
-    /// [`ROOM_BUDGET`] candidate checks, so a step stays bounded; a check that runs out finds no room. Returns whether
-    /// it grew.
+    /// max(2, 10 % of the crossings) crossings; otherwise the floor grows, up to its cap. The projection spends at most
+    /// a tenth of [`ROOM_BUDGET`] candidate checks and gives up as soon as the crossings it added pass the line (counted
+    /// every few passes), and each crossing scan at most [`ROOM_BUDGET`], so a step stays bounded; a check or a scan
+    /// that runs out finds no room. Returns whether it grew.
     fn grow_floor(&mut self) -> bool {
-        // The floor belongs to compactness 1: learned in the floor phase (or a run at 1), then fixed
-        if self.phase == Phase::Main && self.compactness < 1.0 {
+        // The floor belongs to compactness 1: learned in the floor phase (or a run at 1, or throughout one phase), then
+        // fixed
+        if self.phase == Phase::Main && self.compactness < 1.0 && self.area != Area::One {
             return false;
         }
         let prepared = &self.scene.prepared;
-        let (graph, boxes) = (&prepared.graph, &prepared.boxes);
+        let (graph, boxes, edges) = (&prepared.graph, &prepared.boxes, &prepared.edges);
         let mut budget = Budget::new(ROOM_BUDGET);
         if hard_overlaps(&self.scene.p, graph, boxes, &mut budget) == 0 && !budget.ran_out() {
             return false;
         }
-        let mut copy = self.scene.p.clone();
-        let fixed = vec![false; copy.len()];
-        let before = crossings(&self.scene.p, &prepared.edges, &mut budget);
-        project(&mut copy, graph, boxes, None, &fixed, &mut budget);
-        let clean = hard_overlaps(&copy, graph, boxes, &mut budget) == 0;
-        let after = crossings(&copy, &prepared.edges, &mut budget);
-        if let (Some(before), Some(after)) = (before, after)
-            && clean
-            && !budget.ran_out()
-            && f64::from(after.saturating_sub(before)) <= (0.1 * f64::from(before)).max(2.0)
-        {
+        let scan = |p: &[Point]| crossings(p, edges, &mut Budget::new(ROOM_BUDGET));
+        let room = scan(&self.scene.p).is_some_and(|before| {
+            let line = (0.1 * f64::from(before)).max(2.0);
+            let added = |p: &[Point]| {
+                scan(p).is_none_or(|after| f64::from(after.saturating_sub(before)) > line)
+            };
+            let mut copy = self.scene.p.clone();
+            let fixed = vec![false; copy.len()];
+            let mut budget = Budget::new(ROOM_BUDGET / ROOM_SHARE);
+            let (_, tangled) = project_until(
+                &mut copy,
+                graph,
+                boxes,
+                None,
+                &fixed,
+                &mut budget,
+                ROOM_EVERY,
+                added,
+            );
+            !tangled
+                && hard_overlaps(&copy, graph, boxes, &mut budget) == 0
+                && !budget.ran_out()
+                && scan(&copy).is_some_and(|after| f64::from(after.saturating_sub(before)) <= line)
+        });
+        if room {
             return false;
         }
-        let grown = (self.floor * FLOOR_STEP).min(self.cap);
+        let grown = (self.floor * self.scene.prepared.tuning.floor_step).min(self.cap);
         let changed = grown > self.floor;
         self.floor = grown;
         changed
@@ -326,7 +461,10 @@ impl Annealing {
     /// Metropolis rule; a scale step every `every` moves.
     fn anneal_one(&mut self) {
         if self.sized && self.step > 0 && self.step.is_multiple_of(self.check_every) {
-            self.grow_floor();
+            let before = self.floor;
+            if self.grow_floor() {
+                self.grew = Some((before, self.step));
+            }
         }
         if self.sized && self.step.is_multiple_of(self.every) {
             let target = self.target();
@@ -335,7 +473,10 @@ impl Annealing {
         let v = self.rng.below(self.scene.p.len());
         let progress = self.step as f64 / self.steps as f64;
         let old = self.scene.p[v];
-        let before = self.scene.local(v);
+        let before = self
+            .scene
+            .score(v, true, |_| false)
+            .expect("a score without a stop is never cut");
         let unit = self.scene.edge_length;
         let graph = &self.scene.prepared.graph;
         if graph.degree(v) == 1 && self.rng.next_f64() < 0.1 {
@@ -367,22 +508,34 @@ impl Annealing {
                 at[1] + unit * math::sin(turn),
             ];
         } else {
-            let jump = unit * (0.07 + REACH * (1.0 - progress));
+            let jump = unit * (0.07 + self.scene.prepared.tuning.move_reach * (1.0 - progress));
             let dx = (2.0 * self.rng.next_f64() - 1.0) * jump;
             let dy = (2.0 * self.rng.next_f64() - 1.0) * jump;
             self.scene.p[v] = [old[0] + dx, old[1] + dy];
         }
-        let worse = self.scene.local(v) - before;
         let heat = if progress > 0.8 {
             0.0
         } else {
             4.0 * math::powf(0.005_f64, progress / 0.8)
         };
-        if worse > 0.0 && (heat == 0.0 || self.rng.next_f64() >= math::exp(-worse / heat)) {
-            self.scene.p[v] = old;
-        } else {
+        // The Metropolis threshold first, -heat ln u, so scoring stops as soon as the move can't be kept
+        let u = self.rng.next_f64();
+        let limit = if heat > 0.0 { -heat * math::ln(u) } else { 0.0 };
+        let after = self.scene.score(v, false, |energy| {
+            let worse = energy - before.energy;
+            worse > 0.0 && worse >= limit
+        });
+        let kept = after.and_then(|after| {
+            let worse = after.energy - before.energy;
+            let crossed = after.crossings > before.crossings;
+            let vetoed = self.crossings == Crossings::Held && crossed;
+            ((worse <= 0.0 || worse < limit) && !vetoed).then_some(worse)
+        });
+        if let Some(worse) = kept {
             self.scene.moved(v, old);
             self.energy += worse;
+        } else {
+            self.scene.p[v] = old;
         }
         self.step += 1;
         self.ran += 1;
@@ -392,12 +545,77 @@ impl Annealing {
     }
 
     fn flatten(&mut self) {
-        self.flat = self
-            .scene
-            .p
+        // Done: the frame is the result, so a caller's last frame jumps to nothing
+        if self.phase == Phase::Done {
+            self.flat = self.finished().positions.clone();
+            return;
+        }
+        let mut p = self.scene.p.clone();
+        // Each frame at the area the run would end at now, so the floor phase and the scale steps don't show, and a
+        // growing floor grows the frames smoothly
+        if self.sized {
+            let n = p.len() as f64;
+            let centre = [
+                p.iter().map(|q| q[0]).sum::<f64>() / n,
+                p.iter().map(|q| q[1]).sum::<f64>() / n,
+            ];
+            let floor = self.grew.map_or(self.floor, |(old, at)| {
+                let ease = (self.step.saturating_sub(at) as f64 / self.check_every as f64).min(1.0);
+                old + (self.floor - old) * ease
+            });
+            let end = floor
+                * math::powf(
+                    self.scene.prepared.tuning.area_range,
+                    1.0 - self.compactness,
+                );
+            let scale = (end / self.scene.shape.area(&p).max(1e-9)).sqrt();
+            for q in &mut p {
+                *q = [
+                    centre[0] + (q[0] - centre[0]) * scale,
+                    centre[1] + (q[1] - centre[1]) * scale,
+                ];
+            }
+        }
+        if let (Some(turned), Some(frame)) = (self.turned, self.frame) {
+            let ease = (self.step.saturating_sub(turned.from) as f64 / turned.over as f64).min(1.0);
+            // As the result: the outliers in, so they don't jump at done
+            pull_outliers(&mut p, &self.scene.prepared.tuning);
+            turn(&mut p, turned.angle, ease);
+            stretch(&mut p, frame, ease, &self.scene.prepared.tuning);
+        }
+        self.flat = p
             .iter()
             .flat_map(|q| [narrow(q[0]), narrow(q[1])])
             .collect();
+    }
+
+    /// Fixes a framed run's turn once its last phase has run half its moves: [`frame_turn`] after the outliers are
+    /// pulled in, as `result()` takes it. A floor phase that a main phase follows starts over, so its shape does not
+    /// count; in the floor area the floor phase is the last.
+    fn fix_turn(&mut self) {
+        let Some(frame) = self.frame else {
+            return;
+        };
+        let last = if self.area == Area::Floor {
+            Phase::Floor
+        } else {
+            Phase::Main
+        };
+        if self.turned.is_some() || self.phase != last || self.step < self.steps / 2 {
+            return;
+        }
+        let mut p = self.scene.p.clone();
+        pull_outliers(&mut p, &self.scene.prepared.tuning);
+        self.turned = Some(Turned {
+            angle: frame_turn(&p, frame),
+            from: self.step,
+            over: (self.steps / 4).max(1),
+        });
+    }
+
+    /// The result of a done run, built once.
+    fn finished(&self) -> &LayoutResult {
+        self.finished.get_or_init(|| self.build_result())
     }
 }
 
@@ -452,6 +670,8 @@ impl Engine for Annealing {
                 break;
             }
             self.anneal_one();
+            // After every move, not once a call, so the turn is taken at the same move however the run is stepped
+            self.fix_turn();
         }
         self.flatten();
         Step {
@@ -487,16 +707,63 @@ impl Engine for Annealing {
         &self.flat
     }
 
+    fn energy(&self) -> Option<f64> {
+        Some(
+            (0..self.scene.prepared.n())
+                .map(|v| self.scene.local(v))
+                .sum(),
+        )
+    }
+
     fn budget(&self) -> Option<BudgetUse> {
-        Some(BudgetUse {
+        let own = BudgetUse {
             units: self.ran,
             planned: self.planned,
             auto: self.budget.is_none(),
             cut: self.budget.is_some_and(|budget| budget < self.full),
-        })
+        };
+        Some(self.after.map_or(own, |spent| spent.and(own)))
     }
 
     fn result(&self) -> LayoutResult {
+        if self.phase == Phase::Done {
+            return self.finished().clone();
+        }
+        self.build_result()
+    }
+
+    /// The last scale step to the run's own area (a run stopped in the floor phase is still at compactness 1), then
+    /// the guard: a run started from `classic`'s result returns that start, scaled alike, when it stopped with more
+    /// crossings than it. `result()` then runs the plain finish.
+    fn finish(&mut self) {
+        if self.phase == Phase::Done {
+            return;
+        }
+        self.stopped = Some(self.progress().fraction);
+        if self.sized {
+            self.grow_floor();
+            self.phase = Phase::Main;
+            let target = self.target();
+            self.scene.rescale(target, 0.0, f64::INFINITY);
+        }
+        self.phase = Phase::Done;
+        if self.started.0 == "classic" {
+            let edges = &self.scene.prepared.edges;
+            let count = |p: &[Point]| crossings(p, edges, &mut Budget::unlimited());
+            if count(&self.start) < count(&self.scene.p) {
+                self.scene.reset(self.start.clone());
+                if self.sized {
+                    let target = self.target();
+                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                }
+            }
+        }
+        self.flatten();
+    }
+}
+
+impl Annealing {
+    fn build_result(&self) -> LayoutResult {
         let prepared = &self.scene.prepared;
         let (graph, boxes) = (&prepared.graph, &prepared.boxes);
         let n = self.scene.p.len();
@@ -506,13 +773,28 @@ impl Engine for Annealing {
         let mut moving = budget.split(0.6);
         match (self.project, self.frame) {
             (project, Some(frame)) => {
-                pull_outliers(&mut p);
-                fill_frame(&mut p, frame);
+                pull_outliers(&mut p, &prepared.tuning);
+                if let Some(turned) = self.turned {
+                    turn(&mut p, turned.angle, 1.0);
+                    stretch(&mut p, frame, 1.0, &prepared.tuning);
+                } else {
+                    fill_frame(&mut p, frame, &prepared.tuning);
+                }
                 if let (true, Some(cap)) = (project, self.push_cap) {
                     project_in_frame(&mut p, boxes, frame, &vec![false; n], cap, &mut moving);
                 }
             }
             (true, None) => {
+                // Not on rings: there the distance from the focus is what the drawing says
+                if self.scene.rings.is_none() {
+                    pull_tail(
+                        &mut p,
+                        &prepared.edges,
+                        boxes,
+                        &prepared.tuning,
+                        &mut moving,
+                    );
+                }
                 project(&mut p, graph, boxes, None, &vec![false; n], &mut moving);
             }
             (false, None) => {}
@@ -535,7 +817,11 @@ impl Engine for Annealing {
             Measures::default()
         };
         let target = if self.sized {
-            self.floor * math::powf(RANGE, 1.0 - self.compactness)
+            self.floor
+                * math::powf(
+                    self.scene.prepared.tuning.area_range,
+                    1.0 - self.compactness,
+                )
         } else {
             0.0
         };
@@ -651,7 +937,10 @@ mod tests {
     #[test]
     fn compactness_1_ends_clean_after_the_projection() {
         let input = complete(6);
-        let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+        let (graph, boxes) = (
+            Graph::new(&input),
+            Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+        );
         let mut p = points(&run(&input, &options(1.0)));
         project(
             &mut p,
@@ -749,5 +1038,52 @@ mod tests {
         assert_eq!(run(kosmeo_core::WorkBudget::Units(10)).units, 10);
         let more = run(kosmeo_core::WorkBudget::Units(auto.units * 2));
         assert_eq!((more.units, more.cut), (auto.units, false));
+    }
+
+    /// The best-fit turn between two frames about their centres (Procrustes), in degrees.
+    fn turn_between(a: &[f32], b: &[f32]) -> f64 {
+        let centre = |p: &[f32]| {
+            let n = (p.len() / 2) as f64;
+            p.as_chunks::<2>().0.iter().fold([0.0, 0.0], |sum, q| {
+                [sum[0] + f64::from(q[0]) / n, sum[1] + f64::from(q[1]) / n]
+            })
+        };
+        let (ca, cb) = (centre(a), centre(b));
+        let (mut cross, mut dot) = (0.0, 0.0);
+        for (p, q) in a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0) {
+            let from = [f64::from(p[0]) - ca[0], f64::from(p[1]) - ca[1]];
+            let to = [f64::from(q[0]) - cb[0], f64::from(q[1]) - cb[1]];
+            cross += from[0] * to[1] - from[1] * to[0];
+            dot += from[0] * to[0] + from[1] * to[1];
+        }
+        kosmeo_core::math::atan2(cross, dot).abs().to_degrees()
+    }
+
+    #[test]
+    fn a_framed_runs_last_frame_is_turned_as_its_result_and_the_done_frame_is_the_result() {
+        let input = GraphInput::new(120, kosmeo_test_graphs::gnm(120, 240));
+        for preset in [Preset::Kosmeo, Preset::Springs] {
+            let options = LayoutOptions {
+                frame: Some([1280.0, 800.0]),
+                steps_per_node: 30,
+                ..LayoutOptions::preset(preset)
+            };
+            let mut engine = create(&input, &options).expect("built");
+            let mut before = engine.positions().to_vec();
+            while !engine.step(50).done {
+                before = engine.positions().to_vec();
+            }
+            let result = engine.result().positions;
+            assert_eq!(
+                engine.positions(),
+                result.as_slice(),
+                "{preset:?}: the done frame is the result"
+            );
+            let angle = turn_between(&before, &result);
+            assert!(
+                angle < 1.0,
+                "{preset:?}: the last frame is {angle} degrees off the result"
+            );
+        }
     }
 }

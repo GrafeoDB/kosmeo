@@ -79,11 +79,12 @@ CODES = [
     "UnknownPreset",
     "UnknownTerm",
     "InvalidOption",
+    "InvalidState",
 ]
 ERROR_TYPES = f"""
 /** A KosmeoError's `code`: the Rust error's variant, or "InvalidOption" for an option of the wrong shape or type. */
 export type KosmeoErrorCode = {" | ".join(f'"{code}"' for code in CODES)};
-/** What the Layout constructor throws; once a layout starts, nothing throws. */
+/** What the Layout constructor throws, and `drag` and `release`; once a layout starts, nothing else throws. */
 export interface KosmeoError extends Error {{
   name: "KosmeoError";
   code: KosmeoErrorCode;
@@ -142,7 +143,24 @@ const fits = (value, kind) => {
 };
 // Options with every typed field checked before the glue's setter: a wrong type throws an InvalidOption KosmeoError
 const guarded = (Raw) => {
-  class Options extends Raw {}
+  // No other keys: a misspelt or renamed option throws (a TypeError, as in strict code) instead of being dropped
+  class Options extends Raw {
+    constructor(...args) {
+      super(...args);
+      Object.preventExtensions(this);
+    }
+  }
+  // Removed in 0.2.0: edge weights are `edgeWeights`, and the terms take `dials`
+  Object.defineProperty(Options.prototype, "weights", {
+    configurable: true,
+    set() {
+      throw Object.assign(new Error("invalid option weights: renamed to edgeWeights (edge weights); the terms take dials"), {
+        name: "KosmeoError",
+        code: "InvalidOption",
+        detail: { option: "weights", renamed: "edgeWeights" },
+      });
+    },
+  });
   for (const [name, kind] of Object.entries(KINDS)) {
     const own = Object.getOwnPropertyDescriptor(Raw.prototype, name);
     Object.defineProperty(Options.prototype, name, {
@@ -163,6 +181,47 @@ const guarded = (Raw) => {
   }
   return Options;
 };
+// The module's static text for a hidden type nothing carries (UNCARRIED in kosmeo-wasm), rethrown naming the type
+const UNCARRIED = "hide names a type that no node or edge carries";
+// A Layout that names what the module leaves out of its message: an unknown tuning key (the module reports only its
+// value, so each key is tried on its own) and a hidden type nothing carries
+const naming = (Raw, Options) =>
+  class Layout extends Raw {
+    constructor(nodeCount, edges, options) {
+      try {
+        super(nodeCount, edges, options);
+      } catch (e) {
+        if (e?.message === UNCARRIED) {
+          for (const key of ["node", "edge"]) {
+            const name = options.hide?.[key];
+            const typed = key === "node" ? options.nodeType : options.edgeType;
+            if (name != null && !typed?.includes(options.types.indexOf(name))) {
+              e.message = `hide.${key}: no ${key} has type ${JSON.stringify(name)}`;
+              e.detail.type = name;
+              break;
+            }
+          }
+        }
+        const keys = e?.code === "OptionOutOfRange" && e.detail?.option === "tuning" ? Object.entries(options.tuning) : [];
+        for (const [key, value] of keys) {
+          const probe = new Options();
+          try {
+            probe.tuning = { [key]: value };
+            new Raw(1, [], probe).free();
+          } catch (alone) {
+            if (alone?.detail?.option === "tuning") {
+              e.message = `unknown tuning key ${JSON.stringify(key)}; see the tuning table for the names`;
+              e.detail.key = key;
+              break;
+            }
+          } finally {
+            probe.free();
+          }
+        }
+        throw e;
+      }
+    }
+  };
 """
 )
 
@@ -196,13 +255,35 @@ export interface RunOptions {
   frames?: boolean;
   /** Aborting stops the run at the next chunk and rejects with a DOMException named "AbortError". */
   signal?: AbortSignal;
+  /**
+   * Aborting ends the run early at the next chunk and resolves with its finished, clean result of the work done
+   * (`Layout.finish()`), `chosen.stopped` reporting `{ early: true, fraction }` only when the run was not already
+   * complete. For a caller's own time limit.
+   */
+  stop?: AbortSignal;
   /** The positions to start from, passed as `previous` with no pins (`classic`); other presets refuse it. */
   resumeFrom?: Float32Array | number[] | null;
+  /**
+   * An object the runner fills before the first chunk: `canDrag` and the live layout's `drag` and `release`, which
+   * take effect at the next chunk. Once the run is freed (done, aborted or failed) they throw `InvalidState`: drag a
+   * finished layout with a `Layout` of your own.
+   */
+  control?: Partial<RunControl>;
+}
+/** What runLayout puts in `run.control`. */
+export interface RunControl {
+  /** Whether the layout drags, as `Layout.canDrag`. */
+  canDrag: boolean;
+  /** `Layout.drag` on the live layout. */
+  drag(node: number, x: number, y: number): void;
+  /** `Layout.release` on the live layout. */
+  release(node: number, unpin?: boolean): void;
 }
 /**
  * Lays out a graph in slices, yielding to the event loop between them: the constructor's arguments, then how to run.
  * Resolves to the same result as `new Layout(...)`, stepped to done, `result()`; the caller frees it. Rejects with the
- * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite), or with an AbortError.
+ * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite), or with an AbortError. A `stop` resolves
+ * early with the result of the work done.
  */
 export function runLayout(
   nodeCount: number,
@@ -215,21 +296,22 @@ export function runLayout(
 (js / "index.js").write_text(
     """// The plain-JavaScript build of kosmeo (wasm2js), for pages that refuse WebAssembly: the same API and the same
 // bytes as the WASM build, about 1.8 times slower. init() resolves at once; there is no module to instantiate.
-import { Layout, Options as Raw } from "./kosmeo.js";
+import { Layout as RawLayout, Options as Raw } from "./kosmeo.js";
 import { runner } from "../runner.js";
-export { Layout, LayoutResult } from "./kosmeo.js";
+export { LayoutResult, presetDials, layoutName, presetNames } from "./kosmeo.js";
 
 export default async function init() {}
 """
     + GUARD
     + """export const Options = guarded(Raw);
+export const Layout = naming(RawLayout, Options);
 export const runLayout = runner(() => Layout);
 """
     + IS_KOSMEO_ERROR,
     encoding="utf-8",
 )
 (js / "index.d.ts").write_text(
-    """export { Layout, LayoutResult, Options } from "./kosmeo.js";
+    """export { Layout, LayoutResult, Options, presetDials, layoutName, presetNames } from "./kosmeo.js";
 /** Resolves at once: the JavaScript build has no module to instantiate. */
 export default function init(): Promise<void>;
 """
@@ -243,13 +325,14 @@ def wasm_entry(path: Path, about: str, runner: str) -> None:
     """A WASM entry over the glue beside it: the glue's API, with an Options that refuses a wrong type."""
     path.write_text(
         f"""// {about}
-import {{ Layout, Options as Raw }} from "./kosmeo.js";
+import {{ Layout as RawLayout, Options as Raw }} from "./kosmeo.js";
 import {{ runner }} from "{runner}";
 export * from "./kosmeo.js";
 export {{ default }} from "./kosmeo.js";
 """
         + GUARD
         + """export const Options = guarded(Raw);
+export const Layout = naming(RawLayout, Options);
 // Like the classes, it needs init() to have resolved
 export const runLayout = runner(() => Layout);
 """
@@ -285,7 +368,7 @@ wasm_entry(
 // without 'wasm-unsafe-eval', or no WebAssembly at all) it loads the plain-JavaScript build of the same engine
 // instead, which gives the same bytes, about 1.8 times slower. The classes are bound once init() resolves.
 import { runner } from "./runner.js";
-export let Layout, LayoutResult, Options;
+export let Layout, LayoutResult, Options, presetDials, layoutName, presetNames;
 let loaded = null;
 let loading = null;
 
@@ -306,7 +389,7 @@ async function load(input) {
   const build = wasm ? await import("./wasm.js") : await import("./js/index.js");
   await build.default(input);
   loaded = wasm ? "wasm" : "js";
-  ({ Layout, LayoutResult, Options } = build);
+  ({ Layout, LayoutResult, Options, presetDials, layoutName, presetNames } = build);
 }
 
 /** Loads the engine once; later calls return the same promise. */
@@ -325,7 +408,7 @@ export const runLayout = runner(() => {
     encoding="utf-8",
 )
 (pkg / "index.d.ts").write_text(
-    """export { Layout, LayoutResult, Options } from "./kosmeo.js";
+    """export { Layout, LayoutResult, Options, presetDials, layoutName, presetNames } from "./kosmeo.js";
 /**
  * Loads the engine: the WASM build, or where the page refuses WebAssembly, the plain-JavaScript build of the same
  * engine. Call it once before using the classes; later calls return the same promise.

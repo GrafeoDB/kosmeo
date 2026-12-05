@@ -1,7 +1,7 @@
 //! The measures of design section 9.1, filled into [`crate::output::Measures`], and the hard overlaps requirement 1
 //! forbids. Ported from the lab's `measure` and `hard_overlaps` (`lab/energy.py`).
 
-use crate::boxes::{Boxes, CAPTION_GAP};
+use crate::boxes::Boxes;
 use crate::budget::Budget;
 use crate::geometry::{Point, cos2, cross, point_segment, segment_segment};
 use crate::graph::Graph;
@@ -14,7 +14,7 @@ use crate::shape::Shape;
 /// A node closer than its radius plus this to an edge it doesn't touch sits on that edge (the lab's `R + 3`).
 pub const EDGE_CLEARANCE: f64 = 3.0;
 /// Edges that neither meet nor cross and come closer than this are counted as too close.
-const EDGE_EDGE_GAP: f64 = 4.0;
+pub const EDGE_EDGE_GAP: f64 = 4.0;
 /// Edges at a node closer than this angle, in degrees, are counted as too close.
 const MIN_ANGLE: f64 = 25.0;
 
@@ -133,7 +133,7 @@ fn clashes(p: &[Point], boxes: &Boxes, budget: &mut Budget) -> u32 {
 fn nodes_on_edges(p: &[Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut Budget) -> u32 {
     let rects = node_rects(p, boxes);
     let grid = grid_over(&rects);
-    let reach = boxes.radius.iter().copied().fold(0.0, f64::max) + EDGE_CLEARANCE;
+    let reach = boxes.radius.iter().copied().fold(0.0, f64::max) + boxes.clearance;
     let mut count = 0;
     for &[a, b] in edges {
         if budget.ran_out() {
@@ -150,7 +150,7 @@ fn nodes_on_edges(p: &[Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut B
                     budget.spend(1)
                         && v != a
                         && v != b
-                        && point_segment(p[v], p[a], p[b]) < boxes.radius[v] + EDGE_CLEARANCE,
+                        && point_segment(p[v], p[a], p[b]) < boxes.radius[v] + boxes.clearance,
                 );
             },
         );
@@ -203,7 +203,7 @@ fn captions(p: &[Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut Budget)
     for v in 0..p.len() {
         let [width, height] = boxes.caption[v];
         if width > 0.0 && !budget.ran_out() {
-            let start = [p[v][0] + CAPTION_GAP, p[v][1]];
+            let start = [p[v][0] + boxes.caption_gap, p[v][1]];
             let end = [start[0] + width, start[1]];
             grid.visit(
                 &grow(segment_rect(start, end), height / 2.0),
@@ -267,7 +267,7 @@ pub fn measure(
     m.node_edge = nodes_on_edges(p, &edges, boxes, &mut overlaps);
     m.caption = captions(p, &edges, boxes, &mut overlaps);
     budget.reclaim(&overlaps);
-    measure_crossings(&mut m, p, &edges, budget);
+    measure_crossings(&mut m, p, &edges, boxes.edge_gap, budget);
     m.partial = overlaps.ran_out() || budget.ran_out();
     for v in 0..n {
         // Edges at v closer than the minimum angle
@@ -317,10 +317,16 @@ fn measure_areas(m: &mut Measures, p: &[Point], shape: Shape, unit2: f64) {
 
 /// Crossings, their angles and shallowness, and edge pairs that come too close without crossing or meeting. When the
 /// budget runs out after `k` of `m` edges, the counts are divided by the share of pairs covered, `1 - ((m - k) / m)^2`.
-fn measure_crossings(m: &mut Measures, p: &[Point], edges: &[[u32; 2]], budget: &mut Budget) {
+fn measure_crossings(
+    m: &mut Measures,
+    p: &[Point],
+    edges: &[[u32; 2]],
+    gap: f64,
+    budget: &mut Budget,
+) {
     let mut angles = Vec::new();
     let mut shallowness = 0.0;
-    let done = edge_pairs(p, edges, EDGE_EDGE_GAP, budget, |one, other| {
+    let done = edge_pairs(p, edges, gap, budget, |one, other| {
         let (first, second) = (edges[one], edges[other]);
         if first.iter().any(|end| second.contains(end)) {
             return;
@@ -332,7 +338,7 @@ fn measure_crossings(m: &mut Measures, p: &[Point], edges: &[[u32; 2]], budget: 
             m.crossings += 1;
             angles.push(math::acos(shallow.sqrt()).to_degrees());
             shallowness += shallow;
-        } else if segment_segment(pa, pb, pc, pd) < EDGE_EDGE_GAP {
+        } else if segment_segment(pa, pb, pc, pd) < gap {
             m.edge_edge += 1;
         }
     });
@@ -451,7 +457,10 @@ mod tests {
 
     fn setup(n: u32, edges: Vec<[u32; 2]>) -> (Graph, Boxes) {
         let input = GraphInput::new(n, edges);
-        (Graph::new(&input), Boxes::new(&input))
+        (
+            Graph::new(&input),
+            Boxes::new(&input, &crate::options::Tuning::DEFAULT),
+        )
     }
 
     /// The counts as they were before the grid: every pair checked. The reference the grid must equal.
@@ -486,7 +495,7 @@ mod tests {
             for v in 0..p.len() {
                 let [width, height] = boxes.caption[v];
                 if width > 0.0 {
-                    let start = [p[v][0] + CAPTION_GAP, p[v][1]];
+                    let start = [p[v][0] + crate::boxes::CAPTION_GAP, p[v][1]];
                     let end = [start[0] + width, start[1]];
                     count += count_u32(
                         edges
@@ -553,7 +562,11 @@ mod tests {
         let p = (0..n)
             .map(|_| [rng.next_f64() * side, rng.next_f64() * side])
             .collect();
-        (p, Graph::new(&input), Boxes::new(&input))
+        (
+            p,
+            Graph::new(&input),
+            Boxes::new(&input, &crate::options::Tuning::DEFAULT),
+        )
     }
 
     #[test]

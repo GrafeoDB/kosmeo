@@ -22,7 +22,7 @@ pub struct GraphInput {
     pub group: Option<Vec<u32>>,
     /// Per edge, its weight, finite and at least 0 (`classic` only; 1 for every edge when `None`). Parallel edges are
     /// drawn as one, with the mean of their weights.
-    pub weight: Option<Vec<f32>>,
+    pub edge_weights: Option<Vec<f32>>,
 }
 
 impl GraphInput {
@@ -41,7 +41,7 @@ impl GraphInput {
     ///
     /// [`LayoutError::EdgeOutOfRange`] for the first edge that names a missing node, and
     /// [`LayoutError::LengthMismatch`] for the first array of the wrong length, and [`LayoutError::OptionOutOfRange`]
-    /// (option `weight`) for a weight that is negative or not finite.
+    /// (option `edge_weights`) for a weight that is negative or not finite.
     pub fn check(&self) -> Result<()> {
         for (edge, pair) in self.edges.iter().enumerate() {
             if let Some(&node) = pair.iter().find(|&&node| node >= self.node_count) {
@@ -68,15 +68,20 @@ impl GraphInput {
         )?;
         check_len("size", "node", nodes, self.size.as_ref().map(Vec::len))?;
         check_len("group", "node", nodes, self.group.as_ref().map(Vec::len))?;
-        check_len("weight", "edge", edges, self.weight.as_ref().map(Vec::len))?;
+        check_len(
+            "edge_weights",
+            "edge",
+            edges,
+            self.edge_weights.as_ref().map(Vec::len),
+        )?;
         if let Some(&w) = self
-            .weight
+            .edge_weights
             .iter()
             .flatten()
             .find(|w| !(**w >= 0.0 && w.is_finite()))
         {
             return Err(LayoutError::OptionOutOfRange {
-                option: "weight",
+                option: "edge_weights",
                 value: f64::from(w),
                 range: "finite, at least 0",
             });
@@ -127,17 +132,20 @@ mod tests {
     #[test]
     fn weights_of_the_wrong_length_or_sign_are_refused() {
         let weighted = |weight: Vec<f32>| GraphInput {
-            weight: Some(weight),
+            edge_weights: Some(weight),
             ..GraphInput::new(3, vec![[0, 1], [1, 2]])
         };
         assert!(matches!(
             weighted(vec![1.0]).check(),
-            Err(LayoutError::LengthMismatch { what: "weight", .. })
+            Err(LayoutError::LengthMismatch {
+                what: "edge_weights",
+                ..
+            })
         ));
         assert!(matches!(
             weighted(vec![1.0, -2.0]).check(),
             Err(LayoutError::OptionOutOfRange {
-                option: "weight",
+                option: "edge_weights",
                 ..
             })
         ));

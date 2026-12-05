@@ -1,16 +1,14 @@
 //! The terms as they were before the grid: every node and edge checked. Kept as the reference the grid must equal.
 
-use kosmeo_core::boxes::CAPTION_GAP;
 use kosmeo_core::geometry::{Point, cos2, cross, phi, point_segment, segment_segment};
 use kosmeo_core::math;
 
-use super::{DELTA_EDGE_EDGE, DELTA_LABEL, DELTA_NODE, DELTA_NODE_EDGE};
 use crate::scene::Scene;
 
 /// Node `v`'s box against every other: the gap between the boxes, across and down.
 pub fn node(scene: &Scene, v: usize) -> f64 {
     let boxes = &scene.prepared.boxes;
-    let delta = DELTA_NODE * scene.edge_length;
+    let delta = scene.prepared.tuning.delta_node * scene.edge_length;
     let [left_v, right_v, top_v, bottom_v] = boxes.extent(v, scene.p[v]);
     (0..scene.p.len())
         .filter(|&u| u != v)
@@ -27,7 +25,7 @@ pub fn node(scene: &Scene, v: usize) -> f64 {
 /// Node `v` against edges it doesn't touch, and every node against `v`'s edges, gaps measured from the node's rim.
 pub fn node_edge(scene: &Scene, v: usize) -> f64 {
     let prepared = &scene.prepared;
-    let delta = DELTA_NODE_EDGE * scene.edge_length;
+    let delta = scene.prepared.tuning.delta_node_edge * scene.edge_length;
     let rim = |u: usize, a: Point, b: Point| {
         phi(
             (point_segment(scene.p[u], a, b) - prepared.boxes.radius[u]).max(0.0),
@@ -55,7 +53,10 @@ pub fn node_edge(scene: &Scene, v: usize) -> f64 {
 fn caption(scene: &Scene, u: usize) -> Option<(Point, Point, f64)> {
     let [width, height] = scene.prepared.boxes.caption[u];
     (width > 0.0).then(|| {
-        let start = [scene.p[u][0] + CAPTION_GAP, scene.p[u][1]];
+        let start = [
+            scene.p[u][0] + scene.prepared.boxes.caption_gap,
+            scene.p[u][1],
+        ];
         (start, [start[0] + width, start[1]], height / 2.0)
     })
 }
@@ -65,7 +66,7 @@ fn caption(scene: &Scene, u: usize) -> Option<(Point, Point, f64)> {
 /// into its own caption counts.
 pub fn label(scene: &Scene, v: usize) -> f64 {
     let prepared = &scene.prepared;
-    let delta = DELTA_LABEL * scene.edge_length;
+    let delta = scene.prepared.tuning.delta_label * scene.edge_length;
     let gap = |a: Point, b: Point, (start, end, half): (Point, Point, f64)| {
         phi((segment_segment(a, b, start, end) - half).max(0.0), delta)
     };
@@ -88,11 +89,11 @@ pub fn label(scene: &Scene, v: usize) -> f64 {
         for (end, far) in [(a, b), (b, a)] {
             let (near, far) = (scene.p[end], scene.p[far]);
             let length = math::hypot(far[0] - near[0], far[1] - near[1]);
-            if length <= CAPTION_GAP {
+            if length <= scene.prepared.boxes.caption_gap {
                 continue;
             }
             if let Some(own) = caption(scene, end) {
-                let t = CAPTION_GAP / length;
+                let t = scene.prepared.boxes.caption_gap / length;
                 let cut = [
                     near[0] + (far[0] - near[0]) * t,
                     near[1] + (far[1] - near[1]) * t,
@@ -108,7 +109,7 @@ pub fn label(scene: &Scene, v: usize) -> f64 {
 /// the edge pairs that neither cross nor meet.
 pub fn edges(scene: &Scene, v: usize) -> [f64; 3] {
     let prepared = &scene.prepared;
-    let delta = DELTA_EDGE_EDGE * scene.edge_length;
+    let delta = scene.prepared.tuning.delta_edge_edge * scene.edge_length;
     let [mut crossings, mut shallow, mut close] = [0.0; 3];
     for &e in &prepared.incident[v] {
         let [a, b] = prepared.edges[e as usize];

@@ -4,9 +4,10 @@ use kosmeo_core::boxes::Boxes;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::hard_overlaps;
-use kosmeo_core::{Atlas, Dimensions, Graph, Hide, Hubs, LayoutResult};
+use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult};
 
 use super::*;
+use crate::run::{DRAG_CAP, DRAG_HOPS};
 
 const PRESETS: [Preset; 2] = [Preset::Classic, Preset::Multilevel];
 
@@ -36,33 +37,13 @@ fn ringed(n: u32) -> GraphInput {
     }
 }
 
-/// The lab's seven graphs with their captions, and the crossings of the lab's ForceAtlas2 (networkx, grafeo-ui's
+/// The lab's seven graphs with their captions, and the crossings of the lab's reference force layout (networkx, grafeo-ui's
 /// settings) and of Graphviz sfdp.
 fn lab_graphs() -> Vec<(String, GraphInput, u32, u32)> {
-    let text = include_str!("../tests/fixtures/lab.txt");
-    let mut graphs = Vec::new();
-    let mut lines = text.lines().peekable();
-    while let Some(head) = lines.next() {
-        let words: Vec<&str> = head.split(' ').collect();
-        let number = |i: usize| words[i].parse::<u32>().expect("a count");
-        let widths: Vec<[f32; 2]> = lines
-            .next()
-            .expect("captions follow the head")
-            .split(' ')
-            .map(|w| [w.parse().expect("a width"), 12.0])
-            .collect();
-        let mut edges = Vec::new();
-        while let Some(line) = lines.next_if(|line| !line.starts_with("graph")) {
-            let (a, b) = line.split_once(' ').expect("an edge");
-            edges.push([a.parse().expect("a node"), b.parse().expect("a node")]);
-        }
-        let input = GraphInput {
-            caption: Some(widths),
-            ..GraphInput::new(number(2), edges)
-        };
-        graphs.push((words[1].to_owned(), input, number(3), number(4)));
-    }
-    graphs
+    kosmeo_test_graphs::lab()
+        .into_iter()
+        .map(|graph| (graph.name, graph.input, graph.reference, graph.sfdp))
+        .collect()
 }
 
 #[test]
@@ -90,7 +71,10 @@ fn stepping_in_pieces_equals_one_run() {
 #[test]
 fn positions_are_finite_and_clear_of_each_other_after_the_projection() {
     let input = ringed(60);
-    let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+    let (graph, boxes) = (
+        Graph::new(&input),
+        Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+    );
     for preset in PRESETS {
         let result = run(&input, &LayoutOptions::preset(preset));
         assert!(result.positions.iter().all(|x| x.is_finite()), "{preset:?}");
@@ -130,7 +114,10 @@ fn disconnected_graphs_and_isolated_nodes_lay_out() {
     let mut edges: Vec<[u32; 2]> = (0..30).map(|v| [v, (v + 1) % 30]).collect();
     edges.extend((30..70).map(|v| [v, if v == 69 { 30 } else { v + 1 }]));
     let input = GraphInput::new(75, edges);
-    let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+    let (graph, boxes) = (
+        Graph::new(&input),
+        Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+    );
     for preset in PRESETS {
         let result = run(&input, &LayoutOptions::preset(preset));
         let p = points(&result);
@@ -323,13 +310,13 @@ fn options_this_engine_ignores_are_refused() {
         );
     }
     let weighted = GraphInput {
-        weight: Some(vec![1.0]),
+        edge_weights: Some(vec![1.0]),
         ..input.clone()
     };
     assert_eq!(
         create(&weighted, &LayoutOptions::preset(Preset::Multilevel)).err(),
         Some(LayoutError::Unsupported {
-            option: "weight",
+            option: "edge_weights",
             layout: "multilevel"
         })
     );
@@ -371,9 +358,12 @@ fn another_engines_preset_is_not_drawn_here() {
 }
 
 #[test]
-fn the_lab_graphs_cross_about_as_often_as_forceatlas2_and_sfdp() {
-    for (name, input, atlas, sfdp) in lab_graphs() {
-        for (preset, reference) in [(Preset::Classic, atlas), (Preset::Multilevel, sfdp)] {
+fn the_lab_graphs_cross_about_as_often_as_their_references() {
+    for (name, input, reference_classic, sfdp) in lab_graphs() {
+        for (preset, reference) in [
+            (Preset::Classic, reference_classic),
+            (Preset::Multilevel, sfdp),
+        ] {
             let result = run(&input, &LayoutOptions::preset(preset));
             let m = &result.measures;
             println!(
@@ -381,7 +371,7 @@ fn the_lab_graphs_cross_about_as_often_as_forceatlas2_and_sfdp() {
                 m.crossings, m.node_overlaps, m.node_edge, m.stress
             );
             assert_eq!(m.node_overlaps + m.node_edge, 0, "{name} {preset:?}");
-            // Design 14.2 holds multilevel to 1.1 times sfdp's crossings; classic is held to the same against FA2
+            // Design 14.2 holds multilevel to 1.1 times sfdp's crossings; classic is held to the same against its reference
             assert!(
                 f64::from(m.crossings) <= 1.1 * f64::from(reference),
                 "{name} {preset:?}: {} against {reference}",
@@ -413,7 +403,10 @@ fn a_frame_clears_the_box_overlaps_as_drawn() {
         size: Some(vec![7.0; 300]),
         ..GraphInput::new(300, kosmeo_test_graphs::clustered(300, 1_200).edges)
     };
-    let (graph, pixels) = (Graph::new(&input), Boxes::new(&input));
+    let (graph, pixels) = (
+        Graph::new(&input),
+        Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+    );
     let frame = [640.0_f32, 400.0];
     let as_drawn = |options: &LayoutOptions| {
         let p = points(&run(&input, options));
@@ -677,7 +670,10 @@ fn place_new_separates_the_new_nodes_without_spending_on_the_kept_ones_overlaps(
     let mut p: Vec<Point> = vec![[0.0, 0.0]; kept];
     p.extend(std::iter::repeat_n([1_000.0, 0.0], 10));
     let old: Vec<bool> = (0..p.len()).map(|v| v < kept).collect();
-    let boxes = Boxes::new(&GraphInput::new(n, Vec::new()));
+    let boxes = Boxes::new(
+        &GraphInput::new(n, Vec::new()),
+        &kosmeo_core::options::Tuning::DEFAULT,
+    );
     let clashes = |p: &[Point]| {
         let mut count = 0;
         for v in kept..p.len() {
@@ -1151,7 +1147,7 @@ fn weights_of_one_are_the_unweighted_layout_and_heavier_edges_are_shorter() {
     let classic = LayoutOptions::preset(Preset::Classic);
     let plain = run(&input, &classic);
     let ones = GraphInput {
-        weight: Some(vec![1.0; input.edges.len()]),
+        edge_weights: Some(vec![1.0; input.edges.len()]),
         ..input.clone()
     };
     assert_eq!(run(&ones, &classic).positions, plain.positions);
@@ -1162,12 +1158,12 @@ fn weights_of_one_are_the_unweighted_layout_and_heavier_edges_are_shorter() {
     weight[0] = 0.5;
     weight.push(1.5);
     let doubled = GraphInput {
-        weight: Some(weight),
+        edge_weights: Some(weight),
         ..doubled
     };
     assert_eq!(run(&doubled, &classic).positions, plain.positions);
     let heavy = GraphInput {
-        weight: Some(
+        edge_weights: Some(
             (0..input.edges.len())
                 .map(|e| if e < ring_edges { 1.0 } else { 5.0 })
                 .collect(),
@@ -1188,35 +1184,32 @@ fn weights_of_one_are_the_unweighted_layout_and_heavier_edges_are_shorter() {
 }
 
 #[test]
-fn the_forceatlas2_options_at_their_defaults_change_nothing_and_each_other_value_does() {
+fn the_classic_force_options_at_their_defaults_change_nothing_and_each_other_value_does() {
     let input = ringed(120);
     let base = LayoutOptions::preset(Preset::Classic);
     let plain = run(&input, &base);
     let explicit = LayoutOptions {
-        atlas: Atlas {
-            hubs: Hubs::Neutral,
-            cluster_separation: 0.0,
-            gravity: Some(kosmeo_core::options::AUTO_GRAVITY),
-            strong_gravity: true,
-            edge_weight_influence: 1.0,
-            pack_components: true,
-            pack_gap: 1.0,
-            theta: 0.9,
-        },
+        hubs: Hubs::Neutral,
+        cluster_separation: 0.0,
+        gravity: Some(kosmeo_core::options::AUTO_GRAVITY),
+        gravity_grows: true,
+        edge_weight_power: 1.0,
+        pack: Some(1.0),
+        theta: 0.9,
         ..base.clone()
     };
     assert_eq!(run(&input, &explicit).positions, plain.positions);
     let weighted = GraphInput {
-        weight: Some(
+        edge_weights: Some(
             (0..input.edges.len())
                 .map(|e| 1.0 + (e % 3) as f32)
                 .collect(),
         ),
         ..input.clone()
     };
-    let with = |set: fn(&mut Atlas)| {
+    let with = |set: fn(&mut LayoutOptions)| {
         let mut options = base.clone();
-        set(&mut options.atlas);
+        set(&mut options);
         options
     };
     let variants = [
@@ -1224,7 +1217,7 @@ fn the_forceatlas2_options_at_their_defaults_change_nothing_and_each_other_value
         with(|a| a.hubs = Hubs::Centre),
         with(|a| a.cluster_separation = 1.0),
         with(|a| a.gravity = Some(1.0)),
-        with(|a| a.strong_gravity = false),
+        with(|a| a.gravity_grows = false),
         with(|a| a.theta = 0.3),
     ];
     for (i, options) in variants.iter().enumerate() {
@@ -1232,22 +1225,19 @@ fn the_forceatlas2_options_at_their_defaults_change_nothing_and_each_other_value
         assert!(out.positions.iter().all(|x| x.is_finite()), "variant {i}");
         assert_ne!(out.positions, plain.positions, "variant {i}");
     }
-    let influence = |edge_weight_influence| {
+    let power = |edge_weight_power| {
         run(
             &weighted,
             &LayoutOptions {
-                atlas: Atlas {
-                    edge_weight_influence,
-                    ..Atlas::default()
-                },
+                edge_weight_power,
                 ..base.clone()
             },
         )
         .positions
     };
-    assert_ne!(influence(2.0), influence(1.0));
+    assert_ne!(power(2.0), power(1.0));
     // Influence 0: weight^0 is 1 for the attraction, but the masses still count the weights
-    assert_ne!(influence(0.0), plain.positions);
+    assert_ne!(power(0.0), plain.positions);
 }
 
 #[test]
@@ -1256,14 +1246,10 @@ fn packing_brings_the_components_in_by_the_gap() {
     let mut edges: Vec<[u32; 2]> = (0..30).map(|v| [v, (v + 1) % 30]).collect();
     edges.extend((30..70).map(|v| [v, if v == 69 { 30 } else { v + 1 }]));
     let input = GraphInput::new(75, edges);
-    let span = |pack_components, pack_gap| {
+    let span = |pack| {
         let options = LayoutOptions {
-            atlas: Atlas {
-                gravity: Some(0.0),
-                pack_components,
-                pack_gap,
-                ..Atlas::default()
-            },
+            gravity: Some(0.0),
+            pack,
             project: false,
             ..LayoutOptions::preset(Preset::Classic)
         };
@@ -1278,29 +1264,368 @@ fn packing_brings_the_components_in_by_the_gap() {
         let (small, large) = (centre(0..30), centre(30..70));
         math::hypot(small[0] - large[0], small[1] - large[1])
     };
-    let (packed, wide, loose) = (span(true, 1.0), span(true, 4.0), span(false, 1.0));
+    let (packed, wide, loose) = (span(Some(1.0)), span(Some(4.0)), span(None));
     assert!(packed < wide, "gap 1: {packed}, gap 4: {wide}");
     assert!(wide < loose, "gap 4: {wide}, unpacked: {loose}");
 }
 
 #[test]
-fn the_forceatlas2_options_work_in_space() {
+fn the_classic_force_options_work_in_space() {
     let input = ringed(60);
     let options = LayoutOptions {
         dimensions: Dimensions::Three,
-        atlas: Atlas {
-            hubs: Hubs::Outside,
-            cluster_separation: 0.5,
-            theta: 0.5,
-            ..Atlas::default()
-        },
+        hubs: Hubs::Outside,
+        cluster_separation: 0.5,
+        theta: 0.5,
         ..LayoutOptions::preset(Preset::Classic)
     };
     let weighted = GraphInput {
-        weight: Some(vec![2.0; input.edges.len()]),
+        edge_weights: Some(vec![2.0; input.edges.len()]),
         ..input
     };
     let out = run(&weighted, &options);
     assert_eq!(out.positions.len(), 180);
     assert!(out.positions.iter().all(|x| x.is_finite()));
+}
+
+/// The turn that best carries `a` onto `b` about their centres, in degrees (2D frames of the same nodes).
+fn turn_between(a: &[f32], b: &[f32]) -> f64 {
+    let centre = |p: &[f32]| {
+        let n = (p.len() / 2) as f64;
+        p.as_chunks::<2>().0.iter().fold([0.0, 0.0], |sum, q| {
+            [sum[0] + f64::from(q[0]) / n, sum[1] + f64::from(q[1]) / n]
+        })
+    };
+    let (ca, cb) = (centre(a), centre(b));
+    let (mut cross, mut dot) = (0.0, 0.0);
+    for (p, q) in a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0) {
+        let from = [f64::from(p[0]) - ca[0], f64::from(p[1]) - ca[1]];
+        let to = [f64::from(q[0]) - cb[0], f64::from(q[1]) - cb[1]];
+        cross += from[0] * to[1] - from[1] * to[0];
+        dot += from[0] * to[0] + from[1] * to[1];
+    }
+    math::atan2(cross, dot).abs().to_degrees()
+}
+
+#[test]
+fn a_framed_runs_last_frame_is_turned_as_its_result_and_the_done_frame_is_the_result() {
+    let clustered = kosmeo_test_graphs::clustered(1_000, 2_000);
+    let cases = [
+        // Coarser levels, one candidate
+        ("clustered 1000", GraphInput::new(1_000, clustered.edges)),
+        (
+            "gnm 1000",
+            GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 2_000)),
+        ),
+        // One level and several candidates: the best is kept at done, so only the done frame is checked
+        (
+            "path 8",
+            GraphInput::new(8, (0..7).map(|v| [v, v + 1]).collect()),
+        ),
+    ];
+    for (name, input) in &cases {
+        for preset in [Preset::Classic, Preset::Multilevel] {
+            let options = LayoutOptions {
+                frame: Some([1280.0, 800.0]),
+                ..LayoutOptions::preset(preset)
+            };
+            let mut engine = create(input, &options).expect("built");
+            let mut before = engine.positions().to_vec();
+            while !engine.step(1).done {
+                before = engine.positions().to_vec();
+            }
+            let done = engine.positions().to_vec();
+            let result = engine.result().positions;
+            assert_eq!(
+                done, result,
+                "{name} {preset:?}: the done frame is the result"
+            );
+            if input.node_count as usize > crate::SMALL {
+                let angle = turn_between(&before, &result);
+                assert!(
+                    angle < 1.0,
+                    "{name} {preset:?}: the last frame is {angle} degrees off the result"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_framed_ring_does_not_flip_between_frames_once_turned() {
+    // A ring's main axis is near undefined: taken afresh it would swing between frames
+    let n = 400;
+    let input = GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
+    let options = LayoutOptions {
+        frame: Some([1280.0, 800.0]),
+        ..LayoutOptions::preset(Preset::Classic)
+    };
+    let mut engine = create(&input, &options).expect("built");
+    let mut last = engine.positions().to_vec();
+    let mut largest: f64 = 0.0;
+    loop {
+        let done = engine.step(1).done;
+        let frame = engine.positions().to_vec();
+        let progress = engine.progress();
+        // The finest level's frames, where the turn is fixed and eased into, and the done frame
+        if done || progress.level + 1 == progress.levels {
+            largest = largest.max(turn_between(&last, &frame));
+        }
+        if done {
+            break;
+        }
+        last = frame;
+    }
+    eprintln!("the largest turn between finest-level frames: {largest} degrees");
+    assert!(
+        largest < 10.0,
+        "a frame turned {largest} degrees from the one before"
+    );
+}
+
+/// The live drag (T4): positions as f32 bits, a node's spot in them, and the hops from `from` on `input`.
+fn bits(p: &[f32]) -> Vec<u32> {
+    p.iter().map(|x| x.to_bits()).collect()
+}
+
+fn spot(p: &[f32], v: usize) -> [f32; 2] {
+    [p[2 * v], p[2 * v + 1]]
+}
+
+fn hops_from(input: &GraphInput, from: usize) -> Vec<u32> {
+    let graph = Graph::new(input);
+    let mut hops = vec![u32::MAX; graph.node_count()];
+    hops[from] = 0;
+    let mut ring = vec![from];
+    for h in 1.. {
+        let mut next = Vec::new();
+        for &u in &ring {
+            for &w in graph.neighbours(u) {
+                if hops[w as usize] == u32::MAX {
+                    hops[w as usize] = h;
+                    next.push(w as usize);
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        ring = next;
+    }
+    hops
+}
+
+#[test]
+fn a_held_node_is_at_its_target_in_every_frame_on_coarse_levels_and_the_finest() {
+    // Above SMALL, so the run has coarse levels; framed and not, so the turn's map is held too
+    let input = ringed(400);
+    for frame in [None, Some([640.0, 400.0])] {
+        let options = LayoutOptions {
+            frame,
+            push_cap: frame.map(|_| 0.5),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let mut engine = create(&input, &options).unwrap();
+        let mut levels = std::collections::BTreeSet::new();
+        let at = spot(engine.positions(), 3);
+        let mut target = [at[0] + 5.0, at[1] - 3.0];
+        loop {
+            levels.insert(engine.progress().level);
+            // A pointer that keeps moving a little, back and forth
+            target[0] += if levels.len() % 2 == 0 { 0.5 } else { -0.5 };
+            engine.drag(3, target[0], target[1]).unwrap();
+            assert_eq!(spot(engine.positions(), 3), target, "{frame:?}");
+            let done = engine.step(1).done;
+            assert_eq!(spot(engine.positions(), 3), target, "{frame:?}");
+            if done {
+                break;
+            }
+        }
+        assert!(levels.len() > 2, "{levels:?}");
+        assert_eq!(spot(&engine.result().positions, 3), target, "{frame:?}");
+        // The neighbours followed: node 4 ends nearer the held node than in the same run without the drag
+        let p = engine.result().positions;
+        let plain = run(&input, &options).positions;
+        let gap = |p: &[f32]| {
+            math::hypot(
+                f64::from(spot(p, 4)[0] - target[0]),
+                f64::from(spot(p, 4)[1] - target[1]),
+            )
+        };
+        assert!(
+            gap(&p) < gap(&plain) / 2.0,
+            "{frame:?}: {} {}",
+            gap(&p),
+            gap(&plain)
+        );
+    }
+}
+
+#[test]
+fn a_drag_after_done_moves_only_the_region_and_ends_within_its_cap() {
+    let input = ringed(120);
+    let options = LayoutOptions::preset(Preset::Classic);
+    let mut engine = create(&input, &options).unwrap();
+    while !engine.step(1000).done {}
+    let before = engine.result();
+    let units = before.chosen.budget.unwrap().units;
+    let hops = hops_from(&input, 10);
+    let far = |p: &[f32]| -> Vec<u32> {
+        (0..120)
+            .filter(|&v| hops[v] > DRAG_HOPS)
+            .flat_map(|v| bits(&p[2 * v..2 * v + 2]))
+            .collect()
+    };
+    let kept = far(&before.positions);
+    let at = spot(&before.positions, 10);
+    let mut iterations = 0;
+    for k in 1..=30 {
+        let target = [at[0] + 0.1 * 55.0 * k as f32, at[1]];
+        engine.drag(10, target[0], target[1]).unwrap();
+        let step = engine.step(1);
+        let progress = engine.progress();
+        assert_eq!(progress.fraction, 1.0);
+        assert!(!step.done, "a drag reopens");
+        assert_eq!(spot(engine.positions(), 10), target);
+        assert_eq!(far(engine.positions()), kept, "drag {k}");
+        iterations = progress.iterations;
+    }
+    engine.release(10, false).unwrap();
+    let mut steps = 0;
+    while !engine.step(1).done {
+        steps += 1;
+        assert_eq!(far(engine.positions()), kept);
+    }
+    assert!(steps < DRAG_CAP as usize, "{steps}");
+    let after = engine.result();
+    assert_eq!(far(&after.positions), kept);
+    assert_eq!(
+        spot(&after.positions, 10),
+        [at[0] + 0.1 * 55.0 * 30.0, at[1]]
+    );
+    // The region moved, its units counted, and the node stays pinned after more steps
+    assert!(
+        (0..120).any(|v| hops[v] == 1 && spot(&after.positions, v) != spot(&before.positions, v))
+    );
+    let used = after.chosen.budget.unwrap();
+    assert!(used.units > units && used.planned >= used.units, "{used:?}");
+    assert!(engine.progress().iterations > iterations);
+    assert!(engine.step(1000).done);
+    assert_eq!(
+        spot(&engine.result().positions, 10),
+        spot(&after.positions, 10)
+    );
+}
+
+#[test]
+fn the_same_drags_give_the_same_bytes() {
+    let input = ringed(400);
+    let once = || {
+        let mut engine = create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+        let mut frames = Vec::new();
+        for k in 0..400 {
+            if k % 7 == 0 {
+                engine.drag(5, 10.0 * k as f32, -3.0).unwrap();
+            }
+            let done = engine.step(1).done;
+            frames.push(bits(engine.positions()));
+            if done && k > 300 {
+                break;
+            }
+        }
+        engine.release(5, true).unwrap();
+        while !engine.step(1).done {}
+        frames.push(bits(&engine.result().positions));
+        frames
+    };
+    assert_eq!(once(), once());
+}
+
+#[test]
+fn unpin_frees_a_node_and_reopens_the_relax() {
+    let input = ringed(120);
+    let mut engine = create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+    while !engine.step(1000).done {}
+    let at = spot(&engine.result().positions, 20);
+    let target = [at[0] + 200.0, at[1] + 200.0];
+    engine.drag(20, target[0], target[1]).unwrap();
+    while !engine.step(1000).done {}
+    assert_eq!(spot(&engine.result().positions, 20), target);
+    // Unpinned, it is pulled back towards its neighbours
+    engine.release(20, true).unwrap();
+    assert!(!engine.step(0).done);
+    while !engine.step(1000).done {}
+    let freed = spot(&engine.result().positions, 20);
+    let back = |q: [f32; 2]| math::hypot(f64::from(q[0] - at[0]), f64::from(q[1] - at[1]));
+    assert!(back(freed) < back(target), "{freed:?}");
+    // A node neither dragged nor pinned: nothing happens
+    engine.release(50, true).unwrap();
+    assert!(engine.step(0).done);
+}
+
+#[test]
+fn a_dragged_pin_moves_and_the_other_pins_stay() {
+    let input = ringed(120);
+    let (first, grown, previous) = expansion(&input, 7, 30);
+    // place: "new" keeps every placed node; a caller pin with place: "all" is held the same way
+    for place in [Place::New, Place::All] {
+        let mut pinned = vec![false; 150];
+        pinned[..120].fill(place == Place::New);
+        pinned[40] = true;
+        pinned[41] = true;
+        let options = LayoutOptions {
+            previous: Some(previous.clone()),
+            pinned: Some(pinned),
+            place,
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let mut engine = create(&grown, &options).unwrap();
+        engine.step(1);
+        let target = [spot(&first, 40)[0] + 30.0, spot(&first, 40)[1]];
+        engine.drag(40, target[0], target[1]).unwrap();
+        while !engine.step(1).done {
+            assert_eq!(spot(engine.positions(), 40), target);
+            assert_eq!(spot(engine.positions(), 41), spot(&first, 41), "{place:?}");
+        }
+        let p = engine.result().positions;
+        assert_eq!(spot(&p, 40), target);
+        assert_eq!(spot(&p, 41), spot(&first, 41));
+        if place == Place::New {
+            let others: Vec<usize> = (0..120).filter(|&v| v != 40).collect();
+            assert!(others.iter().all(|&v| spot(&p, v) == spot(&first, v)));
+        }
+    }
+}
+
+#[test]
+fn drag_refuses_where_it_isnt_built_and_bad_input() {
+    let input = ringed(60);
+    let refused = |options: LayoutOptions| {
+        let mut engine = create(&input, &options).unwrap();
+        (engine.drag(0, 1.0, 1.0), engine.release(0, true))
+    };
+    for options in [
+        LayoutOptions::preset(Preset::Multilevel),
+        LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..LayoutOptions::preset(Preset::Classic)
+        },
+    ] {
+        let (drag, release) = refused(options);
+        assert_eq!(drag, Err(kosmeo_core::engine::DRAG_UNSUPPORTED));
+        assert_eq!(release, Err(kosmeo_core::engine::DRAG_UNSUPPORTED));
+    }
+    let mut engine = create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
+    assert!(matches!(
+        engine.drag(60, 0.0, 0.0),
+        Err(LayoutError::OptionOutOfRange { option: "node", .. })
+    ));
+    assert!(matches!(
+        engine.drag(0, f32::NAN, 0.0),
+        Err(LayoutError::OptionOutOfRange { option: "drag", .. })
+    ));
+    assert!(matches!(
+        engine.release(60, true),
+        Err(LayoutError::OptionOutOfRange { option: "node", .. })
+    ));
 }

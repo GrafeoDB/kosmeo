@@ -17,9 +17,8 @@ const W = 480, H = 360, PAD = 16, TOP = 40;
 export const TILES = [
   { id: "kosmeo", preset: "kosmeo", graph: "sample" },
   { id: "classic", preset: "classic", graph: "sample" },
-  { id: "spectral", preset: "spectral", graph: "sample" },
   { id: "stress", preset: "stress", graph: "sample" },
-  { id: "compact", preset: "compact", graph: "sample" },
+  { id: "springs", preset: "springs", graph: "sample" },
   { id: "circle", preset: "circle", graph: "sample" },
   { id: "layered", preset: "layered", graph: "sample" },
   { id: "focus", preset: "focus", graph: "sample", main: "Richard" },
@@ -29,9 +28,29 @@ export const TILES = [
   { id: "tree", preset: "tree", graph: "folders", main: "root", options: { frameWidth: W - 2 * PAD - 12, frameHeight: H - TOP - PAD - 12, subtreeRows: "auto" } },
   { id: "radial", preset: "radial", graph: "folders", main: "root" },
   { id: "balloon", preset: "balloon", graph: "folders", main: "root" },
-  { id: "classic-3d", preset: "classic", graph: "clustered-1000", options: { dimensions: 3 } },
   { id: "hide", preset: "kosmeo", graph: "sample", options: { hide: "auto" } },
+  // 3D: the same call with dimensions 3, drawn from one fixed oblique view (see VIEW)
+  { id: "kosmeo-3d", preset: "kosmeo", graph: "sample", options: { dimensions: 3 } },
+  { id: "classic-3d", preset: "classic", graph: "clustered-1000", options: { dimensions: 3 } },
+  { id: "ball", preset: "circle", graph: "sample", options: { dimensions: 3 } },
+  { id: "cone", preset: "tree", graph: "folders", main: "root", options: { dimensions: 3 } },
+  { id: "stack", preset: "layered", graph: "folders", main: "root", options: { dimensions: 3 } },
+  { id: "onion", preset: "radial", graph: "folders", main: "root", options: { dimensions: 3 } },
+  { id: "bubble", preset: "balloon", graph: "folders", main: "root", options: { dimensions: 3 } },
+  { id: "orbit", preset: "focus", graph: "sample", main: "Richard", options: { dimensions: 3 } },
+  { id: "islands", preset: "grouped", graph: "clustered-1000", options: { dimensions: 3 } },
 ];
+
+// Every 3D tile is seen from the same place: turned 30 degrees about the vertical (y) axis, then tilted 35 degrees to
+// look down on it, orthographic, so depth reads as offset and the shading (near brighter) tells near from far.
+const VIEW = { yaw: (30 * Math.PI) / 180, pitch: (35 * Math.PI) / 180 };
+
+/** x, y on screen (y up) and depth (larger is nearer) of a point in space, about the layout's centre. */
+export function oblique([x, y, z], [cx, cy, cz]) {
+  const [a, b, c] = [x - cx, y - cy, z - cz];
+  const x1 = a * Math.cos(VIEW.yaw) + c * Math.sin(VIEW.yaw), z1 = -a * Math.sin(VIEW.yaw) + c * Math.cos(VIEW.yaw);
+  return [x1, b * Math.cos(VIEW.pitch) - z1 * Math.sin(VIEW.pitch), b * Math.sin(VIEW.pitch) + z1 * Math.cos(VIEW.pitch)];
+}
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 // one decimal, or whole pixels on large graphs, where a tenth of a pixel only costs bytes
@@ -78,9 +97,15 @@ async function layout(tile, g) {
   } finally { o.free(); }
 }
 
-// Screen coordinates inside the frame, aspect kept; 3D projects x, y and keeps z for depth. kosmeo's y points up and
-// SVG's down, so y is flipped: the largest y is drawn at the top.
+// Screen coordinates inside the frame, aspect kept; 3D is first seen from VIEW, keeping the depth. kosmeo's y points up
+// and SVG's down, so y is flipped: the largest y is drawn at the top.
 function fit(pos, dims, n) {
+  if (dims === 3) {
+    const centre = [0, 1, 2].map((k) => { let sum = 0; for (let i = 0; i < n; i++) sum += pos[i * 3 + k]; return sum / (n || 1); });
+    const seen = new Float64Array(3 * n);
+    for (let i = 0; i < n; i++) seen.set(oblique([pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]], centre), i * 3);
+    pos = seen;
+  }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (let i = 0; i < n; i++) {
     const x = pos[i * dims], y = pos[i * dims + 1];
@@ -107,10 +132,12 @@ function draw(tile, g, res, t) {
   const radius = n <= 100 ? 5 : n <= 500 ? 3.2 : 2.2, ring = n <= 100 ? 2 : 1.1;
   const parts = [];
   parts.push(`<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="3" fill="${t.background}" stroke="${t.border}"/>`);
-  const label = `${tile.preset}${res.dims === 3 ? " · 3D" : ""}${tile.options?.hide ? " · hide" : ""} · ${n.toLocaleString("en-US")} nodes`;
+  // A 3D form is named as drawn (ball, cone, ...); a preset that keeps its name in 3D says 3D
+  const named = res.dims === 3 && res.drawnAs && res.drawnAs !== tile.preset ? res.drawnAs : `${tile.preset}${res.dims === 3 ? " · 3D" : ""}`;
+  const label = `${named}${tile.options?.hide ? " · hide" : ""} · ${n.toLocaleString("en-US")} nodes`;
   parts.push(`<text x="${PAD}" y="26" fill="${t["muted-foreground"]}" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12">${label}</text>`);
   // grouped: each group's region as a hairline box
-  for (let b = 0; b + 3 < res.groupBounds.length; b += 2 * res.dims) {
+  for (let b = 0; res.dims === 2 && b + 3 < res.groupBounds.length; b += 4) {
     const [ax, ay] = [at.ox + (res.groupBounds[b] - at.x0) * at.scale, at.oy + (at.y1 - res.groupBounds[b + res.dims + 1]) * at.scale];
     const [bx, by] = [at.ox + (res.groupBounds[b + res.dims] - at.x0) * at.scale, at.oy + (at.y1 - res.groupBounds[b + 1]) * at.scale];
     parts.push(`<rect x="${f1(ax - 6)}" y="${f1(ay - 6)}" width="${f1(bx - ax + 12)}" height="${f1(by - ay + 12)}" rx="3" fill="none" stroke="${t["border-strong"]}"/>`);

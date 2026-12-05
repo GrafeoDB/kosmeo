@@ -1,0 +1,27 @@
+{
+  "name": "spectral",
+  "about": "Short edges from a spectral start: an even, open drawing of meshes and sparse graphs.",
+  "preset": "kosmeo",
+  "options": {
+    "dials": {
+      "length": 1,
+      "cross": 0.35
+    },
+    "compactness": 0.3,
+    "start": "spectral"
+  },
+  "measured": {
+    "sample": {
+      "crossings": 16,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "0b7f8537e657b8f3"
+    },
+    "karate": {
+      "crossings": 28,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "4b616a80d679e520"
+    }
+  }
+}

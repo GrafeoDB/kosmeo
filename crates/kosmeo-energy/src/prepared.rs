@@ -6,6 +6,7 @@ use kosmeo_core::pairs::{EXACT_BELOW, Pairs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use kosmeo_core::boxes::Boxes;
+use kosmeo_core::options::Tuning;
 use kosmeo_core::{Graph, GraphInput};
 
 /// The natural count of each term group (design section 4.2), each at least 1 so an empty term stays 0.
@@ -44,16 +45,19 @@ pub struct Prepared {
     pub norm: Norm,
     /// Node and caption boxes.
     pub boxes: Boxes,
+    /// The engine constants the run reads (`LayoutOptions::tuning`).
+    pub tuning: Tuning,
 }
 
 impl Prepared {
     /// Prepares a checked input (see `GraphInput::check`).
     pub fn new(input: &GraphInput) -> Self {
-        Self::exact_below(input, EXACT_BELOW)
+        Self::exact_below(input, EXACT_BELOW, &Tuning::DEFAULT)
     }
 
-    /// [`Prepared::new`] keeping every pair below `exact_below` nodes, edges and pivots from there up.
-    pub fn exact_below(input: &GraphInput, exact_below: usize) -> Self {
+    /// [`Prepared::new`] keeping every pair below `exact_below` nodes, edges and `tuning.pivots` pivots from there up,
+    /// with `tuning`'s constants.
+    pub fn exact_below(input: &GraphInput, exact_below: usize, tuning: &Tuning) -> Self {
         let graph = Graph::new(input);
         let n = graph.node_count();
         let edges = graph.edges();
@@ -62,7 +66,7 @@ impl Prepared {
             incident[a as usize].push(e);
             incident[b as usize].push(e);
         }
-        let pairs = Pairs::exact_below(&graph, exact_below);
+        let pairs = Pairs::exact_below(&graph, exact_below, tuning.pivots as usize);
         let importance = importance(&graph, edges.len());
         let siblings = siblings(&graph, input);
         let joined = pairs.count(&graph);
@@ -76,7 +80,8 @@ impl Prepared {
             importance: count(importance.iter().sum()),
         };
         Self {
-            boxes: Boxes::new(input),
+            boxes: Boxes::new(input, tuning),
+            tuning: *tuning,
             graph,
             edges,
             incident,
@@ -193,11 +198,11 @@ mod tests {
         let input = GraphInput::new(4, vec![[0, 1], [1, 2], [2, 3]]);
         assert!(matches!(Prepared::new(&input).pairs, Pairs::All { .. }));
         assert!(matches!(
-            Prepared::exact_below(&input, 4).pairs,
+            Prepared::exact_below(&input, 4, &Tuning::DEFAULT).pairs,
             Pairs::Pivots { .. }
         ));
         assert!(matches!(
-            Prepared::exact_below(&input, 5).pairs,
+            Prepared::exact_below(&input, 5, &Tuning::DEFAULT).pairs,
             Pairs::All { .. }
         ));
     }

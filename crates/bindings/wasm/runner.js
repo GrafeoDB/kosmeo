@@ -1,5 +1,5 @@
 // The runner of the kosmeo package: runLayout drives a Layout in chunks of the engine's own unit, yields to the event
-// loop between slices, posts frames and stops on an AbortSignal. The clock is read here, between chunks; the engine
+// loop between slices, posts frames, stops on an AbortSignal and ends early, with a result, on a stop signal. The clock is read here, between chunks; the engine
 // reads none, so the final result is the same bytes as a direct create, step to done, result(), whatever the slicing.
 // No DOM: the same loop runs on the main thread, in a Worker and in Node. Each entry binds it to its own classes
 // (build_js.py writes them; this file is copied into the package as is).
@@ -53,7 +53,7 @@ function create(Layout, nodeCount, edges, options, resumeFrom) {
  */
 export function runner(classes) {
   return async function runLayout(nodeCount, edges, options, run = {}) {
-    const { sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, resumeFrom } = run;
+    const { sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, stop, resumeFrom, control } = run;
     // NaN or Infinity would never yield, so nothing outside the loop, an abort included, would get a turn
     if (!Number.isFinite(sliceMs)) {
       throw Object.assign(new Error(`invalid option sliceMs: expected a finite number, got ${sliceMs}`), {
@@ -64,6 +64,12 @@ export function runner(classes) {
     }
     if (signal?.aborted) throw aborted();
     const layout = create(classes(), nodeCount, edges, options, resumeFrom);
+    // The caller's handlers run only while the loop awaits pause(), so a drag lands between chunks
+    if (control) {
+      control.canDrag = layout.canDrag;
+      control.drag = (node, x, y) => layout.drag(node, x, y);
+      control.release = (node, unpin) => layout.release(node, unpin);
+    }
     try {
       const energy = layout.engine === "energy";
       let chunk = 1;
@@ -73,6 +79,11 @@ export function runner(classes) {
       let slice = performance.now();
       // A layout placed at create is done at its first step: no loop, no frame
       for (;;) {
+        // A stop ends the run where it stands: finish() takes its last scale step, and result() is the clean layout
+        if (stop?.aborted) {
+          layout.finish();
+          break;
+        }
         const began = performance.now();
         if (layout.step(chunk)) break;
         if (energy) {
@@ -98,6 +109,15 @@ export function runner(classes) {
       }
       return layout.result();
     } finally {
+      if (control) {
+        control.drag = control.release = () => {
+          throw Object.assign(new Error("the run is over: drag a finished layout with a Layout of your own"), {
+            name: "KosmeoError",
+            code: "InvalidState",
+            detail: {},
+          });
+        };
+      }
       layout.free();
     }
   };

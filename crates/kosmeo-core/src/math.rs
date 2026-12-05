@@ -370,6 +370,14 @@ pub fn acos(x: f64) -> f64 {
     atan2(((1.0 - x) * (1.0 + x)).sqrt(), x)
 }
 
+/// The arcsine, in -pi/2..=pi/2.
+pub fn asin(x: f64) -> f64 {
+    if !(-1.0..=1.0).contains(&x) {
+        return f64::NAN;
+    }
+    atan2(x, ((1.0 - x) * (1.0 + x)).sqrt())
+}
+
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -522,6 +530,11 @@ mod tests {
         }
         sweep(
             |x| assert!((acos(x) - x.acos()).abs() < 1e-8, "acos({x})"),
+            -1.0,
+            1.0,
+        );
+        sweep(
+            |x| assert!((asin(x) - x.asin()).abs() < 1e-8, "asin({x})"),
             -1.0,
             1.0,
         );

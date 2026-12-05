@@ -32,6 +32,8 @@ jobs:
           for features in "" "energy" "multilevel" "layered"; do
             cargo clippy -p kosmeo --no-default-features --features "$features" --all-targets -- -D warnings
           done
+      # Every recipe loads, lays out its graphs, and measures no worse than it recorded (CONTRIBUTING.md)
+      - run: cargo run --release -p kosmeo-test-graphs --example recipes
 
   test:
     name: Rust test (${{ matrix.os }})
@@ -49,6 +51,20 @@ jobs:
           # abi3-py313 implies a 3.13 minimum; the runner's default 3.12 is too old for it
           python-version: "3.13"
       - run: cargo test --workspace
+
+  msrv:
+    name: Rust test (MSRV 1.99.1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.99.1"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      # `+1.99.1`, as rust-toolchain.toml would pick the pinned compiler; keep it equal to Cargo.toml's rust-version
+      - run: cargo +1.99.1 test --workspace
 
   wasm:
     name: WASM package
@@ -87,6 +103,10 @@ jobs:
           node scripts/check-identical.ts target/identical
           node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/js/index.js
           node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/asset/index.js
+          # Each engine entry on the cases of the presets it draws
+          for engine in energy force layered; do
+            node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$engine/kosmeo.js
+          done
 
   python:
     name: Python package (${{ matrix.python }})

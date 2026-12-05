@@ -53,7 +53,7 @@ pub fn place(
     balance(&mut all, half)
 }
 
-/// Per node, its x as dot places it: network simplex on an auxiliary graph whose ranks are the x coordinates (Gansner
+/// Per node, its x: network simplex on an auxiliary graph whose ranks are the x coordinates (Gansner
 /// et al. 1993, section 4). Neighbours in a row are kept their separation apart; each edge gets a node of its own,
 /// joined to both ends, whose weight pulls them into line: 1 between real nodes, 2 with one virtual end, 8 between
 /// two virtual nodes, so long edges run straightest. Arguments as [`place`]; separations are rounded up to whole

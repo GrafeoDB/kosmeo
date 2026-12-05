@@ -4,6 +4,7 @@
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
+use kosmeo_core::engine::DRAG_UNSUPPORTED;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
@@ -11,28 +12,31 @@ use kosmeo_core::measure3;
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::{
-    MAX_PASSES, OUTLIER_SHARE, fill_frame, fit_scale, missed, pack_components, project,
-    project_in_frame, pull_outliers,
+    MAX_PASSES, OUTLIER_SHARE, fill_frame, fit_scale, frame_turn, missed, pack_components, project,
+    project_in_frame, pull_outliers, stretch, turn,
 };
 use kosmeo_core::rng::Rng;
 use kosmeo_core::warm::Warm;
-use kosmeo_core::{BudgetUse, Engine, Graph, GraphInput, Place, Progress, Shape, Step, WorkBudget};
+use kosmeo_core::{
+    BudgetUse, Engine, Graph, GraphInput, LayoutError, Place, Progress, Result, Shape, Step,
+    WorkBudget,
+};
 
 use crate::coarsen::{Level, coarsen};
-use crate::forces::fa2::{ForceAtlas2, Settings};
+use crate::forces::classic::{ClassicForces, Settings};
 use crate::forces::spring::Spring;
 use crate::space::{cast, in_ball, length, sub};
 
 /// Each step of the growth for room before the projection.
-const ROOM_STEP: f64 = 1.1;
+const ROOM_STEP: f64 = kosmeo_core::options::Tuning::DEFAULT.room_step;
 /// The projection moves nodes off edges only up to this many edges.
 pub const FULL_PROJECTION: usize = 2000;
 
 /// The forces of a preset.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Model {
-    /// ForceAtlas2 with these settings; each level gets graphology's slow-down for its own node count.
-    Atlas(Settings),
+    /// `classic`'s forces with these settings; each level gets the slow-down for its own node count.
+    Classic(Settings),
     /// Spring-electrical.
     Spring,
 }
@@ -161,7 +165,7 @@ impl Default for Space {
 /// The forces of a level in progress.
 #[derive(Debug, Clone)]
 enum Forces<const D: usize> {
-    Atlas(ForceAtlas2<D>),
+    Classic(ClassicForces<D>),
     Spring(Spring<D>),
 }
 
@@ -181,12 +185,16 @@ pub struct Finish {
     /// The gap in edge lengths at which the smaller components are packed near the main body; `None` leaves them
     /// where the forces put them.
     pub pack: Option<f64>,
+    /// The engine constants (`place: "new"`'s reach and the drag's region and cap).
+    pub tuning: kosmeo_core::options::Tuning,
 }
 
 /// A force layout in progress, in `D` dimensions.
 #[derive(Debug)]
 pub struct Run<const D: usize> {
     plan: Plan<D>,
+    /// The engine constants the caller tuned.
+    tuning: kosmeo_core::options::Tuning,
     /// The input graph and the coarser levels above it, finest first.
     graph: Graph,
     levels: Vec<Level>,
@@ -216,7 +224,14 @@ pub struct Run<const D: usize> {
     total_iterations: u32,
     /// Candidates still to run after this one, and the best finished so far with its crossings and nodes on edges.
     left: u32,
-    best: Option<((u32, u32), Vec<[f64; D]>)>,
+    best: Option<((u32, u32), Vec<[f64; D]>, Option<Turned>)>,
+    /// With a frame, in the plane and not warm: the turn onto the frame's long side, fixed once on the finest level so
+    /// its frames and the result turn alike (see [`Turned`]).
+    turned: Option<Turned>,
+    /// The result, once the run is done: the done frame is its positions, and `result()` builds it once.
+    finished: std::cell::OnceCell<LayoutResult>,
+    /// A run ended by [`Engine::finish`]: the share of its work it ran.
+    stopped: Option<f32>,
     ran: u64,
     done: bool,
     energy: f64,
@@ -261,7 +276,57 @@ pub struct Run<const D: usize> {
     /// With `place: "new"`, per node where it is shown until the run is done, in the caller's coordinates: a new node
     /// at its origin ([`Warm::origins`]).
     origins: Option<Vec<Point>>,
+    /// A live drag: per node, where the caller holds it, or pinned it by a drag, in the coordinates it draws; empty
+    /// until the first drag.
+    targets: Vec<Option<[f64; D]>>,
+    /// After done, the local relax a drag or an unpin reopened.
+    reopen: Option<Reopen<D>>,
+    /// The finished run's own mean edge length, internal: the scale every reopen relaxes at.
+    done_unit: Option<f64>,
 }
+
+/// A relax reopened after done around the nodes dragged or unpinned since (T4): those within [`DRAG_HOPS`] hops move,
+/// less with each hop, the rest stay exactly where they were drawn.
+#[derive(Debug, Clone)]
+struct Reopen<const D: usize> {
+    /// Every node where it was drawn when the relax began, in the caller's coordinates; the fixed ones stay there.
+    base: Vec<[f64; D]>,
+    /// internal = (caller - `centre`) `shrink`.
+    centre: [f64; D],
+    shrink: f64,
+    /// Per node, the share of its step it takes: 0 for the fixed ones.
+    share: Vec<f64>,
+    /// The nodes dragged or unpinned since done, which the region is measured from.
+    sources: Vec<u32>,
+    /// The nodes that move, and the iterations since the last drag or release.
+    moving: usize,
+    iterations: u32,
+}
+
+/// A drag's defaults (`tuning`'s `dragHops`, `dragRegion` and `dragCap`): the nodes 3 hops from a dragged node move,
+/// taking 1, 2/3 and 1/3 of their step; the region holds whole rings while it stays within 1,000 nodes (the first ring
+/// always); a drag or an unpin after done runs at most 100 iterations, ending sooner once the region's mean move falls
+/// below [`crate::CLASSIC_TOLERANCE`] (as `place: "new"`'s relax).
+pub use kosmeo_core::options::{DRAG_CAP, DRAG_HOPS, DRAG_REGION};
+
+/// The turn a framed run's result makes onto the frame's long side, fixed on the finest level: at its first iteration
+/// when the run has coarser levels (their work has set the shape), else once the level has run half its plan or
+/// [`TURN_BY`] iterations, whichever is fewer. The frames ease into it over `over` iterations from `from`, so the last
+/// frames and the result turn alike.
+#[derive(Debug, Clone, Copy)]
+struct Turned {
+    angle: f64,
+    from: u32,
+    over: u32,
+}
+
+/// The share of its plan a single-level run runs before its turn is fixed, and the share its frames ease over; each
+/// at most a count of iterations, as a level that converges ends well inside its plan (`multilevel` at 1,000 nodes ran
+/// 74 of 500).
+const TURN_AT: u32 = 2;
+const TURN_BY: u32 = 32;
+const EASE_OVER: u32 = 4;
+const EASE_BY: u32 = 16;
 
 #[allow(
     clippy::cast_possible_truncation,
@@ -316,7 +381,7 @@ impl<const D: usize> Run<D> {
             p: Vec::new(),
             forces: Forces::Spring(Spring::new(0, 0.0)),
             edge_length,
-            boxes: Boxes::new(input),
+            boxes: Boxes::new(input, &finish.tuning),
             project: finish.project,
             result_budget: finish.result_budget,
             frame: finish.frame,
@@ -326,6 +391,9 @@ impl<const D: usize> Run<D> {
             iterations: 0,
             total_iterations: 0,
             best: None,
+            turned: None,
+            finished: std::cell::OnceCell::new(),
+            stopped: None,
             ran: 0,
             // Under two nodes, or without edges, there are no forces to balance: the start is the result
             done: n < 2 || input.edges.is_empty(),
@@ -351,7 +419,8 @@ impl<const D: usize> Run<D> {
             free: n,
             parts,
             pack_gap: finish.pack.unwrap_or(0.0),
-            weighted: input.weight.as_ref().map(|weight| {
+            tuning: finish.tuning,
+            weighted: input.edge_weights.as_ref().map(|weight| {
                 input
                     .edges
                     .iter()
@@ -360,6 +429,9 @@ impl<const D: usize> Run<D> {
                     .collect()
             }),
             origins: None,
+            targets: Vec::new(),
+            reopen: None,
+            done_unit: None,
         };
         run.begin();
         run
@@ -440,7 +512,12 @@ impl<const D: usize> Run<D> {
                 self.levels = if self.done {
                     Vec::new()
                 } else {
-                    coarsen(&self.graph, self.plan.coarsest, &mut self.rng)
+                    coarsen(
+                        &self.graph,
+                        self.plan.coarsest,
+                        self.tuning.shrink,
+                        &mut self.rng,
+                    )
                 };
                 let count = self
                     .levels
@@ -471,6 +548,7 @@ impl<const D: usize> Run<D> {
         };
         self.p = start;
         self.level = self.levels.len();
+        self.turned = None;
         let first = if self.settled() {
             crate::GIVEN_STEP
         } else {
@@ -603,9 +681,9 @@ impl<const D: usize> Run<D> {
     fn forces_at(&self, step: f64) -> Forces<D> {
         let graph = self.graph_at(self.level);
         match self.plan.model {
-            Model::Atlas(settings) => {
+            Model::Classic(settings) => {
                 let weight = self.weighted.as_deref().map(|w| self.level_weights(w));
-                let fa2 = ForceAtlas2::new(
+                let forces = ClassicForces::new(
                     graph,
                     weight.as_deref(),
                     Settings {
@@ -613,12 +691,12 @@ impl<const D: usize> Run<D> {
                         ..settings
                     },
                 );
-                Forces::Atlas(match self.pinned() {
+                Forces::Classic(match self.pinned() {
                     Some(pinned) if self.origins.is_some() => {
-                        fa2.fixing(pinned.clone()).walking_moving()
+                        forces.fixing(pinned.clone()).walking_moving()
                     }
-                    Some(pinned) => fa2.fixing(pinned.clone()),
-                    None => fa2,
+                    Some(pinned) => forces.fixing(pinned.clone()),
+                    None => forces,
                 })
             }
             Model::Spring => {
@@ -696,6 +774,10 @@ impl<const D: usize> Run<D> {
     /// One iteration on the current level, then the convergence test; a level the plan gives no iterations ends
     /// without one.
     fn iterate(&mut self) {
+        if self.reopen.is_some() {
+            self.iterate_reopen();
+            return;
+        }
         // The allowance is checked between iterations: a level overshoots it by at most the iteration that crossed it
         if self.spent_level >= self.allowance {
             self.cut = true;
@@ -708,15 +790,18 @@ impl<const D: usize> Run<D> {
         if D == 3 && self.level == 0 && every > 0 && self.iterations.is_multiple_of(every) {
             self.collide();
         }
+        if D == 2 && !self.targets.is_empty() {
+            self.hold();
+        }
         let graph = if self.level == 0 {
             &self.graph
         } else {
             &self.levels[self.level - 1].graph
         };
         let (moved, energy, cost) = match &mut self.forces {
-            Forces::Atlas(fa2) => {
-                let (moved, energy) = fa2.iterate(&mut self.p);
-                (moved, energy, fa2.evaluations())
+            Forces::Classic(forces) => {
+                let (moved, energy) = forces.iterate(&mut self.p);
+                (moved, energy, forces.evaluations())
             }
             Forces::Spring(spring) => {
                 let (moved, energy) = spring.iterate(&mut self.p, graph);
@@ -741,6 +826,165 @@ impl<const D: usize> Run<D> {
             self.finish_level();
         }
         self.update_progress();
+    }
+
+    /// One iteration of a reopened relax: the region moves, the rest is fixed; it ends at [`DRAG_CAP`] iterations or
+    /// once the region's mean move falls below the tolerance. Its units count into the budget's spent and planned.
+    fn iterate_reopen(&mut self) {
+        let (Forces::Classic(forces), Some(reopen)) = (&mut self.forces, &mut self.reopen) else {
+            return;
+        };
+        let (moved, energy) = forces.iterate(&mut self.p);
+        let cost = forces.evaluations();
+        self.energy = energy;
+        self.total_iterations = self.total_iterations.saturating_add(1);
+        self.ran += self.p.len() as u64;
+        self.spent = self.spent.saturating_add(cost);
+        self.estimated = self.estimated.saturating_add(cost);
+        reopen.iterations += 1;
+        let unit = self.done_unit.unwrap_or(self.plan.unit);
+        if moved / reopen.moving.max(1) as f64 / unit < self.plan.stop.tolerance
+            || reopen.iterations >= self.tuning.drag_cap
+        {
+            self.done = true;
+        }
+        self.finished = std::cell::OnceCell::new();
+    }
+
+    /// The node a drag or release names, if this run drags.
+    fn dragged(&self, node: u32) -> Result<usize> {
+        if D != 2 || !matches!(self.plan.model, Model::Classic(_)) {
+            return Err(DRAG_UNSUPPORTED);
+        }
+        if node as usize >= self.graph.node_count() {
+            return Err(LayoutError::OptionOutOfRange {
+                option: "node",
+                value: f64::from(node),
+                range: "a node index below the node count",
+            });
+        }
+        Ok(node as usize)
+    }
+
+    /// The positions as drawn now, in the caller's coordinates.
+    fn drawn(&self) -> Vec<[f64; D]> {
+        self.positions()
+            .as_chunks::<D>()
+            .0
+            .iter()
+            .map(|q| q.map(f64::from))
+            .collect()
+    }
+
+    /// After done: reopens the relax around `v` from `base`, the layout as drawn before the drag or release. A node
+    /// already dragged in this relax only moves its target and gets a fresh [`DRAG_CAP`]; a new one re-bases the
+    /// relax from `base`, so nothing jumps. The region is the [`DRAG_HOPS`]-hop ball around the dragged and unpinned
+    /// nodes, by whole rings within [`DRAG_REGION`] nodes, each node taking (`DRAG_HOPS` + 1 - hops) / `DRAG_HOPS`
+    /// of its step; a held, dragged or caller-pinned node is fixed, an unpinned one moves freely.
+    fn reopen_from(&mut self, v: usize, base: Vec<[f64; D]>) {
+        let Model::Classic(settings) = self.plan.model else {
+            return;
+        };
+        self.flat = std::cell::OnceCell::new();
+        self.finished = std::cell::OnceCell::new();
+        if let (Some(reopen), Some(target)) = (&mut self.reopen, self.targets[v])
+            && reopen.sources.contains(&index(v))
+        {
+            self.p[v] =
+                std::array::from_fn(|axis| (target[axis] - reopen.centre[axis]) * reopen.shrink);
+            reopen.iterations = 0;
+            self.done = reopen.moving == 0;
+            return;
+        }
+        let n = self.graph.node_count();
+        let unit = self.done_unit.unwrap_or_else(|| {
+            mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit)
+        });
+        self.done_unit = Some(unit);
+        let shrink = unit / mean_edge(&self.graph, &base).unwrap_or(self.edge_length);
+        let mut centre = [0.0; D];
+        for q in &base {
+            for axis in 0..D {
+                centre[axis] += q[axis] / n as f64;
+            }
+        }
+        let mut sources = self.reopen.take().map_or_else(Vec::new, |r| r.sources);
+        if !sources.contains(&index(v)) {
+            sources.push(index(v));
+        }
+        // Hops from the sources, ring by ring
+        let mut hops = vec![u32::MAX; n];
+        let mut ring: Vec<usize> = sources.iter().map(|&s| s as usize).collect();
+        for &s in &ring {
+            hops[s] = 0;
+        }
+        let mut region = 0;
+        let (hops_out, most) = (self.tuning.drag_hops, self.tuning.drag_region as usize);
+        for h in 1..=hops_out {
+            let mut next = Vec::new();
+            for &u in &ring {
+                for &w in self.graph.neighbours(u) {
+                    if hops[w as usize] == u32::MAX {
+                        hops[w as usize] = h;
+                        next.push(w as usize);
+                    }
+                }
+            }
+            if h > 1 && region + next.len() > most {
+                for &w in &next {
+                    hops[w] = u32::MAX;
+                }
+                break;
+            }
+            region += next.len();
+            ring = next;
+        }
+        let pinned = |u: usize| match &self.plan.begin {
+            Begin::Warm(warm) => warm.caller[u],
+            _ => false,
+        };
+        let share: Vec<f64> = (0..n)
+            .map(|u| match hops[u] {
+                _ if self.held(u) || pinned(u) => 0.0,
+                0 => 1.0,
+                u32::MAX => 0.0,
+                h => f64::from(hops_out + 1 - h) / f64::from(hops_out),
+            })
+            .collect();
+        let moving = share.iter().filter(|&&s| s > 0.0).count();
+        self.p = (0..n)
+            .map(|u| {
+                let at = self.targets.get(u).copied().flatten().unwrap_or(base[u]);
+                std::array::from_fn(|axis| (at[axis] - centre[axis]) * shrink)
+            })
+            .collect();
+        self.level = 0;
+        self.trace();
+        let weight = self.weighted.as_deref().map(|w| self.level_weights(w));
+        let forces = ClassicForces::new(
+            &self.graph,
+            weight.as_deref(),
+            Settings {
+                slow_down: Settings::inferred(n).slow_down,
+                ..settings
+            },
+        );
+        self.forces = Forces::Classic(
+            forces
+                .fixing(share.iter().map(|&s| s == 0.0).collect())
+                .walking_moving()
+                .sharing(share.clone()),
+        );
+        self.done = moving == 0;
+        self.reopen = Some(Reopen {
+            base,
+            centre,
+            shrink,
+            share,
+            sources,
+            moving,
+            iterations: 0,
+        });
     }
 
     /// One pass of the sphere projection in the run's own units (each radius over the output scale), pinned nodes
@@ -842,17 +1086,18 @@ impl<const D: usize> Run<D> {
             if self
                 .best
                 .as_ref()
-                .is_none_or(|(least, _)| (count, hits) < *least)
+                .is_none_or(|(least, ..)| (count, hits) < *least)
             {
-                self.best = Some(((count, hits), self.p.clone()));
+                self.best = Some(((count, hits), self.p.clone(), self.turned));
             }
         }
         if self.left > 0 {
             self.left -= 1;
             self.begin();
         } else {
-            if let Some((_, best)) = self.best.take() {
+            if let Some((_, best, turned)) = self.best.take() {
                 self.p = best;
+                self.turned = turned;
             }
             self.done = true;
         }
@@ -866,6 +1111,19 @@ impl<const D: usize> Run<D> {
     /// The positions of the input nodes, in output units and centred on the origin: on a coarse level, each at its
     /// node's spot.
     fn output(&self) -> Vec<[f64; D]> {
+        if let (Some(reopen), 2) = (&self.reopen, D) {
+            return (0..self.p.len())
+                .map(|v| {
+                    if reopen.share[v] > 0.0 {
+                        std::array::from_fn(|axis| {
+                            self.p[v][axis] / reopen.shrink + reopen.centre[axis]
+                        })
+                    } else {
+                        reopen.base[v]
+                    }
+                })
+                .collect();
+        }
         if let Some(warmed) = self.warmed {
             // In the caller's coordinates, held to the pins (and in the plane to the move cap)
             let mut p: Vec<[f64; D]> = self
@@ -890,7 +1148,7 @@ impl<const D: usize> Run<D> {
                     if let Some(origins) = &self.origins
                         && self.done
                     {
-                        let reach = PLACE_REACH * self.edge_length;
+                        let reach = self.tuning.place_reach * self.edge_length;
                         for v in (0..flat.len()).filter(|&v| !warm.placed(v)) {
                             let away = [flat[v][0] - origins[v][0], flat[v][1] - origins[v][1]];
                             let d = math::hypot(away[0], away[1]);
@@ -901,6 +1159,10 @@ impl<const D: usize> Run<D> {
                                 ];
                             }
                         }
+                    }
+                    // A held node as the run has it, which a drag maps to and the display overrides
+                    for v in (0..flat.len()).filter(|&v| self.held(v)) {
+                        flat[v] = cast(&p[v]);
                     }
                     return flat.iter().map(cast).collect();
                 }
@@ -940,18 +1202,7 @@ impl<const D: usize> Run<D> {
     fn coarse_frame(&self) -> Vec<[f64; D]> {
         let n = self.graph.node_count();
         let at = |v: usize| &self.p[self.ancestor[v] as usize];
-        let links = self.framing.get_or_init(|| self.framing());
-        let (mut sum, mut total) = (0.0, 0);
-        for &([a, b], count) in links {
-            sum += f64::from(count) * length(&sub(&self.p[a as usize], &self.p[b as usize]));
-            total += count;
-        }
-        // Every input edge within one node: the level's own scale
-        let scale = if sum > 0.0 {
-            self.edge_length * f64::from(total) / sum
-        } else {
-            self.scale()
-        };
+        let scale = self.coarse_scale();
         let mut centre = [0.0; D];
         for v in 0..n {
             for axis in 0..D {
@@ -970,12 +1221,33 @@ impl<const D: usize> Run<D> {
         self.packed(p)
     }
 
+    /// The scale of a coarse level's frame (see [`Self::coarse_frame`]).
+    fn coarse_scale(&self) -> f64 {
+        let links = self.framing.get_or_init(|| self.framing());
+        let (mut sum, mut total) = (0.0, 0);
+        for &([a, b], count) in links {
+            sum += f64::from(count) * length(&sub(&self.p[a as usize], &self.p[b as usize]));
+            total += count;
+        }
+        // Every input edge within one node: the level's own scale
+        if sum > 0.0 {
+            self.edge_length * f64::from(total) / sum
+        } else {
+            self.scale()
+        }
+    }
+
     /// The smaller components packed near the main body.
     fn packed(&self, mut p: Vec<[f64; D]>) -> Vec<[f64; D]> {
-        // A few far pieces would set a fit's scale (FA2's gravity keeps them close; spring forces have none)
+        // A few far pieces would set a fit's scale (`classic`'s gravity keeps them close; spring forces have none)
         if D == 2 {
             let mut flat: Vec<Point> = p.iter().map(cast).collect();
-            pack_components(&mut flat, &self.parts, self.pack_gap * self.edge_length);
+            pack_components(
+                &mut flat,
+                &self.parts,
+                self.pack_gap * self.edge_length,
+                &self.tuning,
+            );
             return flat.iter().map(cast).collect();
         }
         pack(&mut p, &self.parts, self.pack_gap * self.edge_length);
@@ -983,12 +1255,146 @@ impl<const D: usize> Run<D> {
     }
 
     fn flatten(&self) -> Vec<f32> {
-        let p = if self.level == 0 {
+        // Done: the frame is the result, so a caller's last frame jumps to nothing
+        if self.done {
+            return self.finished().positions.clone();
+        }
+        let (mut p, _) = self.frame();
+        self.place_held(&mut p);
+        p.iter().flatten().map(|&x| narrow(x)).collect()
+    }
+
+    /// The frame as drawn before a held node is put at its target, and the turn and stretch on the finest level of a
+    /// framed run. A held node is left out of the outliers' pull, so the frame maps it as it maps the rest.
+    fn frame(&self) -> (Vec<[f64; D]>, Option<(f64, f64)>) {
+        let mut p = if self.level == 0 {
             self.output()
         } else {
             self.coarse_frame()
         };
-        p.iter().flatten().map(|&x| narrow(x)).collect()
+        let mut shaped = None;
+        if let (Some(turned), Some(frame), true, None) = (
+            self.turned,
+            self.frame,
+            D == 2 && self.level == 0,
+            &self.reopen,
+        ) {
+            let ease = (f64::from(self.iterations.saturating_sub(turned.from))
+                / f64::from(turned.over))
+            .min(1.0);
+            let mut flat: Vec<Point> = p.iter().map(cast).collect();
+            let unpulled = flat.clone();
+            // As the result: the outliers in, so they don't jump at done
+            pull_outliers(&mut flat, &self.tuning);
+            for v in (0..flat.len()).filter(|&v| self.held(v)) {
+                flat[v] = unpulled[v];
+            }
+            turn(&mut flat, turned.angle, ease);
+            let stretched = stretch(&mut flat, frame, ease, &self.tuning);
+            shaped = Some((turned.angle * ease, stretched));
+            p = flat.iter().map(cast).collect();
+        }
+        (p, shaped)
+    }
+
+    /// Whether node `v` is held by a drag (or pinned by one).
+    fn held(&self, v: usize) -> bool {
+        self.targets.get(v).is_some_and(Option::is_some)
+    }
+
+    /// Puts each held node at its target.
+    fn place_held(&self, p: &mut [[f64; D]]) {
+        for (q, target) in p.iter_mut().zip(&self.targets) {
+            if let Some(target) = target {
+                *q = *target;
+            }
+        }
+    }
+
+    /// Before an iteration of a running layout: each held node's node on this level fixed in the forces and moved so
+    /// the frame maps it onto its target (two dragged nodes in one coarse node: onto their mean). The frame is a
+    /// uniform scale (and on the finest level of a framed run a turn and a stretch) plus translations, so the miss
+    /// mapped back by the linear part closes it up to the shift of the centre the move makes.
+    fn hold(&mut self) {
+        let mut fixed = self
+            .pinned()
+            .cloned()
+            .unwrap_or_else(|| vec![false; self.p.len()]);
+        if self.targets.iter().any(Option::is_some) {
+            let (frame, shaped) = self.frame();
+            let scale = match (self.level, self.warmed) {
+                (0, Some(warmed)) => 1.0 / warmed.shrink,
+                (0, None) => self.scale(),
+                _ => self.coarse_scale(),
+            };
+            // The frame's linear part, diag(s, 1 / s) R(angle) scale, inverted
+            let (angle, s) = shaped.unwrap_or((0.0, 1.0));
+            let (cos, sin) = (math::cos(angle), math::sin(angle));
+            let back = |d: [f64; 2]| {
+                let (x, y) = (d[0] / s / scale, d[1] * s / scale);
+                [cos * x + sin * y, cos * y - sin * x]
+            };
+            // Per node on this level that holds one: its targets summed and counted, and where the frame draws it
+            let mut at: Vec<(u32, [f64; 2], f64, [f64; 2])> = Vec::new();
+            for (v, target) in self.targets.iter().enumerate() {
+                if let Some(target) = target {
+                    let a = self.ancestor[v];
+                    let i = at.iter().position(|e| e.0 == a).unwrap_or_else(|| {
+                        at.push((a, [0.0; 2], 0.0, [frame[v][0], frame[v][1]]));
+                        at.len() - 1
+                    });
+                    at[i].1 = [at[i].1[0] + target[0], at[i].1[1] + target[1]];
+                    at[i].2 += 1.0;
+                }
+            }
+            for (a, sum, count, drawn) in at {
+                let miss = back([sum[0] / count - drawn[0], sum[1] / count - drawn[1]]);
+                let q = &mut self.p[a as usize];
+                q[0] += miss[0];
+                q[1] += miss[1];
+                fixed[a as usize] = true;
+            }
+        }
+        if let Forces::Classic(forces) = &mut self.forces {
+            forces.set_fixed(fixed);
+        }
+    }
+
+    /// Fixes the turn of a framed run in the plane (not warm) on the finest level (see [`Turned`]).
+    fn fix_turn(&mut self) {
+        let Some(frame) = self.frame else {
+            return;
+        };
+        if D != 2
+            || self.warmed.is_some()
+            || self.turned.is_some()
+            || self.level != 0
+            || self.done
+            || self.reopen.is_some()
+        {
+            return;
+        }
+        let plan = self.limits.first().copied().unwrap_or(0);
+        if self.levels.is_empty() && self.iterations < (plan / TURN_AT).min(TURN_BY) {
+            return;
+        }
+        self.turned = Some(Turned {
+            angle: self.turn_now(frame),
+            from: self.iterations,
+            over: (plan / EASE_OVER).clamp(1, EASE_BY),
+        });
+    }
+
+    /// The turn `result()` makes from the current positions: [`frame_turn`] after the outliers are pulled in.
+    fn turn_now(&self, frame: [f64; 2]) -> f64 {
+        let mut p: Vec<Point> = self.output().iter().map(cast).collect();
+        pull_outliers(&mut p, &self.tuning);
+        frame_turn(&p, frame)
+    }
+
+    /// The result of a done run, built once.
+    fn finished(&self) -> &LayoutResult {
+        self.finished.get_or_init(|| self.build_result())
     }
 
     /// The result in space: no frame; grown for room (not around pins), then overlapping spheres pushed apart, the
@@ -1022,6 +1428,7 @@ impl<const D: usize> Run<D> {
                 &self.graph,
                 &Pairs::of(&self.graph),
                 &self.boxes.radius,
+                [self.boxes.clearance, self.boxes.edge_gap],
                 self.edge_length,
                 &mut measuring,
             )
@@ -1037,6 +1444,7 @@ impl<const D: usize> Run<D> {
             measures: m,
             chosen: kosmeo_core::Chosen {
                 budget: self.budget(),
+                stopped: self.stopped,
                 ..kosmeo_core::Chosen::default()
             },
             ..LayoutResult::default()
@@ -1083,6 +1491,7 @@ pub(crate) fn separate_new(p: &mut [Point], boxes: &Boxes, old: &[bool], budget:
         let part_boxes = Boxes {
             radius: nodes.iter().map(|&v| boxes.radius[v]).collect(),
             caption: nodes.iter().map(|&v| boxes.caption[v]).collect(),
+            ..*boxes
         };
         let fixed: Vec<bool> = nodes.iter().map(|&v| old[v]).collect();
         let edgeless = Graph::new(&GraphInput::new(index(nodes.len()), Vec::new()));
@@ -1093,9 +1502,10 @@ pub(crate) fn separate_new(p: &mut [Point], boxes: &Boxes, old: &[bool], budget:
     }
 }
 
-/// `place: "new"`: how far a new node may end from its origin, in edge lengths. The relax alone puts leaves of a node at
-/// the kept graph's edge 14 to 71 L out (its whole repulsion against one edge); ForceAtlas2 in grafeo-ui, 4 to 21 L.
-pub const PLACE_REACH: f64 = 2.0;
+/// `place: "new"`'s default reach (`tuning`'s `placeReach`): how far a new node may end from its origin, in edge
+/// lengths. The relax alone puts leaves of a node at the kept graph's edge 14 to 71 L out (its whole repulsion against
+/// one edge); grafeo-ui's layout, 4 to 21 L.
+pub use kosmeo_core::options::PLACE_REACH;
 
 #[cfg(test)]
 thread_local! {
@@ -1143,7 +1553,7 @@ fn room_in_space(
 /// their centres (all of it the free one's when the other is `fixed`; two fixed ones stay), pass after pass over the
 /// pairs the grid finds, until none overlaps, `space.sphere_passes` have run or `budget` runs out; each pair ends
 /// `space.sphere_gap` of its radii past touching.
-fn separate_spheres(
+pub fn separate_spheres(
     p: &mut [[f64; 3]],
     radius: &[f64],
     fixed: &[bool],
@@ -1254,6 +1664,7 @@ fn room(
     edgeless: &Graph,
     boxes: &Boxes,
     cap: f64,
+    step: f64,
     budget: &mut Budget,
 ) -> (f64, bool) {
     let fixed = vec![false; p.len()];
@@ -1278,10 +1689,10 @@ fn room(
             hard_overlaps(&q, edgeless, boxes, budget) as usize * 100 <= p.len()
         };
         let fits = fits && !budget.ran_out();
-        if fits || budget.ran_out() || grow * ROOM_STEP > cap {
+        if fits || budget.ran_out() || grow * step > cap {
             return (grow, fits);
         }
-        grow *= ROOM_STEP;
+        grow *= step;
     }
 }
 
@@ -1354,6 +1765,7 @@ impl<const D: usize> Engine for Run<D> {
         let mut units = 0;
         while !self.done {
             self.iterate();
+            self.fix_turn();
             units += self.p.len();
             if units >= n as usize {
                 break;
@@ -1383,10 +1795,12 @@ impl<const D: usize> Engine for Run<D> {
             fraction: self.shown,
             iterations: self.total_iterations,
             // A finished run's plan is what it ran, none for a run done at create
-            expected_iterations: Some(if self.done {
-                self.total_iterations
-            } else {
-                expected
+            expected_iterations: Some(match &self.reopen {
+                _ if self.done => self.total_iterations,
+                Some(reopen) => self
+                    .total_iterations
+                    .saturating_add(self.tuning.drag_cap.saturating_sub(reopen.iterations)),
+                None => expected,
             }),
             level: u32::try_from(self.levels.len() - self.level).unwrap_or(u32::MAX),
             levels: u32::try_from(levels).unwrap_or(u32::MAX),
@@ -1408,6 +1822,93 @@ impl<const D: usize> Engine for Run<D> {
     }
 
     fn result(&self) -> LayoutResult {
+        if self.done {
+            return self.finished().clone();
+        }
+        self.build_result()
+    }
+
+    /// A force run is clean at any iteration: the result's room check and projection finish it as they finish a
+    /// run that converged.
+    fn finish(&mut self) {
+        if self.done {
+            return;
+        }
+        self.flat = std::cell::OnceCell::new();
+        // A reopened relax ends where it stands; the run itself had finished
+        if self.reopen.is_some() {
+            self.done = true;
+            return;
+        }
+        self.stopped = Some(self.shown);
+        self.done = true;
+        self.shown = 1.0;
+    }
+
+    /// Running: the node is held at its target from the next iteration (on a coarse level its node there), the rest
+    /// of the run unchanged. Done: the relax reopens around it (see [`Run::reopen_from`]).
+    fn drag(&mut self, node: u32, x: f32, y: f32) -> Result<()> {
+        if D != 2 {
+            return Err(DRAG_UNSUPPORTED);
+        }
+        let v = self.dragged(node)?;
+        if let Some(bad) = [x, y].into_iter().find(|c| !c.is_finite()) {
+            return Err(LayoutError::OptionOutOfRange {
+                option: "drag",
+                value: f64::from(bad),
+                range: "a finite position",
+            });
+        }
+        let base = (self.done || self.reopen.is_some()).then(|| self.drawn());
+        if self.targets.is_empty() {
+            self.targets = vec![None; self.graph.node_count()];
+        }
+        let mut at = [0.0; D];
+        at[0] = f64::from(x);
+        at[1] = f64::from(y);
+        self.targets[v] = Some(at);
+        self.flat = std::cell::OnceCell::new();
+        if let Some(base) = base {
+            self.reopen_from(v, base);
+        }
+        Ok(())
+    }
+
+    /// Held and pinned by a drag are one state, so without `unpin` the node simply stays. With it, a dragged node or
+    /// a caller's pin is freed: running, it rejoins the forces; done, the relax reopens with it moving.
+    fn release(&mut self, node: u32, unpin: bool) -> Result<()> {
+        if D != 2 {
+            return Err(DRAG_UNSUPPORTED);
+        }
+        let v = self.dragged(node)?;
+        let caller = matches!(&self.plan.begin, Begin::Warm(warm) if warm.pinned[v]);
+        if !unpin || !(self.held(v) || caller) {
+            return Ok(());
+        }
+        let base = (self.done || self.reopen.is_some()).then(|| self.drawn());
+        if self.held(v) {
+            self.targets[v] = None;
+        }
+        if let Begin::Warm(warm) = &mut self.plan.begin
+            && warm.pinned[v]
+        {
+            warm.pinned[v] = false;
+            warm.caller[v] = false;
+            self.free += 1;
+        }
+        if self.targets.is_empty() {
+            self.targets = vec![None; self.graph.node_count()];
+        }
+        self.flat = std::cell::OnceCell::new();
+        if let Some(base) = base {
+            self.reopen_from(v, base);
+        }
+        Ok(())
+    }
+}
+
+impl<const D: usize> Run<D> {
+    fn build_result(&self) -> LayoutResult {
         if D != 2 {
             return self.result_in_space();
         }
@@ -1416,7 +1917,20 @@ impl<const D: usize> Engine for Run<D> {
         // The room check and the projection may spend 60 % of the budget; the measures keep 40 % and what they leave
         let mut measuring = Budget::new(self.result_budget);
         let mut budget = measuring.split(0.6);
-        if let Begin::Warm(warm) = &self.plan.begin {
+        if let Some(reopen) = &self.reopen {
+            // A reopened relax: only the region is projected, with the rest kept, and the rest stays as drawn
+            let old: Vec<bool> = reopen.share.iter().map(|&s| s == 0.0).collect();
+            match (self.frame, self.project, self.push_cap) {
+                (Some(frame), Some(_), Some(cap)) => {
+                    project_in_frame(&mut p, &self.boxes, frame, &old, cap, &mut budget);
+                }
+                (None, Some(_), _) => separate_new(&mut p, &self.boxes, &old, &mut budget),
+                _ => {}
+            }
+            for v in (0..n).filter(|&v| old[v]) {
+                p[v] = cast(&reopen.base[v]);
+            }
+        } else if let Begin::Warm(warm) = &self.plan.begin {
             // The old nodes stay where the run left them (held to the cap): no fit-shaping and no growth, and the
             // projection moves only the new nodes
             let old: Vec<bool> = (0..n).map(|v| warm.placed(v)).collect();
@@ -1445,8 +1959,15 @@ impl<const D: usize> Engine for Run<D> {
         } else if let Some(frame) = self.frame {
             // Drawn after a fit to the frame: the layout is shaped to fill it, growing for room changes nothing there,
             // and the projection works as drawn
-            pull_outliers(&mut p);
-            fill_frame(&mut p, frame);
+            pull_outliers(&mut p, &self.tuning);
+            // The turn fixed on the finest level, which the frames eased into; a run done before it fixes it now
+            match self.turned {
+                Some(turned) => {
+                    turn(&mut p, turned.angle, 1.0);
+                    stretch(&mut p, frame, 1.0, &self.tuning);
+                }
+                None => fill_frame(&mut p, frame, &self.tuning),
+            }
             if let (Some(_), Some(cap)) = (self.project, self.push_cap) {
                 project_in_frame(
                     &mut p,
@@ -1464,7 +1985,15 @@ impl<const D: usize> Engine for Run<D> {
             let edgeless = Graph::new(&GraphInput::new(index(n), Vec::new()));
             let full = self.graph.edge_count() <= FULL_PROJECTION;
             let graph = if full { &self.graph } else { &edgeless };
-            let (grow, fits) = room(&p, graph, &edgeless, &self.boxes, cap, &mut budget);
+            let (grow, fits) = room(
+                &p,
+                graph,
+                &edgeless,
+                &self.boxes,
+                cap,
+                self.tuning.room_step,
+                &mut budget,
+            );
             for q in &mut p {
                 *q = [q[0] * grow, q[1] * grow];
             }
@@ -1482,6 +2011,11 @@ impl<const D: usize> Engine for Run<D> {
             }
         }
         measuring.reclaim(&budget);
+        for (q, target) in p.iter_mut().zip(&self.targets) {
+            if let Some(target) = target {
+                *q = cast(target);
+            }
+        }
         // With a frame, measured as drawn: positions at the fit's scale, boxes in drawn units
         let scale = self.frame.map_or(1.0, |frame| fit_scale(&p, frame));
         let drawn: Vec<Point> = p.iter().map(|q| [q[0] * scale, q[1] * scale]).collect();
@@ -1515,6 +2049,7 @@ impl<const D: usize> Engine for Run<D> {
             drawn_reason: "",
             chosen: kosmeo_core::Chosen {
                 budget: self.budget(),
+                stopped: self.stopped,
                 ..kosmeo_core::Chosen::default()
             },
             missed: missed(&m, 0),

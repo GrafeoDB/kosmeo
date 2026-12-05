@@ -1,4 +1,4 @@
-//! The radial tree: each depth a ring around the root (as Graphviz twopi). Each node needs the angle its own circle
+//! The radial tree: each depth a ring around the root. Each node needs the angle its own circle
 //! and a gap take on its ring, and a subtree the larger of that and its children's needs together; the rings start
 //! the edge length apart and all grow by one factor until the root's need fits the full circle. Each subtree then gets
 //! a wedge in proportion to its need, a child's inside its parent's, each node in the middle of its own. So
@@ -67,7 +67,7 @@ pub fn place_wedges(
             } else {
                 let radius = base[depth[v] as usize] * scale;
                 // The angle the node's circle and half a gap either side take: 2 asin(size / (2 r))
-                2.0 * asin(((half[v] + gap / 2.0) / radius).min(1.0))
+                2.0 * math::asin(((half[v] + gap / 2.0) / radius).min(1.0))
             };
             let below: f64 = children[v].iter().map(|&c| need[c as usize]).sum();
             need[v] = own.max(below);
@@ -101,11 +101,6 @@ pub fn place_wedges(
     }
     let wedges = start.iter().zip(&span).map(|(&a, &b)| [a, b]).collect();
     (p, wedges)
-}
-
-/// asin through the core's atan2 (no platform asin: identical bytes everywhere).
-fn asin(x: f64) -> f64 {
-    math::atan2(x, (1.0 - x * x).max(0.0).sqrt())
 }
 
 #[cfg(test)]

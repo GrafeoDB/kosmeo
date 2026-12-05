@@ -1,0 +1,23 @@
+{
+  "name": "classic",
+  "about": "The classic force-directed look; fast at any size, and the one that takes a warm start for live updates.",
+  "preset": "classic",
+  "options": {
+    "hubs": "neutral",
+    "clusterSeparation": 0
+  },
+  "measured": {
+    "sample": {
+      "crossings": 30,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "9a6a7359a94edcf1"
+    },
+    "karate": {
+      "crossings": 66,
+      "overlaps": 0,
+      "nodeEdge": 0,
+      "hash": "259353ea1ceffbf3"
+    }
+  }
+}

@@ -68,7 +68,7 @@ if have cargo-deny; then cargo deny check; else echo "cargo-deny not found; skip
 if [[ $FULL -eq 1 ]]; then
     step "wasm package"
     if node_modern && have wasm-bindgen && rustup target list --installed | grep -q wasm32-unknown-unknown; then
-        if fresh "$PKG" crates/kosmeo* crates/bindings/wasm/src crates/bindings/wasm/Cargo.toml crates/bindings/wasm/*.js crates/bindings/wasm/*.ts crates/bindings/wasm/package.json Cargo.toml Cargo.lock             scripts/build-wasm.sh scripts/build_js.py scripts/inline_wasm.py; then
+        if fresh "$PKG" crates/kosmeo* crates/bindings/wasm/src crates/bindings/wasm/Cargo.toml crates/bindings/wasm/*.js crates/bindings/wasm/*.ts crates/bindings/wasm/package.json Cargo.toml Cargo.lock LICENSE NOTICE .cargo/config.toml rust-toolchain.toml scripts/build-wasm.sh scripts/build_js.py scripts/inline_wasm.py; then
             echo "package is newer than its sources; build skipped, size gate on the built package"
             ./scripts/build-wasm.sh --size-only
         else

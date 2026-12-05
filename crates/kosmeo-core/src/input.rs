@@ -41,7 +41,7 @@ impl GraphInput {
     ///
     /// [`LayoutError::EdgeOutOfRange`] for the first edge that names a missing node, and
     /// [`LayoutError::LengthMismatch`] for the first array of the wrong length, and [`LayoutError::OptionOutOfRange`]
-    /// (option `weight`) for a weight that is negative or not finite.
+    /// (option `edge_weights`) for a weight that is negative or not finite.
     pub fn check(&self) -> Result<()> {
         for (edge, pair) in self.edges.iter().enumerate() {
             if let Some(&node) = pair.iter().find(|&&node| node >= self.node_count) {

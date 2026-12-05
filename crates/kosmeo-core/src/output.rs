@@ -129,7 +129,8 @@ pub struct Chosen {
     /// The energy presets in 2D: the start the run began from, `"planar"`, `"classic"`, `"spectral"`, `"pivot"`,
     /// `"rings"`, `"groups"`, `"spiral"` (no edges), `"given"` or `"origin"` (one node).
     pub start: Option<&'static str>,
-    /// The energy presets in 2D: how the run reached its area, `"schedule"` (a floor phase, then the main phase),
+    /// The energy presets in 2D: how the run reached its area, `"schedule"` (a floor phase, then the main phase;
+    /// the main phase alone at compactness 1),
     /// `"one"` (one phase) or `"floor"` (the floor phase, then one scale step).
     pub area: Option<&'static str>,
     /// `start: Auto`: why it picked its start and area, `"size"` or `"forest"`.

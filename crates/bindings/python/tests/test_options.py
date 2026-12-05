@@ -347,7 +347,9 @@ def test_chosen_goals_and_preset_dials():
         d["value"] is not None and d["status"] == "honoured" for d in dials if d["goal"] == "cross"
     )
     assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("cone")}["node"] == "fixed"
-    assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("stress", dimensions=3)}["cross"] == "ignored"
+    assert {d["goal"]: d["status"] for d in kosmeo.preset_dials("stress", dimensions=3)}[
+        "cross"
+    ] == "ignored"
     with pytest.raises(ValueError):
         kosmeo.preset_dials("nope")
 

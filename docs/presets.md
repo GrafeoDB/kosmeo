@@ -34,7 +34,7 @@ There are 12: `kosmeo`, `classic`, `multilevel`, `springs`, `stress`, `focus`, `
 
 ## 3D
 
-`classic`, `multilevel`, `kosmeo` and the 3D forms lay out in 3D. Each form takes its 2D preset with `dimensions: 3`, or its 3D name:
+`classic`, `multilevel`, `kosmeo`, `stress`, `springs` and the 3D forms lay out in 3D. Each form takes its 2D preset with `dimensions: 3`, or its 3D name:
 
 | 3D name | 2D preset | What it does |
 | --- | --- | --- |
@@ -52,13 +52,13 @@ In 3D, `edgeLength` is the edge length and `size` the sphere radius. Captions ar
 
 ## Sizes
 
-The energy presets lay out in exact mode below `exact_below` nodes (1,000 by default) and with edge and pivot pairs from there up. `kosmeo` and `stress` stay on the energy engine at every size, up to the 20,000-node limit; `springs` goes to the force engine with `classic`'s forces from `exact_below` nodes. `detail: "fast"` routes `kosmeo` and `stress` there too, for a quick drawing with more crossings; `detail: "full"` keeps `springs` on the energy engine (see above). A routed result says so in `drawn_reason`.
+The energy presets lay out in exact mode below `exact_below` nodes (1,000 by default) and with edge and pivot pairs from there up. `kosmeo` and `stress` stay on the energy engine at every size, up to the 20,000-node limit; `springs` goes to the force engine with `classic`'s forces from the lower of `exact_below` and 5,000 nodes. `detail: "fast"` routes `kosmeo` and `stress` there too, for a quick drawing with more crossings; `detail: "full"` keeps `springs` on the energy engine (see above). A routed result says so in `drawn_reason`.
 
 > Note: above 500 nodes the default can take a while; use `classic` for speed.
 
-`kosmeo`'s own start is `start: "auto"`: below 50 nodes the planar start and one annealing phase; from 50 nodes `classic`'s result as the start, refined by the floor phase alone; a forest at any size the planar start and the floor phase, keeping no move that adds a crossing. `chosen.start` (Python `chosen["start"]`) reports `{ name, area, reason }`.
+`kosmeo`'s own start is `start: "auto"`. On a graph with edges: below 50 nodes the planar start and one annealing phase; from 50 nodes `classic`'s result as the start, refined by the floor phase alone; a forest at any size the planar start and the floor phase, keeping no move that adds a crossing. A graph without edges starts on a spiral and runs the schedule; one node sits at the origin. `chosen.start` (Python `chosen["start"]`) reports `{ name, area, reason }`.
 
-Inside the energy engine `exact_below` also ends the exact mode: from there up stress compares each node's edges plus 50 pivots instead of every pair, and the presets start from Pivot MDS (a `start: "planar"` the caller chose stays planar). Raising `exact_below` above 1,000 keeps larger graphs on the energy engine in exact mode, with a hop table of 2 n² bytes (18 MB at 3,000 nodes).
+Inside the energy engine `exact_below` also ends the exact mode: from there up stress compares each node's edges plus 50 pivots instead of every pair, and the presets start from Pivot MDS (a `start: "planar"` the caller chose stays planar). Raising `exact_below` above 1,000 keeps larger graphs in exact mode, up to 5,000 nodes, with a hop table of 2 n² bytes (18 MB at 3,000 nodes).
 
 ## Engines
 

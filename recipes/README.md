@@ -7,6 +7,9 @@ Each file holds `name`, `about` (when to use it), `preset` (the standard it star
 JavaScript:
 
 ```js
+import init, { Options, runLayout } from "kosmeo";
+
+await init();
 const recipe = await (await fetch("recipes/compact.json")).json();
 const options = Object.assign(new Options(), { preset: recipe.preset, ...recipe.options });
 const result = await runLayout(nodeCount, edges, options);

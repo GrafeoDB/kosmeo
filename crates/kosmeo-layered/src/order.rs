@@ -75,8 +75,13 @@ impl Layered {
     }
 
     /// [`Layered::order`] with equal swaps up to `equal_up_to` nodes (the option `equal_swaps_up_to`), and
-    /// [`ITERATIONS`] and [`QUIT`] times `sweeps` (the `cross` dial).
+    /// [`ITERATIONS`] and [`QUIT`] times `sweeps` (the `cross` dial), held to 0 to 10 (NaN is 0).
     pub fn order_with(&self, equal_up_to: usize, sweeps: f64) -> Vec<Vec<u32>> {
+        let sweeps = if sweeps.is_nan() {
+            0.0
+        } else {
+            sweeps.clamp(0.0, 10.0)
+        };
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -421,6 +426,14 @@ mod tests {
             down[a as usize].push(b);
         }
         assert_eq!(total_crossings(&layers, &down), 0);
+    }
+
+    #[test]
+    fn sweeps_past_the_dials_range_end() {
+        let layered = Layered::new(&[0, 0, 1, 1], &[[0, 3], [1, 2]]);
+        let capped = layered.order_with(0, 10.0);
+        assert_eq!(layered.order_with(0, f64::INFINITY), capped);
+        assert_eq!(layered.order_with(0, f64::NAN), layered.order_with(0, 0.0));
     }
 
     #[test]

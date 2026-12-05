@@ -101,9 +101,9 @@ Each engine also has an entry of its own, so a page loads only the engine it dra
 
 | Entry | Draws | Module, gzipped |
 | --- | --- | --- |
-| `kosmeo` | every preset | 385 KB |
-| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"` the others) switch to from 1,000 nodes | 292 KB |
-| `kosmeo/force` | `classic`, `multilevel` | 187 KB |
+| `kosmeo` | every preset | 386 KB |
+| `kosmeo/energy` | `kosmeo`, `springs`, `stress`, `focus`, `grouped`, and `classic` and `multilevel`, which `springs` (and with `detail: "fast"`, `kosmeo` and `stress`) switch to from 1,000 nodes | 293 KB |
+| `kosmeo/force` | `classic`, `multilevel` | 188 KB |
 | `kosmeo/layered` | `layered`, `tree`, `radial`, `balloon`, `circle` | 237 KB |
 
 The 3D names follow their 2D preset. A preset of another engine throws a `KosmeoError` with code `EngineNotEnabled` whose message names the entry to import, and `presetNames()` lists only the entry's presets. `entryOf(name)` from `kosmeo/entries` (plain JavaScript, no module) gives `"energy"`, `"force"` or `"layered"` for a preset or 3D name, for code that imports an entry per layout.
@@ -126,7 +126,7 @@ networkx and igraph graphs lay out directly: `kosmeo.networkx.layout(G)` returns
 
 ## Errors
 
-Bad input is refused when the layout starts, with the index and lengths involved: an edge naming a missing node (`LayoutError::EdgeOutOfRange`), an array of the wrong length (`LayoutError::LengthMismatch`), an option outside its range (`LayoutError::OptionOutOfRange`), a preset whose engine is compiled out (`LayoutError::EngineNotEnabled`), a layout not built yet (`LayoutError::NotImplemented`) and graphs over 20,000 nodes (`LayoutError::TooLarge`). Once a layout starts, stepping it and reading its result don't fail.
+Bad input is refused when the layout starts, with the index and lengths involved: an edge naming a missing node (`LayoutError::EdgeOutOfRange`), an array of the wrong length (`LayoutError::LengthMismatch`), an option outside its range (`LayoutError::OptionOutOfRange`), a preset whose engine is compiled out (`LayoutError::EngineNotEnabled`), a layout not built yet (`LayoutError::NotImplemented`) and graphs too large for the preset's engine (`LayoutError::TooLarge`: `focus` and `grouped` in 2D from 1,000 nodes, `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, the energy engine's presets past 20,000). Once a layout starts, stepping it and reading its result don't fail.
 
 Each error has a stable code, the variant's name (`error.code()` in Rust). In JavaScript the `Layout` constructor throws a `KosmeoError` with `code` and `detail`:
 

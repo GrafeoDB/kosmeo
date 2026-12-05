@@ -35,7 +35,9 @@ pub mod weights;
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
-use kosmeo_core::{Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start};
+use kosmeo_core::{
+    BudgetUse, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start, WorkBudget,
+};
 
 use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, RANGE, min_area};
 use crate::prepared::Prepared;
@@ -203,6 +205,8 @@ pub fn create_with(
             edge_length,
         )
     };
+    // The classic start's use of a numeric budget, which the annealing then gets less of
+    let mut bootstrap = None;
     let (start, started): (Vec<Point>, &'static str) = match (
         &options.start,
         settings.start,
@@ -236,10 +240,16 @@ pub fn create_with(
         {
             let classic = LayoutOptions {
                 seed: options.seed,
+                // A numeric budget bounds the whole call: classic takes a fixed share, the annealing the rest
+                budget: match options.budget {
+                    WorkBudget::Units(units) => WorkBudget::Units((units / BOOTSTRAP_SHARE).max(1)),
+                    WorkBudget::Auto => WorkBudget::Auto,
+                },
                 ..LayoutOptions::preset(Preset::Classic)
             };
             let mut run = kosmeo_multilevel::create(input, &classic)?;
             while !run.step(1000).done {}
+            bootstrap = run.budget().filter(|_| classic.budget != WorkBudget::Auto);
             let p = run
                 .result()
                 .positions
@@ -308,13 +318,19 @@ pub fn create_with(
                 measures: options.measures.unwrap_or(options.frame.is_none()),
             },
             match options.budget {
-                kosmeo_core::WorkBudget::Auto => None,
-                kosmeo_core::WorkBudget::Units(moves) => Some(moves),
+                WorkBudget::Auto => None,
+                WorkBudget::Units(moves) => {
+                    Some(moves.saturating_sub(bootstrap.map_or(0, |b: BudgetUse| b.units)))
+                }
             },
         )
-        .started(started, reason),
+        .started(started, reason)
+        .after(bootstrap),
     ))
 }
+
+/// Under a numeric budget, the classic start of `start: Auto` from the band's edge takes one unit in this many.
+const BOOTSTRAP_SHARE: u64 = 4;
 
 /// `start: Auto`'s band edge: below this many nodes the planar start and one phase, from it `classic`'s result and the
 /// floor phase alone (forests apart).
@@ -330,9 +346,7 @@ pub const PLANNED_LIMIT: u32 = 999;
 /// 17.1), so memory stays linear up to the limit.
 pub const NODE_LIMIT: u32 = 20_000;
 
-/// The most nodes the exact mode (every pair, the preset's own start) runs on, whatever `exact_below` says: its hop
-/// table grows with the square of the nodes, about 50 MB here.
-pub const EXACT_CAP: u32 = 5_000;
+pub use kosmeo_core::pairs::EXACT_CAP;
 
 /// The weights of a layout: the defaults, the preset's dials and raw weights, then the caller's dials (relative to
 /// the preset's weight) and raw weights.
@@ -698,6 +712,45 @@ mod tests {
         assert_eq!(done.chosen.stopped, None);
         run.finish();
         assert_eq!(run.result(), done);
+    }
+
+    #[test]
+    fn a_budget_of_units_bounds_the_classic_start_too() {
+        let (n, m) = (60, 120);
+        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, m));
+        let units = 4_000;
+        let options = LayoutOptions {
+            budget: kosmeo_core::WorkBudget::Units(units),
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        let mut run = create(&input, &options).unwrap();
+        while !run.step(1000).done {}
+        let chosen = run.result().chosen;
+        assert_eq!(chosen.start, Some("classic"));
+        let spent = chosen.budget.unwrap();
+        // The force engine may pass its share by the one iteration that crossed it: at most a unit per node and edge
+        assert!(
+            spent.cut && spent.units <= units + u64::from(n) + m as u64,
+            "{spent:?}"
+        );
+    }
+
+    #[test]
+    fn a_forest_keeps_no_move_that_adds_a_crossing_with_the_crossing_terms_off() {
+        // A tree with parents spread over the earlier nodes, so moves have crossings to make
+        let edges: Vec<[u32; 2]> = (1..60_u32).map(|v| [(v * 7 + 3) % v, v]).collect();
+        let input = GraphInput::new(60, edges);
+        let options = LayoutOptions {
+            term_weights: vec![
+                (Term::Cross, 0.0),
+                (Term::CrossAngle, 0.0),
+                (Term::EdgeEdge, 0.0),
+            ],
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        let mut run = create(&input, &options).unwrap();
+        while !run.step(1_000).done {}
+        assert_eq!(run.result().measures.crossings, 0);
     }
 
     #[test]

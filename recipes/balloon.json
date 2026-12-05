@@ -7,14 +7,14 @@
     "sample": {
       "crossings": 112,
       "overlaps": 0,
-      "nodeEdge": 11,
-      "hash": "8e6af8d1df07aaa8"
+      "nodeEdge": 12,
+      "hash": "d38e761c4602a6a6"
     },
     "karate": {
       "crossings": 237,
       "overlaps": 0,
       "nodeEdge": 15,
-      "hash": "8f4f8495f6b5f842"
+      "hash": "2d0e8c3e67e910a8"
     }
   }
 }

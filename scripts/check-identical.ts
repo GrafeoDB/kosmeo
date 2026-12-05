@@ -78,7 +78,7 @@ for (const [index, line] of cases.entries()) {
     options.previous = new Float32Array(new Uint32Array(bits).buffer);
   }
   if (pinnedText.trim()) options.pinned = new Uint8Array(pinnedText.trim().split(/\s+/).map(Number));
-  // `key=value` options: a JSON object (`hide={"node":"B"}`), a comma list (numbers as a Uint32Array, else names),
+  // `key=value` options: a JSON object (`hide={"node":"B"}`), a comma list (numbers as a typed array, else names),
   // a number, or a string
   for (const extra of extras) {
     const at = extra.indexOf("=");
@@ -86,10 +86,10 @@ for (const [index, line] of cases.entries()) {
     const list = value.split(",");
     if (value.startsWith("{")) options[key] = JSON.parse(value);
     else if (list.length > 1)
-      // Whole numbers as a Uint32Array, fractions (node sizes) as a Float32Array, else names
+      // `nodeType`, `edgeType` and `group` as a Uint32Array, other numbers (such as `size`) as a Float32Array, else names
       options[key] = !list.every((x) => x !== "" && !Number.isNaN(Number(x)))
         ? list
-        : list.every((x) => Number.isInteger(Number(x)))
+        : ["nodeType", "edgeType", "group"].includes(key)
           ? new Uint32Array(list.map(Number))
           : new Float32Array(list.map(Number));
     else if (value === "true" || value === "false") options[key] = value === "true";

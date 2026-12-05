@@ -90,7 +90,8 @@ pub fn project_until(
         }
     }
     done.cut_short = budget.ran_out();
-    if moved > 0 {
+    // A pass the budget cut short may have found nothing yet: the finish still has its own share
+    if moved > 0 || done.cut_short {
         // At most as many passes as the projection's: an unlimited budget must still end
         for _ in 0..MAX_PASSES {
             if separate_boxes(p, boxes, fixed, &mut finish) == 0 || finish.ran_out() {
@@ -262,8 +263,8 @@ pub const TAIL_STEPS: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
 /// crossing, a box on another box or a node on an edge. Each tries spots on the way to the circle's edge (radially)
 /// and to its neighbours' centre, and takes the one nearest the centre that passes; farthest first. The crossing
 /// count never rises: only a moved node's own edges change, and a spot is kept only when they cross no more edges
-/// than before.
-pub fn pull_tail(p: &mut [Point], edges: &[[u32; 2]], boxes: &Boxes) {
+/// than before. Each node's tries are paid from `budget` before they start; once it runs out the rest stay.
+pub fn pull_tail(p: &mut [Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut Budget) {
     let Some((centre, limit)) = outlier_circle(p) else {
         return;
     };
@@ -280,6 +281,10 @@ pub fn pull_tail(p: &mut [Point], edges: &[[u32; 2]], boxes: &Boxes) {
     {
         let v = far.remove(next);
         let (at, own) = (p[v], &ends[v]);
+        // Every spot checks each box and edge, and the node's own edges against every node and edge
+        if !budget.spend(tail_checks(p.len(), edges.len(), own.len())) {
+            return;
+        }
         let before = tail_crossings(p, edges, own, v, at);
         let out = reach(at);
         let mut spots = vec![[
@@ -312,6 +317,12 @@ pub fn pull_tail(p: &mut [Point], edges: &[[u32; 2]], boxes: &Boxes) {
             p[v] = q;
         }
     }
+}
+
+/// The checks one far node's tries in [`pull_tail`] take: two spots of [`TAIL_STEPS`] each, every node and edge
+/// against the node and each of its `degree` edges.
+pub fn tail_checks(nodes: usize, edges: usize, degree: usize) -> u64 {
+    u64::try_from(2 * TAIL_STEPS.len() * (nodes + edges) * (1 + degree)).unwrap_or(u64::MAX)
 }
 
 /// The crossings node `v`'s own edges (to `ends`) make with the others, with `v` at `q`.
@@ -352,13 +363,16 @@ fn tail_clear(
     }
     for &[from, to] in edges {
         let (from, to) = (from as usize, to as usize);
-        if from != v && to != v && point_segment(q, p[from], p[to]) <= boxes.radius[v] {
+        if from != v
+            && to != v
+            && point_segment(q, p[from], p[to]) < boxes.radius[v] + EDGE_CLEARANCE
+        {
             return false;
         }
     }
     for &w in ends {
         for (u, &at) in p.iter().enumerate() {
-            if u != v && u != w && point_segment(at, q, p[w]) <= boxes.radius[u] {
+            if u != v && u != w && point_segment(at, q, p[w]) < boxes.radius[u] + EDGE_CLEARANCE {
                 return false;
             }
         }
@@ -1026,7 +1040,10 @@ mod tests {
         let count = |p: &[Point]| crossings(p, &edges, &mut Budget::new(u64::MAX)).unwrap();
         assert_eq!(count(&p), 0);
         let before = p.clone();
-        pull_tail(&mut p, &edges, &boxes);
+        let mut held = p.clone();
+        pull_tail(&mut held, &edges, &boxes, &mut Budget::new(0));
+        assert_eq!(held, before, "no budget, no move");
+        pull_tail(&mut p, &edges, &boxes, &mut Budget::unlimited());
         assert_eq!(&p[..37], &before[..37], "only the far node moves");
         assert!(p[37][0] < 500.0, "pulled in: {:?}", p[37]);
         assert_eq!(count(&p), 0, "no new crossing: {:?}", p[37]);

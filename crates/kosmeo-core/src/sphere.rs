@@ -151,7 +151,10 @@ impl Cell {
         // A cell that starts at 0 holds the azimuths just below 2 pi too, and one that ends at 2 pi just above 0
         let near = |a: f64| a >= self.azimuth[0] - tolerance && a <= self.azimuth[1] + tolerance;
         let height = towards[1];
-        (near(azimuth)
+        // At a pole the azimuth means nothing: every cell that reaches its height holds it
+        let pole = towards[0] == 0.0 && towards[2] == 0.0;
+        (pole
+            || near(azimuth)
             || near(azimuth - std::f64::consts::TAU)
             || near(azimuth + std::f64::consts::TAU))
             && height >= self.height[0] - tolerance

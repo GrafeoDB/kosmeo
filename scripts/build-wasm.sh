@@ -24,9 +24,10 @@ BINARYEN="binaryen@132.0.0"
 JS_FEATURES="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals"
 # The entries: folder in the package (empty for the root), kosmeo-wasm's features, and the gzipped bytes its module
 # may take. 320 KiB per engine entry; `kosmeo/energy` holds the force engine too (the energy crate uses it)
-# The all-engines entry is gated at 376 KiB on its own (360 KiB before the 3D energy engine)
+# The all-engines entry is gated at 380 KiB on its own (376 KiB before the review fixes and hide in 3D, 360 KiB
+# before the 3D energy engine)
 ENTRIES=(
-    "|energy,multilevel,layered|385024"
+    "|energy,multilevel,layered|389120"
     "energy|energy,multilevel|327680"
     "force|multilevel|327680"
     "layered|layered|327680"

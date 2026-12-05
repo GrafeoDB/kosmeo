@@ -49,6 +49,8 @@ pub struct Scene {
     pub rings: Option<RingTerm>,
     /// `grouped`: the groups each node is kept with.
     pub groups: Option<GroupTerm>,
+    /// Whether a move's crossings are counted even with their terms off, for a run that keeps no move adding one.
+    pub held: bool,
 }
 
 impl Scene {
@@ -89,6 +91,7 @@ impl Scene {
             sums: Sums::default(),
             rings: None,
             groups: None,
+            held: false,
         };
         scene.unit = scene.regress();
         scene.rebuild();
@@ -308,7 +311,7 @@ impl Scene {
             add!(w.get(Term::Repel) * terms::stress::repel(self, v) / norm.all_pairs);
         }
         let mut crossings = 0;
-        if on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge) {
+        if self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge) {
             #[allow(
                 clippy::cast_precision_loss,
                 reason = "fixed-point sums far below 2^53 in practice"
@@ -336,7 +339,7 @@ impl Scene {
 pub struct Score {
     /// The weighted, normalised sum of its terms.
     pub energy: f64,
-    /// The crossings on its edges (0 when no crossing term is on).
+    /// The crossings on its edges (0 when no crossing term is on and the crossings are not held).
     pub crossings: i64,
 }
 

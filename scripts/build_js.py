@@ -215,7 +215,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   /**
    * Aborting ends the run early at the next chunk and resolves with its finished, clean result of the work done
-   * (`Layout.finish()`), `chosen.stopped` reporting `{ early: true, fraction }`. For a caller's own time limit.
+   * (`Layout.finish()`), `chosen.stopped` reporting `{ early: true, fraction }` only when the run was not already
+   * complete. For a caller's own time limit.
    */
   stop?: AbortSignal;
   /** The positions to start from, passed as `previous` with no pins (`classic`); other presets refuse it. */

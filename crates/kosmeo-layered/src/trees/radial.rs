@@ -67,7 +67,7 @@ pub fn place_wedges(
             } else {
                 let radius = base[depth[v] as usize] * scale;
                 // The angle the node's circle and half a gap either side take: 2 asin(size / (2 r))
-                2.0 * asin(((half[v] + gap / 2.0) / radius).min(1.0))
+                2.0 * math::asin(((half[v] + gap / 2.0) / radius).min(1.0))
             };
             let below: f64 = children[v].iter().map(|&c| need[c as usize]).sum();
             need[v] = own.max(below);
@@ -101,11 +101,6 @@ pub fn place_wedges(
     }
     let wedges = start.iter().zip(&span).map(|(&a, &b)| [a, b]).collect();
     (p, wedges)
-}
-
-/// asin through the core's atan2 (no platform asin: identical bytes everywhere).
-fn asin(x: f64) -> f64 {
-    math::atan2(x, (1.0 - x * x).max(0.0).sqrt())
 }
 
 #[cfg(test)]

@@ -178,6 +178,7 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     };
     expect("an unknown dial name is UnknownTerm", throws(bad({ crossings: 0.5 }), /crossings/));
     expect("a dial off 0 to 1 is refused", throws(bad({ cross: 2 }), /cross/));
+expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cross: 1.00000001 }), /cross/));
     expect("a dial that isn't a number is InvalidOption", throws(bad({ cross: "high" }), /dials/));
   }
   {
@@ -203,7 +204,13 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
     };
     expect("engine picks its neutral preset and chosen names it", drawn("energy") === "kosmeo energy energy" && drawn("force") === "classic force force" && drawn("layered") === "layered layered layered");
     expect("engine with a preset it draws keeps the preset", drawn("layered", "circle") === "circle layered layered");
-    expect("engine with another engine's preset is InvalidOption", throws(() => drawn("force", "kosmeo"), /engine/));
+    let mismatch;
+    try {
+      drawn("force", "kosmeo");
+    } catch (error) {
+      mismatch = error;
+    }
+    expect("engine with another engine's preset is InvalidOption", mismatch?.code === "InvalidOption");
     expect("an unknown engine is UnknownName", throws(() => drawn("multilevel"), /multilevel/));
   }
   {

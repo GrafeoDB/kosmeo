@@ -706,6 +706,7 @@ impl Engine for HideRun {
                             *self = self.follow(kept);
                             step.done = false;
                             self.positions = self.whole(self.inner.positions());
+                            step.fraction = self.progress().fraction;
                             return step;
                         }
                         // Scored only when a relayout will compete: it counts crossings and overlaps
@@ -808,6 +809,10 @@ impl Engine for HideRun {
             return;
         }
         let fraction = self.progress().fraction;
+        // Nothing left to cut: an inner run placed at create, with no choice or relayout to come
+        let complete = self.scoring.is_none()
+            && self.contest.is_none()
+            && self.inner.progress().fraction >= 1.0;
         loop {
             if let Some(contest) = self.contest.take() {
                 // The best ran before: its work is counted already
@@ -819,7 +824,9 @@ impl Engine for HideRun {
                 break;
             }
         }
-        self.stopped = Some(fraction);
+        if !complete {
+            self.stopped = Some(fraction);
+        }
     }
 
     /// Every run's work summed: the scoring layout, the relayouts and the one kept.
@@ -930,6 +937,24 @@ mod tests {
             )
         };
         (part, keep)
+    }
+
+    #[test]
+    fn finishing_a_run_placed_at_create_does_not_report_it_stopped() {
+        let input = typed();
+        let previous = crate::layout(&input, &classic(Hide::None))
+            .unwrap()
+            .positions;
+        let options = LayoutOptions {
+            previous: Some(previous),
+            ..classic(Hide::Types {
+                node: Some(1),
+                edge: None,
+            })
+        };
+        let mut run = create(&input, &options).unwrap();
+        run.finish();
+        assert_eq!(run.result().chosen.stopped, None);
     }
 
     #[test]

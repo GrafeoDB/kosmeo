@@ -235,14 +235,15 @@ pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResul
 
 /// The preset and engine that draw `options.preset` on a graph of `n` nodes. With `detail: Auto` the energy presets
 /// stay on the energy engine at every size, but for `springs`, which goes to the force engine with `classic`'s forces
-/// from `exact_below` nodes (its repel term compares every pair). `detail: Full` keeps `springs` too, which then
-/// refuses (`TooLarge`). `detail: Fast` sends the energy presets to the force engine from `exact_below` nodes, so a
+/// from the lower of `exact_below` and 5,000 nodes, where the energy engine's exact mode ends (its repel term compares
+/// every pair). `detail: Full` keeps `springs` too, which then refuses (`TooLarge`). `detail: Fast` sends the energy
+/// presets to the force engine from there, so a
 /// large graph lays out in seconds instead of minutes, with more crossings. `focus` and `grouped` stay on the energy
 /// engine at every size, which refuses them from 1,000 nodes up (`TooLarge`): `classic` would silently draw neither
 /// rings nor groups.
 pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
     let preset = options.preset;
-    let large = n >= options.exact_below as usize;
+    let large = n >= options.exact_below.min(kosmeo_core::pairs::EXACT_CAP) as usize;
     match preset.engine() {
         EngineKind::Energy if matches!(preset, Preset::Focus | Preset::Grouped) => {
             (preset, EngineKind::Energy)
@@ -361,6 +362,9 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
     let last = |list: &[(Term, f32)], term: Term| {
         list.iter().rev().find(|(t, _)| *t == term).map(|&(_, v)| v)
     };
+    // A framed force run projects only with a push cap, and then pushes boxes apart but moves no node off an edge
+    let framed = options.frame.is_some();
+    let project = options.project && (!framed || options.push_cap.is_some());
     let mut goals = Goals::default();
     let mut put = |name: &'static str, status: GoalUse| match status {
         GoalUse::Honoured => goals.honoured.push(name),
@@ -373,16 +377,16 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
         if set.is_none() && !shaped {
             continue;
         }
-        let raw_only =
-            last(&options.term_weights, term).is_some() && drawn.engine() != EngineKind::Energy;
-        let status = match goal_use(
-            drawn,
-            options.dimensions,
-            options.project,
-            *forest,
-            Some(term),
-        ) {
+        let raw_only = last(&options.term_weights, term).is_some()
+            && last(&options.dials, term).is_none()
+            && drawn.engine() != EngineKind::Energy;
+        let status = match goal_use(drawn, options.dimensions, project, *forest, Some(term)) {
             _ if set == Some(0.0) => GoalUse::Honoured,
+            GoalUse::Fixed
+                if framed && term == Term::NodeEdge && drawn.engine() == EngineKind::Multilevel =>
+            {
+                GoalUse::Ignored
+            }
             // Elsewhere a raw weight isn't read; only its dial is
             GoalUse::Honoured if raw_only => GoalUse::Ignored,
             status => status,
@@ -392,7 +396,7 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
     if options.compactness.is_some() {
         put(
             "compactness",
-            goal_use(drawn, options.dimensions, options.project, false, None),
+            goal_use(drawn, options.dimensions, project, false, None),
         );
     }
     goals
@@ -528,6 +532,16 @@ mod tests {
         );
         assert_eq!(
             route(&LayoutOptions::preset(Preset::Springs), 1_000),
+            (Preset::Classic, EngineKind::Multilevel)
+        );
+        // Past the exact mode's cap whatever exact_below says
+        let raised = LayoutOptions {
+            exact_below: 8_000,
+            ..LayoutOptions::preset(Preset::Springs)
+        };
+        assert_eq!(route(&raised, 4_999), (Preset::Springs, EngineKind::Energy));
+        assert_eq!(
+            route(&raised, 6_000),
             (Preset::Classic, EngineKind::Multilevel)
         );
         // The force and layered presets, focus and grouped keep their own engine at any size, `detail: Fast` too
@@ -798,9 +812,32 @@ mod tests {
         assert_eq!(layered.honoured, ["stress", "cross", "compactness"]);
         let raw = goals(LayoutOptions {
             term_weights: vec![(Term::Cross, 3.0)],
+            dials: Vec::new(),
             ..set(Preset::Layered)
         });
         assert!(raw.ignored.contains(&"cross"));
+        // With a dial beside the raw weight, the dial is applied
+        let both = goals(LayoutOptions {
+            term_weights: vec![(Term::Cross, 3.0)],
+            ..set(Preset::Layered)
+        });
+        assert!(both.honoured.contains(&"cross"));
+        // A framed force run projects only with a push cap, and never moves a node off an edge
+        let framed = |push_cap| {
+            goals(LayoutOptions {
+                frame: Some([640.0, 400.0]),
+                push_cap,
+                dials: vec![(Term::Node, 0.5), (Term::NodeEdge, 0.5)],
+                compactness: None,
+                ..LayoutOptions::preset(Preset::Classic)
+            })
+        };
+        assert_eq!(framed(None).ignored, ["node", "node_edge"]);
+        let capped = framed(Some(2.0));
+        assert_eq!(
+            (capped.fixed, capped.ignored),
+            (vec!["node"], vec!["node_edge"])
+        );
         assert_eq!(goals(LayoutOptions::preset(Preset::Tree)), Goals::default());
     }
 

@@ -142,9 +142,12 @@ fn main() {
     let record = std::env::args().any(|a| a == "--record");
     let (recipes, mut problems) = recipe::load_all();
     for preset in Preset::ALL {
-        if !recipes.iter().any(|r| r.name == preset.name()) {
+        if !recipes
+            .iter()
+            .any(|r| r.name == preset.name() && r.preset == *preset)
+        {
             problems.push(format!(
-                "recipes/{}.json: every preset has a standard recipe",
+                "recipes/{}.json: every preset has a standard recipe of that preset",
                 preset.name()
             ));
         }

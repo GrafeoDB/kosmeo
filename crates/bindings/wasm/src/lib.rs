@@ -95,7 +95,11 @@ impl From<LayoutError> for KosmeoError {
 
 /// This build's entry in the npm package, from the engines it was built with (build-wasm builds each entry with its
 /// own features: `kosmeo/energy` with energy and multilevel).
-const ENTRY: &str = if cfg!(all(feature = "energy", feature = "layered")) {
+const ENTRY: &str = if cfg!(all(
+    feature = "energy",
+    feature = "multilevel",
+    feature = "layered"
+)) {
     "kosmeo"
 } else if cfg!(feature = "energy") {
     "kosmeo/energy"
@@ -455,10 +459,19 @@ fn dials_of(value: &JsValue) -> Result<Vec<(Term, f32)>, KosmeoError> {
                 .ok()
                 .and_then(|v| v.as_f64())
                 .ok_or_else(wrong)?;
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "a dial is 0 to 1; out of range is refused by the options check"
-            )]
+            // Checked before narrowing, so a dial just past 1 is not rounded into range
+            if !(0.0..=1.0).contains(&dial) {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "reported only; the value is refused"
+                )]
+                return Err(LayoutError::DialOutOfRange {
+                    term: term.name(),
+                    value: dial as f32,
+                }
+                .into());
+            }
+            #[allow(clippy::cast_possible_truncation, reason = "a dial is 0 to 1")]
             Ok((term, dial as f32))
         })
         .collect()
@@ -955,10 +968,7 @@ impl Layout {
 
     /// The engine that runs the layout, as `result().chosen.engine` names it: `"energy"` (`step(1)` is one annealing
     /// move), `"force"` (`step(1)` is one force iteration) or `"layered"` (placed at create).
-    #[wasm_bindgen(
-        getter,
-        unchecked_return_type = "\"energy\" | \"multilevel\" | \"layered\""
-    )]
+    #[wasm_bindgen(getter, unchecked_return_type = "\"energy\" | \"force\" | \"layered\"")]
     pub fn engine(&self) -> String {
         self.engine.to_owned()
     }
@@ -1140,17 +1150,20 @@ impl Finished {
     }
 
     /// What the automatic settings chose, to read or to pin for a reproducible run: `{ engine: "energy" |
-    /// "multilevel" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth, reason: "wide" | "auto" | "on" } |
+    /// "force" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth, reason: "wide" | "auto" | "on" } |
     /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
     /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null,
-    /// stopped: { early, fraction } | null }`.
+    /// layering: "longest-path" | "breadth" | null, stopped: { early, fraction } | null, goals: { honoured, fixed,
+    /// ignored } }`.
     /// Each part is set by the layouts it applies to; `budget` by the iterative ones: the units spent (exact), the
     /// units planned, whether the budget was `"auto"`, and whether the budget, not convergence, ended the run;
     /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `start` by the energy presets: the
     /// start (`"planar"`, `"classic"`, `"pivot"`, ...), the area mode (`"schedule"`, `"one"` or `"floor"`) and, with
     /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`); `stopped` by a run ended early with `finish()`: the
-    /// share of its planned work it ran.
+    /// share of its planned work it ran; `layering` by `layered` and `stack`: how nodes were put on layers; `goals`
+    /// always: the goals the options set (terms with a dial or weight, then `compactness`), by what the drawing layout
+    /// does with each.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)

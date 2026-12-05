@@ -17,7 +17,7 @@ use kosmeo_core::geometry::phi;
 use kosmeo_core::grid3::{Grid3, point_segment, segment_segment};
 use kosmeo_core::measure3::{self, Point3};
 use kosmeo_core::output::{LayoutResult, Measures};
-use kosmeo_core::project::{OUTLIER_MARGIN, OUTLIER_SHARE, TAIL_STEPS, missed};
+use kosmeo_core::project::{OUTLIER_MARGIN, OUTLIER_SHARE, TAIL_STEPS, missed, tail_checks};
 use kosmeo_core::rng::Rng;
 use kosmeo_core::sphere;
 use kosmeo_core::{
@@ -356,20 +356,22 @@ impl Scene3 {
         Some(energy)
     }
 
-    /// The clutter the room check and the guard count: nodes near edges and edges near edges, at the clearances.
-    fn clutter(&self, p: &[Point3]) -> u32 {
+    /// The clutter the room check and the guard count: nodes near edges and edges near edges, at the clearances;
+    /// `None` when the count passes [`ROOM_BUDGET`] checks.
+    fn clutter(&self, p: &[Point3]) -> Option<u32> {
         let gaps = [
             DELTA_NODE_EDGE * self.edge_length,
             DELTA_EDGE_EDGE * self.edge_length,
         ];
+        let mut budget = Budget::new(ROOM_BUDGET);
         let [nodes, edges] = measure3::clutter(
             p,
             &self.prepared.edges,
             &self.prepared.boxes.radius,
             gaps,
-            &mut Budget::unlimited(),
+            &mut budget,
         );
-        nodes + edges
+        (!budget.ran_out()).then_some(nodes + edges)
     }
 }
 
@@ -687,7 +689,8 @@ impl Annealing3 {
     }
 
     /// After a round: is there room? The sphere projection, on a copy, must clear every overlap adding at most
-    /// max(2, 10 %) to the clutter; otherwise the floor grows, up to its cap. Returns whether it grew.
+    /// max(2, 10 %) to the clutter; otherwise the floor grows, up to its cap. A count that runs out finds no room.
+    /// Returns whether it grew.
     fn grow_floor(&mut self) -> bool {
         if self.phase == Phase::Main && self.compactness < 1.0 && self.area != Area::One {
             return false;
@@ -700,7 +703,6 @@ impl Annealing3 {
             return false;
         }
         let before = self.scene.clutter(&self.scene.p);
-        let line = (0.1 * f64::from(before)).max(2.0);
         let mut copy = self.scene.p.clone();
         let mut budget = Budget::new(ROOM_BUDGET / ROOM_SHARE);
         separate_spheres(
@@ -712,7 +714,11 @@ impl Annealing3 {
         );
         let room = measure3::sphere_overlaps(&copy, radius, &mut budget).is_empty()
             && !budget.ran_out()
-            && f64::from(self.scene.clutter(&copy).saturating_sub(before)) <= line;
+            && before
+                .zip(self.scene.clutter(&copy))
+                .is_some_and(|(before, after)| {
+                    f64::from(after.saturating_sub(before)) <= (0.1 * f64::from(before)).max(2.0)
+                });
         if room {
             return false;
         }
@@ -830,7 +836,7 @@ impl Annealing3 {
             DELTA_NODE_EDGE * self.scene.edge_length,
             DELTA_EDGE_EDGE * self.scene.edge_length,
         ];
-        pull_tail(&mut p, prepared, gaps);
+        pull_tail(&mut p, prepared, gaps, &mut Budget::new(self.result_budget));
         separate_spheres(
             &mut p,
             radius,
@@ -897,8 +903,14 @@ impl Annealing3 {
 /// [`OUTLIER_SHARE`] of them ([`OUTLIER_MARGIN`] wider) are pulled in, farthest first, only as far as they go without
 /// adding to the overlaps and the clutter at their sphere and edges. Each tries spots on the way to the ball's rim and
 /// to its neighbours' middle, and takes the one nearest the centre that passes. A node with nothing to hold it (no
-/// pair, no centre term) wanders off while a run anneals; this brings it back.
-fn pull_tail(p: &mut [Point3], prepared: &Prepared, [node_gap, edge_gap]: [f64; 2]) {
+/// pair, no centre term) wanders off while a run anneals; this brings it back. Each node's tries are paid from
+/// `budget` before they start, as the plane's are.
+fn pull_tail(
+    p: &mut [Point3],
+    prepared: &Prepared,
+    [node_gap, edge_gap]: [f64; 2],
+    budget: &mut Budget,
+) {
     let count_all = p.len();
     if count_all < 20 {
         return;
@@ -951,6 +963,13 @@ fn pull_tail(p: &mut [Point3], prepared: &Prepared, [node_gap, edge_gap]: [f64; 
         (0..far.len()).min_by(|&a, &b| reach(&p[far[b]]).total_cmp(&reach(&p[far[a]])))
     {
         let v = far.remove(next);
+        if !budget.spend(tail_checks(
+            count_all,
+            edges.len(),
+            graph.neighbours(v).len(),
+        )) {
+            return;
+        }
         let at = p[v];
         let before = around(p, v, &at);
         let out = reach(&at);
@@ -1089,7 +1108,14 @@ impl Engine for Annealing3 {
             let mut start = self.start.clone();
             let scale = math::powf(self.target() / volume(&start).max(1e-9), 1.0 / 3.0);
             scale_about(&mut start, scale);
-            if self.scene.clutter(&start) < self.scene.clutter(&self.scene.p) {
+            // A count that runs out keeps the run
+            let ran = self.scene.clutter(&self.scene.p);
+            if self
+                .scene
+                .clutter(&start)
+                .zip(ran)
+                .is_some_and(|(start, ran)| start < ran)
+            {
                 self.scene.reset(start);
             }
         }

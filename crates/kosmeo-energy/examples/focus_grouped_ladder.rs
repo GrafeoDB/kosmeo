@@ -13,7 +13,7 @@
 //!   plus shallowness and mean edge over node spacing (the root of the area per node), as the engine measures them.
 //!   `springs-lab` runs the lab graphs with their captions at seed 7 against `lab/lab2.json` (its `spectral+springs`,
 //!   and neato's and sfdp's numbers for design 14.2's bar); `springs-large` runs `detail: "full"` on gnm, one size
-//!   per call, for its time.
+//!   per call below 5,000 (where its exact mode ends), for its time.
 //!
 //! Each row is the mean and standard deviation over the seeds; a measure is better or worse only when the means
 //! differ by more than `sqrt(sd_a^2 + sd_b^2)`, as design 18.2 judges.
@@ -555,11 +555,16 @@ fn springs_large(n: u32) {
     let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, 2 * n));
     let options = LayoutOptions {
         detail: Detail::Full,
+        // In exact mode, which springs needs
+        exact_below: n.saturating_add(1),
         seed: 1,
         ..LayoutOptions::preset(Preset::Springs)
     };
     let clock = Instant::now();
-    let mut run = kosmeo_energy::create(&input, &options).expect("built");
+    let mut run = match kosmeo_energy::create(&input, &options) {
+        Ok(run) => run,
+        Err(error) => return eprintln!("gnm {n}: {error}"),
+    };
     let created = clock.elapsed().as_secs_f64();
     let mut last = 0.0;
     loop {
@@ -595,7 +600,7 @@ fn main() {
         Some("scaling") => return scaling(),
         Some("springs-lab") => return springs_lab(),
         Some("springs-large") => {
-            return springs_large(args.get(1).and_then(|a| a.parse().ok()).unwrap_or(5_001));
+            return springs_large(args.get(1).and_then(|a| a.parse().ok()).unwrap_or(4_999));
         }
         _ => {}
     }

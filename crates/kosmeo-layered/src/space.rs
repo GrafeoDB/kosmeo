@@ -99,8 +99,9 @@ pub(crate) fn ball(
 }
 
 /// `cone`: depth d on the plane y = -d P, each depth's nodes on `radial`'s ring around the root's vertical axis, its
-/// (x, z) exactly `radial`'s (x, y). P is L, or more where the rings are wide: [`CONE_HEIGHT`] times the widest
-/// ring's radius over the tree's depth, so a wide, shallow tree is a cone, not a disk.
+/// (x, z) exactly `radial`'s (x, y). P is L (at least two of the largest spheres plus the gap), or more where the
+/// rings are wide: [`CONE_HEIGHT`] times the widest ring's radius over the tree's depth, so a wide, shallow tree is a
+/// cone, not a disk.
 pub(crate) fn cone(
     forest: &trees::Forest,
     root: usize,
@@ -131,10 +132,11 @@ pub(crate) fn cone(
             d.max(forest.depth[v]),
         )
     });
+    let least = length.max(2.0 * radius.iter().copied().fold(0.0, f64::max) + NODE_GAP * length);
     let pitch = if deepest > 0 {
-        length.max(CONE_HEIGHT * widest / f64::from(deepest))
+        least.max(CONE_HEIGHT * widest / f64::from(deepest))
     } else {
-        length
+        least
     };
     flat.iter()
         .zip(&forest.depth)
@@ -204,14 +206,14 @@ pub(crate) fn stack(
             }
         }
     }
-    // Layer k at y = -k P: P is L, or more where the layers' grids are wide, as `cone`'s pitch
+    // Layer k at y = -k P: P is L (at least a slot), or more where the layers' grids are wide, as `cone`'s pitch
     let (widest, deepest) = p.iter().fold((0.0_f64, 0.0_f64), |(w, d), q| {
         (w.max(q[0].abs()).max(q[2].abs()), d.max(q[1]))
     });
     let pitch = if deepest > 0.0 {
-        length.max(CONE_HEIGHT * widest / deepest)
+        length.max(row_pitch).max(CONE_HEIGHT * widest / deepest)
     } else {
-        length
+        length.max(row_pitch)
     };
     for q in &mut p {
         q[1] *= -pitch;
@@ -221,7 +223,7 @@ pub(crate) fn stack(
 
 /// `onion` for the tree under `root`, with each node's cell: depth d on a sphere around the root, each node at its
 /// cell's centre in the equal-area treemap ([`Cell::split`] of its parent's cell by need, the root's cell the whole
-/// sphere). The shells start d L out and all grow by one factor until every cell is at least two spheres plus the
+/// sphere). The shells start d L out (L at least two of the largest spheres plus the gap) and all grow by one factor until every cell is at least two spheres plus the
 /// gap across both ways on its shell.
 pub(crate) fn onion(
     forest: &trees::Forest,
@@ -232,7 +234,8 @@ pub(crate) fn onion(
     let n = radius.len();
     let order = preorder(&forest.children, root);
     let gap = NODE_GAP * length;
-    let shell = |v: usize| f64::from(forest.depth[v]) * length;
+    let step = length.max(2.0 * radius.iter().copied().fold(0.0, f64::max) + gap);
+    let shell = |v: usize| f64::from(forest.depth[v]) * step;
     // The space a node needs, as `radial`'s need on the sphere: a square of its sphere plus the gap, as a solid angle
     // at its shell, or its children's together when that is more
     let cells = |scale: f64| -> Vec<Cell> {
@@ -937,5 +940,19 @@ mod tests {
                 ..options(Preset::Tree)
             },
         );
+    }
+
+    #[test]
+    fn a_short_edge_length_still_keeps_the_depths_apart() {
+        let input = GraphInput::new(10, (0..9).map(|v| [v, v + 1]).collect());
+        for preset in [Preset::Layered, Preset::Tree, Preset::Radial] {
+            let options = LayoutOptions {
+                edge_length: 5.0,
+                ..options(preset)
+            };
+            let mut run = crate::create(&input, &options).expect("built");
+            assert!(run.step(1).done);
+            assert_eq!(run.result().measures.node_overlaps, 0, "{preset:?}");
+        }
     }
 }

@@ -1350,12 +1350,16 @@ fn a_framed_ring_does_not_flip_between_frames_once_turned() {
     let mut engine = create(&input, &options).expect("built");
     let mut last = engine.positions().to_vec();
     let mut largest: f64 = 0.0;
-    while !engine.step(1).done {
+    loop {
+        let done = engine.step(1).done;
         let frame = engine.positions().to_vec();
         let progress = engine.progress();
-        // The finest level's frames, where the turn is fixed and eased into
-        if progress.level + 1 == progress.levels {
+        // The finest level's frames, where the turn is fixed and eased into, and the done frame
+        if done || progress.level + 1 == progress.levels {
             largest = largest.max(turn_between(&last, &frame));
+        }
+        if done {
+            break;
         }
         last = frame;
     }

@@ -152,7 +152,8 @@ fn eigen(mut m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
 }
 
 /// The shortest extent along the three principal axes over the longest, from 0 to 1: 1 for a ball or cube, 0 for a
-/// flat layout, and 0 for a single spot.
+/// flat layout, and 0 for a single spot. With tied principal variances (a cube) the axes are the coordinate axes, so
+/// a turned cube reads thinner than one along them.
 pub fn thickness(p: &[Point3]) -> f64 {
     let n = p.len() as f64;
     if p.is_empty() {

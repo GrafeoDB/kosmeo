@@ -158,6 +158,8 @@ pub struct Annealing {
     budget: Option<u64>,
     /// The moves of the schedule as set, before a budget shortened it.
     full: u64,
+    /// The budget the classic start spent before this run, reported with the run's own.
+    after: Option<BudgetUse>,
     energy: f64,
     flat: Vec<f32>,
     /// A framed run's turn onto the frame's long side, fixed halfway through the main phase, so its frames and its
@@ -188,7 +190,7 @@ impl Annealing {
         reason = "the run's settings, each its own"
     )]
     pub fn new(
-        scene: Scene,
+        mut scene: Scene,
         area: Area,
         crossings: Crossings,
         compactness: f64,
@@ -198,6 +200,7 @@ impl Annealing {
         finish: Finish,
         budget: Option<u64>,
     ) -> Self {
+        scene.held = crossings == Crossings::Held;
         let estimate = min_area(&scene.prepared, scene.edge_length);
         let sized = scene.p.len() > 1;
         let start = scene.p.clone();
@@ -233,6 +236,7 @@ impl Annealing {
             planned: 0,
             budget,
             full: 0,
+            after: None,
             energy: 0.0,
             flat: Vec::new(),
             turned: None,
@@ -265,6 +269,13 @@ impl Annealing {
     #[must_use]
     pub fn started(mut self, start: &'static str, reason: Option<&'static str>) -> Self {
         self.started = (start, reason);
+        self
+    }
+
+    /// Adds the budget a start run spent before this one to what `chosen` reports.
+    #[must_use]
+    pub fn after(mut self, spent: Option<BudgetUse>) -> Self {
+        self.after = spent;
         self
     }
 
@@ -403,7 +414,8 @@ impl Annealing {
     /// After a round: is there room? The projection, on a copy, must clear every hard overlap adding at most
     /// max(2, 10 % of the crossings) crossings; otherwise the floor grows, up to its cap. The projection spends at most
     /// a tenth of [`ROOM_BUDGET`] candidate checks and gives up as soon as the crossings it added pass the line (counted
-    /// every few passes), so a step stays bounded; a check that runs out finds no room. Returns whether it grew.
+    /// every few passes), and each crossing scan at most [`ROOM_BUDGET`], so a step stays bounded; a check or a scan
+    /// that runs out finds no room. Returns whether it grew.
     fn grow_floor(&mut self) -> bool {
         // The floor belongs to compactness 1: learned in the floor phase (or a run at 1, or throughout one phase), then
         // fixed
@@ -416,32 +428,30 @@ impl Annealing {
         if hard_overlaps(&self.scene.p, graph, boxes, &mut budget) == 0 && !budget.ran_out() {
             return false;
         }
-        let room =
-            crossings(&self.scene.p, edges, &mut Budget::unlimited()).is_some_and(|before| {
-                let line = (0.1 * f64::from(before)).max(2.0);
-                let added = |p: &[Point]| {
-                    crossings(p, edges, &mut Budget::unlimited())
-                        .is_some_and(|after| f64::from(after.saturating_sub(before)) > line)
-                };
-                let mut copy = self.scene.p.clone();
-                let fixed = vec![false; copy.len()];
-                let mut budget = Budget::new(ROOM_BUDGET / ROOM_SHARE);
-                let (_, tangled) = project_until(
-                    &mut copy,
-                    graph,
-                    boxes,
-                    None,
-                    &fixed,
-                    &mut budget,
-                    ROOM_EVERY,
-                    added,
-                );
-                !tangled
-                    && hard_overlaps(&copy, graph, boxes, &mut budget) == 0
-                    && !budget.ran_out()
-                    && crossings(&copy, edges, &mut Budget::unlimited())
-                        .is_some_and(|after| f64::from(after.saturating_sub(before)) <= line)
-            });
+        let scan = |p: &[Point]| crossings(p, edges, &mut Budget::new(ROOM_BUDGET));
+        let room = scan(&self.scene.p).is_some_and(|before| {
+            let line = (0.1 * f64::from(before)).max(2.0);
+            let added = |p: &[Point]| {
+                scan(p).is_none_or(|after| f64::from(after.saturating_sub(before)) > line)
+            };
+            let mut copy = self.scene.p.clone();
+            let fixed = vec![false; copy.len()];
+            let mut budget = Budget::new(ROOM_BUDGET / ROOM_SHARE);
+            let (_, tangled) = project_until(
+                &mut copy,
+                graph,
+                boxes,
+                None,
+                &fixed,
+                &mut budget,
+                ROOM_EVERY,
+                added,
+            );
+            !tangled
+                && hard_overlaps(&copy, graph, boxes, &mut budget) == 0
+                && !budget.ran_out()
+                && scan(&copy).is_some_and(|after| f64::from(after.saturating_sub(before)) <= line)
+        });
         if room {
             return false;
         }
@@ -568,6 +578,8 @@ impl Annealing {
         }
         if let (Some(turned), Some(frame)) = (self.turned, self.frame) {
             let ease = (self.step.saturating_sub(turned.from) as f64 / turned.over as f64).min(1.0);
+            // As the result: the outliers in, so they don't jump at done
+            pull_outliers(&mut p);
             turn(&mut p, turned.angle, ease);
             stretch(&mut p, frame, ease);
         }
@@ -696,12 +708,13 @@ impl Engine for Annealing {
     }
 
     fn budget(&self) -> Option<BudgetUse> {
-        Some(BudgetUse {
+        let own = BudgetUse {
             units: self.ran,
             planned: self.planned,
             auto: self.budget.is_none(),
             cut: self.budget.is_some_and(|budget| budget < self.full),
-        })
+        };
+        Some(self.after.map_or(own, |spent| spent.and(own)))
     }
 
     fn result(&self) -> LayoutResult {
@@ -766,7 +779,12 @@ impl Annealing {
             (true, None) => {
                 // Not on rings: there the distance from the focus is what the drawing says
                 if self.scene.rings.is_none() {
-                    pull_tail(&mut p, &prepared.edges, boxes);
+                    pull_tail(
+                        &mut p,
+                        &prepared.edges,
+                        boxes,
+                        &mut Budget::new(self.result_budget),
+                    );
                 }
                 project(&mut p, graph, boxes, None, &vec![false; n], &mut moving);
             }

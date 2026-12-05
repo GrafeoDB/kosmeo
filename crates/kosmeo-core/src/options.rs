@@ -339,12 +339,13 @@ impl Switch {
 named_enum! {
     /// How much of the energy engine a large graph gets.
     Detail {
-        /// The energy engine at any size, but for `springs`, drawn as `classic` from `exact_below` nodes (its repel term
-        /// compares every pair).
+        /// The energy engine at any size, but for `springs`, drawn as `classic` from the lower of `exact_below` and
+        /// 5,000 nodes (its repel term compares every pair).
         Auto = "auto",
-        /// The energy engine at any size; `springs` refuses from `exact_below` nodes.
+        /// The energy engine at any size; `springs` refuses from the lower of `exact_below` and 5,000 nodes.
         Full = "full",
-        /// The energy presets but `focus` and `grouped` are drawn as `classic` from `exact_below` nodes: seconds
+        /// The energy presets but `focus` and `grouped` are drawn as `classic` from the lower of `exact_below` and
+        /// 5,000 nodes: seconds
         /// instead of minutes on large graphs, with more crossings.
         Fast = "fast",
     }
@@ -601,7 +602,8 @@ pub enum WorkBudget {
     Auto,
     /// At most this many units, planned across the run so a cut run is the best layout for that work. Above 0. The
     /// force engine checks it between iterations, so a run may overshoot it by the one iteration that crossed it; the
-    /// annealing engine stops on it exactly. The layouts placed at create (`layered`, `tree`, `radial`, `balloon`,
+    /// annealing engine stops on it exactly; `kosmeo`'s `classic` start (from 50 nodes) takes a quarter of it, the
+    /// annealing the rest. The layouts placed at create (`layered`, `tree`, `radial`, `balloon`,
     /// `circle`) refuse it.
     Units(u64),
 }
@@ -614,9 +616,10 @@ pub enum Start {
     Preset,
     /// These positions, `dimensions` floats per node.
     Given(Vec<f32>),
-    /// The energy engine picks start and area by the graph (`kosmeo`'s own start): below 50 nodes the planar start and
-    /// one phase; from 50 `classic`'s result as the start and the floor phase alone; a forest at any size the planar
-    /// start and the floor phase, keeping no move that adds a crossing. `chosen.start` reports the pick and why.
+    /// The energy engine picks start and area by the graph (`kosmeo`'s own start). With edges: below 50 nodes the
+    /// planar start and one phase; from 50 `classic`'s result as the start and the floor phase alone; a forest at any
+    /// size the planar start and the floor phase, keeping no move that adds a crossing. Without edges the spiral start
+    /// and the schedule; one node at the origin. `chosen.start` reports the pick and why.
     Auto,
     /// The spectral start (Hall's quadratic placement).
     Spectral,
@@ -722,13 +725,13 @@ pub struct LayoutOptions {
     /// With subtree rows: the widest a band may be, in L; `None` searches it.
     pub band_width: Option<u32>,
     /// `Auto` (the default): the energy engine at any size (up to the node limit), but `springs` is drawn by the force
-    /// engine with `classic`'s forces from `exact_below` nodes; `Full` keeps `springs` too (it refuses there); `Fast`
-    /// draws the energy presets but `focus` and `grouped` with `classic`'s forces from `exact_below` nodes.
+    /// engine with `classic`'s forces from the lower of `exact_below` and 5,000 nodes; `Full` keeps `springs` too (it
+    /// refuses there); `Fast` draws the energy presets but `focus` and `grouped` with `classic`'s forces from there.
     pub detail: Detail,
     /// The energy engine's exact mode ends at the lower of this and 5,000 nodes (its hop table grows with the square
     /// of the nodes): from there up it compares edge and pivot pairs instead of every pair, and a preset's own
     /// start gives way to the pivot start (`focus` and `grouped` keep their ring and group starts; `start: Auto` keeps its
-    /// pick). With `detail: Fast` the energy presets are drawn as `classic` from this node count up.
+    /// pick). With `detail: Fast` the energy presets are drawn as `classic` from there up.
     pub exact_below: u32,
     /// `hide: Auto`: the largest share of the nodes a type may hide and still be chosen.
     pub most_hidden_nodes: f32,

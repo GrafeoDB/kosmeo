@@ -59,8 +59,7 @@ pub fn pivot_mds(graph: &Graph, seed: u64) -> Vec<Point> {
 }
 
 /// Positions in hop units in three dimensions: per component Pivot MDS from up to [`PIVOTS`] max-min pivots, without
-/// the plane's refinement, each component centred on the origin. `kosmeo`'s 3D start, before it is turned to face a 2D
-/// layout.
+/// the plane's refinement, each component centred on the origin. The 3D energy presets' start.
 pub fn pivot_mds3(graph: &Graph) -> Vec<Point3> {
     let n = graph.node_count();
     let mut p = vec![[0.0; 3]; n];
@@ -170,12 +169,13 @@ fn classical<const D: usize>(distances: &[f64], k: usize, size: usize) -> Vec<[f
             .map(|a| (0..k).map(|b| m[a * k + b] * v[b]).sum())
             .collect()
     };
-    // A fixed start, the all-ones vector, a ramp and the ramp squared, so the result is the same every run
+    // A fixed start, so the result is the same every run: a ramp, its square and its cube (not the all-ones vector,
+    // which the double centring sends to 0, so an axis would be lost where the means are exact)
     let mut block: [Vec<f64>; D] = std::array::from_fn(|axis| {
         (0..k)
             .map(|j| {
                 let j = j as f64;
-                [1.0, j, j * j][axis]
+                [j, j * j, j * j * j][axis]
             })
             .collect()
     });
@@ -362,5 +362,26 @@ mod tests {
             pivot_mds(&Graph::new(&GraphInput::new(0, vec![])), 3),
             Vec::<Point>::new()
         );
+    }
+
+    #[test]
+    fn no_axis_is_lost_where_the_means_are_exact() {
+        // On these the double-centred means are exact, so a start along the all-ones vector stayed at 0: Q4 came out
+        // flat in 3D and a 4-cycle on a line in 2D
+        let q4: Vec<[u32; 2]> = (0..16_u32)
+            .flat_map(|v| (0..4).map(move |b| [v, v ^ (1 << b)]))
+            .filter(|&[a, b]| a < b)
+            .collect();
+        let p = pivot_mds3(&Graph::new(&GraphInput::new(16, q4)));
+        for axis in 0..3 {
+            let spread = p.iter().map(|q| q[axis].abs()).fold(0.0, f64::max);
+            assert!(spread > 0.5, "axis {axis}: {p:?}");
+        }
+        let square = GraphInput::new(4, vec![[0, 1], [1, 2], [2, 3], [3, 0]]);
+        let p = pivot_mds(&Graph::new(&square), 1);
+        for axis in 0..2 {
+            let spread = p.iter().map(|q| q[axis].abs()).fold(0.0, f64::max);
+            assert!(spread > 0.5, "axis {axis}: {p:?}");
+        }
     }
 }

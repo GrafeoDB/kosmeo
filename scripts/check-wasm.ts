@@ -87,7 +87,9 @@ for (const [dir, engines, own] of ENTRIES) {
     const options = new entry.Options();
     options.preset = own;
     const run = new entry.Layout(30, new Uint32Array(edges), options);
-    while (!run.step(1000)) {}
+    let calls = 0;
+    while (!run.step(1000) && calls < 10000) calls++;
+    if (calls >= 10000) failures.push(`${where}: ${own} never finished`);
     if (!run.result().positions.every(Number.isFinite)) failures.push(`${where}: ${own} gave positions that are not finite`);
     for (const name of refused) {
       const other = new entry.Options();

@@ -16,8 +16,8 @@ extend-exclude = [
 ]
 
 [default]
-# The recorded layout hashes in recipes/*.json are hex, not words
-extend-ignore-re = ['"hash": "[0-9a-f]{16}"']
+# The recorded layout hashes in recipes/*.json and the identical check's pins are hex, not words
+extend-ignore-re = ['"hash": "[0-9a-f]{16}"', '\.txt [0-9a-f]{16}']
 
 [default.extend-words]
 # The misspelt option check-options.ts sets on purpose, to see it refused

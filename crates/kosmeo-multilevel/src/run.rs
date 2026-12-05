@@ -1028,6 +1028,8 @@ impl<const D: usize> Run<D> {
                 / f64::from(turned.over))
             .min(1.0);
             let mut flat: Vec<Point> = p.iter().map(cast).collect();
+            // As the result: the outliers in, so they don't jump at done
+            pull_outliers(&mut flat);
             turn(&mut flat, turned.angle, ease);
             stretch(&mut flat, frame, ease);
             p = flat.iter().map(cast).collect();

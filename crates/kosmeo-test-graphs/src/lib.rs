@@ -188,7 +188,9 @@ pub fn dag(nodes: u32) -> Vec<[u32; 2]> {
         clippy::cast_sign_loss,
         reason = "1.5 times a node count, rounded"
     )]
-    let wanted = (f64::from(nodes) * 1.5).round() as usize;
+    // Below 4 nodes 1.5 a node is more pairs than exist
+    let wanted = ((f64::from(nodes) * 1.5).round() as usize)
+        .min(nodes as usize * nodes.saturating_sub(1) as usize / 2);
     let mut seen = std::collections::HashSet::new();
     let mut edges = Vec::with_capacity(wanted);
     while edges.len() < wanted {
@@ -225,6 +227,15 @@ pub fn communities(nodes: u32, edges: u32) -> (Vec<[u32; 2]>, Vec<u32>) {
             .collect();
         (k, sizes)
     };
+    // Tiny graphs: the floor of 2 a group can sum past the nodes; the largest groups give way, the first of equals
+    let mut over = sizes.iter().sum::<u32>().saturating_sub(nodes);
+    while over > 0 {
+        let Some(big) = (0..sizes.len()).rev().max_by_key(|&g| sizes[g]) else {
+            break;
+        };
+        sizes[big] -= 1;
+        over -= 1;
+    }
     // What the rounding left over goes round the groups, one node each
     let mut left = nodes.saturating_sub(sizes.iter().sum());
     let mut g = 0;
@@ -307,7 +318,7 @@ pub const SAMPLE: [[u32; 2]; 67] = [
     [14, 20],
     [15, 20],
     [16, 22],
-    [17, 18],
+    [17, 23],
     [0, 24],
     [1, 24],
     [2, 24],
@@ -709,6 +720,16 @@ mod tests {
             gnm_hash(&communities(1_000, 4_000).0),
             0x9a83_ce3a_bb83_ed5f
         );
+    }
+
+    #[test]
+    fn tiny_dags_and_communities_end() {
+        assert_eq!(dag(1).len(), 0);
+        assert_eq!(dag(2), [[0, 1]]);
+        assert_eq!(dag(3).len(), 3);
+        for n in 0..=10 {
+            assert_eq!(communities(n, 2 * n).1.len(), n as usize, "{n}");
+        }
     }
 
     #[test]

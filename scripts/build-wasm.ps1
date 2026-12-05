@@ -119,7 +119,9 @@ foreach ($Entry in $Entries) {
     $Name = if ($Entry.Dir) { "kosmeo/$($Entry.Dir)" } else { "kosmeo" }
     Build-Entry $Dest $Entry.Features $Entry.MaxGzip $Name
 }
-Copy-Item "crates\bindings\wasm\package.json", "crates\bindings\wasm\entries.js", "crates\bindings\wasm\entries.d.ts", "LICENSE", "NOTICE" $OutDir
+Copy-Item "crates\bindings\wasm\package.json", "crates\bindings\wasm\entries.d.ts", "LICENSE", "NOTICE" $OutDir
+python scripts/build_js.py --strip "crates\bindings\wasm\entries.ts" (Join-Path $OutDir "entries.js")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if (Test-Path "$FinalDir.old") { Remove-Item -Recurse -Force "$FinalDir.old" }
 $Swapped = $false

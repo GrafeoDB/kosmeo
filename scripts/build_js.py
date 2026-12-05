@@ -11,18 +11,44 @@ bundler target into <pkg>/js and turn the module into JavaScript with binaryen's
   `asset/index.js` (the WASM build with its module as a file, `kosmeo/asset`) and the package's main entry `index.js`, which loads the WASM build and switches to the JS build when the page refuses
   WebAssembly. `js/index.js` and `wasm.js` hand out an `Options` that refuses a value of the wrong type, which the
   generated setters would coerce (a string seed to 0, any string to `true`);
-- copies the runner (`crates/bindings/wasm/runner.js`, written by hand) into the package, and has each entry export
-  `runLayout` bound to its own `Layout`.
+- emits the runner (`crates/bindings/wasm/runner.ts`, written by hand) into the package as `runner.js`, and has each
+  entry export `runLayout` bound to its own `Layout`.
+
+The TypeScript sources (the runner, and `entries.ts` through `--strip`) become JavaScript through Node's own
+`stripTypeScriptTypes`: they use erasable syntax only, so the output is the source with its types blanked out.
 
 Every patch must find its pattern, so a wasm-bindgen upgrade that changes the glue fails here, not in a browser.
 
 Usage: python scripts/build_js.py <pkg-dir>
+       python scripts/build_js.py --strip <source.ts> <out.js>
 """
 
 import re
-import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+STRIP = """
+const { stripTypeScriptTypes } = require("node:module");
+const { readFileSync, writeFileSync } = require("node:fs");
+const [source, out] = process.argv.slice(1);
+writeFileSync(out, stripTypeScriptTypes(readFileSync(source, "utf8")));
+"""
+
+
+def strip_types(source: Path, out: Path) -> None:
+    """Writes `source` (TypeScript, erasable syntax only) to `out` as JavaScript, with Node's type stripping."""
+    # --no-warnings: stripTypeScriptTypes is still flagged experimental in Node 22
+    subprocess.run(["node", "--no-warnings", "-e", STRIP, str(source), str(out)], check=True)
+    # The types leave blanks behind: trailing spaces and empty lines, which ship for nothing
+    lines = [line.rstrip() for line in out.read_text(encoding="utf-8").splitlines()]
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n") + "\n"
+    out.write_text(text, encoding="utf-8")
+
+
+if sys.argv[1] == "--strip":
+    strip_types(Path(sys.argv[2]), Path(sys.argv[3]))
+    sys.exit(0)
 
 pkg = Path(sys.argv[1])
 js = pkg / "js"
@@ -226,9 +252,7 @@ const naming = (Raw, Options) =>
 )
 
 # The runner, one hand-written module the three entries share
-shutil.copyfile(
-    Path(__file__).parent.parent / "crates/bindings/wasm/runner.js", pkg / "runner.js"
-)
+strip_types(Path(__file__).parent.parent / "crates/bindings/wasm/runner.ts", pkg / "runner.js")
 RUNNER_TYPES = """
 /** How far a run is, as `Layout.progress()` gives it. */
 export interface Progress {

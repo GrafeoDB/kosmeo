@@ -47,6 +47,10 @@ done
 
 step "test: cargo test --workspace"
 cargo test --workspace
+# Every engine on its own, and none: the tests gated on an engine must still pass without the others
+for features in "" "energy" "multilevel" "layered"; do
+    cargo test -p kosmeo --no-default-features --features "$features"
+done
 
 step "recipes"
 cargo run --release -p kosmeo-test-graphs --example recipes

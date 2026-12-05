@@ -6,8 +6,8 @@
 //! The terms that keep their meaning in space keep their weights: edge length, centre, siblings, stress, repulsion,
 //! node clearance between spheres, node-edge clearance from a sphere's rim and edge-edge clearance between segments.
 //! Edges don't cross in space, so the two clearances carry the plane's goal against clutter at their own weights
-//! (the crossing term's weight added to either drew more clutter, not less: the run froze sooner). Shape, angles,
-//! captions and the crossing terms have no 3D form and are left out.
+//! (the crossing term's weight added to either drew more clutter, not less: the run froze sooner). Shape's 3D form
+//! is the ball term ([`BALL`]); angles, captions and the crossing terms have no 3D form and are left out.
 
 use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
@@ -102,8 +102,19 @@ fn narrow(value: f64) -> f32 {
     value as f32
 }
 
-/// The weights of the terms that have a 3D form.
-fn weights_in_space(weights: &Weights) -> [f64; 8] {
+/// The ball term's weight, the 3D form of `shape`: each node past the radius of the ball the layout fills pays the
+/// square of how far past, so the outline holds round without charging any axis (a sparse or disconnected graph spread
+/// into a slab without it). The same on every 3D energy preset, whatever the preset's plane shape weight; the
+/// caller's `shape` dial or raw weight turns it.
+const BALL: f64 = 1_000.0;
+
+/// The weights of the terms that have a 3D form, the ball's last.
+fn weights_in_space(weights: &Weights, options: &LayoutOptions) -> [f64; 9] {
+    let ball = Weights::default()
+        .with(Term::Shape, BALL)
+        .dials(&options.dials)
+        .raw(&options.term_weights)
+        .get(Term::Shape);
     [
         weights.get(Term::Length),
         weights.get(Term::Centre),
@@ -113,6 +124,7 @@ fn weights_in_space(weights: &Weights) -> [f64; 8] {
         weights.get(Term::NodeEdge),
         weights.get(Term::Repel),
         weights.get(Term::EdgeEdge),
+        ball,
     ]
 }
 
@@ -124,15 +136,18 @@ const NODE: usize = 4;
 const NODE_EDGE: usize = 5;
 const REPEL: usize = 6;
 const EDGE_EDGE: usize = 7;
+const BALL_TERM: usize = 8;
 
 /// The energy's state in space: [`crate::scene::Scene`]'s, with spheres for boxes and cubes for cells.
 struct Scene3 {
     prepared: Prepared,
     p: Vec<Point3>,
     /// The weights by the slots above.
-    w: [f64; 8],
+    w: [f64; 9],
     edge_length: f64,
     centre: Point3,
+    /// The radius of the ball the layout fills (as [`volume`]'s, all nodes counted).
+    ball: f64,
     /// The layout's own unit: the slope of drawn distance on hops (as the plane's).
     unit: f64,
     /// How far the queries reach: a node's sphere to another's, past the node clearance; a node's sphere to an edge,
@@ -143,7 +158,7 @@ struct Scene3 {
 }
 
 impl Scene3 {
-    fn new(prepared: Prepared, p: Vec<Point3>, w: [f64; 8], edge_length: f64) -> Self {
+    fn new(prepared: Prepared, p: Vec<Point3>, w: [f64; 9], edge_length: f64) -> Self {
         let largest = prepared.boxes.radius.iter().copied().fold(0.0, f64::max);
         let reach = [
             2.0 * largest + DELTA_NODE * edge_length,
@@ -156,6 +171,7 @@ impl Scene3 {
             w,
             edge_length,
             centre: [0.0; 3],
+            ball: 0.0,
             unit: edge_length,
             reach,
             nodes: Grid3::default(),
@@ -176,6 +192,12 @@ impl Scene3 {
     /// Moves the scene to positions `p`: the centre, the unit and the grids follow.
     fn reset(&mut self, p: Vec<Point3>) {
         self.centre = mean(&p);
+        let spread = p
+            .iter()
+            .map(|q| math::powi(size(&sub(q, &self.centre)), 2))
+            .sum::<f64>()
+            / p.len().max(1) as f64;
+        self.ball = (5.0 / 3.0 * spread).sqrt();
         self.p = p;
         self.unit = self.regress();
         // Cubes as wide as the node query's reach, and twice the edge query's (so it searches one cube around)
@@ -258,6 +280,10 @@ impl Scene3 {
                 })
                 .sum();
             add!(weight[LENGTH] * total / self.edge_length / norm.edges);
+        }
+        if weight[BALL_TERM] != 0.0 {
+            let out = (size(&sub(&at, &self.centre)) - self.ball).max(0.0);
+            add!(weight[BALL_TERM] * out * out / unit2 / self.p.len() as f64);
         }
         if weight[CENTRE] != 0.0 {
             let far = math::powi(size(&sub(&at, &self.centre)), 2);
@@ -443,7 +469,7 @@ pub(crate) fn create(
     let exact_below = options.exact_below.min(EXACT_CAP) as usize;
     let prepared = Prepared::exact_below(input, exact_below);
     let n = prepared.n();
-    let w = weights_in_space(&crate::weights(settings, options));
+    let w = weights_in_space(&crate::weights(settings, options), options);
     let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
     let length = f64::from(options.edge_length);
     let edgeless = input.edges.is_empty();
@@ -497,11 +523,9 @@ pub(crate) fn create(
             .collect();
         (scaled(p), "spiral")
     } else {
-        // The plane's planar, pivot and spectral starts in one: 3D Pivot MDS, its components side by side
-        (
-            scaled(packed(&prepared, pivot_mds3(&prepared.graph))),
-            "pivot",
-        )
+        // The plane's planar, pivot and spectral starts in one: 3D Pivot MDS, components where it puts them (side by
+        // side they made a slab)
+        (scaled(pivot_mds3(&prepared.graph)), "pivot")
     };
     let scene = Scene3::new(prepared, start, w, length);
     let area = pick.unwrap_or(Area::Schedule);
@@ -517,24 +541,6 @@ pub(crate) fn create(
     );
     run.started = (started, pick.map(|_| "size"));
     Ok(Box::new(run))
-}
-
-/// `p`, centred per component, with the components side by side along x, the first's middle on the origin.
-fn packed(prepared: &Prepared, mut p: Vec<Point3>) -> Vec<Point3> {
-    let mut x = 0.0;
-    for (i, nodes) in prepared.graph.components().into_iter().enumerate() {
-        let (low, high) = nodes
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
-                (lo.min(p[v][0]), hi.max(p[v][0]))
-            });
-        let shift = if i == 0 { 0.0 } else { x - low };
-        for &v in &nodes {
-            p[v][0] += shift;
-        }
-        x = high + shift + 1.0;
-    }
-    p
 }
 
 impl Annealing3 {
@@ -1125,7 +1131,7 @@ impl Engine for Annealing3 {
 
 #[cfg(test)]
 mod tests {
-    use kosmeo_core::{Dimensions, Graph};
+    use kosmeo_core::Dimensions;
 
     use super::*;
 
@@ -1191,7 +1197,7 @@ mod tests {
         let p = (0..80)
             .map(|_| std::array::from_fn(|_| rng.next_f64() * side))
             .collect();
-        let mut w = [0.0; 8];
+        let mut w = [0.0; 9];
         w[NODE] = 1.0;
         w[NODE_EDGE] = 10.0;
         w[EDGE_EDGE] = 100.0;
@@ -1323,14 +1329,36 @@ mod tests {
             assert!(result.positions.iter().all(|x| x.is_finite()));
             assert_eq!(result.measures.node_overlaps, 0);
         }
-        // The components of a disconnected start sit side by side
-        let input = GraphInput::new(6, vec![[0, 1], [1, 2], [3, 4], [4, 5]]);
-        let prepared = Prepared::new(&input);
-        let p = packed(&prepared, pivot_mds3(&Graph::new(&input)));
-        assert!(
-            p[3..]
-                .iter()
-                .all(|q| q[0] > p[..3].iter().map(|q| q[0]).fold(f64::MIN, f64::max))
-        );
+        // A disconnected graph with isolated nodes starts where Pivot MDS puts it and still ends clear
+        let mut edges = vec![[0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 6]];
+        edges.extend((7..20).map(|v| [v, v + 1]));
+        let input = GraphInput::new(26, edges);
+        let mut run = crate::create(&input, &space(Preset::Kosmeo)).unwrap();
+        while !run.step(1000).done {}
+        let result = run.result();
+        assert!(result.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(result.measures.node_overlaps, 0);
+    }
+
+    /// The ball term is shape's 3D form: on by default on every preset, turned by the shape dial and raw weight.
+    #[test]
+    fn the_shape_dial_turns_the_ball() {
+        let ball = |options: &LayoutOptions| {
+            let settings = crate::presets::settings(options.preset).unwrap();
+            weights_in_space(&crate::weights(&settings, options), options)[BALL_TERM]
+        };
+        for preset in [Preset::Kosmeo, Preset::Stress, Preset::Springs] {
+            assert_eq!(ball(&space(preset)), BALL);
+        }
+        let off = LayoutOptions {
+            dials: vec![(Term::Shape, 0.0)],
+            ..space(Preset::Stress)
+        };
+        assert_eq!(ball(&off), 0.0);
+        let raw = LayoutOptions {
+            term_weights: vec![(Term::Shape, 5.0)],
+            ..space(Preset::Kosmeo)
+        };
+        assert_eq!(ball(&raw), 5.0);
     }
 }

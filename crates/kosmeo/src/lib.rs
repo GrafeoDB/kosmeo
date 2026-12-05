@@ -297,10 +297,11 @@ fn goal_use(
     match (drawn.engine(), space) {
         (EngineKind::Energy, false) if matches!(term, Term::Depth | Term::Anchor) => Ignored,
         (EngineKind::Energy, false) => Honoured,
-        // `kosmeo`, `stress` and `springs` in 3D anneal the terms that have a 3D form
+        // `kosmeo`, `stress` and `springs` in 3D anneal the terms that have a 3D form (shape as the ball term)
         (EngineKind::Energy, true) if !matches!(drawn, Preset::Focus | Preset::Grouped) => {
             match term {
-                Term::Length
+                Term::Shape
+                | Term::Length
                 | Term::Centre
                 | Term::Sibling
                 | Term::Stress

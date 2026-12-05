@@ -112,7 +112,7 @@ What each layout does with each goal, from `presetDials` (honoured: applied as a
 | `length` | fixed | honoured | fixed | fixed | fixed | - | fixed | honoured | fixed | fixed | fixed | fixed |
 | `sibling` | - | honoured | - | fixed | fixed | - | - | honoured | - | - | fixed | - |
 | `centre` | - | honoured | - | fixed | fixed | - | - | honoured | fixed | - | - | - |
-| `shape` | - | honoured | - | - | - | - | - | - | - | - | - | - |
+| `shape` | - | honoured | - | - | - | - | - | honoured | - | - | - | - |
 | `stability` | - | honoured | - | - | - | - | - | - | - | - | - | - |
 | `depth` | - | - | - | - | - | - | - | - | - | - | - | - |
 | `anchor` | - | - | - | - | - | - | - | - | - | - | - | - |

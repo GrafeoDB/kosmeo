@@ -444,7 +444,6 @@ pub struct LabGraph {
 }
 
 /// The lab's seven graphs (`data/lab.txt`), in its order: sample, grid, tree, clustered, sparse, florentine, karate.
-/// The lab's sample differs from [`SAMPLE`] in one edge (17-23 for 17-18).
 ///
 /// # Panics
 ///

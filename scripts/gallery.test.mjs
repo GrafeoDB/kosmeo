@@ -101,4 +101,10 @@ test("3D is seen from one oblique view: a turn and a tilt, nothing stretched", (
   // straight above the centre stays straight above it, drawn up
   const [x, y] = oblique([1, 7, 3], centre);
   assert.ok(Math.abs(x) < 1e-9 && y > 0);
+  // the turn is 30 degrees about the vertical, the tilt 35 degrees towards the viewer: x and z land where they should,
+  // depth and sign included, so neither an identity nor another angle passes
+  const [turn, tilt] = [Math.PI / 6, (35 * Math.PI) / 180];
+  const near = (seen, expected, label) => seen.forEach((v, k) => assert.ok(Math.abs(v - expected[k]) < 1e-9, `${label}: ${seen}`));
+  near(oblique([2, 2, 3], centre), [Math.cos(turn), Math.sin(turn) * Math.sin(tilt), -Math.sin(turn) * Math.cos(tilt)], "x");
+  near(oblique([1, 2, 4], centre), [Math.sin(turn), -Math.cos(turn) * Math.sin(tilt), Math.cos(turn) * Math.cos(tilt)], "z");
 });

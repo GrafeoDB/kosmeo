@@ -1063,8 +1063,8 @@ impl Layout {
         })
     }
 
-    /// Whether the layout takes `drag` and `release` (`classic` in 2D, an energy preset drawn by it included, without
-    /// `hide`), as `result().chosen.drag` reports it: known before the first pointer move.
+    /// Whether the layout takes `drag` and `release` (`classic` in 2D, an energy preset drawn by it included, with or
+    /// without `hide`), as `result().chosen.drag` reports it: known before the first pointer move.
     #[wasm_bindgen(getter, js_name = canDrag)]
     pub fn can_drag(&self) -> bool {
         self.drags

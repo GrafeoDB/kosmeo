@@ -582,9 +582,8 @@ impl FromStr for FocusRings {
 /// The work units of `budget: auto` on the force engine, for one call (every candidate and every run of the 2.5D mode
 /// together). What the schedule without a budget spent at 9,001 nodes / 36,004 edges on 2026-12-03
 /// (`kosmeo-multilevel/examples/budget_ladder.rs --spend`): 91,960,825 force evaluations on gnm and 90,737,723 on
-/// clustered, rounded up. That schedule took 461 to 526 ms of steps in grafeo-ui's production Chrome on a Ryzen 7
-/// 7800X3D (770 to 830 ms start to drawn), so 9,001 nodes keeps its time and larger graphs stop at it. A placeholder:
-/// grafeo-ui's Chrome calibration against the 900 ms target sets the final number.
+/// clustered, rounded up. That schedule fits grafeo-ui's interactive target, so 9,001 nodes keeps its time and larger
+/// graphs stop at it. A placeholder: grafeo-ui's Chrome calibration against the 900 ms target sets the final number.
 pub const AUTO_UNITS: u64 = 92_000_000;
 
 /// `classic`'s gravity with `gravity: None` ("auto") in 2D, the same at every size.

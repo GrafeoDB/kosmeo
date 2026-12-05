@@ -104,7 +104,7 @@ pub fn create_with(
             limit: NODE_LIMIT,
         });
     }
-    // springs repels every pair at every size, so it ends with the exact mode (5,001 nodes ran 7,973 s of steps)
+    // springs repels every pair at every size, so it ends with the exact mode (a full run that large takes hours)
     let exact = options.exact_below.min(options.tuning.exact_cap);
     if options.preset == Preset::Springs && input.node_count >= exact {
         return Err(LayoutError::TooLarge {

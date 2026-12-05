@@ -27,7 +27,7 @@ use std::fmt::Write as _;
 
 use kosmeo::{
     Chosen, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
-    LayoutOptions, Preset, Switch, Term, WorkBudget,
+    LayoutOptions, Preset, Switch, TUNING, Term, Tuning, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -338,6 +338,13 @@ pub struct Options {
     /// preset's weight, 1 is ten times it. An unknown name is `UnknownTerm`, a value off 0 to 1 `DialOutOfRange`.
     /// `result().chosen.goals` reports what the layout did with each.
     pub dials: JsValue,
+    /// Engine constants by name (`{ placeReach: 3, dragHops: 2 }`), each at today's value unless set; see the tuning
+    /// table in the docs. An unknown name or a value off its range is `OptionOutOfRange`. `result().chosen.tuning`
+    /// reports the keys set away from their default.
+    pub tuning: JsValue,
+    /// The energy presets in 2D: runs from `seed` up, the one of lowest energy kept (`result().chosen.restarts`);
+    /// 1 when unset. The other layouts refuse more than 1 (`Unsupported`).
+    pub restarts: Option<u32>,
     /// `classic`: the smaller components packed in near the main body, this far outside it in edge lengths (at
     /// least 0); `null` leaves them where gravity holds them. 1 when unset.
     pub pack: JsValue,
@@ -477,6 +484,43 @@ fn dials_of(value: &JsValue) -> Result<Vec<(Term, f32)>, KosmeoError> {
         .collect()
 }
 
+/// `chosen.tuning` as a JSON member (`,"tuning":{...}`), the keys set away from their default; empty when none is, so
+/// a default run's result keeps its bytes.
+fn tuned(tuning: &Tuning) -> String {
+    let default = Tuning::default();
+    let keys: Vec<String> = (0..TUNING.len())
+        .filter(|&i| tuning.get(i) != default.get(i))
+        .map(|i| format!("{}:{}", quoted(TUNING[i].0), tuning.get(i)))
+        .collect();
+    if keys.is_empty() {
+        String::new()
+    } else {
+        format!(",\"tuning\":{{{}}}", keys.join(","))
+    }
+}
+
+/// The tuning from an object of key names to numbers; unset or `null` is today's values.
+fn tuning_of(value: &JsValue) -> Result<Tuning, KosmeoError> {
+    let mut tuning = Tuning::default();
+    if value.is_undefined() || value.is_null() {
+        return Ok(tuning);
+    }
+    if !value.is_object() {
+        return Err(KosmeoError::invalid(
+            "tuning",
+            "tuning is an object of key names to numbers",
+        ));
+    }
+    for name in object_keys(value) {
+        let number = reflect_get(value, &JsValue::from_str(&name))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::NAN);
+        tuning.set(&name, number)?;
+    }
+    Ok(tuning)
+}
+
 /// An auto switch from `true`, `false`, `"auto"`, `"on"` or `"off"`; unset is `"auto"`.
 fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoError> {
     if value.is_undefined() || value.is_null() {
@@ -497,7 +541,7 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
 /// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { relayout, reason } | null,
 /// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
 /// gravity: { value, auto } | null, start: { name, area, reason } | null, stopped: { early, fraction } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
-fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
+fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> String {
     let leaf = chosen
         .block_width
         .map_or("null".to_owned(), |w| format!("{{\"blockWidth\":{w}}}"));
@@ -571,8 +615,12 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool) -> String {
         names(&chosen.goals.fixed),
         names(&chosen.goals.ignored)
     );
+    // Only on runs that set them, so a default run's result keeps its bytes
+    let restarts = chosen.restarts.map_or(String::new(), |[runs, kept]| {
+        format!(",\"restarts\":{{\"runs\":{runs},\"kept\":{kept}}}")
+    });
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{}{tuning}{restarts}}}",
         quoted(chosen.engine),
         quoted(chosen.place),
         chosen.drag
@@ -749,6 +797,8 @@ pub struct Layout {
     types: Vec<String>,
     engine: &'static str,
     drags: bool,
+    /// `chosen.tuning`'s JSON member, empty when no key is set away from its default.
+    tuned: String,
 }
 
 #[wasm_bindgen]
@@ -838,6 +888,8 @@ impl Layout {
                 .unwrap_or(defaults.edge_weight_power),
             pack: pack_of(&given.pack)?,
             dials: dials_of(&given.dials)?,
+            tuning: tuning_of(&given.tuning)?,
+            restarts: given.restarts.unwrap_or(defaults.restarts),
             theta: given.theta.unwrap_or(defaults.theta),
             previous: given.previous,
             pinned: given
@@ -966,6 +1018,7 @@ impl Layout {
             types: given.types.unwrap_or_default(),
             engine: kosmeo::engine_of(&options, node_count),
             drags: kosmeo::drags(&options, node_count),
+            tuned: tuned(&options.tuning),
         })
     }
 
@@ -1094,6 +1147,7 @@ impl Layout {
                 &result.chosen,
                 result.drawn_reason,
                 !result.hidden.is_empty(),
+                &self.tuned,
             ),
             drawn_as: result.drawn_as.to_owned(),
             drawn_reason: result.drawn_reason.to_owned(),

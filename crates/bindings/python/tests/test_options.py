@@ -150,6 +150,27 @@ def test_errors_carry_a_code_and_their_values():
     assert (code, detail["option"]) == ("OptionOutOfRange", "main_node")
 
 
+def test_tuning_and_restarts_are_echoed_only_when_set():
+    plain = kosmeo.layout(4, EDGES, "classic")
+    assert "tuning" not in plain["chosen"] and "restarts" not in plain["chosen"]
+    tuned = kosmeo.layout(4, EDGES, "classic", tuning={"drag_hops": 2, "place_reach": 2.0})
+    assert tuned["chosen"]["tuning"] == {"drag_hops": 2}
+    assert tuned["positions"] == plain["positions"]
+    with pytest.raises(ValueError) as off_range:
+        kosmeo.layout(4, EDGES, "classic", tuning={"drag_hops": 0})
+    assert coded(off_range)[0] == "OptionOutOfRange"
+    assert coded(off_range)[1]["option"] == "drag_hops"
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(4, EDGES, "classic", tuning={"nope": 1})
+    assert coded(unknown)[1]["option"] == "tuning"
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    kept = kosmeo.layout(30, ring, "kosmeo", restarts=2, steps_per_node=20)
+    assert kept["chosen"]["restarts"]["runs"] == 2
+    with pytest.raises(NotImplementedError) as refused:
+        kosmeo.layout(4, EDGES, "classic", restarts=2)
+    assert coded(refused) == ("Unsupported", {"option": "restarts", "layout": "classic"})
+
+
 def test_on_progress_reports_a_climbing_fraction_that_ends_at_1():
     seen = []
     plain = kosmeo.layout(4, EDGES, "kosmeo", steps_per_node=3000)

@@ -10,7 +10,8 @@ use kosmeo_core::{Graph, GraphInput};
 /// against 0.100, mean of 7 seeds).
 pub const COARSEST: usize = 8;
 /// A round that keeps more than this share of the nodes is the last.
-const SHRINK: f64 = 0.75;
+#[cfg(test)]
+const SHRINK: f64 = kosmeo_core::options::Tuning::DEFAULT.shrink;
 
 /// A coarser level: its graph, and per node of the level below, the node it merged into.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,7 +23,7 @@ pub struct Level {
 }
 
 /// The levels above `graph`, finest first, down to `coarsest` nodes; empty when `graph` is already that small.
-pub fn coarsen(graph: &Graph, coarsest: usize, rng: &mut Rng) -> Vec<Level> {
+pub fn coarsen(graph: &Graph, coarsest: usize, shrink: f64, rng: &mut Rng) -> Vec<Level> {
     let mut levels: Vec<Level> = Vec::new();
     let mut weight = vec![1_u32; graph.node_count()];
     loop {
@@ -33,7 +34,7 @@ pub fn coarsen(graph: &Graph, coarsest: usize, rng: &mut Rng) -> Vec<Level> {
         }
         let level = merge(finer, &weight, rng);
         let count = level.graph.node_count();
-        if count as f64 > SHRINK * n as f64 {
+        if count as f64 > shrink * n as f64 {
             break;
         }
         let mut heavier = vec![0; count];
@@ -95,7 +96,7 @@ mod tests {
 
     #[test]
     fn a_ring_halves_until_a_handful_of_nodes() {
-        let levels = coarsen(&ring(1000), COARSEST, &mut Rng::new(1));
+        let levels = coarsen(&ring(1000), COARSEST, SHRINK, &mut Rng::new(1));
         let counts: Vec<usize> = levels.iter().map(|l| l.graph.node_count()).collect();
         assert!(counts.windows(2).all(|w| w[1] < w[0]), "{counts:?}");
         assert!(*counts.last().unwrap() <= COARSEST, "{counts:?}");
@@ -113,11 +114,17 @@ mod tests {
     #[test]
     fn nodes_without_edges_are_not_coarsened() {
         let graph = Graph::new(&GraphInput::new(200, Vec::new()));
-        assert_eq!(coarsen(&graph, COARSEST, &mut Rng::new(1)), Vec::new());
+        assert_eq!(
+            coarsen(&graph, COARSEST, SHRINK, &mut Rng::new(1)),
+            Vec::new()
+        );
     }
 
     #[test]
     fn a_small_graph_has_no_levels() {
-        assert_eq!(coarsen(&ring(8), COARSEST, &mut Rng::new(1)), Vec::new());
+        assert_eq!(
+            coarsen(&ring(8), COARSEST, SHRINK, &mut Rng::new(1)),
+            Vec::new()
+        );
     }
 }

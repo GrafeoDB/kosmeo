@@ -121,7 +121,7 @@ fn nodes_in_a_row_keep_their_boxes_apart() {
         ..org_chart()
     };
     let p = tree(&input, &preset());
-    let boxes = kosmeo_core::boxes::Boxes::new(&input);
+    let boxes = kosmeo_core::boxes::Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT);
     let half = |v: usize| boxes.radius[v].max(boxes.caption[v][0] / 2.0);
     for a in 0..10 {
         for b in a + 1..10 {

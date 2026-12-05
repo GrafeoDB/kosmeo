@@ -285,7 +285,11 @@ fn kosmeo(
 fn score(p: &[Point3], graph: &Graph, pairs: &Pairs, seconds: f64) -> [f64; 9] {
     let l = unit(p.len());
     let radius = vec![0.15 * l; p.len()];
-    let m = measure3::measure(p, graph, pairs, &radius, l, &mut Budget::unlimited());
+    let gaps = [
+        kosmeo_core::measure::EDGE_CLEARANCE,
+        kosmeo_core::measure::EDGE_EDGE_GAP,
+    ];
+    let m = measure3::measure(p, graph, pairs, &radius, gaps, l, &mut Budget::unlimited());
     let share = if m.view_crossings > 0 {
         f64::from(m.depth_separated) / f64::from(m.view_crossings)
     } else {

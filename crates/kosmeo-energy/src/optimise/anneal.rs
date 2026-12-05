@@ -8,6 +8,7 @@ use std::f64::consts::TAU;
 use kosmeo_core::budget::{Budget, ROOM_BUDGET};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
+use kosmeo_core::options::Tuning;
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::project::{
     fill_frame, frame_turn, missed, project, project_in_frame, project_until, pull_outliers,
@@ -18,25 +19,18 @@ use kosmeo_core::{BudgetUse, Engine, Progress, Step};
 
 use crate::prepared::Prepared;
 use crate::scene::Scene;
-use crate::terms::DELTA_NODE;
 
 /// Compactness 0 is this many times the size floor, geometric in between (design section 4.4).
-pub const RANGE: f64 = 3.60;
+pub const RANGE: f64 = Tuning::DEFAULT.area_range;
 /// How much the size floor grows after a round without room.
-pub const FLOOR_STEP: f64 = 1.1;
+pub const FLOOR_STEP: f64 = Tuning::DEFAULT.floor_step;
 /// The share of the steps a run below compactness 1 spends first at compactness 1, to learn the floor.
-pub const FLOOR_PHASE: f64 = 0.3;
+pub const FLOOR_PHASE: f64 = Tuning::DEFAULT.floor_phase;
 /// The share of the steps a run in one phase ([`Area::One`], below the band) spends: twice the floor phase's, which
 /// brings the near-planar 34-node graphs back to their crossings before the band (sample 7 on 4 of 5 seeds, not 2).
-pub const ONE_PHASE: f64 = 0.6;
+pub const ONE_PHASE: f64 = Tuning::DEFAULT.one_phase;
 /// Room checks per run, spread evenly (coordinator ruling 2026-11-30): 1.1^24 = 9.8, enough to reach an 8x cap.
 pub const FLOOR_CHECKS: usize = 24;
-/// The start is shrunk to this before the first scale step, so the layout grows into its size.
-pub(crate) const START_SCALE: f64 = 0.6;
-/// How far a move may jump at the start, in edge lengths; it shrinks to 0.07 over the run.
-pub(crate) const REACH: f64 = 1.6;
-/// Scale steps per run.
-pub(crate) const ROUNDS: usize = 8;
 /// Nodes outside the shape by more than this are reported as missing the shape goal.
 pub(crate) const OUTSIDE: f64 = 1.05;
 /// A room check's projection spends this share of [`ROOM_BUDGET`] at most.
@@ -79,7 +73,7 @@ impl Area {
 
 /// The area the node boxes need, each grown by the node clearance: the size floor's starting estimate.
 pub fn min_area(prepared: &Prepared, edge_length: f64) -> f64 {
-    let gap = DELTA_NODE * edge_length;
+    let gap = prepared.tuning.delta_node * edge_length;
     (0..prepared.n())
         .map(|v| {
             let [left, right, top, bottom] = prepared.boxes.extent(v, [0.0, 0.0]);
@@ -295,7 +289,9 @@ impl Annealing {
     fn phase_steps(&self) -> u64 {
         match (self.area, self.phase) {
             (_, Phase::Floor) => self.floor_steps(),
-            (Area::One, _) if self.main_steps() > 0 => self.share_steps(ONE_PHASE),
+            (Area::One, _) if self.main_steps() > 0 => {
+                self.share_steps(self.scene.prepared.tuning.one_phase)
+            }
             _ => self.main_steps(),
         }
     }
@@ -324,7 +320,7 @@ impl Annealing {
         } else {
             self.compactness
         };
-        self.floor * math::powf(RANGE, 1.0 - compactness)
+        self.floor * math::powf(self.scene.prepared.tuning.area_range, 1.0 - compactness)
     }
 
     /// Starts the current phase from the start positions, shrunk, with a fresh generator.
@@ -338,8 +334,8 @@ impl Annealing {
             ];
             for q in &mut p {
                 *q = [
-                    centre[0] + (q[0] - centre[0]) * START_SCALE,
-                    centre[1] + (q[1] - centre[1]) * START_SCALE,
+                    centre[0] + (q[0] - centre[0]) * self.scene.prepared.tuning.start_scale,
+                    centre[1] + (q[1] - centre[1]) * self.scene.prepared.tuning.start_scale,
                 ];
             }
         }
@@ -354,7 +350,7 @@ impl Annealing {
         let per_node = self.phase_steps() as usize;
         self.steps = per_node * self.scene.p.len();
         self.step = 0;
-        self.every = (self.steps / ROUNDS).max(1);
+        self.every = (self.steps / self.scene.prepared.tuning.rounds as usize).max(1);
         self.check_every = (self.steps / FLOOR_CHECKS).max(1);
         if self.steps == 0 {
             self.finish_phase();
@@ -363,7 +359,7 @@ impl Annealing {
 
     /// The floor phase's moves per node: a rounded share of the run's, at least one unless the run has none.
     fn floor_steps(&self) -> u64 {
-        self.share_steps(FLOOR_PHASE)
+        self.share_steps(self.scene.prepared.tuning.floor_phase)
     }
 
     /// This share of the run's moves per node, rounded, at least one unless the run has none.
@@ -455,7 +451,7 @@ impl Annealing {
         if room {
             return false;
         }
-        let grown = (self.floor * FLOOR_STEP).min(self.cap);
+        let grown = (self.floor * self.scene.prepared.tuning.floor_step).min(self.cap);
         let changed = grown > self.floor;
         self.floor = grown;
         changed
@@ -512,7 +508,7 @@ impl Annealing {
                 at[1] + unit * math::sin(turn),
             ];
         } else {
-            let jump = unit * (0.07 + REACH * (1.0 - progress));
+            let jump = unit * (0.07 + self.scene.prepared.tuning.move_reach * (1.0 - progress));
             let dx = (2.0 * self.rng.next_f64() - 1.0) * jump;
             let dy = (2.0 * self.rng.next_f64() - 1.0) * jump;
             self.scene.p[v] = [old[0] + dx, old[1] + dy];
@@ -567,7 +563,11 @@ impl Annealing {
                 let ease = (self.step.saturating_sub(at) as f64 / self.check_every as f64).min(1.0);
                 old + (self.floor - old) * ease
             });
-            let end = floor * math::powf(RANGE, 1.0 - self.compactness);
+            let end = floor
+                * math::powf(
+                    self.scene.prepared.tuning.area_range,
+                    1.0 - self.compactness,
+                );
             let scale = (end / self.scene.shape.area(&p).max(1e-9)).sqrt();
             for q in &mut p {
                 *q = [
@@ -579,9 +579,9 @@ impl Annealing {
         if let (Some(turned), Some(frame)) = (self.turned, self.frame) {
             let ease = (self.step.saturating_sub(turned.from) as f64 / turned.over as f64).min(1.0);
             // As the result: the outliers in, so they don't jump at done
-            pull_outliers(&mut p);
+            pull_outliers(&mut p, &self.scene.prepared.tuning);
             turn(&mut p, turned.angle, ease);
-            stretch(&mut p, frame, ease);
+            stretch(&mut p, frame, ease, &self.scene.prepared.tuning);
         }
         self.flat = p
             .iter()
@@ -605,7 +605,7 @@ impl Annealing {
             return;
         }
         let mut p = self.scene.p.clone();
-        pull_outliers(&mut p);
+        pull_outliers(&mut p, &self.scene.prepared.tuning);
         self.turned = Some(Turned {
             angle: frame_turn(&p, frame),
             from: self.step,
@@ -707,6 +707,14 @@ impl Engine for Annealing {
         &self.flat
     }
 
+    fn energy(&self) -> Option<f64> {
+        Some(
+            (0..self.scene.prepared.n())
+                .map(|v| self.scene.local(v))
+                .sum(),
+        )
+    }
+
     fn budget(&self) -> Option<BudgetUse> {
         let own = BudgetUse {
             units: self.ran,
@@ -765,12 +773,12 @@ impl Annealing {
         let mut moving = budget.split(0.6);
         match (self.project, self.frame) {
             (project, Some(frame)) => {
-                pull_outliers(&mut p);
+                pull_outliers(&mut p, &prepared.tuning);
                 if let Some(turned) = self.turned {
                     turn(&mut p, turned.angle, 1.0);
-                    stretch(&mut p, frame, 1.0);
+                    stretch(&mut p, frame, 1.0, &prepared.tuning);
                 } else {
-                    fill_frame(&mut p, frame);
+                    fill_frame(&mut p, frame, &prepared.tuning);
                 }
                 if let (true, Some(cap)) = (project, self.push_cap) {
                     project_in_frame(&mut p, boxes, frame, &vec![false; n], cap, &mut moving);
@@ -783,6 +791,7 @@ impl Annealing {
                         &mut p,
                         &prepared.edges,
                         boxes,
+                        &prepared.tuning,
                         &mut Budget::new(self.result_budget),
                     );
                 }
@@ -808,7 +817,11 @@ impl Annealing {
             Measures::default()
         };
         let target = if self.sized {
-            self.floor * math::powf(RANGE, 1.0 - self.compactness)
+            self.floor
+                * math::powf(
+                    self.scene.prepared.tuning.area_range,
+                    1.0 - self.compactness,
+                )
         } else {
             0.0
         };
@@ -924,7 +937,10 @@ mod tests {
     #[test]
     fn compactness_1_ends_clean_after_the_projection() {
         let input = complete(6);
-        let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+        let (graph, boxes) = (
+            Graph::new(&input),
+            Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+        );
         let mut p = points(&run(&input, &options(1.0)));
         project(
             &mut p,

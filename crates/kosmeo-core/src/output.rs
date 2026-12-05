@@ -149,6 +149,8 @@ pub struct Chosen {
     /// Whether the run takes [`crate::Engine::drag`] and [`crate::Engine::release`] (`classic` in 2D, an energy preset
     /// drawn by it included); known at create.
     pub drag: bool,
+    /// `restarts` above 1: the runs and the one kept (counted from 0, seed `seed + kept`); `None` for one run.
+    pub restarts: Option<[u32; 2]>,
 }
 
 /// What a layout does with a goal (a term's dial or weight, `compactness` or `shape`).

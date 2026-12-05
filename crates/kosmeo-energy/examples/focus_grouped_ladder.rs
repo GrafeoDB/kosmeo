@@ -668,7 +668,10 @@ fn main() {
         let edges = graph.edges();
         let mut rows: Vec<(String, Vec<(f64, f64)>)> = Vec::new();
         if springs {
-            let (boxes, pairs) = (Boxes::new(&input), Pairs::of(&graph));
+            let (boxes, pairs) = (
+                Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+                Pairs::of(&graph),
+            );
             for (label, preset) in [
                 ("springs", Some(Preset::Springs)),
                 ("fdp", None),

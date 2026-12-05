@@ -762,6 +762,43 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   expect(`the sweep runs ${ran} accepted option sets to the end without a throw (${refused} refused at create)`, problems.length === 0 && ran > 300);
 }
 
+{
+  // tuning and restarts: echoed only when set, out of range refused, restarts off the annealing refused
+  const caught = (build: () => unknown): any => {
+    try {
+      build();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
+  const make = (preset: string, more: (o: any) => void = () => {}) => () => {
+    const options = new Options();
+    options.preset = preset;
+    more(options);
+    return new Layout(30, ring, options);
+  };
+  const finished = (build: () => any) => {
+    const run = build();
+    while (!run.step(1000)) {}
+    return run.result();
+  };
+  const plain = finished(make("classic"));
+  expect("chosen has no tuning or restarts by default", !("tuning" in plain.chosen) && !("restarts" in plain.chosen));
+  const tuned = finished(make("classic", (o) => (o.tuning = { dragHops: 2, placeReach: 2 })));
+  expect("chosen.tuning reports the keys set away from their default", JSON.stringify(tuned.chosen.tuning) === '{"dragHops":2}');
+  expect("a drag-only key leaves the layout's bytes alone", tuned.positions.every((x: number, i: number) => Object.is(x, plain.positions[i])));
+  const off = caught(make("classic", (o) => (o.tuning = { dragHops: 1.5 })));
+  expect("a tuning value off its range is OptionOutOfRange with the key", off?.code === "OptionOutOfRange" && off.detail.option === "dragHops");
+  const unknown = caught(make("classic", (o) => (o.tuning = { nope: 1 })));
+  expect("an unknown tuning key is OptionOutOfRange (tuning)", unknown?.code === "OptionOutOfRange" && unknown.detail.option === "tuning");
+  const kept = finished(make("kosmeo", (o) => (o.restarts = 2)));
+  expect("chosen.restarts reports the runs and the one kept", kept.chosen.restarts?.runs === 2 && [0, 1].includes(kept.chosen.restarts.kept));
+  const refused = caught(make("classic", (o) => (o.restarts = 2)));
+  expect("restarts on classic is Unsupported", refused?.code === "Unsupported" && refused.detail.option === "restarts");
+}
+
 if (failures.length) {
   console.error(`FAIL: ${failures.length} check(s)`);
   process.exit(1);

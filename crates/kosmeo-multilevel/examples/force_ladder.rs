@@ -228,7 +228,7 @@ fn main() {
             let graph = Graph::new(&input);
             let boxes = Boxes {
                 caption: vec![[0.0; 2]; nodes as usize],
-                ..Boxes::new(&input)
+                ..Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT)
             };
             if let (Some(dir), Some(frame)) = (reference, frame)
                 && let Ok(text) = std::fs::read_to_string(format!(

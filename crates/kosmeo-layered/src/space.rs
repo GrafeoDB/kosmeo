@@ -588,7 +588,7 @@ mod tests {
     }
 
     fn radii(input: &GraphInput) -> Vec<f64> {
-        kosmeo_core::boxes::Boxes::new(input).radius
+        kosmeo_core::boxes::Boxes::new(input, &kosmeo_core::options::Tuning::DEFAULT).radius
     }
 
     fn overlaps(p: &[Point3], radius: &[f64]) -> usize {

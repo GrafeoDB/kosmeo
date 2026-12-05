@@ -5,7 +5,7 @@
 use crate::geometry::Point;
 use crate::graph::Graph;
 use crate::math;
-use crate::options::{LayoutOptions, MoveCap, MoveKind, Place};
+use crate::options::{LayoutOptions, MoveCap, MoveKind, Place, Tuning};
 use crate::{LayoutError, Result};
 
 /// How far apart seeded nodes start, in anchor radii: along a ring and from one ring to the next (grafeo-ui's
@@ -33,18 +33,21 @@ pub struct Warm {
     pub place: Place,
     /// The caller's own pins (`pinned`), which `place: "new"` widens to every placed node in [`Warm::pinned`].
     pub caller: Vec<bool>,
+    /// The seed rings and the gap beside placed neighbours ([`Tuning::seed_gap`], `first_ring`, `beside`).
+    pub tuning: Tuning,
 }
 
-/// `count` spots in rings around `centre`, as grafeo-ui's `seedAround` places them: rings from [`FIRST_RING`] times
-/// `size` outward, [`SEED_GAP`] times `size` apart, and on a ring as many as fit at least that far apart along it, at
-/// equal steps that leave one step open (two rings hold 8 and 15).
-pub fn rings(centre: Point, size: f64, count: usize) -> Vec<Point> {
+/// `count` spots in rings around `centre`, as grafeo-ui's `seedAround` places them: rings from `first_ring` times
+/// `size` outward, `seed_gap` times `size` apart, and on a ring as many as fit at least that far apart along it, at
+/// equal steps that leave one step open (two rings hold 8 and 15 at [`FIRST_RING`] and [`SEED_GAP`]).
+pub fn rings(centre: Point, size: f64, count: usize, tuning: &Tuning) -> Vec<Point> {
+    let (first, gap) = (tuning.first_ring, tuning.seed_gap);
     let mut out = Vec::with_capacity(count);
     let mut ring = 0.0;
     while out.len() < count {
-        let radius = size * (FIRST_RING + SEED_GAP * ring);
+        let radius = size * (first + gap * ring);
         // The chord between neighbours on the ring is the gap: asin(gap / (2 radius)), the same on every scale
-        let half = SEED_GAP / (2.0 * (FIRST_RING + SEED_GAP * ring));
+        let half = gap / (2.0 * (first + gap * ring));
         let arc = math::atan2(half, (1.0 - half * half).sqrt());
         #[allow(
             clippy::cast_possible_truncation,
@@ -171,6 +174,7 @@ impl Warm {
                 MoveKind::Hide => hide,
             }),
             place: options.place,
+            tuning: options.tuning,
             caller,
         }))
     }
@@ -216,7 +220,7 @@ impl Warm {
     }
 
     /// Where every node starts: a placed node at its previous position; with an anchor, the new nodes in [`rings`]
-    /// around it (`radius` its size), in index order; without one, each new node [`BESIDE`] `length` from the middle
+    /// around it (`radius` its size), in index order; without one, each new node `beside` `length` from the middle
     /// of its placed neighbours, in index order and repeated while that places more, and the rest in rings around
     /// the middle of the placed nodes.
     pub fn start(&self, graph: &Graph, radius: &[f64], length: f64) -> Vec<Point> {
@@ -231,9 +235,10 @@ impl Warm {
             }
         };
         if let Some(anchor) = self.anchor {
-            for (&v, spot) in fresh
-                .iter()
-                .zip(rings(p[anchor], size_of(anchor), fresh.len()))
+            for (&v, spot) in
+                fresh
+                    .iter()
+                    .zip(rings(p[anchor], size_of(anchor), fresh.len(), &self.tuning))
             {
                 p[v] = spot;
             }
@@ -255,8 +260,8 @@ impl Warm {
                 }
                 let turn = GOLDEN * v as f64;
                 p[v] = [
-                    sum[0] / count + BESIDE * length * math::cos(turn),
-                    sum[1] / count + BESIDE * length * math::sin(turn),
+                    sum[0] / count + self.tuning.beside * length * math::cos(turn),
+                    sum[1] / count + self.tuning.beside * length * math::sin(turn),
                 ];
                 false
             });
@@ -270,7 +275,11 @@ impl Warm {
             let middle = placed.iter().fold([0.0; 2], |sum, q| {
                 [sum[0] + q[0] / count, sum[1] + q[1] / count]
             });
-            for (&v, spot) in fresh.iter().zip(rings(middle, size_of(first), fresh.len())) {
+            for (&v, spot) in
+                fresh
+                    .iter()
+                    .zip(rings(middle, size_of(first), fresh.len(), &self.tuning))
+            {
                 p[v] = spot;
             }
         }
@@ -386,7 +395,7 @@ mod tests {
 
     #[test]
     fn rings_hold_8_then_15_as_grafeo_ui_seeds_them() {
-        let spots = rings([10.0, 20.0], 2.0, 23);
+        let spots = rings([10.0, 20.0], 2.0, 23, &Tuning::DEFAULT);
         let distance = |q: Point| math::hypot(q[0] - 10.0, q[1] - 20.0);
         assert!(spots[..8].iter().all(|&q| (distance(q) - 8.0).abs() < 1e-9));
         assert!(
@@ -505,7 +514,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let p = warm.start(&graph, &[5.0, 3.0, 5.0, 5.0], 30.0);
-        assert_eq!(&p[2..], &rings([30.0, 0.0], 3.0, 2)[..]);
+        assert_eq!(&p[2..], &rings([30.0, 0.0], 3.0, 2, &Tuning::DEFAULT)[..]);
     }
 
     #[test]

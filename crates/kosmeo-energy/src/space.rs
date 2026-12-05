@@ -1,5 +1,5 @@
 //! `kosmeo`, `stress` and `springs` in 3D: the plane's energy and annealing with a third free coordinate. The same
-//! start band (below [`AUTO_BAND`] nodes 3D Pivot MDS and one phase, from it `classic`'s 3D result and the floor phase
+//! start band (below [`crate::AUTO_BAND`] nodes 3D Pivot MDS and one phase, from it `classic`'s 3D result and the floor phase
 //! alone), the same single-node moves under the same falling temperature, scale steps and room checks, `finish()` and
 //! guard, frames at the end's size. Areas become volumes: the target is a ball, and every area ratio of the plane
 //! (the compactness range, the floor's step and cap) is taken to the power 1.5, so a layout grows by the same lengths.
@@ -7,7 +7,7 @@
 //! node clearance between spheres, node-edge clearance from a sphere's rim and edge-edge clearance between segments.
 //! Edges don't cross in space, so the two clearances carry the plane's goal against clutter at their own weights
 //! (the crossing term's weight added to either drew more clutter, not less: the run froze sooner). Shape's 3D form
-//! is the ball term ([`BALL`]); angles, captions and the crossing terms have no 3D form and are left out.
+//! is the ball term (`ball_weight`, 1,000 unless tuned); angles, captions and the crossing terms have no 3D form and are left out.
 
 use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
@@ -17,7 +17,7 @@ use kosmeo_core::geometry::phi;
 use kosmeo_core::grid3::{Grid3, point_segment, segment_segment};
 use kosmeo_core::measure3::{self, Point3};
 use kosmeo_core::output::{LayoutResult, Measures};
-use kosmeo_core::project::{OUTLIER_MARGIN, OUTLIER_SHARE, TAIL_STEPS, missed, tail_checks};
+use kosmeo_core::project::{TAIL_STEPS, missed, tail_checks};
 use kosmeo_core::rng::Rng;
 use kosmeo_core::sphere;
 use kosmeo_core::{
@@ -26,16 +26,11 @@ use kosmeo_core::{
 };
 use kosmeo_multilevel::run::{Space as Spheres, separate_spheres};
 
-use crate::optimise::anneal::{
-    FLOOR_CHECKS, FLOOR_PHASE, FLOOR_STEP, ONE_PHASE, OUTSIDE, RANGE, REACH, ROOM_SHARE, ROUNDS,
-    START_SCALE,
-};
+use crate::optimise::anneal::{FLOOR_CHECKS, OUTSIDE, ROOM_SHARE};
 use crate::prepared::Prepared;
 use crate::presets::{PresetStart, Settings};
 use crate::start::pivot_mds::pivot_mds3;
-use crate::terms::{DELTA_EDGE_EDGE, DELTA_NODE, DELTA_NODE_EDGE};
 use crate::weights::Weights;
-use crate::{AUTO_BAND, EXACT_CAP};
 
 /// A plane area ratio as a volume ratio: the same growth in length.
 fn cubed(ratio: f64) -> f64 {
@@ -56,9 +51,9 @@ fn mean(p: &[Point3]) -> Point3 {
 }
 
 /// The volume the nodes fill: the ball whose mean squared radius theirs is (a full ball's is 3/5 of its radius
-/// squared), from 20 nodes up without the farthest [`OUTLIER_SHARE`], so a node that wandered off doesn't shrink the
+/// squared), from 20 nodes up without the farthest `share` of them, so a node that wandered off doesn't shrink the
 /// rest at the next scale step.
-fn volume(p: &[Point3]) -> f64 {
+fn volume(p: &[Point3], share: f64) -> f64 {
     let c = mean(p);
     let mut far: Vec<f64> = p.iter().map(|q| math::powi(size(&sub(q, &c)), 2)).collect();
     #[allow(
@@ -68,7 +63,7 @@ fn volume(p: &[Point3]) -> f64 {
     )]
     if far.len() >= 20 {
         far.sort_by(f64::total_cmp);
-        far.truncate(far.len() - (far.len() as f64 * OUTLIER_SHARE).ceil() as usize);
+        far.truncate(far.len() - (far.len() as f64 * share).ceil() as usize);
     }
     let spread = far.iter().sum::<f64>() / far.len().max(1) as f64;
     4.0 / 3.0 * PI * math::powf(5.0 / 3.0 * spread, 1.5)
@@ -77,7 +72,7 @@ fn volume(p: &[Point3]) -> f64 {
 /// The volume the node spheres need, each in a cube its diameter plus the node clearance wide: the size floor's
 /// starting estimate.
 fn min_volume(prepared: &Prepared, edge_length: f64) -> f64 {
-    let gap = DELTA_NODE * edge_length;
+    let gap = prepared.tuning.delta_node * edge_length;
     prepared
         .boxes
         .radius
@@ -106,12 +101,13 @@ fn narrow(value: f64) -> f32 {
 /// square of how far past, so the outline holds round without charging any axis (a sparse or disconnected graph spread
 /// into a slab without it). The same on every 3D energy preset, whatever the preset's plane shape weight; the
 /// caller's `shape` dial or raw weight turns it.
-const BALL: f64 = 1_000.0;
+#[cfg(test)]
+const BALL: f64 = kosmeo_core::options::Tuning::DEFAULT.ball_weight;
 
 /// The weights of the terms that have a 3D form, the ball's last.
 fn weights_in_space(weights: &Weights, options: &LayoutOptions) -> [f64; 9] {
     let ball = Weights::default()
-        .with(Term::Shape, BALL)
+        .with(Term::Shape, options.tuning.ball_weight)
         .dials(&options.dials)
         .raw(&options.term_weights)
         .get(Term::Shape);
@@ -161,9 +157,9 @@ impl Scene3 {
     fn new(prepared: Prepared, p: Vec<Point3>, w: [f64; 9], edge_length: f64) -> Self {
         let largest = prepared.boxes.radius.iter().copied().fold(0.0, f64::max);
         let reach = [
-            2.0 * largest + DELTA_NODE * edge_length,
-            largest + DELTA_NODE_EDGE * edge_length,
-            DELTA_EDGE_EDGE * edge_length,
+            2.0 * largest + prepared.tuning.delta_node * edge_length,
+            largest + prepared.tuning.delta_node_edge * edge_length,
+            prepared.tuning.delta_edge_edge * edge_length,
         ];
         let mut scene = Self {
             prepared,
@@ -216,7 +212,11 @@ impl Scene3 {
     /// `high`.
     fn rescale(&mut self, target: f64, low: f64, high: f64) {
         let mut p = self.p.clone();
-        let scale = math::powf(target / volume(&p).max(1e-9), 1.0 / 3.0).clamp(low, high);
+        let scale = math::powf(
+            target / volume(&p, self.prepared.tuning.outlier_share).max(1e-9),
+            1.0 / 3.0,
+        )
+        .clamp(low, high);
         scale_about(&mut p, scale);
         self.reset(p);
     }
@@ -308,7 +308,7 @@ impl Scene3 {
         }
         let mut near = Vec::new();
         if weight[NODE] != 0.0 {
-            let delta = DELTA_NODE * self.edge_length;
+            let delta = self.prepared.tuning.delta_node * self.edge_length;
             self.nodes.near(&at, &at, self.reach[0], &mut near);
             let sum: f64 = near
                 .iter()
@@ -324,7 +324,7 @@ impl Scene3 {
             add!(weight[NODE] * sum / norm.nodes);
         }
         if weight[NODE_EDGE] != 0.0 {
-            let delta = DELTA_NODE_EDGE * self.edge_length;
+            let delta = self.prepared.tuning.delta_node_edge * self.edge_length;
             let rim = |u: usize, a: &Point3, b: &Point3| {
                 phi(
                     (point_segment(&self.p[u], a, b) - radius[u]).max(0.0),
@@ -361,7 +361,7 @@ impl Scene3 {
             add!(weight[REPEL] * sum / norm.all_pairs);
         }
         if weight[EDGE_EDGE] != 0.0 {
-            let delta = DELTA_EDGE_EDGE * self.edge_length;
+            let delta = self.prepared.tuning.delta_edge_edge * self.edge_length;
             let mut sum = 0.0;
             for &edge in &prepared.incident[v] {
                 let [a, b] = prepared.edges[edge as usize];
@@ -386,8 +386,8 @@ impl Scene3 {
     /// `None` when the count passes [`ROOM_BUDGET`] checks.
     fn clutter(&self, p: &[Point3]) -> Option<u32> {
         let gaps = [
-            DELTA_NODE_EDGE * self.edge_length,
-            DELTA_EDGE_EDGE * self.edge_length,
+            self.prepared.tuning.delta_node_edge * self.edge_length,
+            self.prepared.tuning.delta_edge_edge * self.edge_length,
         ];
         let mut budget = Budget::new(ROOM_BUDGET);
         let [nodes, edges] = measure3::clutter(
@@ -466,8 +466,8 @@ pub(crate) fn create(
     options: &LayoutOptions,
     settings: &Settings,
 ) -> Result<Box<dyn Engine>> {
-    let exact_below = options.exact_below.min(EXACT_CAP) as usize;
-    let prepared = Prepared::exact_below(input, exact_below);
+    let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
+    let prepared = Prepared::exact_below(input, exact_below, &options.tuning);
     let n = prepared.n();
     let w = weights_in_space(&crate::weights(settings, options), options);
     let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
@@ -478,15 +478,19 @@ pub(crate) fn create(
         (Start::Auto, _) | (Start::Preset, PresetStart::Auto)
     );
     // No crossings to hold in space, so forests take the band like any graph
-    let pick = (auto && n >= 2 && !edgeless).then_some(if n < AUTO_BAND as usize {
+    let pick = (auto && n >= 2 && !edgeless).then_some(if n < options.tuning.auto_band as usize {
         Area::One
     } else {
         Area::Floor
     });
     // A computed start, grown to the target volume so the run starts at its size
-    let target = min_volume(&prepared, length) * cubed(math::powf(RANGE, 1.0 - compactness));
+    let target = min_volume(&prepared, length)
+        * cubed(math::powf(options.tuning.area_range, 1.0 - compactness));
     let scaled = |mut p: Vec<Point3>| {
-        let grow = math::powf(target / volume(&p).max(1e-9), 1.0 / 3.0);
+        let grow = math::powf(
+            target / volume(&p, options.tuning.outlier_share).max(1e-9),
+            1.0 / 3.0,
+        );
         for q in &mut p {
             *q = q.map(|x| x * grow);
         }
@@ -604,7 +608,7 @@ impl Annealing3 {
         let n = self.scene.p.len() as u64;
         match self.area {
             Area::Schedule if self.phase == Phase::Floor => {
-                (self.share_steps(FLOOR_PHASE) + self.main_steps()) * n
+                (self.share_steps(self.scene.prepared.tuning.floor_phase) + self.main_steps()) * n
             }
             Area::Schedule => self.main_steps() * n,
             Area::One | Area::Floor => self.phase_steps() * n,
@@ -613,8 +617,10 @@ impl Annealing3 {
 
     fn phase_steps(&self) -> u64 {
         match (self.area, self.phase) {
-            (_, Phase::Floor) => self.share_steps(FLOOR_PHASE),
-            (Area::One, _) if self.main_steps() > 0 => self.share_steps(ONE_PHASE),
+            (_, Phase::Floor) => self.share_steps(self.scene.prepared.tuning.floor_phase),
+            (Area::One, _) if self.main_steps() > 0 => {
+                self.share_steps(self.scene.prepared.tuning.one_phase)
+            }
             _ => self.main_steps(),
         }
     }
@@ -639,7 +645,11 @@ impl Annealing3 {
 
     /// The volume the run ends at, from `floor`.
     fn end(&self, floor: f64) -> f64 {
-        floor * cubed(math::powf(RANGE, 1.0 - self.compactness))
+        floor
+            * cubed(math::powf(
+                self.scene.prepared.tuning.area_range,
+                1.0 - self.compactness,
+            ))
     }
 
     fn target(&self) -> f64 {
@@ -653,7 +663,7 @@ impl Annealing3 {
     fn begin(&mut self) {
         let mut p = self.start.clone();
         if self.sized {
-            scale_about(&mut p, START_SCALE);
+            scale_about(&mut p, self.scene.prepared.tuning.start_scale);
         }
         self.scene.reset(p);
         self.rng = Rng::new(self.seed);
@@ -666,7 +676,7 @@ impl Annealing3 {
         let per_node = self.phase_steps() as usize;
         self.steps = per_node * self.scene.p.len();
         self.step = 0;
-        self.every = (self.steps / ROUNDS).max(1);
+        self.every = (self.steps / self.scene.prepared.tuning.rounds as usize).max(1);
         self.check_every = (self.steps / FLOOR_CHECKS).max(1);
         if self.steps == 0 {
             self.finish_phase();
@@ -730,7 +740,7 @@ impl Annealing3 {
         if room {
             return false;
         }
-        let grown = (self.floor * cubed(FLOOR_STEP)).min(self.cap);
+        let grown = (self.floor * cubed(self.scene.prepared.tuning.floor_step)).min(self.cap);
         let changed = grown > self.floor;
         self.floor = grown;
         changed
@@ -778,7 +788,7 @@ impl Annealing3 {
             };
             self.scene.p[v] = std::array::from_fn(|axis| at[axis] + unit * towards[axis]);
         } else {
-            let jump = unit * (0.07 + REACH * (1.0 - progress));
+            let jump = unit * (0.07 + self.scene.prepared.tuning.move_reach * (1.0 - progress));
             let shift: Point3 = std::array::from_fn(|_| (2.0 * self.rng.next_f64() - 1.0) * jump);
             self.scene.p[v] = std::array::from_fn(|axis| old[axis] + shift[axis]);
         }
@@ -823,7 +833,10 @@ impl Annealing3 {
                 let ease = (self.step.saturating_sub(at) as f64 / self.check_every as f64).min(1.0);
                 old + (self.floor - old) * ease
             });
-            let scale = math::powf(self.end(floor) / volume(&p).max(1e-9), 1.0 / 3.0);
+            let scale = math::powf(
+                self.end(floor) / volume(&p, self.scene.prepared.tuning.outlier_share).max(1e-9),
+                1.0 / 3.0,
+            );
             scale_about(&mut p, scale);
         }
         self.flat = p.iter().flatten().map(|&x| narrow(x)).collect();
@@ -841,8 +854,8 @@ impl Annealing3 {
         let mut budget = Budget::new(self.result_budget);
         let mut moving = budget.split(0.6);
         let gaps = [
-            DELTA_NODE_EDGE * self.scene.edge_length,
-            DELTA_EDGE_EDGE * self.scene.edge_length,
+            prepared.tuning.delta_node_edge * self.scene.edge_length,
+            prepared.tuning.delta_edge_edge * self.scene.edge_length,
         ];
         pull_tail(&mut p, prepared, gaps, &mut Budget::new(self.result_budget));
         separate_spheres(
@@ -860,6 +873,7 @@ impl Annealing3 {
                 &prepared.graph,
                 &prepared.pairs,
                 radius,
+                [prepared.boxes.clearance, prepared.boxes.edge_gap],
                 length,
                 &mut budget,
             );
@@ -908,7 +922,7 @@ impl Annealing3 {
 }
 
 /// The plane's tail fix in space: the nodes past the ball around the per-axis median that holds all but
-/// [`OUTLIER_SHARE`] of them ([`OUTLIER_MARGIN`] wider) are pulled in, farthest first, only as far as they go without
+/// `outlier_share` of them (`outlier_margin` wider) are pulled in, farthest first, only as far as they go without
 /// adding to the overlaps and the clutter at their sphere and edges. Each tries spots on the way to the ball's rim and
 /// to its neighbours' middle, and takes the one nearest the centre that passes. A node with nothing to hold it (no
 /// pair, no centre term) wanders off while a run anneals; this brings it back. Each node's tries are paid from
@@ -928,7 +942,7 @@ fn pull_tail(
         clippy::cast_sign_loss,
         reason = "a small share of a node count"
     )]
-    let cut = ((count_all as f64) * OUTLIER_SHARE).ceil() as usize;
+    let cut = ((count_all as f64) * prepared.tuning.outlier_share).ceil() as usize;
     let centre: Point3 = std::array::from_fn(|axis| {
         let mut values: Vec<f64> = p.iter().map(|q| q[axis]).collect();
         values.sort_by(f64::total_cmp);
@@ -937,7 +951,7 @@ fn pull_tail(
     let reach = |q: &Point3| size(&sub(q, &centre));
     let mut sorted: Vec<f64> = p.iter().map(reach).collect();
     sorted.sort_by(f64::total_cmp);
-    let limit = sorted[count_all - 1 - cut] * (1.0 + OUTLIER_MARGIN);
+    let limit = sorted[count_all - 1 - cut] * (1.0 + prepared.tuning.outlier_margin);
     let (graph, edges, radius) = (&prepared.graph, &prepared.edges, &prepared.boxes.radius);
     // The overlaps and the near pairs node `v` at `q` takes part in
     let around = |p: &[Point3], v: usize, q: &Point3| -> usize {
@@ -1043,6 +1057,14 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point3]) {
 }
 
 impl Engine for Annealing3 {
+    fn energy(&self) -> Option<f64> {
+        Some(
+            (0..self.scene.p.len())
+                .filter_map(|v| self.scene.score(v, |_| false))
+                .sum(),
+        )
+    }
+
     fn step(&mut self, n: u32) -> Step {
         for _ in 0..n {
             if self.phase == Phase::Done {
@@ -1114,7 +1136,10 @@ impl Engine for Annealing3 {
         if self.started.0 == "classic" {
             // Clutter is counted at the clearances, so both at the run's volume
             let mut start = self.start.clone();
-            let scale = math::powf(self.target() / volume(&start).max(1e-9), 1.0 / 3.0);
+            let scale = math::powf(
+                self.target() / volume(&start, self.scene.prepared.tuning.outlier_share).max(1e-9),
+                1.0 / 3.0,
+            );
             scale_about(&mut start, scale);
             // A count that runs out keeps the run
             let ran = self.scene.clutter(&self.scene.p);
@@ -1214,12 +1239,12 @@ mod tests {
             .filter(|&u| u != v)
             .map(|u| {
                 let gap = size(&sub(&at[v], &at[u])) - radius[v] - radius[u];
-                phi(gap.max(0.0), DELTA_NODE * length)
+                phi(gap.max(0.0), crate::terms::DELTA_NODE * length)
             })
             .sum();
         let rim = |u: usize, [a, b]: [u32; 2]| {
             let gap = point_segment(&at[u], &at[a as usize], &at[b as usize]) - radius[u];
-            phi(gap.max(0.0), DELTA_NODE_EDGE * length)
+            phi(gap.max(0.0), crate::terms::DELTA_NODE_EDGE * length)
         };
         let mut near_edges = 0.0;
         let mut edge_pairs = 0.0;
@@ -1238,7 +1263,7 @@ mod tests {
                 let (from, to) = (from as usize, to as usize);
                 if from != a && from != b && to != a && to != b {
                     let gap = segment_segment(&at[a], &at[b], &at[from], &at[to]);
-                    edge_pairs += phi(gap, DELTA_EDGE_EDGE * length);
+                    edge_pairs += phi(gap, crate::terms::DELTA_EDGE_EDGE * length);
                 }
             }
         }
@@ -1272,7 +1297,11 @@ mod tests {
                 }
             }
             assert_exact(&scene);
-            scene.rescale(2.0 * volume(&scene.p), 0.0, f64::INFINITY);
+            scene.rescale(
+                2.0 * volume(&scene.p, kosmeo_core::project::OUTLIER_SHARE),
+                0.0,
+                f64::INFINITY,
+            );
             assert_exact(&scene);
         }
     }

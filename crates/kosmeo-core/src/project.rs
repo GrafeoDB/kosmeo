@@ -10,7 +10,7 @@ use crate::geometry::{Point, cross, point_segment};
 use crate::graph::Graph;
 use crate::grid::{Grid, Rect, grow, segment_rect};
 use crate::math;
-use crate::measure::EDGE_CLEARANCE;
+use crate::options::Tuning;
 use crate::output::{Goal, Measures, MissedGoal};
 use crate::shape::Shape;
 
@@ -158,6 +158,7 @@ pub fn project_in_frame(
     let circles = Boxes {
         radius: boxes.radius.clone(),
         caption: vec![[0.0; 2]; boxes.caption.len()],
+        ..*boxes
     };
     let slack = circles.scaled(FRAME_SLACK);
     // One fit for every round, and the nodes kept inside the box it fills, so pushing nodes outward can't widen the
@@ -211,7 +212,7 @@ pub const OUTLIER_MARGIN: f64 = 0.1;
 
 /// The circle around the per-axis median that holds all but [`OUTLIER_SHARE`] of the nodes, [`OUTLIER_MARGIN`] wider:
 /// its centre and radius. `None` below 20 nodes, where a share of them is no tail.
-fn outlier_circle(p: &[Point]) -> Option<(Point, f64)> {
+fn outlier_circle(p: &[Point], tuning: &Tuning) -> Option<(Point, f64)> {
     let n = p.len();
     if n < 20 {
         return None;
@@ -221,7 +222,7 @@ fn outlier_circle(p: &[Point]) -> Option<(Point, f64)> {
         clippy::cast_sign_loss,
         reason = "a small share of a node count"
     )]
-    let cut = ((n as f64) * OUTLIER_SHARE).ceil() as usize;
+    let cut = ((n as f64) * tuning.outlier_share).ceil() as usize;
     // Around the per-axis median, so the far nodes don't move the centre
     let mut centre = [0.0; 2];
     for (axis, c) in centre.iter_mut().enumerate() {
@@ -234,14 +235,14 @@ fn outlier_circle(p: &[Point]) -> Option<(Point, f64)> {
         .map(|q| math::hypot(q[0] - centre[0], q[1] - centre[1]))
         .collect();
     reach.sort_by(f64::total_cmp);
-    Some((centre, reach[n - 1 - cut] * (1.0 + OUTLIER_MARGIN)))
+    Some((centre, reach[n - 1 - cut] * (1.0 + tuning.outlier_margin)))
 }
 
 /// Pulls the few far nodes in, so they don't set the fit and shrink everything else: nodes beyond the circle around the
 /// median that holds all but [`OUTLIER_SHARE`] of them are moved straight towards its centre, to [`OUTLIER_MARGIN`] of
 /// its radius past it. Radial, not per axis, so the outline stays round instead of growing corners.
-pub fn pull_outliers(p: &mut [Point]) {
-    let Some((centre, limit)) = outlier_circle(p) else {
+pub fn pull_outliers(p: &mut [Point], tuning: &Tuning) {
+    let Some((centre, limit)) = outlier_circle(p, tuning) else {
         return;
     };
     for q in p.iter_mut() {
@@ -264,8 +265,14 @@ pub const TAIL_STEPS: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
 /// and to its neighbours' centre, and takes the one nearest the centre that passes; farthest first. The crossing
 /// count never rises: only a moved node's own edges change, and a spot is kept only when they cross no more edges
 /// than before. Each node's tries are paid from `budget` before they start; once it runs out the rest stay.
-pub fn pull_tail(p: &mut [Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut Budget) {
-    let Some((centre, limit)) = outlier_circle(p) else {
+pub fn pull_tail(
+    p: &mut [Point],
+    edges: &[[u32; 2]],
+    boxes: &Boxes,
+    tuning: &Tuning,
+    budget: &mut Budget,
+) {
+    let Some((centre, limit)) = outlier_circle(p, tuning) else {
         return;
     };
     let reach = |q: Point| math::hypot(q[0] - centre[0], q[1] - centre[1]);
@@ -365,14 +372,14 @@ fn tail_clear(
         let (from, to) = (from as usize, to as usize);
         if from != v
             && to != v
-            && point_segment(q, p[from], p[to]) < boxes.radius[v] + EDGE_CLEARANCE
+            && point_segment(q, p[from], p[to]) < boxes.radius[v] + boxes.clearance
         {
             return false;
         }
     }
     for &w in ends {
         for (u, &at) in p.iter().enumerate() {
-            if u != v && u != w && point_segment(at, q, p[w]) < boxes.radius[u] + EDGE_CLEARANCE {
+            if u != v && u != w && point_segment(at, q, p[w]) < boxes.radius[u] + boxes.clearance {
                 return false;
             }
         }
@@ -387,7 +394,7 @@ pub const PACK_GAP: f64 = 1.0;
 /// don't set a fit's scale: `parts` are the components, the main body first (as [`Graph::components`] gives them).
 /// Each other part keeps its shape and its direction from the main body's centre, and comes in until its own circle
 /// sits `gap` outside the circle that holds all but [`OUTLIER_SHARE`] of the main body; a part already closer stays.
-pub fn pack_components(p: &mut [Point], parts: &[Vec<usize>], gap: f64) {
+pub fn pack_components(p: &mut [Point], parts: &[Vec<usize>], gap: f64, tuning: &Tuning) {
     let Some((main, rest)) = parts.split_first() else {
         return;
     };
@@ -411,7 +418,7 @@ pub fn pack_components(p: &mut [Point], parts: &[Vec<usize>], gap: f64) {
         clippy::cast_sign_loss,
         reason = "a small share of a node count"
     )]
-    let cut = ((reach.len() as f64) * OUTLIER_SHARE).ceil() as usize;
+    let cut = ((reach.len() as f64) * tuning.outlier_share).ceil() as usize;
     let radius = reach[reach.len() - 1 - cut.min(reach.len() - 1)];
     for part in rest {
         let at = centre_of(part, p);
@@ -440,10 +447,10 @@ pub const FRAME_STRETCH: f64 = 1.09;
 /// Turns and stretches `p` to fill `frame` as drawn: its main axis (the principal component of the positions) along
 /// the frame's long side, which changes no distance, angle or crossing; then a stretch towards the frame's aspect that
 /// keeps the area, at most `FRAME_STRETCH` along an axis, which keeps every crossing.
-pub fn fill_frame(p: &mut [Point], frame: [f64; 2]) {
+pub fn fill_frame(p: &mut [Point], frame: [f64; 2], tuning: &Tuning) {
     let angle = frame_turn(p, frame);
     turn(p, angle, 1.0);
-    stretch(p, frame, 1.0);
+    stretch(p, frame, 1.0, tuning);
 }
 
 /// The centre (mean) of `p`, which holds at least one point.
@@ -500,7 +507,7 @@ pub fn turn(p: &mut [Point], angle: f64, share: f64) {
 
 /// Stretches `p` towards `frame`'s aspect about the origin, keeping the area, by `share` of [`fill_frame`]'s stretch
 /// (at most `FRAME_STRETCH` along an axis). Returns the factor x was multiplied by (y was divided by it), 1 for none.
-pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64) -> f64 {
+pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64, tuning: &Tuning) -> f64 {
     if p.len() < 2 {
         return 1.0;
     }
@@ -517,7 +524,7 @@ pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64) -> f64 {
     }
     let full = ((frame[0] / frame[1]) / (width / height))
         .sqrt()
-        .clamp(1.0 / FRAME_STRETCH, FRAME_STRETCH);
+        .clamp(1.0 / tuning.frame_stretch, tuning.frame_stretch);
     let stretch = if share < 1.0 {
         1.0 + (full - 1.0) * share
     } else {
@@ -660,7 +667,7 @@ fn clear_edges(
         if fixed[v] {
             continue;
         }
-        let clear = boxes.radius[v] + EDGE_CLEARANCE;
+        let clear = boxes.radius[v] + boxes.clearance;
         let mut from = 0;
         'scan: loop {
             if budget.ran_out() {
@@ -911,7 +918,7 @@ mod tests {
                 if fixed[v] {
                     continue;
                 }
-                let clear = boxes.radius[v] + EDGE_CLEARANCE;
+                let clear = boxes.radius[v] + crate::measure::EDGE_CLEARANCE;
                 for &[a, b] in edges {
                     let (a, b) = (a as usize, b as usize);
                     if a == v || b == v {
@@ -976,7 +983,12 @@ mod tests {
             .map(|_| [rng.next_f64() * side, rng.next_f64() * side])
             .collect();
         let fixed = (0..n).map(|_| rng.next_f64() < 0.1).collect();
-        (p, Graph::new(&input), Boxes::new(&input), fixed)
+        (
+            p,
+            Graph::new(&input),
+            Boxes::new(&input, &crate::options::Tuning::DEFAULT),
+            fixed,
+        )
     }
 
     #[test]
@@ -994,7 +1006,7 @@ mod tests {
         let parts = vec![(0..40).collect::<Vec<_>>(), vec![40], vec![41, 42]];
         let body = p[..40].to_vec();
         let pair = [p[41], p[42]];
-        pack_components(&mut p, &parts, 2.0);
+        pack_components(&mut p, &parts, 2.0, &crate::options::Tuning::DEFAULT);
         assert_eq!(&p[..40], &body[..], "the main body stays");
         assert_eq!([p[41], p[42]], pair, "a part already close stays");
         // The isolated node keeps its direction and ends 10 + 2 from the body's centre
@@ -1019,7 +1031,7 @@ mod tests {
             .collect();
         p.extend([[0.0, 0.0], [0.0, 0.0], [30.0, 30.0]]);
         let inside = p[..98].to_vec();
-        pull_outliers(&mut p);
+        pull_outliers(&mut p, &crate::options::Tuning::DEFAULT);
         assert_eq!(&p[..98], &inside[..], "nodes inside the circle stay");
         let [x, y] = p[98];
         assert!((x - y).abs() < 1e-12, "the direction is kept: {x}, {y}");
@@ -1038,14 +1050,29 @@ mod tests {
             .collect();
         p.extend([[60.0, -70.0], [60.0, -20.0], [0.0, -100.0], [1000.0, 0.0]]);
         let edges = [[34, 35], [36, 37]];
-        let boxes = Boxes::new(&GraphInput::new(38, edges.to_vec()));
+        let boxes = Boxes::new(
+            &GraphInput::new(38, edges.to_vec()),
+            &crate::options::Tuning::DEFAULT,
+        );
         let count = |p: &[Point]| crossings(p, &edges, &mut Budget::new(u64::MAX)).unwrap();
         assert_eq!(count(&p), 0);
         let before = p.clone();
         let mut held = p.clone();
-        pull_tail(&mut held, &edges, &boxes, &mut Budget::new(0));
+        pull_tail(
+            &mut held,
+            &edges,
+            &boxes,
+            &crate::options::Tuning::DEFAULT,
+            &mut Budget::new(0),
+        );
         assert_eq!(held, before, "no budget, no move");
-        pull_tail(&mut p, &edges, &boxes, &mut Budget::unlimited());
+        pull_tail(
+            &mut p,
+            &edges,
+            &boxes,
+            &crate::options::Tuning::DEFAULT,
+            &mut Budget::unlimited(),
+        );
         assert_eq!(&p[..37], &before[..37], "only the far node moves");
         assert!(p[37][0] < 500.0, "pulled in: {:?}", p[37]);
         assert_eq!(count(&p), 0, "no new crossing: {:?}", p[37]);
@@ -1105,7 +1132,10 @@ mod tests {
     #[test]
     fn projection_clears_an_overlap_and_a_node_on_an_edge() {
         let input = GraphInput::new(4, vec![[0, 1]]);
-        let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+        let (graph, boxes) = (
+            Graph::new(&input),
+            Boxes::new(&input, &crate::options::Tuning::DEFAULT),
+        );
         // node 2 on edge 0-1, node 3 on top of node 2
         let mut p = [[0.0, 0.0], [200.0, 0.0], [100.0, 0.0], [102.0, 1.0]];
         project(
@@ -1136,7 +1166,10 @@ mod tests {
             size: Some(vec![9.0; 60]),
             ..GraphInput::new(60, graph.edges())
         };
-        let (graph, pixels) = (Graph::new(&input), Boxes::new(&input));
+        let (graph, pixels) = (
+            Graph::new(&input),
+            Boxes::new(&input, &crate::options::Tuning::DEFAULT),
+        );
         let frame = [400.0, 300.0];
         let free = vec![false; 60];
         let before = hard_overlaps(
@@ -1170,7 +1203,10 @@ mod tests {
     #[test]
     fn fixed_nodes_never_move() {
         let input = GraphInput::new(3, vec![]);
-        let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+        let (graph, boxes) = (
+            Graph::new(&input),
+            Boxes::new(&input, &crate::options::Tuning::DEFAULT),
+        );
         let mut p = [[0.0, 0.0], [2.0, 0.0], [5000.0, 0.0]];
         project(
             &mut p,
@@ -1186,7 +1222,10 @@ mod tests {
     #[test]
     fn parallel_edges_and_loops_are_not_crossings() {
         let input = GraphInput::new(3, vec![[0, 1], [1, 0], [2, 2], [1, 2]]);
-        let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+        let (graph, boxes) = (
+            Graph::new(&input),
+            Boxes::new(&input, &crate::options::Tuning::DEFAULT),
+        );
         let p = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]];
         let _ = boxes;
         assert_eq!(

@@ -27,6 +27,7 @@ mod orbit;
 mod planned_tests;
 pub mod prepared;
 pub mod presets;
+mod restarts;
 pub mod scene;
 mod space;
 pub mod start;
@@ -39,7 +40,7 @@ use kosmeo_core::{
     BudgetUse, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start, WorkBudget,
 };
 
-use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, RANGE, min_area};
+use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, min_area};
 use crate::prepared::Prepared;
 use crate::presets::PresetStart;
 use crate::scene::Scene;
@@ -54,7 +55,11 @@ use crate::weights::Weights;
 ///
 /// As [`create_with`], and [`LayoutError::NotImplemented`] for presets of other engines.
 pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
-    create_with(input, options, presets::settings(options.preset)?)
+    let settings = presets::settings(options.preset)?;
+    if options.restarts > 1 {
+        return Ok(Box::new(restarts::Restarts::new(input, options, settings)?));
+    }
+    create_with(input, options, settings)
 }
 
 /// [`create`] with `settings` in place of the preset's own: you can set every weight, start and constant the preset
@@ -100,7 +105,7 @@ pub fn create_with(
         });
     }
     // springs repels every pair at every size, so it ends with the exact mode (5,001 nodes ran 7,973 s of steps)
-    let exact = options.exact_below.min(EXACT_CAP);
+    let exact = options.exact_below.min(options.tuning.exact_cap);
     if options.preset == Preset::Springs && input.node_count >= exact {
         return Err(LayoutError::TooLarge {
             layout,
@@ -134,8 +139,8 @@ pub fn create_with(
             return Err(out("gap", grouped.gap, "a finite number, 0 or more"));
         }
     }
-    let exact_below = options.exact_below.min(EXACT_CAP) as usize;
-    let prepared = Prepared::exact_below(input, exact_below);
+    let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
+    let prepared = Prepared::exact_below(input, exact_below, &options.tuning);
     let n = prepared.n();
     if let Some(main) = options.main_node
         && main as usize >= n
@@ -171,7 +176,8 @@ pub fn create_with(
     let edge_length = f64::from(options.edge_length);
     // A computed start, grown to the target area so the run starts at its size
     let scaled = |mut p: Vec<Point>| {
-        let target = min_area(&prepared, edge_length) * math::powf(RANGE, 1.0 - compactness);
+        let target = min_area(&prepared, edge_length)
+            * math::powf(options.tuning.area_range, 1.0 - compactness);
         let grow = (target / options.shape.area(&p).max(1e-9)).sqrt();
         for q in &mut p {
             *q = [q[0] * grow, q[1] * grow];
@@ -186,7 +192,7 @@ pub fn create_with(
     let pick = (auto && n >= 2 && !edgeless).then(|| {
         if prepared.graph.is_forest() {
             (Area::Floor, Crossings::Held, "forest")
-        } else if n < AUTO_BAND as usize {
+        } else if n < options.tuning.auto_band as usize {
             (Area::One, Crossings::Free, "size")
         } else {
             (Area::Floor, Crossings::Free, "size")
@@ -334,7 +340,7 @@ const BOOTSTRAP_SHARE: u64 = 4;
 
 /// `start: Auto`'s band edge: below this many nodes the planar start and one phase, from it `classic`'s result and the
 /// floor phase alone (forests apart).
-pub const AUTO_BAND: u32 = 50;
+pub const AUTO_BAND: u32 = kosmeo_core::options::Tuning::DEFAULT.auto_band;
 
 pub use kosmeo_core::pairs::PLANNED_LIMIT;
 

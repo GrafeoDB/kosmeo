@@ -4,14 +4,13 @@
 
 use kosmeo_core::geometry::{cos2, cross, phi, segment_segment};
 
-use super::DELTA_EDGE_EDGE;
 use crate::scene::Scene;
 
 /// The crossings of `v`'s edges, the sum of their cos² (0 when square, 1 when grazing), and the clearance penalty of
 /// the edge pairs that neither cross nor meet.
 pub fn edges(scene: &Scene, v: usize) -> [f64; 3] {
     let prepared = &scene.prepared;
-    let delta = DELTA_EDGE_EDGE * scene.edge_length;
+    let delta = scene.prepared.tuning.delta_edge_edge * scene.edge_length;
     let [mut crossings, mut shallow, mut close] = [0.0; 3];
     for &e in &prepared.incident[v] {
         let ends = prepared.edges[e as usize];

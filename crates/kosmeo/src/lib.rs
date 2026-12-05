@@ -44,7 +44,7 @@
 mod hide;
 
 pub use kosmeo_core::options::AUTO_UNITS;
-pub use kosmeo_core::options::{AUTO_GRAVITY, AUTO_GRAVITY_3D};
+pub use kosmeo_core::options::{AUTO_GRAVITY, AUTO_GRAVITY_3D, TUNING, Tuning};
 pub use kosmeo_core::{
     BudgetUse, Chosen, CircleStart, Detail, DialUse, Dimensions, Engine, EngineKind, Field,
     FocusRings, Goal, GoalUse, Goals, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs,
@@ -84,6 +84,17 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
         return Err(LayoutError::Unsupported {
             option: "place",
             layout: options.preset.name_in(options.dimensions),
+        });
+    }
+    // restarts compares the energy engine's own energy: annealing only (2D or 3D), without hide
+    let annealed = route(options, input.node_count as usize).1 == EngineKind::Energy
+        && options.hide == Hide::None
+        && !(matches!(drawn, Preset::Focus | Preset::Grouped)
+            && built(options, input.node_count as usize));
+    if options.restarts > 1 && !annealed {
+        return Err(LayoutError::Unsupported {
+            option: "restarts",
+            layout: drawn.name_in(options.dimensions),
         });
     }
     // Until track E gives the energy engine weighted stress lengths, only `classic` honours edge weights
@@ -205,6 +216,10 @@ impl Engine for Drawn {
         self.inner.release(node, unpin)
     }
 
+    fn energy(&self) -> Option<f64> {
+        self.inner.energy()
+    }
+
     fn result(&self) -> LayoutResult {
         let inner = self.inner.result();
         // The hidden layer's account of the drawing wins over the routing's: `drawnAs` already names the engine
@@ -280,7 +295,7 @@ pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResul
 /// crate at every size, which builds them from 1,000 nodes up: `classic` would silently draw neither rings nor groups.
 pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
     let preset = options.preset;
-    let large = n >= options.exact_below.min(kosmeo_core::pairs::EXACT_CAP) as usize;
+    let large = n >= options.exact_below.min(options.tuning.exact_cap) as usize;
     match preset.engine() {
         EngineKind::Energy if matches!(preset, Preset::Focus | Preset::Grouped) => {
             (preset, EngineKind::Energy)
@@ -608,6 +623,245 @@ mod tests {
             ..quick(Preset::Classic)
         };
         check(hidden, 60, false);
+    }
+
+    #[test]
+    fn restarts_keep_the_run_of_lowest_energy_and_refuse_off_the_annealing() {
+        let input = GraphInput::new(30, kosmeo_test_graphs::gnm(30, 60));
+        let quick = |preset, dimensions, restarts| LayoutOptions {
+            steps_per_node: 20,
+            restarts,
+            seed: 5,
+            dimensions,
+            ..LayoutOptions::preset(preset)
+        };
+        let finished = |options: &LayoutOptions| {
+            let mut run = create_layout(&input, options).unwrap();
+            while !run.step(1000).done {}
+            assert_eq!(run.progress().fraction, 1.0);
+            (run.result(), run.energy())
+        };
+        // From seed 5 the middle run is the lowest in 2D and the last in 3D, so keeping the first would fail
+        for (dimensions, kept) in [(Dimensions::Two, 1_u32), (Dimensions::Three, 2)] {
+            // Each run alone, from seed + i
+            let alone: Vec<_> = (0..3)
+                .map(|i| {
+                    finished(&LayoutOptions {
+                        seed: 5 + i,
+                        ..quick(Preset::Kosmeo, dimensions, 1)
+                    })
+                })
+                .collect();
+            let (result, energy) = finished(&quick(Preset::Kosmeo, dimensions, 3));
+            let lowest = (0..3)
+                .min_by(|&a, &b| alone[a].1.unwrap().total_cmp(&alone[b].1.unwrap()))
+                .unwrap();
+            assert_eq!(lowest, kept as usize, "{dimensions:?}");
+            assert_eq!(result.chosen.restarts, Some([3, kept]));
+            assert_eq!(result.positions, alone[lowest].0.positions);
+            assert_eq!(energy, alone[lowest].1);
+            // One run is a plain run
+            assert_eq!(alone[0].0.chosen.restarts, None);
+        }
+        for options in [
+            quick(Preset::Classic, Dimensions::Two, 2),
+            quick(Preset::Tree, Dimensions::Two, 2),
+            quick(Preset::Focus, Dimensions::Three, 2),
+            LayoutOptions {
+                hide: Hide::Auto,
+                ..quick(Preset::Kosmeo, Dimensions::Two, 2)
+            },
+        ] {
+            assert!(
+                matches!(
+                    create_layout(&input, &options).err(),
+                    Some(LayoutError::Unsupported {
+                        option: "restarts",
+                        ..
+                    })
+                ),
+                "{:?}",
+                options.preset
+            );
+        }
+        assert!(matches!(
+            create_layout(&input, &quick(Preset::Kosmeo, Dimensions::Two, 0)).err(),
+            Some(LayoutError::OptionOutOfRange {
+                option: "restarts",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn every_tuning_key_changes_the_layout_where_it_acts() {
+        let edges = kosmeo_test_graphs::gnm(60, 120);
+        let captioned = |n: u32, edges: Vec<[u32; 2]>| GraphInput {
+            caption: Some(vec![[30.0, 10.0]; n as usize]),
+            ..GraphInput::new(n, edges)
+        };
+        let small = captioned(40, kosmeo_test_graphs::gnm(40, 70));
+        let large = captioned(60, edges);
+        let done = |input: &GraphInput, options: &LayoutOptions| {
+            let mut run = create_layout(input, options).unwrap();
+            while !run.step(1000).done {}
+            run
+        };
+        // A classic layout with nodes 50 to 59 new, to warm-start from
+        let previous: Vec<f32> = done(&large, &LayoutOptions::preset(Preset::Classic))
+            .result()
+            .positions
+            .iter()
+            .enumerate()
+            .map(|(i, &x)| if i >= 100 { f32::NAN } else { x })
+            .collect();
+        let quick = |preset| LayoutOptions {
+            steps_per_node: 30,
+            ..LayoutOptions::preset(preset)
+        };
+        let warm = LayoutOptions {
+            previous: Some(previous.clone()),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let framed = LayoutOptions {
+            frame: Some([1000.0, 150.0]),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        // Where each key acts, and a value away from its default
+        let cases: Vec<(&str, f64, LayoutOptions)> = vec![
+            (
+                "placeReach",
+                0.2,
+                LayoutOptions {
+                    place: Place::New,
+                    ..warm.clone()
+                },
+            ),
+            ("dragHops", 1.0, LayoutOptions::preset(Preset::Classic)),
+            ("dragRegion", 2.0, LayoutOptions::preset(Preset::Classic)),
+            ("dragCap", 1.0, LayoutOptions::preset(Preset::Classic)),
+            (
+                "pivots",
+                5.0,
+                LayoutOptions {
+                    exact_below: 10,
+                    ..quick(Preset::Stress)
+                },
+            ),
+            (
+                "seedGap",
+                6.0,
+                LayoutOptions {
+                    anchor: Some(0),
+                    ..warm.clone()
+                },
+            ),
+            (
+                "firstRing",
+                9.0,
+                LayoutOptions {
+                    anchor: Some(0),
+                    ..warm.clone()
+                },
+            ),
+            ("beside", 3.0, warm.clone()),
+            ("shrink", 0.4, LayoutOptions::preset(Preset::Multilevel)),
+            ("roomStep", 1.5, LayoutOptions::preset(Preset::Classic)),
+            ("outlierShare", 0.3, framed.clone()),
+            ("outlierMargin", 2.0, framed.clone()),
+            ("frameStretch", 3.0, framed.clone()),
+            ("areaRange", 8.0, quick(Preset::Kosmeo)),
+            ("floorPhase", 0.8, quick(Preset::Kosmeo)),
+            ("onePhase", 0.2, quick(Preset::Kosmeo)),
+            ("floorStep", 2.0, quick(Preset::Kosmeo)),
+            ("startScale", 2.0, quick(Preset::Kosmeo)),
+            ("moveReach", 5.0, quick(Preset::Kosmeo)),
+            ("rounds", 2.0, quick(Preset::Kosmeo)),
+            ("deltaNode", 2.0, quick(Preset::Kosmeo)),
+            ("deltaNodeEdge", 2.0, quick(Preset::Kosmeo)),
+            ("deltaEdgeEdge", 2.0, quick(Preset::Kosmeo)),
+            ("deltaLabel", 2.0, quick(Preset::Kosmeo)),
+            ("exactCap", 10.0, quick(Preset::Stress)),
+            ("autoBand", 100.0, quick(Preset::Kosmeo)),
+            (
+                "ballWeight",
+                0.0,
+                LayoutOptions {
+                    dimensions: Dimensions::Three,
+                    ..quick(Preset::Kosmeo)
+                },
+            ),
+            ("minAngle", 80.0, quick(Preset::Kosmeo)),
+            (
+                "edgeClearance",
+                40.0,
+                LayoutOptions::preset(Preset::Classic),
+            ),
+            ("edgeEdgeGap", 40.0, LayoutOptions::preset(Preset::Classic)),
+            (
+                "defaultRadius",
+                20.0,
+                LayoutOptions::preset(Preset::Classic),
+            ),
+            ("captionGap", 60.0, LayoutOptions::preset(Preset::Classic)),
+        ];
+        assert!(
+            cases
+                .iter()
+                .map(|case| case.0)
+                .eq(TUNING.iter().map(|key| key.0))
+        );
+        for (key, value, options) in cases {
+            let mut tuning = Tuning::default();
+            tuning.set(key, value).unwrap();
+            let tuned = LayoutOptions {
+                tuning,
+                ..options.clone()
+            };
+            // Either size will do: some keys act only below or from the start band (the warm start is the large one's)
+            let inputs = if options.previous.is_some() {
+                vec![&large]
+            } else {
+                vec![&small, &large]
+            };
+            let changed = inputs.iter().any(|input| {
+                let result = |options: &LayoutOptions| {
+                    let mut run = done(input, options);
+                    if key.starts_with("drag") {
+                        run.drag(0, 5_000.0, 5_000.0).unwrap();
+                        while !run.step(1000).done {}
+                    }
+                    run.result()
+                };
+                result(&options) != result(&tuned)
+            });
+            assert!(changed, "{key} at {value} changes nothing");
+        }
+    }
+
+    #[test]
+    fn tuning_keys_are_set_by_name_and_checked_against_their_range() {
+        let mut tuning = Tuning::default();
+        tuning.set("dragHops", 2.0).unwrap();
+        tuning.set("placeReach", 3.5).unwrap();
+        assert_eq!((tuning.drag_hops, tuning.place_reach), (2, 3.5));
+        let out = |option| move |error| matches!(error, LayoutError::OptionOutOfRange { option: o, .. } if o == option);
+        assert!(tuning.set("dragHops", 2.5).is_err_and(out("dragHops")));
+        assert!(tuning.set("dragHops", 0.0).is_err_and(out("dragHops")));
+        assert!(tuning.set("pivots", f64::NAN).is_err_and(out("pivots")));
+        assert!(tuning.set("nope", 1.0).is_err_and(out("tuning")));
+        // A value set on the struct is checked at create
+        let options = LayoutOptions {
+            tuning: Tuning {
+                drag_cap: 0,
+                ..Tuning::default()
+            },
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let input = GraphInput::new(3, vec![[0, 1], [1, 2]]);
+        assert!(create_layout(&input, &options).is_err_and(out("dragCap")));
+        // Every key's default is in its range
+        assert_eq!(Tuning::default().check(), Ok(()));
     }
 
     #[test]

@@ -295,7 +295,10 @@ fn start<const D: usize>(
                 }
             },
             unit: CLASSIC_UNIT,
-            space: Space::default(),
+            space: Space {
+                room_step: options.tuning.room_step,
+                ..Space::default()
+            },
             budget: options.budget,
         },
         Preset::Multilevel => Plan {
@@ -309,7 +312,10 @@ fn start<const D: usize>(
                 work: None,
             },
             unit: MULTILEVEL_UNIT,
-            space: Space::default(),
+            space: Space {
+                room_step: options.tuning.room_step,
+                ..Space::default()
+            },
             budget: options.budget,
         },
         _ => {
@@ -333,6 +339,7 @@ fn start<const D: usize>(
                     .sqrt()
             }),
             result_budget: options.result_budget,
+            tuning: options.tuning,
             frame: options.frame.map(|frame| frame.map(f64::from)),
             push_cap: options.push_cap.map(f64::from),
             measures: options.measures.unwrap_or(options.frame.is_none()),

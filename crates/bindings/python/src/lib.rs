@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use layout::{
     Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
-    Measures, Preset, Start, Switch, Term, WorkBudget,
+    Measures, Preset, Start, Switch, TUNING, Term, Tuning, WorkBudget,
 };
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
@@ -69,6 +69,54 @@ fn terms(by_name: Option<BTreeMap<String, f32>>) -> PyResult<Vec<(Term, f32)>> {
         .into_iter()
         .map(|(name, value)| Ok((name.parse::<Term>().map_err(to_py)?, value)))
         .collect()
+}
+
+/// A tuning key's snake_case name (`drag_hops`) as the table spells it (`dragHops`), and back.
+fn camel(name: &str) -> String {
+    let mut parts = name.split('_');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
+fn snake(name: &str) -> String {
+    name.chars()
+        .flat_map(|c| {
+            let lower = c.to_ascii_lowercase();
+            (c != lower).then_some('_').into_iter().chain([lower])
+        })
+        .collect()
+}
+
+/// The tuning from a dict of snake_case key names to numbers; `None` is today's values.
+fn tuning_of(by_name: Option<BTreeMap<String, f64>>) -> PyResult<Tuning> {
+    let mut tuning = Tuning::default();
+    for (name, value) in by_name.unwrap_or_default() {
+        let key = camel(&name);
+        // The table's names are camelCase; Python reports the snake_case name it was given
+        tuning.set(&key, value).map_err(|error| {
+            let mut fields = error.fields();
+            for (field, text) in &mut fields {
+                if let ("option", Field::Text(option)) = (*field, text)
+                    && *option == key
+                {
+                    option.clone_from(&name);
+                }
+            }
+            coded(
+                PyValueError::new_err(error.to_string().replace(&key, &name)),
+                error.code(),
+                &fields,
+            )
+        })?;
+    }
+    Ok(tuning)
 }
 
 /// `None` (the preset's), `"preset"`, `"auto"`, `"spectral"`, `"planar"`, `"pivot"`, or a list of `(x, y)`.
@@ -197,7 +245,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
     equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
     edge_weights = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
-    gravity_grows = None, pack = Some(1.0), theta = None,
+    gravity_grows = None, pack = Some(1.0), theta = None, tuning = None, restarts = None,
     on_progress = None
 ))]
 #[allow(
@@ -270,6 +318,8 @@ fn layout_graph<'py>(
     gravity_grows: Option<bool>,
     pack: Option<f64>,
     theta: Option<f64>,
+    tuning: Option<BTreeMap<String, f64>>,
+    restarts: Option<u32>,
     on_progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let types = types.unwrap_or_default();
@@ -308,6 +358,8 @@ fn layout_graph<'py>(
         edge_weight_power: edge_weight_power.unwrap_or(defaults.edge_weight_power),
         pack,
         theta: theta.unwrap_or(defaults.theta),
+        tuning: tuning_of(tuning)?,
+        restarts: restarts.unwrap_or(defaults.restarts),
         previous: previous.map(|p| p.into_iter().flat_map(|(x, y)| [x, y]).collect()),
         pinned,
         anchor,
@@ -534,6 +586,23 @@ fn layout_graph<'py>(
     goals.set_item("fixed", &result.chosen.goals.fixed)?;
     goals.set_item("ignored", &result.chosen.goals.ignored)?;
     chosen.set_item("goals", goals)?;
+    // Only on runs that set them, as in the WASM build
+    let default = Tuning::default();
+    let tuned = PyDict::new(py);
+    for (i, key) in TUNING.iter().enumerate() {
+        if options.tuning.get(i) != default.get(i) {
+            tuned.set_item(snake(key.0), options.tuning.get(i))?;
+        }
+    }
+    if !tuned.is_empty() {
+        chosen.set_item("tuning", tuned)?;
+    }
+    if let Some([runs, kept]) = result.chosen.restarts {
+        let restarts = PyDict::new(py);
+        restarts.set_item("runs", runs)?;
+        restarts.set_item("kept", kept)?;
+        chosen.set_item("restarts", restarts)?;
+    }
     out.set_item("chosen", chosen)?;
     out.set_item("drawn_reason", result.drawn_reason)?;
     out.set_item("measures", measures_dict(py, &result.measures)?)?;

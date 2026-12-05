@@ -502,7 +502,7 @@ fn visible(
         &hidden_edge,
         options.derived_cap,
     );
-    let boxes = kosmeo_core::boxes::Boxes::new(input);
+    let boxes = kosmeo_core::boxes::Boxes::new(input, &options.tuning);
     let mut run = HideRun {
         inner,
         scoring: None,
@@ -554,7 +554,7 @@ impl Still {
             positions,
             dims: options.dimensions.count(),
             graph: Graph::new(part),
-            boxes: kosmeo_core::boxes::Boxes::new(part),
+            boxes: kosmeo_core::boxes::Boxes::new(part, &options.tuning),
             edge_length: f64::from(options.edge_length),
             result_budget: options.result_budget,
             measures: options.measures.unwrap_or(options.frame.is_none()),
@@ -598,6 +598,7 @@ impl Engine for Still {
                 &self.graph,
                 &pairs,
                 &self.boxes.radius,
+                [self.boxes.clearance, self.boxes.edge_gap],
                 self.edge_length,
                 &mut budget,
             )

@@ -224,7 +224,7 @@ fn finish(label: String, input: GraphInput, previous: Vec<f32>) -> Case {
     let options = new_options(&previous);
     let graph = Graph::new(&input);
     let warm = Warm::from_options(&options, n).unwrap().unwrap();
-    let radius = Boxes::new(&input).radius;
+    let radius = Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT).radius;
     let length = warm.length(&graph).unwrap();
     let seeds = warm.start(&graph, &radius, length);
     let origin = warm.origins(&graph, &seeds);

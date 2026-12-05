@@ -145,6 +145,47 @@ What each layout does with each goal, from `presetDials` (honoured: applied as a
 
 Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_power`, `cluster_separation`, `gravity`, `pack`, `theta`).
 
+## Tuning
+
+`tuning` sets the engine constants that shape the output, one object of key names to numbers (`{ dragHops: 2 }` in JS, `{"drag_hops": 2}` in Python, the `Tuning` struct in Rust); a key left out keeps its default. A key not in the table, or a value outside its range, is `OptionOutOfRange` (option `tuning` for the key, else the key's name). `chosen.tuning` reports the keys set away from their default, and is absent when none is, so a run at the defaults gives the same bytes as before.
+
+| Key (JS / Python) | Default | Range | What it sets |
+|---|---|---|---|
+| `placeReach` / `place_reach` | 2 | 0 to 100 | `place: "new"`: how far a new node may end from its origin, in edge lengths |
+| `dragHops` / `drag_hops` | 3 | whole, 1 to 10 | A drag after done: the hops around the dragged node that relax |
+| `dragRegion` / `drag_region` | 1,000 | whole, 1 to 1,000,000 | A drag after done: the most nodes that relax, in whole rings past the first |
+| `dragCap` / `drag_cap` | 100 | whole, 1 to 100,000 | A drag after done: the most iterations a drag or an unpin reopens |
+| `pivots` / `pivots` | 50 | whole, 1 to 1,000 | The energy engine from `exactBelow` nodes: the pivots the stress pairs are measured from |
+| `seedGap` / `seed_gap` | 2.5 | 0.01 to 100 | `place: "new"`: the gap between the rings new nodes are seeded on around a node, in its sizes |
+| `firstRing` / `first_ring` | 4 | 0 to 100 | `place: "new"`: the first seed ring's radius, in the node's sizes |
+| `beside` / `beside` | 0.5 | 0 to 100 | `place: "new"`: how far apart new nodes with no placed neighbour are seeded, in edge lengths |
+| `shrink` / `shrink` | 0.75 | 0.1 to 0.99 | The force engine: coarsening stops at a level that keeps more than this share of the nodes |
+| `roomStep` / `room_step` | 1.1 | 1.01 to 10 | The force engine: the factor the room grows by while its nodes overlap |
+| `outlierShare` / `outlier_share` | 0.01 | 0 to 0.5 | The share of nodes that may lie beyond the circle a frame's fit is set by |
+| `outlierMargin` / `outlier_margin` | 0.1 | 0 to 10 | How far past that circle, as a share of its radius, an outlier is pulled in to |
+| `frameStretch` / `frame_stretch` | 1.09 | 1 to 10 | With a frame: the most a layout is stretched along an axis towards the frame's aspect |
+| `areaRange` / `area_range` | 3.6 | 1 to 100 | The energy engine: the area at compactness 0 over the area at 1 |
+| `floorPhase` / `floor_phase` | 0.3 | 0.01 to 1 | The energy engine: the floor phase's share of the moves |
+| `onePhase` / `one_phase` | 0.6 | 0.01 to 1 | The energy engine: the moves of a run in one phase, as a share of the schedule |
+| `floorStep` / `floor_step` | 1.1 | 1.01 to 10 | The energy engine: the factor the size floor grows by while nodes overlap |
+| `startScale` / `start_scale` | 0.6 | 0.01 to 10 | The energy engine: the start drawn in about its centre by this factor before the run |
+| `moveReach` / `move_reach` | 1.6 | 0 to 100 | The energy engine: a move's reach at the start, in the layout's units, falling to 0.07 at the end |
+| `rounds` / `rounds` | 8 | whole, 1 to 1,000 | The energy engine: the rounds a phase checks its area in |
+| `deltaNode` / `delta_node` | 0.4 | 0 to 10 | The energy engine: the clearance the node term keeps between node boxes, in edge lengths |
+| `deltaNodeEdge` / `delta_node_edge` | 0.3 | 0 to 10 | The energy engine: the clearance between a node and an edge, in edge lengths |
+| `deltaEdgeEdge` / `delta_edge_edge` | 0.15 | 0 to 10 | The energy engine: the clearance between two edges, in edge lengths |
+| `deltaLabel` / `delta_label` | 0.12 | 0 to 10 | The energy engine: the clearance between a caption and an edge, in edge lengths |
+| `exactCap` / `exact_cap` | 5,000 | whole, 1 to 20,000 | The energy engine: the most nodes `exactBelow` keeps every pair for |
+| `autoBand` / `auto_band` | 50 | whole, 0 to 20,000 | `start: "auto"`: from this many nodes the energy engine starts from `classic`'s result |
+| `ballWeight` / `ball_weight` | 1,000 | 0 to 1,000,000,000 | 3D energy layouts: the ball term's weight |
+| `minAngle` / `min_angle` | 25 | 1 to 90 | The energy engine's `angle` term: the smallest angle between edges at a node, in degrees |
+| `edgeClearance` / `edge_clearance` | 3 | 0 to 100 | How far an edge passes clear of a node's circle, in drawn units, measured and projected |
+| `edgeEdgeGap` / `edge_edge_gap` | 4 | 0 to 100 | How close two edges may come before the measure counts them, in drawn units |
+| `defaultRadius` / `default_radius` | 7 | 0.1 to 1,000 | The radius of a node without a size, in drawn units |
+| `captionGap` / `caption_gap` | 9 | 0 to 1,000 | How far right of a node's centre its caption starts, in drawn units |
+
+`restarts` (the energy presets in 2D and 3D, 1 to 100, default 1) runs the layout from `seed`, `seed + 1` and so on, one after the other, and keeps the run of lowest energy (the sum of every node's local energy where it ends; the first of equals). Frames show the run in progress, `progress().fraction` counts every run, and `chosen.restarts` reports `{ runs, kept }`, `kept` counted from 0 (absent for one run). The other layouts, an energy preset drawn by `classic`, `hide` and the built `focus` and `grouped` refuse more than 1 with `Unsupported`.
+
 ## WASM package
 
 `new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. `run.canDrag`, `run.drag(node, x, y)` and `run.release(node, unpin?)` drag a node live (see [Live drag](#live-drag)). An `Options` takes no other keys: setting an unknown one throws a `TypeError` in strict-mode code (every ES module), and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).

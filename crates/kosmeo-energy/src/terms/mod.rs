@@ -16,10 +16,10 @@ pub mod stress;
 pub mod sums;
 
 /// The clearances, in edge lengths: node boxes, a node to an edge, two edges, an edge to a caption.
-pub const DELTA_NODE: f64 = 0.4;
+pub const DELTA_NODE: f64 = kosmeo_core::options::Tuning::DEFAULT.delta_node;
 /// See [`DELTA_NODE`].
-pub const DELTA_NODE_EDGE: f64 = 0.3;
+pub const DELTA_NODE_EDGE: f64 = kosmeo_core::options::Tuning::DEFAULT.delta_node_edge;
 /// See [`DELTA_NODE`].
-pub const DELTA_EDGE_EDGE: f64 = 0.15;
+pub const DELTA_EDGE_EDGE: f64 = kosmeo_core::options::Tuning::DEFAULT.delta_edge_edge;
 /// See [`DELTA_NODE`].
-pub const DELTA_LABEL: f64 = 0.12;
+pub const DELTA_LABEL: f64 = kosmeo_core::options::Tuning::DEFAULT.delta_label;

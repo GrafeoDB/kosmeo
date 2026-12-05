@@ -41,7 +41,7 @@ pub(crate) fn create(
             range: "a node index below the node count",
         });
     }
-    let boxes = Boxes::new(input);
+    let boxes = Boxes::new(input, &options.tuning);
     let radius = &boxes.radius;
     let length = f64::from(options.edge_length);
     let measured = options.measures.unwrap_or(true);
@@ -50,7 +50,15 @@ pub(crate) fn create(
         if options.dimensions == Dimensions::Three {
             let Placed { p, at } = place(&graph, options, settings.on_ring, radius, length);
             let m = if measured {
-                measure3::measure(&p, &graph, &Pairs::of(&graph), radius, length, &mut budget)
+                measure3::measure(
+                    &p,
+                    &graph,
+                    &Pairs::of(&graph),
+                    radius,
+                    [boxes.clearance, boxes.edge_gap],
+                    length,
+                    &mut budget,
+                )
             } else {
                 Measures::default()
             };
@@ -302,7 +310,7 @@ mod tests {
     fn every_node_is_on_its_shell_and_the_focus_at_the_origin() {
         let input = graph();
         let g = Graph::new(&input);
-        let radius = Boxes::new(&input).radius;
+        let radius = Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT).radius;
         for by in [FocusRings::Hops, FocusRings::Degree, FocusRings::PageRank] {
             let options = orbit(by);
             let length = f64::from(options.edge_length);

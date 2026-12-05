@@ -1,15 +1,14 @@
-//! `angle` and `fan`: edges at a node at least 25 degrees apart, and spread evenly.
+//! `angle` and `fan`: edges at a node at least `min_angle` (25) degrees apart, and spread evenly.
 
 use kosmeo_core::geometry::phi;
 use kosmeo_core::math;
 
 use crate::scene::Scene;
 
-/// The least angle between two edges at a node.
-const ALPHA: f64 = 25.0 * std::f64::consts::PI / 180.0;
-
-/// At node `u`: the gaps between its edges' directions against `ALPHA`, and against an even spread.
+/// At node `u`: the gaps between its edges' directions against the least angle (`tuning.min_angle`), and against an
+/// even spread.
 pub fn at_node(scene: &Scene, u: usize) -> [f64; 2] {
+    let alpha = scene.prepared.tuning.min_angle * std::f64::consts::PI / 180.0;
     let around = scene.prepared.graph.neighbours(u);
     if around.len() < 2 {
         return [0.0; 2];
@@ -32,7 +31,7 @@ pub fn at_node(scene: &Scene, u: usize) -> [f64; 2] {
         .map(|pair| pair[1] - pair[0])
         .chain([wrap])
         .fold([0.0; 2], |[angle, fan], gap| {
-            [angle + phi(gap, ALPHA), fan + phi(gap, even)]
+            [angle + phi(gap, alpha), fan + phi(gap, even)]
         })
 }
 

@@ -8,7 +8,6 @@ use crate::graph::Graph;
 use crate::grid::{Grid, Rect, segment_rect};
 use crate::grid3::{Grid3, point_segment, segment_segment};
 use crate::math;
-use crate::measure::{EDGE_CLEARANCE, EDGE_EDGE_GAP};
 use crate::output::Measures;
 use crate::pairs::Pairs;
 
@@ -320,7 +319,8 @@ pub fn clutter(
 }
 
 /// Measures a 3D layout at `p`: the view crossings, their separation in depth and the thickness, sphere overlaps (in
-/// `node_overlaps`), the clutter in space at the plane measures' gaps (`node_edge`, `edge_edge`, see [`clutter`]),
+/// `node_overlaps`), the clutter in space at `gaps`, the plane measures' edge clearance and edge gap (`node_edge`,
+/// `edge_edge`, see [`clutter`]),
 /// stress and the edge lengths as the plane measures take them (lengths in units of `edge_length`). The plane-only
 /// measures (crossings, angles, areas, captions) stay at their empty values: no edges cross in space. Spends `budget` on the overlaps and the view; once it runs out the view's counts are extrapolated
 /// from the share of edge pairs covered and [`Measures::partial`] is set.
@@ -329,6 +329,7 @@ pub fn measure(
     graph: &Graph,
     pairs: &Pairs,
     radius: &[f64],
+    gaps: [f64; 2],
     edge_length: f64,
     budget: &mut Budget,
 ) -> Measures {
@@ -346,13 +347,7 @@ pub fn measure(
         u32::try_from(sphere_overlaps(p, radius, &mut overlaps).len()).unwrap_or(u32::MAX);
     budget.reclaim(&overlaps);
     let mut near = budget.split(0.5);
-    [m.node_edge, m.edge_edge] = clutter(
-        p,
-        &edges,
-        radius,
-        [EDGE_CLEARANCE, EDGE_EDGE_GAP],
-        &mut near,
-    );
+    [m.node_edge, m.edge_edge] = clutter(p, &edges, radius, gaps, &mut near);
     budget.reclaim(&near);
     let (crossings, separated, done) = view(p, &edges, radius, budget);
     let covered = if done < edges.len() {
@@ -573,6 +568,10 @@ mod tests {
             &graph,
             &Pairs::of(&graph),
             &[0.1; 5],
+            [
+                crate::measure::EDGE_CLEARANCE,
+                crate::measure::EDGE_EDGE_GAP,
+            ],
             1.0,
             &mut Budget::unlimited(),
         );

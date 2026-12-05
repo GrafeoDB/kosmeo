@@ -89,7 +89,7 @@ pub(crate) fn create(
             2
         },
         shape: options.shape,
-        boxes: Boxes::new(input),
+        boxes: Boxes::new(input, &options.tuning),
         graph,
         groups,
         members,
@@ -328,6 +328,7 @@ impl Engine for Islands {
                     &self.graph,
                     &pairs,
                     &self.boxes.radius,
+                    [self.boxes.clearance, self.boxes.edge_gap],
                     self.edge_length,
                     &mut budget,
                 )
@@ -443,7 +444,7 @@ mod tests {
             .collect();
         let of = result.group.as_ref().expect("islands reports groups");
         let count = result.chosen.groups.expect("islands reports a count") as usize;
-        let radius = Boxes::new(input).radius;
+        let radius = Boxes::new(input, &kosmeo_core::options::Tuning::DEFAULT).radius;
         let mut centre = vec![[0.0; 3]; count];
         let mut size = vec![0.0; count];
         for (v, &g) in of.iter().enumerate() {

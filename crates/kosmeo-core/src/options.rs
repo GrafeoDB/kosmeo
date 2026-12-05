@@ -824,6 +824,12 @@ pub struct LayoutOptions {
     /// any `step(n)` (no clock; the same work every run). When it runs out, the projection stops where it is and the
     /// measures are marked partial.
     pub result_budget: u64,
+    /// The engine constants that shape the output, each at today's value unless set (`tuning` in the bindings, an object
+    /// of [`TUNING`] names to numbers).
+    pub tuning: Tuning,
+    /// The energy presets: runs from `seed` to `seed + restarts - 1`, the one of lowest energy kept and reported in
+    /// `chosen.restarts`; 1 (the default) is one run. A whole number from 1 to 100.
+    pub restarts: u32,
 }
 
 impl Default for LayoutOptions {
@@ -886,6 +892,277 @@ impl Default for LayoutOptions {
             push_cap: None,
             measures: None,
             result_budget: crate::budget::RESULT_BUDGET,
+            tuning: Tuning::DEFAULT,
+            restarts: 1,
+        }
+    }
+}
+
+/// `place: "new"`: how far a new node may end from its origin, in edge lengths.
+pub const PLACE_REACH: f64 = 2.0;
+/// A drag after done: the hops around the dragged node that relax.
+pub const DRAG_HOPS: u32 = 3;
+/// A drag after done: the most nodes that relax, in whole rings past the first.
+pub const DRAG_REGION: u32 = 1_000;
+/// A drag after done: the most iterations a drag or an unpin reopens.
+pub const DRAG_CAP: u32 = 100;
+
+/// The engine constants that shape the output, each at today's value unless set (`tuning` in the bindings, an object
+/// of [`TUNING`] names to numbers).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tuning {
+    /// `place: "new"`: how far a new node may end from its origin, in edge lengths.
+    pub place_reach: f64,
+    /// A drag after done: the hops around the dragged node that relax.
+    pub drag_hops: u32,
+    /// A drag after done: the most nodes that relax, in whole rings past the first.
+    pub drag_region: u32,
+    /// A drag after done: the most iterations a drag or an unpin reopens.
+    pub drag_cap: u32,
+    /// The energy engine from `exact_below` nodes: the pivots the stress pairs are measured from.
+    pub pivots: u32,
+    /// `place: "new"`: the gap between the rings new nodes are seeded on around a node, in its sizes.
+    pub seed_gap: f64,
+    /// `place: "new"`: the first seed ring's radius, in the node's sizes.
+    pub first_ring: f64,
+    /// `place: "new"`: how far apart new nodes with no placed neighbour are seeded, in edge lengths.
+    pub beside: f64,
+    /// The force engine: coarsening stops at a level that keeps more than this share of the nodes.
+    pub shrink: f64,
+    /// The force engine: the factor the room grows by while its nodes overlap.
+    pub room_step: f64,
+    /// The share of nodes that may lie beyond the circle a frame's fit is set by.
+    pub outlier_share: f64,
+    /// How far past that circle, as a share of its radius, an outlier is pulled in to.
+    pub outlier_margin: f64,
+    /// With a frame: the most a layout is stretched along an axis towards the frame's aspect.
+    pub frame_stretch: f64,
+    /// The energy engine: the area at compactness 0 over the area at 1.
+    pub area_range: f64,
+    /// The energy engine: the floor phase's share of the moves.
+    pub floor_phase: f64,
+    /// The energy engine: the moves of a run in one phase, as a share of the schedule.
+    pub one_phase: f64,
+    /// The energy engine: the factor the size floor grows by while nodes overlap.
+    pub floor_step: f64,
+    /// The energy engine: the start drawn in about its centre by this factor before the run.
+    pub start_scale: f64,
+    /// The energy engine: a move's reach at the start, in the layout's units, falling to 0.07 at the end.
+    pub move_reach: f64,
+    /// The energy engine: the rounds a phase checks its area in.
+    pub rounds: u32,
+    /// The energy engine: the clearance the node term keeps between node boxes, in edge lengths.
+    pub delta_node: f64,
+    /// The energy engine: the clearance between a node and an edge, in edge lengths.
+    pub delta_node_edge: f64,
+    /// The energy engine: the clearance between two edges, in edge lengths.
+    pub delta_edge_edge: f64,
+    /// The energy engine: the clearance between a caption and an edge, in edge lengths.
+    pub delta_label: f64,
+    /// The energy engine: the most nodes `exact_below` keeps every pair for.
+    pub exact_cap: u32,
+    /// `start: "auto"`: from this many nodes the energy engine starts from `classic`'s result.
+    pub auto_band: u32,
+    /// 3D energy layouts: the ball term's weight.
+    pub ball_weight: f64,
+    /// The energy engine's `angle` term: the smallest angle between edges at a node, in degrees.
+    pub min_angle: f64,
+    /// How far an edge passes clear of a node's circle, in drawn units, measured and projected.
+    pub edge_clearance: f64,
+    /// How close two edges may come before the measure counts them, in drawn units.
+    pub edge_edge_gap: f64,
+    /// The radius of a node without a size, in drawn units.
+    pub default_radius: f64,
+    /// How far right of a node's centre its caption starts, in drawn units.
+    pub caption_gap: f64,
+}
+
+impl Tuning {
+    /// Every key at today's value.
+    pub const DEFAULT: Self = Self {
+        place_reach: PLACE_REACH,
+        drag_hops: DRAG_HOPS,
+        drag_region: DRAG_REGION,
+        drag_cap: DRAG_CAP,
+        pivots: crate::pairs::PIVOTS_KEY,
+        seed_gap: crate::warm::SEED_GAP,
+        first_ring: crate::warm::FIRST_RING,
+        beside: crate::warm::BESIDE,
+        shrink: 0.75,
+        room_step: 1.1,
+        outlier_share: crate::project::OUTLIER_SHARE,
+        outlier_margin: crate::project::OUTLIER_MARGIN,
+        frame_stretch: crate::project::FRAME_STRETCH,
+        area_range: 3.6,
+        floor_phase: 0.3,
+        one_phase: 0.6,
+        floor_step: 1.1,
+        start_scale: 0.6,
+        move_reach: 1.6,
+        rounds: 8,
+        delta_node: 0.4,
+        delta_node_edge: 0.3,
+        delta_edge_edge: 0.15,
+        delta_label: 0.12,
+        exact_cap: crate::pairs::EXACT_CAP,
+        auto_band: 50,
+        ball_weight: 1_000.0,
+        min_angle: 25.0,
+        edge_clearance: crate::measure::EDGE_CLEARANCE,
+        edge_edge_gap: crate::measure::EDGE_EDGE_GAP,
+        default_radius: crate::boxes::DEFAULT_RADIUS,
+        caption_gap: crate::boxes::CAPTION_GAP,
+    };
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// The tuning keys, in [`Tuning`]'s order: name, lowest and highest value. The counts take whole numbers only.
+pub const TUNING: [(&str, f64, f64); 32] = [
+    ("placeReach", 0.0, 100.0),
+    ("dragHops", 1.0, 10.0),
+    ("dragRegion", 1.0, 1e6),
+    ("dragCap", 1.0, 1e5),
+    ("pivots", 1.0, 1000.0),
+    ("seedGap", 0.01, 100.0),
+    ("firstRing", 0.0, 100.0),
+    ("beside", 0.0, 100.0),
+    ("shrink", 0.1, 0.99),
+    ("roomStep", 1.01, 10.0),
+    ("outlierShare", 0.0, 0.5),
+    ("outlierMargin", 0.0, 10.0),
+    ("frameStretch", 1.0, 10.0),
+    ("areaRange", 1.0, 100.0),
+    ("floorPhase", 0.01, 1.0),
+    ("onePhase", 0.01, 1.0),
+    ("floorStep", 1.01, 10.0),
+    ("startScale", 0.01, 10.0),
+    ("moveReach", 0.0, 100.0),
+    ("rounds", 1.0, 1000.0),
+    ("deltaNode", 0.0, 10.0),
+    ("deltaNodeEdge", 0.0, 10.0),
+    ("deltaEdgeEdge", 0.0, 10.0),
+    ("deltaLabel", 0.0, 10.0),
+    ("exactCap", 1.0, 20000.0),
+    ("autoBand", 0.0, 20000.0),
+    ("ballWeight", 0.0, 1e9),
+    ("minAngle", 1.0, 90.0),
+    ("edgeClearance", 0.0, 100.0),
+    ("edgeEdgeGap", 0.0, 100.0),
+    ("defaultRadius", 0.1, 1000.0),
+    ("captionGap", 0.0, 1000.0),
+];
+
+/// A key's field, a number or a count.
+enum Slot<'a> {
+    Number(&'a mut f64),
+    Whole(&'a mut u32),
+}
+
+impl Tuning {
+    fn slot(&mut self, i: usize) -> Slot<'_> {
+        match i {
+            0 => Slot::Number(&mut self.place_reach),
+            1 => Slot::Whole(&mut self.drag_hops),
+            2 => Slot::Whole(&mut self.drag_region),
+            3 => Slot::Whole(&mut self.drag_cap),
+            4 => Slot::Whole(&mut self.pivots),
+            5 => Slot::Number(&mut self.seed_gap),
+            6 => Slot::Number(&mut self.first_ring),
+            7 => Slot::Number(&mut self.beside),
+            8 => Slot::Number(&mut self.shrink),
+            9 => Slot::Number(&mut self.room_step),
+            10 => Slot::Number(&mut self.outlier_share),
+            11 => Slot::Number(&mut self.outlier_margin),
+            12 => Slot::Number(&mut self.frame_stretch),
+            13 => Slot::Number(&mut self.area_range),
+            14 => Slot::Number(&mut self.floor_phase),
+            15 => Slot::Number(&mut self.one_phase),
+            16 => Slot::Number(&mut self.floor_step),
+            17 => Slot::Number(&mut self.start_scale),
+            18 => Slot::Number(&mut self.move_reach),
+            19 => Slot::Whole(&mut self.rounds),
+            20 => Slot::Number(&mut self.delta_node),
+            21 => Slot::Number(&mut self.delta_node_edge),
+            22 => Slot::Number(&mut self.delta_edge_edge),
+            23 => Slot::Number(&mut self.delta_label),
+            24 => Slot::Whole(&mut self.exact_cap),
+            25 => Slot::Whole(&mut self.auto_band),
+            26 => Slot::Number(&mut self.ball_weight),
+            27 => Slot::Number(&mut self.min_angle),
+            28 => Slot::Number(&mut self.edge_clearance),
+            29 => Slot::Number(&mut self.edge_edge_gap),
+            30 => Slot::Number(&mut self.default_radius),
+            _ => Slot::Number(&mut self.caption_gap),
+        }
+    }
+
+    /// Key `i`'s value.
+    pub fn get(&self, i: usize) -> f64 {
+        let mut copy = *self;
+        match copy.slot(i) {
+            Slot::Number(value) => *value,
+            Slot::Whole(value) => f64::from(*value),
+        }
+    }
+
+    /// Sets the key named `name` (a [`TUNING`] name) to `value`.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::OptionOutOfRange`]: `tuning` for a name not in [`TUNING`], the key's name for a value outside
+    /// its range.
+    pub fn set(&mut self, name: &str, value: f64) -> Result<()> {
+        let i =
+            TUNING
+                .iter()
+                .position(|key| key.0 == name)
+                .ok_or(LayoutError::OptionOutOfRange {
+                    option: "tuning",
+                    value,
+                    range: "a key of the tuning table",
+                })?;
+        self.check_key(i, value)?;
+        match self.slot(i) {
+            Slot::Number(field) => *field = value,
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a whole number in range, checked above"
+            )]
+            Slot::Whole(field) => *field = value as u32,
+        }
+        Ok(())
+    }
+
+    /// Checks every key against its range (for values set on the struct).
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::OptionOutOfRange`] with the key's name for the first value outside its range.
+    pub fn check(&self) -> Result<()> {
+        (0..TUNING.len()).try_for_each(|i| self.check_key(i, self.get(i)))
+    }
+
+    fn check_key(&self, i: usize, value: f64) -> Result<()> {
+        let (option, low, high) = TUNING[i];
+        let mut copy = *self;
+        let whole = matches!(copy.slot(i), Slot::Whole(_));
+        if (low..=high).contains(&value) && (!whole || value.fract() == 0.0) {
+            Ok(())
+        } else {
+            let kind = if whole { "a whole number" } else { "a number" };
+            // Built only for a refused value; the error's text is static, so the few bytes are leaked
+            let range = format!("{kind} from {low} to {high}").leak();
+            Err(LayoutError::OptionOutOfRange {
+                option,
+                value,
+                range,
+            })
         }
     }
 }
@@ -946,6 +1223,14 @@ impl LayoutOptions {
                 range,
             })
         };
+        self.tuning.check()?;
+        if !(1..=100).contains(&self.restarts) {
+            return refuse(
+                "restarts",
+                f64::from(self.restarts),
+                "a whole number from 1 to 100",
+            );
+        }
         if self.budget == WorkBudget::Units(0) {
             return refuse(
                 "budget",

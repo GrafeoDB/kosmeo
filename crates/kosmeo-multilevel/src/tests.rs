@@ -71,7 +71,10 @@ fn stepping_in_pieces_equals_one_run() {
 #[test]
 fn positions_are_finite_and_clear_of_each_other_after_the_projection() {
     let input = ringed(60);
-    let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+    let (graph, boxes) = (
+        Graph::new(&input),
+        Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+    );
     for preset in PRESETS {
         let result = run(&input, &LayoutOptions::preset(preset));
         assert!(result.positions.iter().all(|x| x.is_finite()), "{preset:?}");
@@ -111,7 +114,10 @@ fn disconnected_graphs_and_isolated_nodes_lay_out() {
     let mut edges: Vec<[u32; 2]> = (0..30).map(|v| [v, (v + 1) % 30]).collect();
     edges.extend((30..70).map(|v| [v, if v == 69 { 30 } else { v + 1 }]));
     let input = GraphInput::new(75, edges);
-    let (graph, boxes) = (Graph::new(&input), Boxes::new(&input));
+    let (graph, boxes) = (
+        Graph::new(&input),
+        Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+    );
     for preset in PRESETS {
         let result = run(&input, &LayoutOptions::preset(preset));
         let p = points(&result);
@@ -397,7 +403,10 @@ fn a_frame_clears_the_box_overlaps_as_drawn() {
         size: Some(vec![7.0; 300]),
         ..GraphInput::new(300, kosmeo_test_graphs::clustered(300, 1_200).edges)
     };
-    let (graph, pixels) = (Graph::new(&input), Boxes::new(&input));
+    let (graph, pixels) = (
+        Graph::new(&input),
+        Boxes::new(&input, &kosmeo_core::options::Tuning::DEFAULT),
+    );
     let frame = [640.0_f32, 400.0];
     let as_drawn = |options: &LayoutOptions| {
         let p = points(&run(&input, options));
@@ -661,7 +670,10 @@ fn place_new_separates_the_new_nodes_without_spending_on_the_kept_ones_overlaps(
     let mut p: Vec<Point> = vec![[0.0, 0.0]; kept];
     p.extend(std::iter::repeat_n([1_000.0, 0.0], 10));
     let old: Vec<bool> = (0..p.len()).map(|v| v < kept).collect();
-    let boxes = Boxes::new(&GraphInput::new(n, Vec::new()));
+    let boxes = Boxes::new(
+        &GraphInput::new(n, Vec::new()),
+        &kosmeo_core::options::Tuning::DEFAULT,
+    );
     let clashes = |p: &[Point]| {
         let mut count = 0;
         for v in kept..p.len() {

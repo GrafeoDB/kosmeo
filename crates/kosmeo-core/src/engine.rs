@@ -92,6 +92,12 @@ pub trait Engine {
     fn release(&mut self, _node: u32, _unpin: bool) -> Result<()> {
         Err(DRAG_UNSUPPORTED)
     }
+
+    /// The energy engine: the total of every node's local energy where the run stands, which `restarts` compares;
+    /// `None` on the other engines.
+    fn energy(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// The refusal of an engine that doesn't drag; the facade names the layout.

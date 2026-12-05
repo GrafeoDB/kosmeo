@@ -114,7 +114,7 @@ fn narrow(value: f64) -> f32 {
 impl Placed {
     fn new(input: &GraphInput, options: &LayoutOptions) -> Self {
         let graph = Graph::new(input);
-        let boxes = Boxes::new(input);
+        let boxes = Boxes::new(input, &options.tuning);
         let n = graph.node_count();
         let unit = f64::from(options.edge_length);
         let length = pitch(&boxes.radius, unit, options.compactness);
@@ -1297,6 +1297,7 @@ impl Engine for Placed {
                 &self.graph,
                 &Pairs::of(&self.graph),
                 &self.boxes.radius,
+                [self.boxes.clearance, self.boxes.edge_gap],
                 self.edge_length,
                 &mut Budget::new(self.result_budget),
             )

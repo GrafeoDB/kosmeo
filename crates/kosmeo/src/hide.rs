@@ -1726,7 +1726,7 @@ mod tests {
         ));
     }
 
-    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
+    #[cfg(all(feature = "multilevel", feature = "layered"))]
     #[test]
     fn the_runs_of_one_call_share_its_budget_and_report_their_sum() {
         let input = typed();

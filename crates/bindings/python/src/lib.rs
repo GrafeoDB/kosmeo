@@ -95,10 +95,20 @@ fn snake(name: &str) -> String {
 }
 
 /// The tuning from a dict of snake_case key names to numbers; `None` is today's values.
-fn tuning_of(by_name: Option<BTreeMap<String, f64>>) -> PyResult<Tuning> {
+fn tuning_of(by_name: Option<BTreeMap<String, Bound<'_, PyAny>>>) -> PyResult<Tuning> {
     let mut tuning = Tuning::default();
     for (name, value) in by_name.unwrap_or_default() {
-        let key = camel(&name);
+        // A bool would extract as 0 or 1
+        let value = match value.extract::<f64>() {
+            Ok(number) if !value.is_instance_of::<PyBool>() => number,
+            _ => return Err(invalid(&name, format!("tuning {name:?} is a number"))),
+        };
+        // Only the exact snake_case of a key: `drag__hops` would camel to `dragHops` too, so it stays unknown
+        let key = if snake(&camel(&name)) == name {
+            camel(&name)
+        } else {
+            name.clone()
+        };
         // The table's names are camelCase; Python reports the snake_case name it was given, and names an unknown key
         // where the core reports only `tuning`
         tuning.set(&key, value).map_err(|error| {
@@ -319,13 +329,27 @@ fn layout_graph<'py>(
     gravity_grows: Option<bool>,
     pack: Option<f64>,
     theta: Option<f64>,
-    tuning: Option<BTreeMap<String, f64>>,
-    restarts: Option<u32>,
+    tuning: Option<BTreeMap<String, Bound<'py, PyAny>>>,
+    restarts: Option<i64>,
     on_progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
+    // A negative count would fail as an uncoded conversion before the core's range check
+    let restarts = restarts
+        .map(|r| {
+            u32::try_from(r).map_err(|_| {
+                #[allow(clippy::cast_precision_loss, reason = "a refused count, reported")]
+                to_py(LayoutError::OptionOutOfRange {
+                    option: "restarts",
+                    value: r as f64,
+                    range: "a whole number from 1 to 100",
+                })
+            })
+        })
+        .transpose()?;
+    // With names, even none, every type index names one of them
+    let listed = types.is_some();
     let types = types.unwrap_or_default();
-    // With names, every type index names one of them
-    if !types.is_empty() {
+    if listed {
         for (option, given) in [("node_types", &node_types), ("edge_types", &edge_types)] {
             if let Some(&t) = given.iter().flatten().find(|&&t| t as usize >= types.len()) {
                 return Err(to_py(LayoutError::OptionOutOfRange {

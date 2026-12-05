@@ -2,6 +2,14 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.2.1] - Unreleased
+
+Release fix: the crates.io job of 0.2.0 stopped at `kosmeo-energy`, so its crates were published by hand. Layouts and APIs are the same as in 0.2.0.
+
+### Fixed
+
+- **Crates publish in dependency order**: the release takes the order from `cargo metadata`, so each crate follows the workspace crates it depends on; CI fails on a wrong order.
+
 ## [0.2.0] - 2026-12-05
 
 Layouts release: `focus`, `grouped` and `springs` lay out, seven layouts gain a 3D form, a node drags live and every engine constant is an option. The energy presets give new positions, so hashes pinned on 0.1.x change; `tight` is gone, `spectral`, `compact` and `smooth` are recipes, and `packComponents` with `packGap` is now `pack`. JS `Options` refuse unknown keys and every refusal happens at create, so a misspelled option now throws.

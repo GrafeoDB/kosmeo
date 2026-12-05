@@ -23,6 +23,7 @@ radial-stacked-146.txt 86a57bda5aca3c87
 classic-hide-auto-300.txt cd4115685da37b71
 classic-hide-warm-300.txt ed3878aacbd6a84d
 tree-hide-still-300.txt ed3878aacbd6a84d
+classic-hide-drag-300.txt 04d33b505a35e127
 kosmeo-planar-gnm-60.txt 6db79a9d9b4c9d83
 compact-planar-gnm-60.txt 8b3a599d71bc1e64
 smooth-planar-gnm-60.txt c8c38cf9825da893

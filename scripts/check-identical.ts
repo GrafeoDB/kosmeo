@@ -4,7 +4,8 @@
 // little-endian bytes) must equal the native one, whatever chunks the run is stepped in: native steps by 1000, and each
 // case here by the next of CHUNKS. Warm cases carry `previous` (f32 bits in hex) and `pinned` sections,
 // and `key=value` options on their index line (JSON objects and comma lists included, for `hide`, `types` and the
-// type arrays). Run: node scripts/check-identical.ts DIR [ENTRY], ENTRY the build
+// type arrays); a `drag=node,x,y` extra is a drag made after create, before the first step, in index-line order.
+// Run: node scripts/check-identical.ts DIR [ENTRY], ENTRY the build
 // to check (the WASM build `crates/bindings/wasm/pkg/kosmeo.js` unless given; `.../pkg/js/index.js` for the
 // plain-JavaScript build, `.../pkg/asset/index.js` for the entry with the module as a file, `.../pkg/energy/kosmeo.js`
 // for an engine entry, which runs only the cases of the presets it draws). The cases run in one
@@ -80,9 +81,14 @@ for (const [index, line] of cases.entries()) {
   if (pinnedText.trim()) options.pinned = new Uint8Array(pinnedText.trim().split(/\s+/).map(Number));
   // `key=value` options: a JSON object (`hide={"node":"B"}`), a comma list (numbers as a typed array, else names),
   // a number, or a string
+  const drags: number[][] = [];
   for (const extra of extras) {
     const at = extra.indexOf("=");
     const [key, value] = [extra.slice(0, at), extra.slice(at + 1)];
+    if (key === "drag") {
+      drags.push(value.split(",").map(Number));
+      continue;
+    }
     const list = value.split(",");
     if (value.startsWith("{")) options[key] = JSON.parse(value);
     else if (list.length > 1)
@@ -96,6 +102,7 @@ for (const [index, line] of cases.entries()) {
     else options[key] = Number.isNaN(Number(value)) ? value : Number(value);
   }
   const run = new Layout(Number(nodes), new Uint32Array(edgeText.trim().split(/\s+/).map(Number)), options);
+  for (const [node, x, y] of drags) run.drag(node, x, y);
   let done = false;
   for (let calls = 0; calls < 10_000_000 && !done; calls++) done = run.step(chunk);
   if (!done) throw new Error(`${file} never finished`);

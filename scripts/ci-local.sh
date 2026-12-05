@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The checks of .github/workflows/ci.yml, locally: formatting and clippy (all features and each
-# engine alone), tests, the recipes, the lab's self-checks, typos and cargo-deny. With --full also the WASM
-# package build and its checks, and the Python wheel's tests, lint and types (slow). A missing tool
-# skips its step with a message instead of failing. Runs from any folder. Usage:
+# engine alone), tests, the recipes, the publish order, the lab's self-checks, typos and cargo-deny.
+# With --full also the WASM package build and its checks, and the Python wheel's tests, lint and
+# types (slow). A missing tool skips its step with a message instead of failing. Runs from any
+# folder. Usage:
 #
 #   ./scripts/ci-local.sh            # quick: everything except the WASM and Python package builds
 #   ./scripts/ci-local.sh --quick    # same as no flag
@@ -54,6 +55,9 @@ done
 
 step "recipes"
 cargo run --release -p kosmeo-test-graphs --example recipes
+
+step "publish order"
+python scripts/test_publish_order.py
 
 step "lab self-checks"
 if have uv; then

@@ -51,6 +51,9 @@ jobs:
           # abi3-py313 implies a 3.13 minimum; the runner's default 3.12 is too old for it
           python-version: "3.13"
       - run: cargo test --workspace
+      # release.yml publishes the crates in this order: each after the workspace crates it depends on
+      - if: matrix.os == 'ubuntu-latest'
+        run: python scripts/test_publish_order.py
       # Every engine on its own, and none: the tests gated on an engine must still pass without the others
       - if: matrix.os == 'ubuntu-latest'
         run: |

@@ -38,6 +38,7 @@ foreach ($Features in @("", "energy", "multilevel", "layered")) {
     Invoke-Check "cargo test -p kosmeo --no-default-features --features '$Features'"
 }
 Invoke-Check "cargo run --release -p kosmeo-test-graphs --example recipes"
+Invoke-Check "python scripts/test_publish_order.py"
 
 Write-Host "`n== lab self-checks =="
 if (Test-Have "uv") {

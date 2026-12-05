@@ -373,7 +373,10 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
                     if !new {
                         given = hide::score_within(input, p, &given, options.hide_score_budget);
                     }
-                    given.sort_by_key(|k| !k.node);
+                    // The node type first: at most one of each, so a sort is a swap
+                    if given.first().is_some_and(|k| !k.node) {
+                        given.reverse();
+                    }
                     let mut run = visible(input, &base, previous, given, Vec::new(), !new)?;
                     run.reason = if new { PLACED_NEW } else { OPEN_VIEW };
                     run

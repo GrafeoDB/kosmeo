@@ -1119,11 +1119,16 @@ impl Engine for HideRun {
         if !unpin {
             return Ok(());
         }
-        if let Some(at) = self.pointer.get_mut(v) {
-            *at = None;
-        }
+        let dragged = self.pointer.get_mut(v).and_then(Option::take).is_some();
+        let pinned = self
+            .keep
+            .binary_search(&v)
+            .is_ok_and(|part| self.part_options.pinned.as_ref().is_some_and(|p| p[part]));
         let given = if let Some(queued) = self.queued.as_mut() {
-            queued.push((v, None));
+            // A release that changes nothing isn't queued, so it doesn't reopen the run at done
+            if dragged || pinned {
+                queued.push((v, None));
+            }
             Ok(())
         } else {
             self.hand(v, None)
@@ -1254,6 +1259,30 @@ mod tests {
     }
 
     #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_queued_release_that_changes_nothing_ends_the_run_on_time() {
+        let options = LayoutOptions {
+            hide_relayout: Switch::Off,
+            ..classic(Hide::Types {
+                node: Some(1),
+                edge: None,
+            })
+        };
+        let steps = |release: bool| {
+            let mut run = create(&typed(), &options).unwrap();
+            if release {
+                // Node 7 is visible, never dragged and not pinned
+                run.release(7, true).unwrap();
+            }
+            let mut steps = 1;
+            while !run.step(7).done {
+                steps += 1;
+            }
+            steps
+        };
+        assert_eq!(steps(true), steps(false));
+    }
+
     #[test]
     fn a_queued_drag_reopens_at_done_as_a_drag_after_done_does() {
         let input = typed();

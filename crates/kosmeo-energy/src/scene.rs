@@ -115,7 +115,7 @@ impl Scene {
     }
 
     /// Whether a move's crossings count: a crossing term is on, or the crossings are held.
-    pub fn counts_crossings(&self) -> bool {
+    pub(crate) fn counts_crossings(&self) -> bool {
         let on = |term: Term| self.weights.get(term) != 0.0;
         self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge)
     }

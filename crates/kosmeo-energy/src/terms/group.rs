@@ -1,9 +1,9 @@
 //! `group`, for `grouped`: like `sibling`, keyed on group. Each node is pulled into its group's region (a disc about
 //! the group's centre, `region * sqrt(size)` node spacings in radius) and pushed out of the box around every other
-//! group's region grown by the gap, so the groups' bounding boxes keep apart too. The centres are fixed between scale
-//! steps (refitted with the unit), so every move is scored against the same regions: when a centre followed each
-//! move, a member of a small group dragged its region along for free and pushed its way into the others. O(G) per
-//! node for G groups.
+//! group's region grown by the gap, which encourages the groups' bounding boxes apart too (a node near a box's edge
+//! can still leave two boxes overlapping). The centres are fixed between scale steps (refitted with the unit), so
+//! every move is scored against the same regions: when a centre followed each move, a member of a small group dragged
+//! its region along for free and pushed its way into the others. O(G) per node for G groups.
 
 use kosmeo_core::geometry::{Point, phi};
 use kosmeo_core::{Shape, math};

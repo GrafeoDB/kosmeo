@@ -93,7 +93,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 </tr>
 <tr>
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/hide-dark.svg"><img alt="hide: one type on a lower layer (2.5D)" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/hide-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/api/#options-worth-knowing"><code>hide</code></a>: one type on a lower layer (2.5D)</td>
-<td></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/kosmeo-folders-dark.svg"><img alt="kosmeo: grafeo's folder tree, no crossings" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/kosmeo-folders-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#force-directed-and-energy-presets"><code>kosmeo</code></a>: grafeo's folder tree, no crossings</td>
 </tr>
 </table>
 
@@ -118,7 +118,7 @@ In 3D, the same call with `dimensions: 3`, each tile seen from one fixed oblique
 </tr>
 <tr>
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/islands-dark.svg"><img alt="islands (grouped in 3D): the clustered graph, a ball per type" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/islands-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#3d"><code>islands</code></a> (<code>grouped</code> in 3D): the clustered graph, a ball per type</td>
-<td></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/hide-3d-dark.svg"><img alt="kosmeo in 3D with hide: the hidden type one band behind" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/hide-3d-light.svg" width="100%"></picture><br><a href="https://kosmeo.dev/presets/#3d"><code>kosmeo</code></a> in 3D with <code>hide</code>: the hidden type one band behind</td>
 </tr>
 </table>
 

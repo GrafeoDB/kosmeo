@@ -61,6 +61,7 @@ export const TILES: Tile[] = [
   { id: "radial", preset: "radial", graph: "folders", main: "root" },
   { id: "balloon", preset: "balloon", graph: "folders", main: "root" },
   { id: "hide", preset: "kosmeo", graph: "sample", options: { hide: "auto" } },
+  { id: "kosmeo-folders", preset: "kosmeo", graph: "folders" },
   // 3D: the same call with dimensions 3, drawn from one fixed oblique view (see VIEW)
   { id: "kosmeo-3d", preset: "kosmeo", graph: "sample", options: { dimensions: 3 } },
   { id: "classic-3d", preset: "classic", graph: "clustered-1000", options: { dimensions: 3 } },
@@ -71,6 +72,7 @@ export const TILES: Tile[] = [
   { id: "bubble", preset: "balloon", graph: "folders", main: "root", options: { dimensions: 3 } },
   { id: "orbit", preset: "focus", graph: "sample", main: "Richard", options: { dimensions: 3 } },
   { id: "islands", preset: "grouped", graph: "clustered-1000", options: { dimensions: 3 } },
+  { id: "hide-3d", preset: "kosmeo", graph: "sample", options: { dimensions: 3, hide: "auto" } },
 ];
 
 // Every 3D tile is seen from the same place: turned 30 degrees about the vertical (y) axis, then tilted 35 degrees to

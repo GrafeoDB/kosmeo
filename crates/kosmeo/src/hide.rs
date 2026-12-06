@@ -1283,6 +1283,7 @@ mod tests {
         assert_eq!(steps(true), steps(false));
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn a_queued_drag_reopens_at_done_as_a_drag_after_done_does() {
         let input = typed();

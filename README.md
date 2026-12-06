@@ -12,7 +12,7 @@
 [![npm](https://img.shields.io/npm/v/kosmeo.svg)](https://www.npmjs.com/package/kosmeo)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-kosmeo is fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D. One call takes the graph as flat arrays, a named preset and any options that override it, and returns positions in 2D or 3D. The same engine runs in Rust, in the browser (WebAssembly, or plain JavaScript where WebAssembly is refused) and in Python, and gives the same positions in each. Documentation: [kosmeo.dev](https://kosmeo.dev).
+Kosmeo is a fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D. One call takes the graph as flat arrays, a named preset and any options that override it, and returns positions in 2D or 3D. The same engine runs in Rust, in the browser (WebAssembly, or plain JavaScript where WebAssembly is refused) and in Python, and gives the same positions in each. Documentation: [kosmeo.dev](https://kosmeo.dev).
 
 Every layout below is a preset: a named set of predefined options on that same call, not a separate API. Start from the closest one and override any of its options to tune the exact look.
 

@@ -1,5 +1,5 @@
 //! Writes the cases of the cross-platform check (design section 11): per case its graph and the FNV-1a 64 hash of the
-//! result's positions (each f32 as its little-endian bytes), for `scripts/check-identical.mjs` to compare against WASM.
+//! result's positions (each f32 as its little-endian bytes), for `scripts/check-identical.ts` to compare against WASM.
 //! Two warm cases follow on a 300-node graph: an expansion (20 new nodes off node 0, the old nodes pinned, anchor 0)
 //! and a slider change (the same graph at edge length 70, nothing pinned). Their files add a `previous` section (each
 //! f32 as its bits in hex, so both sides read the same values) and a `pinned` section; the index line adds
@@ -442,6 +442,38 @@ fn main() {
                 hash(&result.positions)
             );
         }
+        // Drags with type B hidden, made before the first step (`drag=node,x,y`, replayed in order after create): node
+        // 3 is visible, so the relax reopens around it at done; node 4 is hidden and stays where it is put
+        let name = "classic-hide-drag-300.txt";
+        write_case(
+            &format!("{dir}/{name}"),
+            &edges,
+            &captions_of(nodes),
+            None,
+            None,
+        );
+        let options = LayoutOptions {
+            hide: kosmeo::Hide::Types {
+                node: Some(1),
+                edge: None,
+            },
+            ..LayoutOptions::named("classic").expect("a known preset")
+        };
+        let mut run = kosmeo::create_layout(&input, &options).expect("the case lays out");
+        let drags = [(3, 120.5_f32, -40.25_f32), (4, -60.0, 80.0)];
+        for (node, x, y) in drags {
+            run.drag(node, x, y).expect("classic drags");
+        }
+        while !run.step(1000).done {}
+        let mut extra = String::new();
+        for (node, x, y) in drags {
+            _ = write!(extra, " drag={node},{x},{y}");
+        }
+        _ = writeln!(
+            index,
+            "{name} classic {nodes} {:016x} hide={{\"node\":\"B\"}}{extra}{typed}",
+            hash(&run.result().positions)
+        );
         index
     }));
     // ---- end of 2.5D (track C)

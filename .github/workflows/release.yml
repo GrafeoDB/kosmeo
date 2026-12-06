@@ -102,11 +102,12 @@ jobs:
             fi
             sleep 30
           }
-          publish kosmeo-core
-          publish kosmeo-energy
-          publish kosmeo-multilevel
-          publish kosmeo-layered
-          publish kosmeo
+          # Each crate after the workspace crates it depends on, from cargo metadata (CI checks the order).
+          # Assigned first: a failed substitution in the for list would be an empty list, not a failure
+          crates=$(python3 scripts/publish_order.py)
+          for crate in $crates; do
+            publish "$crate"
+          done
 
   build-wheels:
     name: Wheel (${{ matrix.os }}, ${{ matrix.target }})

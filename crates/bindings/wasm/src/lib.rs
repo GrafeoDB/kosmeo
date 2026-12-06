@@ -1063,8 +1063,8 @@ impl Layout {
         })
     }
 
-    /// Whether the layout takes `drag` and `release` (`classic` in 2D, an energy preset drawn by it included, without
-    /// `hide`), as `result().chosen.drag` reports it: known before the first pointer move.
+    /// Whether the layout takes `drag` and `release` (`classic` in 2D, an energy preset drawn by it included, with or
+    /// without `hide`), as `result().chosen.drag` reports it: known before the first pointer move.
     #[wasm_bindgen(getter, js_name = canDrag)]
     pub fn can_drag(&self) -> bool {
         self.drags
@@ -1307,11 +1307,11 @@ impl Finished {
 mod tests {
     use super::*;
 
-    /// `kosmeo/entries` (entries.js, plain JavaScript) names the engine entry of every preset and 3D name as
+    /// `kosmeo/entries` (entries.ts, shipped as entries.js) names the engine entry of every preset and 3D name as
     /// `Preset::engine` does: `islands` runs classic 3D, but the energy crate builds it, so `kosmeo/energy` draws it.
     #[test]
     fn entry_of_follows_the_presets_engines() {
-        let listed: Vec<(&str, &str)> = include_str!("../entries.js")
+        let listed: Vec<(&str, &str)> = include_str!("../entries.ts")
             .lines()
             .filter_map(|line| {
                 let (name, entry) = line.trim().strip_suffix("\",")?.split_once(": \"")?;

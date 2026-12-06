@@ -7,6 +7,8 @@ use kosmeo_core::geometry::{Point, cos2, cross, phi, point_segment, segment_segm
 use kosmeo_core::grid::{grow, segment_rect};
 use kosmeo_core::math;
 
+use kosmeo_core::Term;
+
 use crate::scene::Scene;
 
 /// The fixed point of the penalties and of cos², which lie in [0, 1].
@@ -331,32 +333,72 @@ struct Touch {
     own_edges: Vec<[i64; 5]>,
 }
 
+/// Which sums a scene reads, as [`Scene::score`] reads them: per node slot ([`NODE`] to [`STRESS`]) whether its term
+/// is on, and whether crossings count. A sum nothing reads stays 0, so a run without the crossing terms never scans
+/// its edges' crossings when a move is kept.
+#[derive(Debug, Clone, Copy)]
+struct Counted {
+    slots: [bool; 4],
+    crossings: bool,
+}
+
+impl Counted {
+    fn of(scene: &Scene) -> Self {
+        let on = |term: Term| scene.weights.get(term) != 0.0;
+        Self {
+            slots: [
+                on(Term::Node),
+                on(Term::NodeEdge),
+                on(Term::Label) && scene.captions,
+                on(Term::Stress),
+            ],
+            crossings: scene.counts_crossings(),
+        }
+    }
+}
+
 impl Touch {
     fn of(scene: &Scene, v: usize) -> Self {
         let mut to_nodes = Vec::new();
         let mut to_edges = Vec::new();
+        let on = Counted::of(scene);
         let own = [
-            node(scene, v, |u, c| to_nodes.push((NODE, u, c))),
-            node_edge_node(scene, v, |e, c| to_edges.push((EDGE_NODE_EDGE, e, c))),
-            label_caption(scene, v, |e, c| to_edges.push((EDGE_LABEL, e, c))),
-            stress(scene, v, |u, c| to_nodes.push((STRESS, u, c))),
-        ];
+            on.slots[NODE].then(|| node(scene, v, |u, c| to_nodes.push((NODE, u, c)))),
+            on.slots[NODE_EDGE]
+                .then(|| node_edge_node(scene, v, |e, c| to_edges.push((EDGE_NODE_EDGE, e, c)))),
+            on.slots[LABEL]
+                .then(|| label_caption(scene, v, |e, c| to_edges.push((EDGE_LABEL, e, c)))),
+            on.slots[STRESS].then(|| stress(scene, v, |u, c| to_nodes.push((STRESS, u, c)))),
+        ]
+        .map(Option::unwrap_or_default);
         let own_edges = scene.prepared.incident[v]
             .iter()
             .map(|&e| {
-                let [crossed, shallow, close] = edge_pairs(scene, e, |f, c| {
-                    for (k, &share) in c.iter().enumerate() {
-                        if share != 0 {
-                            to_edges.push((k, f, share));
+                let [crossed, shallow, close] = if on.crossings {
+                    edge_pairs(scene, e, |f, c| {
+                        for (k, &share) in c.iter().enumerate() {
+                            if share != 0 {
+                                to_edges.push((k, f, share));
+                            }
                         }
-                    }
-                });
+                    })
+                } else {
+                    [0; 3]
+                };
                 [
                     crossed,
                     shallow,
                     close,
-                    node_edge_edge(scene, e, |w, c| to_nodes.push((NODE_EDGE, w, c))),
-                    label_edge(scene, e, |u, c| to_nodes.push((LABEL, u, c))),
+                    if on.slots[NODE_EDGE] {
+                        node_edge_edge(scene, e, |w, c| to_nodes.push((NODE_EDGE, w, c)))
+                    } else {
+                        0
+                    },
+                    if on.slots[LABEL] {
+                        label_edge(scene, e, |u, c| to_nodes.push((LABEL, u, c)))
+                    } else {
+                        0
+                    },
                 ]
             })
             .collect();
@@ -370,36 +412,23 @@ impl Touch {
 }
 
 impl Sums {
-    /// Every sum from scratch.
-    ///
-    /// # Panics
-    ///
-    /// Never in practice: edge indices come from a `u32` edge count.
+    /// Every sum from scratch, each node's as a kept move would give it.
     pub fn build(scene: &Scene) -> Self {
-        Self {
-            nodes: (0..scene.p.len())
-                .map(|v| {
-                    [
-                        node(scene, v, |_, _| {}),
-                        node_edge_node(scene, v, |_, _| {}),
-                        label_caption(scene, v, |_, _| {}),
-                        stress(scene, v, |_, _| {}),
-                    ]
-                })
-                .collect(),
-            edges: (0..scene.prepared.edges.len())
-                .map(|e| {
-                    let e = u32::try_from(e).expect("edge indices come from a u32 edge count");
-                    let [crossed, shallow, close] = edge_pairs(scene, e, |_, _| {});
-                    [
-                        crossed,
-                        shallow,
-                        close,
-                        node_edge_edge(scene, e, |_, _| {}),
-                        label_edge(scene, e, |_, _| {}),
-                    ]
-                })
-                .collect(),
+        let mut sums = Self {
+            nodes: vec![[0; 4]; scene.p.len()],
+            edges: vec![[0; 5]; scene.prepared.edges.len()],
+        };
+        for v in 0..scene.p.len() {
+            sums.take(scene, v, Touch::of(scene, v));
+        }
+        sums
+    }
+
+    /// Node `v` and its edges take their sums from `touch`.
+    fn take(&mut self, scene: &Scene, v: usize, touch: Touch) {
+        self.nodes[v] = touch.own;
+        for (&e, &sums) in scene.prepared.incident[v].iter().zip(&touch.own_edges) {
+            self.edges[e as usize] = sums;
         }
     }
 
@@ -435,9 +464,6 @@ impl Sums {
                 self.edges[e as usize][k] += sign * c;
             }
         }
-        self.nodes[v] = gained.own;
-        for (&e, &sums) in scene.prepared.incident[v].iter().zip(&gained.own_edges) {
-            self.edges[e as usize] = sums;
-        }
+        self.take(scene, v, gained);
     }
 }

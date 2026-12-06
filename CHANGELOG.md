@@ -2,6 +2,25 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.2.1] - 2026-12-06
+
+Interaction and speed release: a node drags live with `hide`, `hide` in 3D takes `previous`, `grouped` keeps its group boxes apart and `stress` runs faster. `grouped` gives new positions below 1,000 nodes, and `stress` in 2D from `exactBelow` (1,000) nodes up; stay on 0.2.0 for the old layouts. The crates.io job of 0.2.0 stopped at `kosmeo-energy`, so its crates were published by hand; the release job is fixed.
+
+### Added
+
+- **A node drags live with `hide`**: `drag(node, x, y)` and `release(node, unpin)` work on runs with hidden types wherever `classic` draws in 2D, and `canDrag` says so. A dragged hidden node is held where it is dropped, and nothing else moves.
+- **`hide` in 3D takes `previous`**: a warm 3D run keeps its visible nodes where they were and puts the hidden ones one band behind, as a cold run does.
+
+### Changed
+
+- **`stress` moves cost a fraction of what they did**: a kept move updates only the sums of the terms its weights switch on, so the positions stay the same. A 60,000-unit run on a 1,000-node random graph takes 4.5 s instead of 39 s.
+- **`stress` runs the floor phase alone in 2D from `exactBelow` nodes up**: 300 moves per node instead of 1,300, as `kosmeo` does from 50 nodes, so a 1,000-node random graph takes 7.2 s instead of 22 s. Its positions change: on that graph 8 % more crossings, 14 % more stress and 13 % fewer nodes on edges.
+- **`grouped` keeps its group boxes apart**: regions part as boxes instead of discs, in the start and in the group term; on 54 group pairs of clustered graphs at the default steps, overlapping boxes fall from 14 to 5 at 4.5 % more crossings. `grouped` gives new positions below 1,000 nodes (the sample recipe 23 to 21 crossings; karate 25 to 36 crossings and one node on an edge).
+
+### Fixed
+
+- **Crates publish in dependency order**: the release takes the order from `cargo metadata`, so each crate follows the workspace crates it depends on; CI fails on a wrong order.
+
 ## [0.2.0] - 2026-12-05
 
 Layouts release: `focus`, `grouped` and `springs` lay out, seven layouts gain a 3D form, a node drags live and every engine constant is an option. The energy presets give new positions, so hashes pinned on 0.1.x change; `tight` is gone, `spectral`, `compact` and `smooth` are recipes, and `packComponents` with `packGap` is now `pack`. JS `Options` refuse unknown keys and every refusal happens at create, so a misspelled option now throws.

@@ -1,8 +1,9 @@
 //! `group`, for `grouped`: like `sibling`, keyed on group. Each node is pulled into its group's region (a disc about
-//! the group's centre, `region * sqrt(size)` node spacings in radius) and pushed out of every other group's region
-//! grown by the gap. The centres are fixed between scale steps (refitted with the unit), so every move is scored against the same
-//! regions: when a centre followed each move, a member of a small group dragged its region along for free and pushed
-//! its way into the others. O(G) per node for G groups.
+//! the group's centre, `region * sqrt(size)` node spacings in radius) and pushed out of the box around every other
+//! group's region grown by the gap, which encourages the groups' bounding boxes apart too (a node near a box's edge
+//! can still leave two boxes overlapping). The centres are fixed between scale steps (refitted with the unit), so
+//! every move is scored against the same regions: when a centre followed each move, a member of a small group dragged
+//! its region along for free and pushed its way into the others. O(G) per node for G groups.
 
 use kosmeo_core::geometry::{Point, phi};
 use kosmeo_core::{Shape, math};
@@ -63,12 +64,18 @@ pub fn group(scene: &Scene, term: &GroupTerm, v: usize) -> f64 {
     let spacing = term.spacing;
     let mut sum = 0.0;
     for (g, c) in term.centre.iter().enumerate() {
-        let apart = math::hypot(at[0] - c[0], at[1] - c[1]);
         let reach = term.region * f64::from(term.groups.size[g]).sqrt() * spacing;
         sum += if g == own {
-            math::powi((apart / reach - 1.0).max(0.0), 2)
+            math::powi(
+                (math::hypot(at[0] - c[0], at[1] - c[1]) / reach - 1.0).max(0.0),
+                2,
+            )
         } else {
-            phi(apart, reach + term.gap * spacing)
+            // Out of the other region's box, so boxes keep apart where discs would not
+            phi(
+                (at[0] - c[0]).abs().max((at[1] - c[1]).abs()),
+                reach + term.gap * spacing,
+            )
         };
     }
     sum

@@ -38,6 +38,7 @@ foreach ($Features in @("", "energy", "multilevel", "layered")) {
     Invoke-Check "cargo test -p kosmeo --no-default-features --features '$Features'"
 }
 Invoke-Check "cargo run --release -p kosmeo-test-graphs --example recipes"
+if (Test-Have "python") { Invoke-Check "python scripts/test_publish_order.py" } else { Write-Host "python not found; skipped (CI runs it)" }
 
 Write-Host "`n== lab self-checks =="
 if (Test-Have "uv") {
@@ -84,6 +85,8 @@ if ($Full) {
 
     Write-Host "`n== python package =="
     if ((Test-Have "maturin") -and (Test-Have "uv")) {
+        # A wheel of an earlier version would be tested instead: build into an emptied folder
+        Remove-Item crates/bindings/python/dist/*.whl -ErrorAction SilentlyContinue
         Push-Location crates/bindings/python
         try { Invoke-Check "maturin build --release --out dist" } finally { Pop-Location }
         $Wheel = (Get-ChildItem crates/bindings/python/dist/*.whl | Select-Object -First 1).Name

@@ -14,9 +14,10 @@
 //!   hidden nodes are placed, at done as the new visible ones are.
 //! - **Edge types:** their edges leave the layout and their nodes stay visible; derived edges are for hidden nodes
 //!   only, so an edge type derives none.
-//! - **3D:** cold runs only. The whole graph is laid out in 3D and the visible nodes stay there; a hidden node goes to
-//!   its visible neighbours' centre in x and y, one band (2 L) behind the visible part in z. `auto` picks the type
-//!   2.5D would, from a 2D layout of the whole graph first; no relayout competes.
+//! - **3D:** the whole graph is laid out in 3D (or, with a `previous` of three coordinates a node, kept there) and the
+//!   visible nodes stay there; a hidden node goes to its visible neighbours' centre in x and y, one band (2 L) behind
+//!   the visible part in z. `auto` picks the type 2.5D would, from a 2D layout of the whole graph first, or from the
+//!   front view of `previous`; no relayout competes.
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::hide::{self, HIDDEN_OPACITY};
@@ -76,6 +77,16 @@ pub(crate) struct HideRun {
     /// Floats per node, and the edge length (in 3D the hidden layer is 2 L behind the visible part).
     dims: usize,
     length: f64,
+    /// Per node of the whole graph, where a drag holds it (empty until the first drag): a hidden node stays there
+    /// with no forces, a visible one is drawn there and, from done, held there by the visible part's engine.
+    pointer: Vec<Option<[f32; 2]>>,
+    /// Drags (a target) and unpinning releases (none) before done, in order, by node of the whole graph: given to the
+    /// visible part's engine at done, as if made then. `None` once a step has said done: from then a drag reopens the
+    /// relax, at fraction 1.
+    queued: Option<Vec<(usize, Option<[f32; 2]>)>>,
+    /// The visible part and its options: a part kept still becomes a classic run on them when a drag reopens it.
+    part: GraphInput,
+    part_options: LayoutOptions,
 }
 
 /// The most nodes a fresh run tries a relayout of the visible part for (above, the visible nodes stay still): set
@@ -183,15 +194,26 @@ const COMPARE_CHECKS: u64 = 20_000_000;
 pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
     let n = input.node_count as usize;
     let space = options.dimensions == Dimensions::Three;
-    // In 3D cold runs only: an open view's positions would need a warm start in space
-    if space && options.previous.is_some() {
-        return Err(LayoutError::Unsupported {
-            option: "previous",
-            layout: options.preset.name_in(options.dimensions),
-        });
-    }
+    // In 3D an open view is checked, scored and placed on its front view (a z that isn't finite: NaN for a new node,
+    // infinite refused as in 2D); the visible part keeps its three coordinates
+    let front = match &options.previous {
+        Some(flat) if space && flat.len() != 3 * n => {
+            return Err(LayoutError::LengthMismatch {
+                what: "previous",
+                per: "coordinate, three per node",
+                expected: 3 * n,
+                got: flat.len(),
+            });
+        }
+        Some(flat) if space => Some(LayoutOptions {
+            previous: Some(front_of(flat)),
+            ..options.clone()
+        }),
+        _ => None,
+    };
     // The checks the remapping needs; the engine checks the rest on the visible part
-    let mut previous = Warm::from_options(options, n)?.map(|warm| warm.previous);
+    let mut previous =
+        Warm::from_options(front.as_ref().unwrap_or(options), n)?.map(|warm| warm.previous);
     // Placing only the new nodes: the visible part relaxes them, so it is never kept still
     let new = options.place == Place::New;
     let held = previous.clone().filter(|_| new);
@@ -277,13 +299,7 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
                         dimensions: Dimensions::Two,
                         // A start given in 3D, seen from the front: its x and y
                         start: match &base.start {
-                            Start::Given(flat) => Start::Given(
-                                flat.as_chunks::<3>()
-                                    .0
-                                    .iter()
-                                    .flat_map(|q| [q[0], q[1]])
-                                    .collect(),
-                            ),
+                            Start::Given(flat) => Start::Given(front_of(flat)),
                             other => other.clone(),
                         },
                         ..base.clone()
@@ -363,7 +379,10 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
                     if !new {
                         given = hide::score_within(input, p, &given, options.hide_score_budget);
                     }
-                    given.sort_by_key(|k| !k.node);
+                    // The node type first: at most one of each, so a sort is a swap
+                    if given.first().is_some_and(|k| !k.node) {
+                        given.reverse();
+                    }
                     let mut run = visible(input, &base, previous, given, Vec::new(), !new)?;
                     run.reason = if new { PLACED_NEW } else { OPEN_VIEW };
                     run
@@ -414,6 +433,21 @@ fn relayouts(options: &LayoutOptions, n: usize) -> usize {
         (true, Preset::Classic) => 2,
         (true, _) => 1,
     }
+}
+
+/// 3D positions seen from the front: each node's x and y, or its z in both when that isn't finite (a start is).
+fn front_of(flat: &[f32]) -> Vec<f32> {
+    flat.as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|q| {
+            if q[2].is_finite() {
+                [q[0], q[1]]
+            } else {
+                [q[2]; 2]
+            }
+        })
+        .collect()
 }
 
 /// Flat positions of `dims` floats a node as points: x and y (in 3D the front view).
@@ -542,6 +576,10 @@ fn visible(
         stopped: None,
         dims,
         length: f64::from(options.edge_length),
+        pointer: Vec::new(),
+        queued: Some(Vec::new()),
+        part,
+        part_options,
     };
     run.positions = run.whole(run.inner.positions());
     Ok(run)
@@ -703,6 +741,8 @@ impl HideRun {
         next.counted = false;
         next.total = self.total;
         next.auto = self.auto;
+        next.pointer.clone_from(&self.pointer);
+        next.queued.clone_from(&self.queued);
         next.base = next.base.max(self.base + self.span);
         next.span = next.span.min(1.0 - next.base);
         next
@@ -741,20 +781,18 @@ impl HideRun {
             })
             .collect();
         hide::place(&mut p, &self.graph, &unplaced, self.previous.as_deref());
+        // The back of the visible part; at 0 when no visible node has a depth (an open view of new nodes only)
         let far = self
             .keep
             .iter()
             .map(|&v| depth[v])
             .fold(f32::INFINITY, f32::min);
+        let far = if far.is_finite() { far } else { 0.0 };
         #[allow(
             clippy::cast_possible_truncation,
             reason = "positions are f32; visible ones came from f32 and go back unchanged"
         )]
-        let band = if far.is_finite() {
-            far - (2.0 * self.length) as f32
-        } else {
-            0.0
-        };
+        let band = far - (2.0 * self.length) as f32;
         #[allow(
             clippy::cast_possible_truncation,
             reason = "positions are f32; visible ones came from f32 and go back unchanged"
@@ -762,10 +800,78 @@ impl HideRun {
         p.iter()
             .enumerate()
             .flat_map(|(v, q)| {
-                let z = if self.hidden_node[v] { band } else { depth[v] };
+                // In 3D a visible node without a previous position goes to the back of the visible part
+                let z = match depth[v] {
+                    _ if self.hidden_node[v] => band,
+                    z if z.is_nan() => far,
+                    z => z,
+                };
                 [q[0] as f32, q[1] as f32, z].into_iter().take(self.dims)
             })
             .collect()
+    }
+
+    /// The positions as drawn from the visible part's `part`: [`HideRun::whole`], with each dragged node at its
+    /// pointer.
+    fn shown(&self, part: &[f32]) -> Vec<f32> {
+        let mut p = self.whole(part);
+        for (v, at) in self.pointer.iter().enumerate() {
+            if let Some(at) = at {
+                p[2 * v..2 * v + 2].copy_from_slice(at);
+            }
+        }
+        p
+    }
+
+    /// Node `node` of the whole graph, checked.
+    fn node(&self, node: u32) -> Result<usize> {
+        let v = node as usize;
+        if v >= self.hidden_node.len() {
+            return Err(LayoutError::OptionOutOfRange {
+                option: "node",
+                value: f64::from(node),
+                range: "a node index below the node count",
+            });
+        }
+        Ok(v)
+    }
+
+    /// Gives a drag to `target`, or an unpinning release (none), of node `v` to the visible part's engine; a hidden
+    /// node has nothing to give. A part kept still becomes a classic run on it, done where it is drawn (every node
+    /// placed, so none moves), which the drag reopens around `v`.
+    fn hand(&mut self, v: usize, target: Option<[f32; 2]>) -> Result<()> {
+        let Ok(part) = self.keep.binary_search(&v) else {
+            return Ok(());
+        };
+        let call = |inner: &mut dyn Engine| {
+            let part = u32::try_from(part).expect("node counts fit in u32");
+            match target {
+                Some([x, y]) => inner.drag(part, x, y),
+                None => inner.release(part, true),
+            }
+        };
+        match call(self.inner.as_mut()) {
+            Err(LayoutError::Unsupported { option: "drag", .. }) => {
+                // Releasing a node neither dragged nor pinned by the caller changes nothing
+                let pinned = self.part_options.pinned.as_ref().is_some_and(|p| p[part]);
+                if target.is_none() && !pinned {
+                    return Ok(());
+                }
+                let options = LayoutOptions {
+                    previous: Some(self.inner.positions().to_vec()),
+                    place: Place::New,
+                    ..self.part_options.clone()
+                };
+                let mut relax = crate::create_layout(&self.part, &options)?;
+                while !relax.step(u32::MAX).done {}
+                self.earlier = self.progress().iterations;
+                self.earlier_work = self.budget();
+                self.counted = false;
+                self.inner = relax;
+                call(self.inner.as_mut())
+            }
+            other => other,
+        }
     }
 }
 
@@ -807,7 +913,7 @@ impl Engine for HideRun {
                 space.candidates = scored;
                 *self = self.follow(*space);
                 step.done = false;
-                self.positions = self.whole(self.inner.positions());
+                self.positions = self.shown(self.inner.positions());
                 step.fraction = self.progress().fraction;
                 return step;
             }
@@ -848,7 +954,7 @@ impl Engine for HideRun {
                         if queue.is_empty() {
                             *self = self.follow(kept);
                             step.done = false;
-                            self.positions = self.whole(self.inner.positions());
+                            self.positions = self.shown(self.inner.positions());
                             step.fraction = self.progress().fraction;
                             return step;
                         }
@@ -914,7 +1020,17 @@ impl Engine for HideRun {
                 }
             }
         }
-        self.positions = self.whole(self.inner.positions());
+        // Done for the first time: the drags made before go to the visible part's engine, which reopens the relax
+        if step.done
+            && let Some(queued) = self.queued.take()
+        {
+            for &(v, target) in &queued {
+                // Each was checked when it was made
+                let _ = self.hand(v, target);
+            }
+            step.done = !queued.iter().any(|&(v, _)| !self.hidden_node[v]);
+        }
+        self.positions = self.shown(self.inner.positions());
         self.finished = step.done;
         step.fraction = self.progress().fraction;
         step
@@ -923,8 +1039,9 @@ impl Engine for HideRun {
     fn progress(&self) -> Progress {
         let inner = self.inner.progress();
         Progress {
-            // Below 1 until a step says done: a run that has finished may still have a choice or a relayout to make
-            fraction: if self.finished {
+            // Below 1 until a step says done (a run that has finished may still have a choice or a relayout to make),
+            // and 1 from then, while a drag reopens the relax too
+            fraction: if self.finished || self.queued.is_none() {
                 1.0
             } else {
                 (self.base + self.span * inner.fraction).min(0.999_999)
@@ -972,6 +1089,64 @@ impl Engine for HideRun {
         }
     }
 
+    /// Before done the node is drawn at the pointer and the forces don't see it; at done the drag goes to the visible
+    /// part's engine, which reopens the relax around it. A hidden node is held at the pointer with no forces.
+    fn drag(&mut self, node: u32, x: f32, y: f32) -> Result<()> {
+        let v = self.node(node)?;
+        if let Some(bad) = [x, y].into_iter().find(|c| !c.is_finite()) {
+            return Err(LayoutError::OptionOutOfRange {
+                option: "drag",
+                value: f64::from(bad),
+                range: "a finite position",
+            });
+        }
+        if self.pointer.is_empty() {
+            self.pointer = vec![None; self.hidden_node.len()];
+        }
+        self.pointer[v] = Some([x, y]);
+        let given = if let Some(queued) = self.queued.as_mut() {
+            queued.push((v, Some([x, y])));
+            Ok(())
+        } else {
+            self.hand(v, Some([x, y]))
+        };
+        self.positions = self.shown(self.inner.positions());
+        given
+    }
+
+    fn release(&mut self, node: u32, unpin: bool) -> Result<()> {
+        let v = self.node(node)?;
+        if !unpin {
+            return Ok(());
+        }
+        let dragged = self.pointer.get_mut(v).and_then(Option::take).is_some();
+        // A hidden node placed with `place: "new"` is no longer held there
+        if let Some(q) = self.held.as_mut() {
+            q[v] = [f64::NAN; 2];
+        }
+        // Pinned by the caller, or placed with `place: "new"`, which pins every node with a previous position
+        let options = &self.part_options;
+        let pinned = self.keep.binary_search(&v).is_ok_and(|part| {
+            options.pinned.as_ref().is_some_and(|p| p[part])
+                || (options.place == Place::New
+                    && options
+                        .previous
+                        .as_ref()
+                        .is_some_and(|q| !q[self.dims * part].is_nan()))
+        });
+        let given = if let Some(queued) = self.queued.as_mut() {
+            // A release that changes nothing isn't queued, so it doesn't reopen the run at done
+            if dragged || pinned {
+                queued.push((v, None));
+            }
+            Ok(())
+        } else {
+            self.hand(v, None)
+        };
+        self.positions = self.shown(self.inner.positions());
+        given
+    }
+
     /// Every run's work summed: the scoring layout, the relayouts and the one kept.
     fn budget(&self) -> Option<BudgetUse> {
         let own = if self.counted {
@@ -992,7 +1167,7 @@ impl Engine for HideRun {
     fn result(&self) -> LayoutResult {
         let result = self.inner.result();
         LayoutResult {
-            positions: self.whole(&result.positions),
+            positions: self.shown(&result.positions),
             layer: self.hidden_node.iter().map(|&h| -i8::from(h)).collect(),
             opacity: self
                 .hidden_node
@@ -1085,6 +1260,160 @@ mod tests {
             )
         };
         (part, keep)
+    }
+
+    /// Steps `run` to done.
+    #[cfg(feature = "multilevel")]
+    fn settle(run: &mut dyn Engine) {
+        while !run.step(1000).done {}
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_queued_release_that_changes_nothing_ends_the_run_on_time() {
+        let options = LayoutOptions {
+            hide_relayout: Switch::Off,
+            ..classic(Hide::Types {
+                node: Some(1),
+                edge: None,
+            })
+        };
+        let steps = |release: bool| {
+            let mut run = create(&typed(), &options).unwrap();
+            if release {
+                // Node 7 is visible, never dragged and not pinned
+                run.release(7, true).unwrap();
+            }
+            let mut steps = 1;
+            while !run.step(7).done {
+                steps += 1;
+            }
+            steps
+        };
+        assert_eq!(steps(true), steps(false));
+        // With `place: "new"` every placed node is pinned, so releasing one before done frees it
+        let input = typed();
+        let previous = crate::layout(&input, &classic(Hide::None))
+            .unwrap()
+            .positions;
+        let placed = LayoutOptions {
+            previous: Some(previous),
+            place: Place::New,
+            ..options.clone()
+        };
+        let finished = |release: bool| {
+            let mut run = create(&input, &placed).unwrap();
+            if release {
+                run.release(7, true).unwrap();
+            }
+            while !run.step(7).done {}
+            run.result().positions
+        };
+        assert_ne!(finished(true)[14..16], finished(false)[14..16]);
+        // A hidden placed node is held at its previous position until released, then placed as any hidden node is
+        let mut run = create(&input, &placed).unwrap();
+        run.release(5, true).unwrap();
+        while !run.step(7).done {}
+        let free = run.result().positions;
+        assert_ne!(free[10..12], finished(false)[10..12]);
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_queued_drag_reopens_at_done_as_a_drag_after_done_does() {
+        let input = typed();
+        // No relayout: the visible part is kept still, so the drag turns it into a classic run
+        let options = LayoutOptions {
+            hide_relayout: Switch::Off,
+            ..classic(Hide::Types {
+                node: Some(1),
+                edge: None,
+            })
+        };
+        let plain = crate::layout(&input, &options).unwrap().positions;
+        let at = [plain[14] + 40.0, plain[15] - 25.0];
+        // Before done the node is drawn at the pointer in every frame, and the forces don't see it
+        let mut queued = create(&input, &options).unwrap();
+        queued.drag(7, at[0], at[1]).unwrap();
+        assert_eq!(queued.positions()[14..16], at);
+        let mut frames = 0;
+        while !queued.step(7).done {
+            assert_eq!(queued.positions()[14..16], at);
+            frames += 1;
+        }
+        assert!(frames > 1);
+        // After done the drag reopens the relax: not done, at fraction 1, until it settles
+        let mut after = create(&input, &options).unwrap();
+        settle(after.as_mut());
+        after.drag(7, at[0], at[1]).unwrap();
+        assert_eq!(after.progress().fraction, 1.0);
+        assert!(!after.step(1).done);
+        assert_eq!(after.progress().fraction, 1.0);
+        settle(after.as_mut());
+        let (queued, after) = (queued.result(), after.result());
+        assert_eq!(queued.drawn_reason, NOT_ASKED);
+        assert_eq!(queued.positions, after.positions);
+        assert_eq!(queued.positions[14..16], at);
+        assert_eq!(queued.layer, after.layer);
+        // Its neighbours followed; beyond the reopened ball (DRAG_HOPS on the visible part) and the hidden nodes
+        // placed from it, nothing moved: the part kept still reopens exactly where it was drawn
+        assert_ne!(queued.positions[16..18], plain[16..18]);
+        let graph = Graph::new(&input);
+        let mut hops = vec![u32::MAX; 60];
+        let mut ring = vec![7];
+        hops[7] = 0;
+        for h in 1..=kosmeo_core::options::DRAG_HOPS + 1 {
+            ring = ring
+                .iter()
+                .flat_map(|&u| graph.neighbours(u).to_vec())
+                .map(|w| w as usize)
+                .filter(|&w| hops[w] == u32::MAX)
+                .collect();
+            for &w in &ring {
+                hops[w] = h;
+            }
+        }
+        let far: Vec<usize> = (0..60).filter(|&v| hops[v] == u32::MAX).collect();
+        assert!(far.len() > 10, "{}", far.len());
+        for v in far {
+            assert_eq!(
+                queued.positions[2 * v..2 * v + 2],
+                plain[2 * v..2 * v + 2],
+                "node {v}"
+            );
+        }
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_dragged_hidden_node_is_held_and_nothing_else_moves() {
+        let input = typed();
+        let options = classic(Hide::Types {
+            node: Some(1),
+            edge: None,
+        });
+        let plain = crate::layout(&input, &options).unwrap().positions;
+        let at = [plain[10] - 30.0, plain[11] + 20.0];
+        let mut run = create(&input, &options).unwrap();
+        run.drag(5, at[0], at[1]).unwrap();
+        settle(run.as_mut());
+        let held = run.result().positions;
+        assert_eq!(held[10..12], at);
+        for v in (0..60).filter(|&v| v != 5) {
+            assert_eq!(held[2 * v..2 * v + 2], plain[2 * v..2 * v + 2], "node {v}");
+        }
+        // Released and unpinned, it goes back to its neighbours' centre at once: no forces move it
+        run.release(5, true).unwrap();
+        assert!(run.step(1).done);
+        assert_eq!(run.result().positions, plain);
+        assert_eq!(
+            run.drag(60, 0.0, 0.0),
+            Err(LayoutError::OptionOutOfRange {
+                option: "node",
+                value: 60.0,
+                range: "a node index below the node count",
+            })
+        );
     }
 
     #[cfg(feature = "multilevel")]
@@ -1668,18 +1997,107 @@ mod tests {
         )
         .unwrap();
         assert_eq!(given.drawn_reason, CHOSEN_IN_2D);
-        // An open view is refused in 3D: cold runs only
-        let open = LayoutOptions {
-            previous: Some(space.positions.clone()),
-            ..options
+        // An open view scores on its front view, as a 2D open view at those x and y does
+        let open = crate::layout(
+            &input,
+            &LayoutOptions {
+                previous: Some(space.positions.clone()),
+                ..options
+            },
+        )
+        .unwrap();
+        let front: Vec<f32> = space
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|q| [q[0], q[1]])
+            .collect();
+        let plane = crate::layout(
+            &input,
+            &LayoutOptions {
+                previous: Some(front),
+                ..classic(Hide::Auto)
+            },
+        )
+        .unwrap();
+        assert_eq!(open.hidden, plane.hidden);
+        assert_eq!(open.hide_candidates, plane.hide_candidates);
+        assert_eq!(open.drawn_reason, OPEN_VIEW);
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn an_open_view_in_3d_keeps_its_visible_nodes_and_puts_the_hidden_ones_behind() {
+        let input = typed();
+        let space = |hide, previous| LayoutOptions {
+            dimensions: Dimensions::Three,
+            previous,
+            ..classic(hide)
         };
-        assert!(matches!(
-            crate::create_layout(&input, &open),
-            Err(LayoutError::Unsupported {
-                option: "previous",
-                ..
+        let cold = crate::layout(&input, &space(Hide::None, None))
+            .unwrap()
+            .positions;
+        let types = Hide::Types {
+            node: Some(1),
+            edge: None,
+        };
+        let options = space(types, Some(cold.clone()));
+        let result = crate::layout(&input, &options).unwrap();
+        let (p, q) = (result.positions.as_chunks::<3>().0, cold.as_chunks::<3>().0);
+        let hidden = |v: usize| v.is_multiple_of(5);
+        for v in (0..60).filter(|&v| !hidden(v)) {
+            assert_eq!(p[v], q[v], "node {v}");
+        }
+        let far = (0..60)
+            .filter(|&v| !hidden(v))
+            .map(|v| p[v][2])
+            .fold(f32::INFINITY, f32::min);
+        let graph = Graph::new(&input);
+        for v in (0..60).filter(|&v| hidden(v)) {
+            assert_eq!(result.layer[v], -1);
+            assert_eq!(p[v][2], far - 2.0 * options.edge_length, "node {v}");
+            let near: Vec<usize> = graph
+                .neighbours(v)
+                .iter()
+                .map(|&u| u as usize)
+                .filter(|&u| !hidden(u))
+                .collect();
+            for axis in 0..2 {
+                let centre =
+                    near.iter().map(|&u| f64::from(p[u][axis])).sum::<f64>() / near.len() as f64;
+                assert!((f64::from(p[v][axis]) - centre).abs() < 1e-3, "node {v}");
+            }
+        }
+        assert_eq!(result.drawn_reason, OPEN_VIEW);
+        assert_eq!(result.chosen.hide_relayout, None);
+        // A visible node without a previous position: at its neighbours' centre, at the back of the visible part
+        let mut new = cold.clone();
+        new[3..6].fill(f32::NAN);
+        let placed = crate::layout(&input, &space(types, Some(new))).unwrap();
+        assert!(placed.positions.iter().all(|x| x.is_finite()));
+        let back = (0..60)
+            .filter(|&v| !hidden(v) && v != 1)
+            .map(|v| p[v][2])
+            .fold(f32::INFINITY, f32::min);
+        assert_eq!(placed.positions[5], back);
+        // No visible node with a previous position: no part to stand behind, and still finite
+        let mut only_hidden = cold.clone();
+        for v in (0..60).filter(|&v| !hidden(v)) {
+            only_hidden[3 * v..3 * v + 3].fill(f32::NAN);
+        }
+        let placed = crate::layout(&input, &space(types, Some(only_hidden))).unwrap();
+        assert!(placed.positions.iter().all(|x| x.is_finite()));
+        // Three coordinates a node, as the run is drawn
+        assert_eq!(
+            crate::create_layout(&input, &space(types, Some(vec![0.0; 120]))).err(),
+            Some(LayoutError::LengthMismatch {
+                what: "previous",
+                per: "coordinate, three per node",
+                expected: 180,
+                got: 120,
             })
-        ));
+        );
     }
 
     #[cfg(feature = "multilevel")]

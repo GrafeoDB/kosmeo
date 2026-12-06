@@ -303,8 +303,14 @@ pub fn create_with(
         rings.map(|(rings, chosen)| RingTerm::new(rings, chosen.weight, &scene.p, edge_length));
     scene.groups =
         groups.map(|(groups, chosen)| GroupTerm::new(groups, &chosen, &scene.p, scene.shape));
+    // From the exact limit up, the pivot start's runs (stress) take kosmeo's area plan there: the floor phase alone
+    let large = settings.start == PresetStart::Pivot && n >= exact_below;
     let (area, crossings, reason) = pick.map_or(
-        (Area::Schedule, Crossings::Free, None),
+        (
+            if large { Area::Floor } else { Area::Schedule },
+            Crossings::Free,
+            None,
+        ),
         |(area, crossings, reason)| (area, crossings, Some(reason)),
     );
     Ok(Box::new(
@@ -597,6 +603,23 @@ mod tests {
         let at = |exact_below, start| start_at(PresetStart::Auto, exact_below, start);
         assert_eq!(at(10, Start::Preset), at(10, Start::Planar));
         assert_ne!(at(10, Start::Preset), at(10, Start::Pivot));
+    }
+
+    #[test]
+    fn stress_runs_the_floor_phase_alone_from_exact_below() {
+        let input = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 120));
+        let area = |exact_below| {
+            let options = LayoutOptions {
+                exact_below,
+                steps_per_node: 2,
+                ..LayoutOptions::preset(Preset::Stress)
+            };
+            let mut run = create(&input, &options).unwrap();
+            while !run.step(1_000).done {}
+            run.result().chosen.area
+        };
+        assert_eq!(area(60), Some("floor"));
+        assert_eq!(area(61), Some("schedule"));
     }
 
     #[test]

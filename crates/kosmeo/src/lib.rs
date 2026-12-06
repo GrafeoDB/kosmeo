@@ -139,11 +139,9 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
 }
 
 /// Whether a run of `options` on `n` nodes takes [`Engine::drag`]: `classic` in 2D, an energy preset drawn by it
-/// included, without `hide`.
+/// included, with or without `hide`.
 pub fn drags(options: &LayoutOptions, n: u32) -> bool {
-    route(options, n as usize).0 == Preset::Classic
-        && options.dimensions == Dimensions::Two
-        && options.hide == Hide::None
+    route(options, n as usize).0 == Preset::Classic && options.dimensions == Dimensions::Two
 }
 
 /// The runs of the 2.5D mode at most: the whole graph's layout, the visible part kept still, and two relayouts.
@@ -623,7 +621,7 @@ mod tests {
             hide: Hide::Auto,
             ..quick(Preset::Classic)
         };
-        check(hidden, 60, false);
+        check(hidden, 60, true);
     }
 
     #[cfg(feature = "energy")]

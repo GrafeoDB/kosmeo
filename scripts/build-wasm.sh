@@ -12,7 +12,7 @@
 #   ./scripts/build-wasm.sh --size-only          # gate the package already built, build nothing
 #
 # Requirements: rustup target wasm32-unknown-unknown, wasm-bindgen-cli 0.2.130 (the version Cargo.toml pins),
-# Node.js with npx (binaryen's wasm2js, pinned below)
+# Node.js 22.18 or newer with npx (binaryen's wasm2js, pinned below; Node strips the TypeScript sources)
 
 set -euo pipefail
 
@@ -124,7 +124,8 @@ for entry in "${ENTRIES[@]}"; do
     IFS="|" read -r dir features limit <<< "$entry"
     build_entry "${OUT_DIR}${dir:+/$dir}" "$features" "$limit" "kosmeo${dir:+/$dir}"
 done
-cp "$CRATE_DIR/package.json" "$CRATE_DIR/entries.js" "$CRATE_DIR/entries.d.ts" LICENSE NOTICE "$OUT_DIR/"
+cp "$CRATE_DIR/package.json" "$CRATE_DIR/entries.d.ts" LICENSE NOTICE "$OUT_DIR/"
+"$PY" scripts/build_js.py --strip "$CRATE_DIR/entries.ts" "$OUT_DIR/entries.js"
 
 rm -rf "${FINAL_DIR}.old"
 if [[ ! -d "$FINAL_DIR" ]]; then

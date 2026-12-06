@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The checks of .github/workflows/ci.yml, locally: formatting and clippy (all features and each
-# engine alone), tests, the recipes, the lab's self-checks, typos and cargo-deny. With --full also the WASM
-# package build and its checks, and the Python wheel's tests, lint and types (slow). A missing tool
-# skips its step with a message instead of failing. Runs from any folder. Usage:
+# engine alone), tests, the recipes, the publish order, the lab's self-checks, typos and cargo-deny.
+# With --full also the WASM package build and its checks, and the Python wheel's tests, lint and
+# types (slow). A missing tool skips its step with a message instead of failing. Runs from any
+# folder. Usage:
 #
 #   ./scripts/ci-local.sh            # quick: everything except the WASM and Python package builds
 #   ./scripts/ci-local.sh --quick    # same as no flag
@@ -55,6 +56,12 @@ done
 step "recipes"
 cargo run --release -p kosmeo-test-graphs --example recipes
 
+step "publish order"
+# python3 where it runs (Linux, macOS), python where only that does (Windows)
+if python3 -c "" 2>/dev/null; then python3 scripts/test_publish_order.py
+elif have python; then python scripts/test_publish_order.py
+else echo "python not found; skipped (CI runs it)"; fi
+
 step "lab self-checks"
 if have uv; then
     (cd lab && uv run --with numpy --with networkx --with scipy python test_energy.py)
@@ -72,7 +79,7 @@ if have cargo-deny; then cargo deny check; else echo "cargo-deny not found; skip
 if [[ $FULL -eq 1 ]]; then
     step "wasm package"
     if node_modern && have wasm-bindgen && rustup target list --installed | grep -q wasm32-unknown-unknown; then
-        if fresh "$PKG" crates/kosmeo* crates/bindings/wasm/src crates/bindings/wasm/Cargo.toml crates/bindings/wasm/*.js crates/bindings/wasm/*.ts crates/bindings/wasm/package.json Cargo.toml Cargo.lock LICENSE NOTICE .cargo/config.toml rust-toolchain.toml scripts/build-wasm.sh scripts/build_js.py scripts/inline_wasm.py; then
+        if fresh "$PKG" crates/kosmeo* crates/bindings/wasm/src crates/bindings/wasm/Cargo.toml crates/bindings/wasm/*.ts crates/bindings/wasm/package.json Cargo.toml Cargo.lock LICENSE NOTICE .cargo/config.toml rust-toolchain.toml scripts/build-wasm.sh scripts/build_js.py scripts/inline_wasm.py; then
             echo "package is newer than its sources; build skipped, size gate on the built package"
             ./scripts/build-wasm.sh --size-only
         else
@@ -105,7 +112,7 @@ if [[ $FULL -eq 1 ]]; then
             node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$engine/kosmeo.js
         done
         # The site's gallery and stage
-        node --test scripts/gallery.test.mjs scripts/stage.test.mjs
+        node --test scripts/gallery.test.ts scripts/stage.test.ts
         touch target/js-checks.ok
     else
         echo "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
@@ -113,6 +120,8 @@ if [[ $FULL -eq 1 ]]; then
 
     step "python package"
     if have maturin && have uv; then
+        # A wheel of an earlier version would be tested too: build into an emptied folder
+        rm -f crates/bindings/python/dist/*.whl
         (cd crates/bindings/python && maturin build --release --out dist)
         uv run --no-project --python 3.13 --with "$(ls crates/bindings/python/dist/*.whl)" \
             --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests

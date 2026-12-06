@@ -250,9 +250,10 @@ pub fn communities(graph: &Graph, levels: usize, passes_per_level: usize) -> Vec
 }
 
 /// The grouped start from positions in hop units (the pivot start): each group drawn as it lies there, scaled about
-/// its centre into its region (`settings.region * sqrt(size)` hops), then the regions pushed apart until no two are
-/// closer than `settings.gap`, the smaller one moving more, packed as components are. O(n) plus O(G^2) per pass for G
-/// groups, at most `settings.start_passes`.
+/// its centre into its region (`settings.region * sqrt(size)` hops), then the regions pushed apart as boxes (along the
+/// axis they are farthest apart on) until no two are closer than `settings.gap`, the smaller one moving more, packed
+/// as components are: discs apart on a diagonal would still have overlapping bounding boxes. O(n) plus O(G^2) per pass
+/// for G groups, at most `settings.start_passes`.
 pub fn start(groups: &Groups, mut p: Vec<Point>, settings: &GroupSettings) -> Vec<Point> {
     let count = groups.count();
     let mut centre = vec![[0.0; 2]; count];
@@ -287,18 +288,22 @@ pub fn start(groups: &Groups, mut p: Vec<Point>, settings: &GroupSettings) -> Ve
         for a in 0..count {
             for b in a + 1..count {
                 let away = [centre[b][0] - centre[a][0], centre[b][1] - centre[a][1]];
-                let apart = math::hypot(away[0], away[1]);
+                // Apart as boxes are: along the axis they are farthest apart on
+                let axis = usize::from(away[1].abs() > away[0].abs());
+                let apart = away[axis].abs();
                 let need = radius[a] + radius[b] + settings.gap;
                 if apart >= need {
                     continue;
                 }
                 moved = true;
-                // Coincident centres part along a direction fixed by the pair, so the result stays deterministic
-                let direction = if apart > 1e-9 {
-                    [away[0] / apart, away[1] / apart]
+                // Coincident centres part along x, the way fixed by the pair, so the result stays deterministic
+                let mut direction = [0.0; 2];
+                direction[axis] = if apart > 1e-9 {
+                    away[axis].signum()
+                } else if (a + b) % 2 == 0 {
+                    1.0
                 } else {
-                    let turn = (a * 7 + b) as f64;
-                    [math::cos(turn), math::sin(turn)]
+                    -1.0
                 };
                 let (sa, sb) = (f64::from(groups.size[a]), f64::from(groups.size[b]));
                 let push = need - apart;

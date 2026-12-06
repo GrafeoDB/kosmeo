@@ -218,19 +218,36 @@ fn clash(a: &[f32], b: &[f32]) -> bool {
 
 #[test]
 fn grouped_keeps_each_type_in_its_own_region() {
-    // Types that cut across the graph's structure: the hardest case for regions
-    let clustered = kosmeo_test_graphs::clustered(60, 120);
-    let input = GraphInput {
-        node_type: Some(clustered.labels.iter().map(|&l| u32::from(l % 3)).collect()),
-        ..GraphInput::new(60, clustered.edges)
-    };
-    let result = run(&input, &options(Preset::Grouped));
-    let groups = grouped::groups(&input, &Graph::new(&input), &GroupSettings::default())
-        .expect("auto always finds groups");
-    assert_eq!(groups.count(), 3);
-    assert!(astray(&points(&result), &groups) < 0.1);
-    // The regions hold, but their bounding boxes may overlap: types that cut across the structure leave stragglers
-    assert_eq!(result.group_bounds.len(), 3 * 4);
+    // Types that cut across the graph's structure: the hardest case for regions. Regions are kept apart as boxes, so
+    // their bounding boxes rarely overlap; the odd straggler still can (3 graphs, 6 seeds, 54 pairs)
+    let mut clashes = 0;
+    for (n, m) in [(60, 120), (90, 180), (120, 240)] {
+        let clustered = kosmeo_test_graphs::clustered(n, m);
+        let input = GraphInput {
+            node_type: Some(clustered.labels.iter().map(|&l| u32::from(l % 3)).collect()),
+            ..GraphInput::new(n, clustered.edges)
+        };
+        let groups = grouped::groups(&input, &Graph::new(&input), &GroupSettings::default())
+            .expect("auto always finds groups");
+        assert_eq!(groups.count(), 3);
+        for seed in 1..=6 {
+            let result = run(
+                &input,
+                &LayoutOptions {
+                    seed,
+                    ..options(Preset::Grouped)
+                },
+            );
+            assert!(astray(&points(&result), &groups) < 0.1, "{n} seed {seed}");
+            let boxes = result.group_bounds.as_chunks::<4>().0;
+            assert_eq!(boxes.len(), 3);
+            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                clashes += usize::from(clash(&boxes[a], &boxes[b]));
+            }
+        }
+    }
+    // 12 of 54 when regions were kept apart as discs
+    assert!(clashes <= 3, "{clashes} of 54 pairs");
 }
 
 #[test]

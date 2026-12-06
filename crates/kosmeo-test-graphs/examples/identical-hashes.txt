@@ -37,7 +37,7 @@ stress-3d-gnm-100.txt 54b1fd30d0a1807a
 springs-3d-gnm-100.txt f415b2736c7c6bce
 tree-right-240.txt 49dcb23c4e881502
 focus-200.txt 752d27c902739e49
-grouped-200.txt bcad9ba6cc1d67f1
+grouped-200.txt 6455b5d793f0df65
 islands-200.txt 38dd8d0b94331eac
 orbit-200.txt e9d75d1637b6a3b7
 focus-1200.txt 4554245103a4282a

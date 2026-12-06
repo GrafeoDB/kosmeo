@@ -143,6 +143,17 @@
     "ms": 742
   },
   {
+    "tile": "kosmeo-folders",
+    "preset": "kosmeo",
+    "drawnAs": "kosmeo",
+    "graph": "folders",
+    "nodes": 380,
+    "edges": 379,
+    "crossings": 0,
+    "overlaps": 0,
+    "ms": 1434
+  },
+  {
     "tile": "kosmeo-3d",
     "preset": "kosmeo",
     "drawnAs": "kosmeo",
@@ -240,5 +251,16 @@
     "crossings": null,
     "overlaps": 0,
     "ms": 10409
+  },
+  {
+    "tile": "hide-3d",
+    "preset": "kosmeo",
+    "drawnAs": "kosmeo",
+    "graph": "sample",
+    "nodes": 34,
+    "edges": 67,
+    "crossings": null,
+    "overlaps": 0,
+    "ms": 665
   }
 ]

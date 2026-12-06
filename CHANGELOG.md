@@ -4,7 +4,7 @@ All notable changes to kosmeo, graph layout for node-link views.
 
 ## [0.2.1] - 2026-12-06
 
-Interaction and speed release: a node drags live with `hide`, `hide` in 3D takes `previous`, `grouped` keeps its group boxes apart and `stress` runs faster. `grouped` gives new positions below 1,000 nodes, and `stress` from `exactBelow` (1,000) nodes up; stay on 0.2.0 for the old layouts. The crates.io job of 0.2.0 stopped at `kosmeo-energy`, so its crates were published by hand; the release job is fixed.
+Interaction and speed release: a node drags live with `hide`, `hide` in 3D takes `previous`, `grouped` keeps its group boxes apart and `stress` runs faster. `grouped` gives new positions below 1,000 nodes, and `stress` in 2D from `exactBelow` (1,000) nodes up; stay on 0.2.0 for the old layouts. The crates.io job of 0.2.0 stopped at `kosmeo-energy`, so its crates were published by hand; the release job is fixed.
 
 ### Added
 
@@ -14,8 +14,8 @@ Interaction and speed release: a node drags live with `hide`, `hide` in 3D takes
 ### Changed
 
 - **`stress` moves cost a fraction of what they did**: a kept move updates only the sums of the terms its weights switch on, so the positions stay the same. A 60,000-unit run on a 1,000-node random graph takes 4.5 s instead of 39 s.
-- **`stress` runs the floor phase alone from `exactBelow` nodes up**: 300 moves per node instead of 1,300, as `kosmeo` does from 50 nodes, so a 1,000-node random graph takes 7.2 s instead of 22 s. Its positions change: on that graph 8 % more crossings, 14 % more stress and 13 % fewer nodes on edges.
-- **`grouped` keeps its group boxes apart**: regions part as boxes instead of discs, in the start and in the group term; on 54 group pairs of clustered graphs, overlapping boxes fall from 14 to 5 at 4.5 % more crossings. `grouped` gives new positions below 1,000 nodes (the sample recipe 23 to 21 crossings, karate 25 to 36).
+- **`stress` runs the floor phase alone in 2D from `exactBelow` nodes up**: 300 moves per node instead of 1,300, as `kosmeo` does from 50 nodes, so a 1,000-node random graph takes 7.2 s instead of 22 s. Its positions change: on that graph 8 % more crossings, 14 % more stress and 13 % fewer nodes on edges.
+- **`grouped` keeps its group boxes apart**: regions part as boxes instead of discs, in the start and in the group term; on 54 group pairs of clustered graphs at the default steps, overlapping boxes fall from 14 to 5 at 4.5 % more crossings. `grouped` gives new positions below 1,000 nodes (the sample recipe 23 to 21 crossings; karate 25 to 36 crossings and one node on an edge).
 
 ### Fixed
 

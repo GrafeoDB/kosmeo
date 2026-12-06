@@ -781,20 +781,18 @@ impl HideRun {
             })
             .collect();
         hide::place(&mut p, &self.graph, &unplaced, self.previous.as_deref());
+        // The back of the visible part; at 0 when no visible node has a depth (an open view of new nodes only)
         let far = self
             .keep
             .iter()
             .map(|&v| depth[v])
             .fold(f32::INFINITY, f32::min);
+        let far = if far.is_finite() { far } else { 0.0 };
         #[allow(
             clippy::cast_possible_truncation,
             reason = "positions are f32; visible ones came from f32 and go back unchanged"
         )]
-        let band = if far.is_finite() {
-            far - (2.0 * self.length) as f32
-        } else {
-            0.0
-        };
+        let band = far - (2.0 * self.length) as f32;
         #[allow(
             clippy::cast_possible_truncation,
             reason = "positions are f32; visible ones came from f32 and go back unchanged"
@@ -2018,6 +2016,13 @@ mod tests {
             .map(|v| p[v][2])
             .fold(f32::INFINITY, f32::min);
         assert_eq!(placed.positions[5], back);
+        // No visible node with a previous position: no part to stand behind, and still finite
+        let mut only_hidden = cold.clone();
+        for v in (0..60).filter(|&v| !hidden(v)) {
+            only_hidden[3 * v..3 * v + 3].fill(f32::NAN);
+        }
+        let placed = crate::layout(&input, &space(types, Some(only_hidden))).unwrap();
+        assert!(placed.positions.iter().all(|x| x.is_finite()));
         // Three coordinates a node, as the run is drawn
         assert_eq!(
             crate::create_layout(&input, &space(types, Some(vec![0.0; 120]))).err(),

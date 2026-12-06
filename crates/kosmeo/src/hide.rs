@@ -1120,6 +1120,10 @@ impl Engine for HideRun {
             return Ok(());
         }
         let dragged = self.pointer.get_mut(v).and_then(Option::take).is_some();
+        // A hidden node placed with `place: "new"` is no longer held there
+        if let Some(q) = self.held.as_mut() {
+            q[v] = [f64::NAN; 2];
+        }
         // Pinned by the caller, or placed with `place: "new"`, which pins every node with a previous position
         let options = &self.part_options;
         let pinned = self.keep.binary_search(&v).is_ok_and(|part| {
@@ -1306,6 +1310,12 @@ mod tests {
             run.result().positions
         };
         assert_ne!(finished(true)[14..16], finished(false)[14..16]);
+        // A hidden placed node is held at its previous position until released, then placed as any hidden node is
+        let mut run = create(&input, &placed).unwrap();
+        run.release(5, true).unwrap();
+        while !run.step(7).done {}
+        let free = run.result().positions;
+        assert_ne!(free[10..12], finished(false)[10..12]);
     }
 
     #[cfg(feature = "multilevel")]

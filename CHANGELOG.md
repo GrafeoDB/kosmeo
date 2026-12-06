@@ -2,7 +2,7 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
-## [0.2.1] - Unreleased
+## [0.2.1] - 2026-12-06
 
 Interaction and speed release: a node drags live with `hide`, `hide` in 3D takes `previous`, `grouped` keeps its group boxes apart and `stress` runs faster. `grouped` gives new positions below 1,000 nodes, and `stress` from `exactBelow` (1,000) nodes up; stay on 0.2.0 for the old layouts. The crates.io job of 0.2.0 stopped at `kosmeo-energy`, so its crates were published by hand; the release job is fixed.
 

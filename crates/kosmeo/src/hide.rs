@@ -1120,10 +1120,16 @@ impl Engine for HideRun {
             return Ok(());
         }
         let dragged = self.pointer.get_mut(v).and_then(Option::take).is_some();
-        let pinned = self
-            .keep
-            .binary_search(&v)
-            .is_ok_and(|part| self.part_options.pinned.as_ref().is_some_and(|p| p[part]));
+        // Pinned by the caller, or placed with `place: "new"`, which pins every node with a previous position
+        let options = &self.part_options;
+        let pinned = self.keep.binary_search(&v).is_ok_and(|part| {
+            options.pinned.as_ref().is_some_and(|p| p[part])
+                || (options.place == Place::New
+                    && options
+                        .previous
+                        .as_ref()
+                        .is_some_and(|q| !q[self.dims * part].is_nan()))
+        });
         let given = if let Some(queued) = self.queued.as_mut() {
             // A release that changes nothing isn't queued, so it doesn't reopen the run at done
             if dragged || pinned {
@@ -1281,6 +1287,25 @@ mod tests {
             steps
         };
         assert_eq!(steps(true), steps(false));
+        // With `place: "new"` every placed node is pinned, so releasing one before done frees it
+        let input = typed();
+        let previous = crate::layout(&input, &classic(Hide::None))
+            .unwrap()
+            .positions;
+        let placed = LayoutOptions {
+            previous: Some(previous),
+            place: Place::New,
+            ..options.clone()
+        };
+        let finished = |release: bool| {
+            let mut run = create(&input, &placed).unwrap();
+            if release {
+                run.release(7, true).unwrap();
+            }
+            while !run.step(7).done {}
+            run.result().positions
+        };
+        assert_ne!(finished(true)[14..16], finished(false)[14..16]);
     }
 
     #[cfg(feature = "multilevel")]

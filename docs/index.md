@@ -19,7 +19,7 @@ hide:
 <section>
 <p class="kosmeo-parts__tag">The layout</p>
 <h3><code>kosmeo</code></h3>
-<p>Graph in, positions out: twelve presets in 2D, 2.5D and 3D, in Rust, in the browser (WebAssembly) and in Python, with the same positions in each.</p>
+<p>Graph in, positions out. Force-directed, energy and structured layouts (trees, layers, rings and groups) as twelve presets, in 2D, 2.5D and 3D, with the same positions in Rust, in the browser (WebAssembly) and in Python.</p>
 <p><a href="quickstart/">Quickstart</a> · <a href="presets/">Presets &amp; engines</a> · <a href="api/">API</a></p>
 </section>
 <section>

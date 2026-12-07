@@ -98,6 +98,7 @@ function leg(next: Map<string, string[]>, from: string, to: string): PathLeg {
   }
   if (!parent.has(to)) return none;
   const path = [to];
-  for (let at = parent.get(to); at != null; at = parent.get(at)) path.unshift(at);
+  for (let at = parent.get(to); at != null; at = parent.get(at)) path.push(at);
+  path.reverse();
   return { status: "connected", from, to, hops: path.length - 1, path };
 }

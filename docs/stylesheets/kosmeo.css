@@ -44,7 +44,9 @@
 
 /* the two parts: hairline columns, no boxes */
 .kosmeo-parts { display: grid; grid-template-columns: repeat(2, 1fr); border-top: 1px solid var(--md-default-bg-color--lightest); }
-.kosmeo-parts > section { padding: 0.8rem 1.6rem 0 0; }
+/* each part a column, its links pinned to the bottom, so both rows of links share a line */
+.kosmeo-parts > section { display: flex; flex-direction: column; padding: 0.8rem 1.6rem 0 0; }
+.md-typeset .kosmeo-parts > section > p:last-child { margin-top: auto; }
 .kosmeo-parts > section + section { padding-left: 1.6rem; border-left: 1px solid var(--md-default-bg-color--lightest); }
 .md-typeset .kosmeo-parts h3 { margin: 0.1rem 0 0.4rem; font-size: 1rem; }
 .md-typeset .kosmeo-parts h3 code { padding: 0; background: none; font-size: 1em; color: var(--md-typeset-a-color); }

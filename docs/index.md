@@ -10,7 +10,7 @@ hide:
 <div><strong>Deterministic</strong>Same input, same seed, same bytes, in Rust, WebAssembly and Python.</div>
 <div><strong>Fast</strong>Barnes-Hut forces on a multilevel hierarchy, with a work budget that is the same on every machine.</div>
 <div><strong>Steppable</strong>Frames while it runs, abort and resume; no clock inside.</div>
-<div><strong>Tunable</strong>Every layout is a preset: predefined options on the same call. Override any of them for the exact look.</div>
+<div><strong>Fully tunable</strong>Every layout is a preset: predefined options on the same call. Override any of them for the exact look.</div>
 </div>
 
 ## Two parts
@@ -23,7 +23,7 @@ hide:
 <p><a href="quickstart/">Quickstart</a> · <a href="presets/">Presets &amp; engines</a> · <a href="api/">API</a></p>
 </section>
 <section>
-<p class="kosmeo-parts__tag">The view</p>
+<p class="kosmeo-parts__tag">The viewer</p>
 <h3><code>kosmeo-view</code></h3>
 <p>React components that lay a graph out with kosmeo and draw it, in 2D and 3D: pan, zoom, drag, a legend and keyboard use. Its version moves in step with kosmeo's.</p>
 <p><a href="https://github.com/GrafeoDB/kosmeo/tree/main/view#readme">kosmeo-view on GitHub</a></p>

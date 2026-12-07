@@ -1,20 +1,21 @@
 //! E5's probe (0.3.0): per graph and energy preset in 2D, the crossing work a move does at the start positions and
 //! the time a run takes today, so the binding list of the cap on work per move can be read off before calibrating.
 //!
-//! cargo run --release -p kosmeo-energy --example work_probe -- docs/assets/graphs [presets]
+//! cargo run --release -p kosmeo-energy --example work_probe -- docs/assets/graphs [presets] [count]
+//!
+//! With `count`, only the counts: no run is timed.
 //!
 //! Graphs: the references (999 nodes at 4 edges per node, gnm and clustered), the lab's seven, the generated graphs
 //! the pinned hashes use, a 5,000-node gnm and clustered graph, and every graph in the folder. Runs whose moves count
 //! no crossings (`stress`, and `focus` and `grouped` built at create) are skipped: they never bind.
 //!
-//! Per row: nodes, edges, create time, crossing candidates per move (each incident edge against the edges whose path
-//! comes through its cells, on a grid one median edge long, at the start positions; a uniform pick of the moved node,
-//! as the annealing picks it), that over the references' most for the preset, planned moves, the mean time of the
-//! first moves and the run time that extrapolates to (an upper estimate: early moves are the dearest).
+//! Per row: nodes, edges; `work`, the exact crossing candidates per move the cap reads (`chosen.crossing_work` of an
+//! uncut run), and that over the references' most for the preset (W is that most); then the run as the preset ships
+//! it: create time, `chosen.crossing_sample`, its own `crossing_work`, planned moves, whether the cap cut them, the
+//! mean time of the first moves and the run time that extrapolates to (an upper estimate: early moves are the
+//! dearest).
 use std::time::Instant;
 
-use kosmeo_core::grid::{Segments, segment_rect};
-use kosmeo_core::math::hypot;
 use kosmeo_core::{GraphInput, LayoutOptions, Preset};
 use kosmeo_test_graphs::{SAMPLE, clustered, gnm};
 
@@ -30,38 +31,25 @@ const COUNTING: [Preset; 4] = [
     Preset::Springs,
 ];
 
-fn candidates_per_move(n: usize, edges: &[[u32; 2]], p: &[f32]) -> f64 {
-    let at = |v: u32| {
-        [
-            f64::from(p[2 * v as usize]),
-            f64::from(p[2 * v as usize + 1]),
-        ]
+/// A run of `preset` on `input` with the preset's settings, never cut when `uncut` (the count is still read); no
+/// projection or measures, so `result()` at create is cheap.
+fn run(
+    input: &GraphInput,
+    preset: Preset,
+    uncut: bool,
+) -> kosmeo_core::Result<Box<dyn kosmeo_core::Engine>> {
+    let options = LayoutOptions {
+        preset,
+        seed: 7,
+        project: false,
+        measures: Some(false),
+        ..LayoutOptions::default()
     };
-    let ends: Vec<[[f64; 2]; 2]> = edges.iter().map(|&[a, b]| [at(a), at(b)]).collect();
-    let mut lengths: Vec<f64> = ends
-        .iter()
-        .map(|[a, b]| hypot(a[0] - b[0], a[1] - b[1]))
-        .filter(|l| *l > 0.0)
-        .collect();
-    if lengths.is_empty() {
-        return 0.0;
+    let mut settings = kosmeo_energy::presets::settings(preset)?;
+    if uncut {
+        settings.work_cap = Some(u64::MAX);
     }
-    lengths.sort_by(f64::total_cmp);
-    let grid = Segments::new(&ends, lengths[lengths.len() / 2]);
-    let mut total = 0_u64;
-    for [a, b] in &ends {
-        grid.near_segment(
-            *a,
-            *b,
-            0.0,
-            |f| segment_rect(ends[f as usize][0], ends[f as usize][1]),
-            |_| total += 1,
-        );
-    }
-    // A move of v queries each of v's edges: summed over nodes, every edge counts at both ends
-    #[allow(clippy::cast_precision_loss, reason = "a probe's mean")]
-    let mean = 2.0 * total as f64 / n as f64;
-    mean
+    kosmeo_energy::create_with(input, &options, settings)
 }
 
 /// A graph file of docs/assets/graphs: its node count and edges.
@@ -136,10 +124,10 @@ fn main() {
             graphs.push((name, plain(n, edges)));
         }
     }
-    // The references' most candidates per move, per preset: the first two graphs
-    let mut reference = vec![0.0_f64; presets.len()];
+    // The references' most work per move, per preset: the first two graphs
+    let mut reference = vec![0_u64; presets.len()];
     println!(
-        "graph\tpreset\tnodes\tedges\tcreate_s\tcand_per_move\tover_ref\tplanned\tms_per_move\trun_s"
+        "graph	preset	nodes	edges	work	over_ref	create_s	sample	run_work	planned	cut	ms_per_move	run_s"
     );
     for (index, (name, input)) in graphs.iter().enumerate() {
         let n = input.node_count;
@@ -149,29 +137,28 @@ fn main() {
             if !COUNTING.contains(&preset) || built {
                 continue;
             }
-            let options = LayoutOptions {
-                preset,
-                seed: 7,
-                ..LayoutOptions::default()
-            };
-            let t = Instant::now();
-            let mut engine = match kosmeo_energy::create(input, &options) {
-                Ok(engine) => engine,
+            let row = format!("{name}	{}	{n}	{}", preset.name(), input.edges.len());
+            let work = match run(input, preset, true) {
+                Ok(uncut) => uncut.result().chosen.crossing_work.unwrap_or(0),
                 Err(e) => {
-                    println!(
-                        "{name}\t{}\t{n}\t{}\trefused: {e}",
-                        preset.name(),
-                        input.edges.len()
-                    );
+                    println!("{row}	refused: {e}");
                     continue;
                 }
             };
-            let create = t.elapsed().as_secs_f64();
-            let candidates = candidates_per_move(n as usize, &input.edges, engine.positions());
             if index < 2 {
-                reference[p] = reference[p].max(candidates);
+                reference[p] = reference[p].max(work);
             }
-            let planned = engine.progress().expected_iterations.unwrap_or(0);
+            #[allow(clippy::cast_precision_loss, reason = "a ratio for reading")]
+            let over = work as f64 / reference[p].max(1) as f64;
+            if args.get(3).is_some_and(|mode| mode == "count") {
+                println!("{row}	{work}	{over:.2}");
+                continue;
+            }
+            let t = Instant::now();
+            let mut engine = run(input, preset, false).expect("created above");
+            let create = t.elapsed().as_secs_f64();
+            let chosen = engine.result().chosen;
+            let used = chosen.budget.expect("an energy run reports its budget");
             let t = Instant::now();
             let mut timed = 0;
             while timed < TIMED && t.elapsed().as_secs_f64() < SAMPLE_LIMIT {
@@ -181,13 +168,15 @@ fn main() {
                 }
             }
             let per_move = t.elapsed().as_secs_f64() / f64::from(timed.max(1));
+            #[allow(clippy::cast_precision_loss, reason = "a time for reading")]
+            let run_s = create + per_move * used.planned as f64;
             println!(
-                "{name}\t{}\t{n}\t{}\t{create:.2}\t{candidates:.0}\t{:.2}\t{planned}\t{:.3}\t{:.0}",
-                preset.name(),
-                input.edges.len(),
-                candidates / reference[p],
+                "{row}	{work}	{over:.2}	{create:.2}	{}	{}	{}	{}	{:.3}	{run_s:.0}",
+                chosen.crossing_sample.unwrap_or(0),
+                chosen.crossing_work.map_or("-".into(), |w| w.to_string()),
+                used.planned,
+                used.cut,
                 per_move * 1e3,
-                create + per_move * f64::from(planned)
             );
         }
     }

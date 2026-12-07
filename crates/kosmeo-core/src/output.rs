@@ -138,6 +138,9 @@ pub struct Chosen {
     /// The energy presets in 2D: the sampled partners per edge the crossings were counted on, `Some(0)` for every
     /// pair (`crossing_sample`).
     pub crossing_sample: Option<u32>,
+    /// The energy presets in 2D under `budget: "auto"` with a cap on work per move: the crossing candidates a move
+    /// gathered on average at the start, after any sample; the cap and the sample are decided on it.
+    pub crossing_work: Option<u64>,
     /// The iterative engines: the work the run did against its budget (`budget`); `None` for the layouts placed at
     /// create.
     pub budget: Option<BudgetUse>,

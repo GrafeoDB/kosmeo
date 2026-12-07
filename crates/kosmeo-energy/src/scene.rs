@@ -160,6 +160,54 @@ impl Scene {
         self.rebuild();
     }
 
+    /// The crossing candidates every edge's query gathers, summed (each pair counted from both edges), with the
+    /// layout grown or shrunk about its centre to `area`: what the cap on work per move reads (0.3.0 spec, E5 step 3).
+    /// As the scene counts its crossings, or, given `partners` (a sample's entries, summed over the edges), as a
+    /// dense run would: the sample, then the clearance on the close grid. Counts only; the scene is unchanged.
+    pub(crate) fn gathered_at(&self, area: f64, partners: Option<u64>) -> u64 {
+        if !self.counts_crossings() {
+            return 0;
+        }
+        let n = self.p.len().max(1) as f64;
+        let centre = [
+            self.p.iter().map(|q| q[0]).sum::<f64>() / n,
+            self.p.iter().map(|q| q[1]).sum::<f64>() / n,
+        ];
+        let scale = (area / self.shape.area(&self.p).max(1e-9)).sqrt();
+        let at = |q: Point| {
+            [
+                centre[0] + (q[0] - centre[0]) * scale,
+                centre[1] + (q[1] - centre[1]) * scale,
+            ]
+        };
+        let ends: Vec<[Point; 2]> = (0..self.prepared.edges.len())
+            .map(|e| self.edge_ends(e).map(at))
+            .collect();
+        let partners = partners.or_else(|| {
+            self.dense
+                .as_ref()
+                .map(|dense| dense.sample.partners.iter().map(|p| p.len() as u64).sum())
+        });
+        let cell = if partners.is_some() {
+            self.close_cell()
+        } else {
+            self.edge_length
+        };
+        let delta = self.prepared.tuning.delta_edge_edge * self.edge_length;
+        let grid = Segments::new(&ends, cell);
+        let mut total = partners.unwrap_or(0);
+        for &[a, b] in &ends {
+            grid.near_segment(
+                a,
+                b,
+                delta,
+                |f| segment_rect(ends[f as usize][0], ends[f as usize][1]),
+                |_| total += 1,
+            );
+        }
+        total
+    }
+
     /// The close grid's cell: the clearance reach, so a query gathers about the edges within it.
     fn close_cell(&self) -> f64 {
         self.prepared.tuning.delta_edge_edge * self.edge_length
@@ -571,6 +619,46 @@ mod tests {
             shuffle(&mut scene, 4, 200);
             assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
         }
+    }
+
+    #[test]
+    fn a_build_counts_the_candidates_the_edge_queries_gather() {
+        let exact = crowded(5, 80, 400, 300.0);
+        let mut dense = exact.clone();
+        dense.densify(6, 3);
+        for scene in [exact, dense] {
+            let delta = scene.prepared.tuning.delta_edge_edge * scene.edge_length;
+            let mut want = 0_u64;
+            for e in 0..scene.prepared.edges.len() {
+                let [a, b] = scene.edge_ends(e);
+                let grid = match &scene.dense {
+                    Some(dense) => {
+                        want += dense.sample.partners[e].len() as u64;
+                        &dense.close
+                    }
+                    None => &scene.edge_grid,
+                };
+                grid.near_segment(a, b, delta, |f| scene.edge_rect(f as usize), |_| want += 1);
+            }
+            assert!(want > 0);
+            let area = scene.shape.area(&scene.p);
+            assert_eq!(scene.gathered_at(area, None), want);
+            // Counted on a copy: the scene is unchanged, and shrunk to a quarter its edges gather more of each other
+            let before = scene.p.clone();
+            assert!(scene.gathered_at(area / 4.0, None) > want);
+            assert_eq!(scene.p, before);
+        }
+        // As a dense run would gather: the sample's entries, then the clearance on the close grid
+        let mut exact = crowded(5, 80, 400, 300.0);
+        let area = exact.shape.area(&exact.p);
+        let partners: u64 = PairSample::draw(&exact.prepared.edges, 6, 3)
+            .partners
+            .iter()
+            .map(|p| p.len() as u64)
+            .sum();
+        let predicted = exact.gathered_at(area, Some(partners));
+        exact.densify(6, 3);
+        assert_eq!(exact.gathered_at(area, None), predicted);
     }
 
     #[test]

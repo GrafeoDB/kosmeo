@@ -41,7 +41,7 @@ use kosmeo_core::{
     Start, WorkBudget,
 };
 
-use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, min_area};
+use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, WorkCap, min_area};
 use crate::prepared::Prepared;
 use crate::presets::PresetStart;
 use crate::scene::Scene;
@@ -349,6 +349,14 @@ pub fn create_with(
                     Some(moves.saturating_sub(bootstrap.map_or(0, |b: BudgetUse| b.units)))
                 }
             },
+            // The cap bounds `auto` alone: a numeric budget is the caller's bound
+            settings
+                .work_cap
+                .filter(|_| options.budget == WorkBudget::Auto)
+                .map(|work| WorkCap {
+                    work,
+                    sample: options.crossing_sample == CrossingSample::Auto,
+                }),
         )
         .started(started, reason)
         .after(bootstrap),
@@ -745,6 +753,113 @@ mod tests {
         assert_eq!(result.chosen.start, Some("classic"));
         assert_eq!(result.measures.crossings, start);
         assert_eq!(count(&result.positions), start);
+    }
+
+    /// `kosmeo` on gnm(`n`, `m`) for 40 moves per node, with `work_cap` and the options given, run to the end.
+    fn capped(
+        [n, m]: [u32; 2],
+        work_cap: Option<u64>,
+        options: LayoutOptions,
+    ) -> kosmeo_core::LayoutResult {
+        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, m));
+        let settings = presets::Settings {
+            work_cap,
+            ..presets::settings(Preset::Kosmeo).unwrap()
+        };
+        let options = LayoutOptions {
+            steps_per_node: 40,
+            ..options
+        };
+        let mut run = create_with(&input, &options, settings).unwrap();
+        while !run.step(1_000).done {}
+        run.result()
+    }
+
+    #[test]
+    fn a_run_past_the_work_cap_keeps_the_total_of_w_per_move() {
+        let kosmeo = || LayoutOptions::preset(Preset::Kosmeo);
+        let free = capped(SMALL, None, kosmeo());
+        // Never cut, the count is still read: work per move from the start's build
+        let wide = capped(SMALL, Some(u64::MAX), kosmeo());
+        let work = wide.chosen.crossing_work.unwrap();
+        assert!(work > 0);
+        assert_eq!(wide.positions, free.positions);
+        let full = free.chosen.budget.unwrap().planned;
+        let exact = || LayoutOptions {
+            crossing_sample: CrossingSample::Off,
+            ..kosmeo()
+        };
+        // At 3/2 W exactly or under: nothing changes, sampled or not
+        let under = (2 * work).div_ceil(3);
+        assert_eq!(capped(SMALL, Some(under), kosmeo()), wide);
+        assert_eq!(
+            capped(SMALL, Some(under), exact()).positions,
+            free.positions
+        );
+        // Just past it, exact: the plan keeps W per move's total, still `auto`, and says it was cut
+        let past = capped(SMALL, Some(under - 1), exact());
+        let used = past.chosen.budget.unwrap();
+        assert!(used.auto && used.cut, "{used:?}");
+        assert!(
+            used.planned <= full * (under - 1) / work,
+            "{used:?} against {full}"
+        );
+        assert!(
+            used.planned * 2 >= full * (under - 1) / work,
+            "{used:?} against {full}"
+        );
+        assert_eq!(past.chosen.crossing_sample, Some(0));
+        assert_eq!(past.chosen.crossing_work, Some(work));
+        // Under `auto` a sample that gathers more than the exact count isn't kept: here 64 partners per edge (the
+        // floor) and the exact clearance cost more than every pair, so the run is the exact one, cut
+        assert_eq!(capped(SMALL, Some(under - 1), kosmeo()), past);
+        // A numeric budget is the caller's bound: never cut by the cap
+        let numeric = LayoutOptions {
+            budget: WorkBudget::Units(full),
+            ..kosmeo()
+        };
+        let bound = capped(SMALL, Some(1), numeric.clone());
+        assert_eq!(bound.positions, capped(SMALL, None, numeric).positions);
+        assert_eq!(bound.chosen.crossing_work, None);
+    }
+
+    /// The small graph of the cap's tests, and a dense one where a sample is cheaper than every pair.
+    const SMALL: [u32; 2] = [60, 240];
+    const DENSE: [u32; 2] = [100, 2_000];
+
+    #[test]
+    fn a_dense_run_past_the_work_cap_samples_its_crossings_first() {
+        let kosmeo = || LayoutOptions::preset(Preset::Kosmeo);
+        let work = capped(DENSE, Some(u64::MAX), kosmeo())
+            .chosen
+            .crossing_work
+            .unwrap();
+        // W a tenth of the exact work: the sample is sized for about W per move from it, 64 partners at least
+        let w = work / 10;
+        let sampled = capped(DENSE, Some(w), kosmeo());
+        let size = (w * 100 / 4_000).max(64);
+        assert_eq!(
+            sampled.chosen.crossing_sample,
+            Some(u32::try_from(size).unwrap())
+        );
+        // The cap counts the sampled run's own work: the sample's crossings and the exact clearance
+        let after = sampled.chosen.crossing_work.unwrap();
+        assert!(after < work, "{after} against {work}");
+        let used = sampled.chosen.budget.unwrap();
+        assert_eq!(used.cut, after * 2 > w * 3, "{used:?}");
+        // `off` takes the cap alone, on the exact count, so it is cut at least as hard
+        let exact = capped(
+            DENSE,
+            Some(w),
+            LayoutOptions {
+                crossing_sample: CrossingSample::Off,
+                ..kosmeo()
+            },
+        );
+        assert_eq!(exact.chosen.crossing_work, Some(work));
+        assert!(exact.chosen.budget.unwrap().planned <= used.planned);
+        // Counts, never times: the same graph and options decide the same every time
+        assert_eq!(capped(DENSE, Some(w), kosmeo()), sampled);
     }
 
     #[test]

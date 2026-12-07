@@ -41,6 +41,24 @@ pub struct Settings {
     pub focus: Option<FocusSettings>,
     /// `grouped`: its groups, start and `group` term; `None` elsewhere.
     pub grouped: Option<GroupSettings>,
+    /// W, the cap on work per move in 2D (0.3.0 spec, E5 step 3): the crossing candidates a move may gather on
+    /// average. Under `budget: "auto"` a run past 1.5 W first counts its crossings on a sample (`crossing_sample:
+    /// "auto"`), then keeps the total it would spend at W per move. `None` never cuts.
+    pub work_cap: Option<u64>,
+}
+
+/// W per preset in 2D, the cap on work per move ([`Settings::work_cap`]): the most crossing candidates a move gathers on
+/// average on the references (999 nodes and 3,996 edges, gnm and clustered; the `work_probe` example, 2026-12-07).
+/// `stress` counts no crossings and has none.
+pub mod work_cap {
+    /// `kosmeo` (gnm; clustered gathers 1,200).
+    pub const KOSMEO: u64 = 3_276;
+    /// `focus` (gnm; clustered 5,545).
+    pub const FOCUS: u64 = 8_428;
+    /// `grouped` (gnm; clustered 2,009).
+    pub const GROUPED: u64 = 7_041;
+    /// `springs` (gnm; clustered 4,541).
+    pub const SPRINGS: u64 = 23_394;
 }
 
 /// The settings of an energy preset.
@@ -56,6 +74,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
         start: PresetStart::Auto,
         focus: None,
         grouped: None,
+        work_cap: Some(work_cap::KOSMEO),
     };
     Ok(match preset {
         Preset::Kosmeo => two_phase(0.5),
@@ -68,6 +87,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Spectral,
             focus: None,
             grouped: None,
+            work_cap: Some(work_cap::SPRINGS),
         },
         // Stress with light node clearance, from Pivot MDS (after neato)
         Preset::Stress => Settings {
@@ -84,6 +104,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Pivot,
             focus: None,
             grouped: None,
+            work_cap: None,
         },
         // The rings, the clearances, crossings and angles; no centre or shape pull, which the rings replace
         Preset::Focus => Settings {
@@ -93,6 +114,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Rings,
             focus: Some(FocusSettings::default()),
             grouped: None,
+            work_cap: Some(work_cap::FOCUS),
         },
         // The two-phase energy with the group term, from the grouped start
         Preset::Grouped => Settings {
@@ -102,6 +124,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Groups,
             focus: None,
             grouped: Some(GroupSettings::default()),
+            work_cap: Some(work_cap::GROUPED),
         },
         other => {
             return Err(LayoutError::NotImplemented {

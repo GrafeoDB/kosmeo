@@ -19,6 +19,7 @@ use kosmeo_core::{BudgetUse, Engine, Progress, Step};
 
 use crate::prepared::Prepared;
 use crate::scene::Scene;
+use crate::terms::sample::PairSample;
 
 /// Compactness 0 is this many times the size floor, geometric in between (design section 4.4).
 pub const RANGE: f64 = Tuning::DEFAULT.area_range;
@@ -105,6 +106,20 @@ pub struct Finish {
     pub measures: bool,
 }
 
+/// The cap on work per move (0.3.0 spec, E5 step 3), decided once at create on the start positions' candidate
+/// counts: a run past [`WorkCap::work`] times 3/2 first counts its crossings on a sample, if it may, then keeps the
+/// total it would spend at [`WorkCap::work`] per move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkCap {
+    /// W: the crossing candidates a move may gather on average (the preset's `work_cap`).
+    pub work: u64,
+    /// Whether the crossings may be counted on a sample first (`crossing_sample: "auto"`).
+    pub sample: bool,
+}
+
+/// A sampled run's partners per edge are never fewer, so the estimate stays stable on the densest graphs.
+pub const SAMPLE_FLOOR: u64 = 64;
+
 /// Where a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -154,6 +169,10 @@ pub struct Annealing {
     full: u64,
     /// The budget the classic start spent before this run, reported with the run's own.
     after: Option<BudgetUse>,
+    /// Under `budget: "auto"`, the most moves the cap on work per move leaves the run; `None` when it didn't bind.
+    capped: Option<u64>,
+    /// The crossing candidates a move gathers on average at the start (`chosen.crossing_work`).
+    work: Option<u64>,
     energy: f64,
     flat: Vec<f32>,
     /// A framed run's turn onto the frame's long side, fixed halfway through the main phase, so its frames and its
@@ -193,6 +212,7 @@ impl Annealing {
         seed: u64,
         finish: Finish,
         budget: Option<u64>,
+        work_cap: Option<WorkCap>,
     ) -> Self {
         let counted = scene.counts_crossings();
         scene.held = crossings == Crossings::Held;
@@ -236,6 +256,8 @@ impl Annealing {
             budget,
             full: 0,
             after: None,
+            capped: None,
+            work: None,
             energy: 0.0,
             flat: Vec::new(),
             turned: None,
@@ -245,23 +267,80 @@ impl Annealing {
         run.planned = run.schedule();
         run.full = run.planned;
         if let Some(budget) = budget.filter(|&b| b < run.planned) {
-            // The most moves per node that fit, found by halving: the schedule grows with them
-            let (mut low, mut high) = (1, run.steps_per_node);
-            while high - low > 1 {
-                let mid = usize::midpoint(low, high);
-                run.steps_per_node = mid;
-                if run.schedule() <= budget {
-                    low = mid;
-                } else {
-                    high = mid;
-                }
-            }
-            run.steps_per_node = low;
-            run.planned = run.schedule().min(budget);
+            run.fit(budget);
         }
         run.begin();
+        if let Some(work_cap) = work_cap {
+            run.cap(work_cap);
+        }
         run.flatten();
         run
+    }
+
+    /// Shortens the schedule to the most moves per node that fit `budget` moves, found by halving: the schedule grows
+    /// with them.
+    fn fit(&mut self, budget: u64) {
+        let (mut low, mut high) = (1, self.steps_per_node);
+        while high - low > 1 {
+            let mid = usize::midpoint(low, high);
+            self.steps_per_node = mid;
+            if self.schedule() <= budget {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        self.steps_per_node = low;
+        self.planned = self.schedule().min(budget);
+    }
+
+    /// The cap on work per move, from the candidates the start's queries gather drawn at the main phase's target
+    /// area, where the run spends its moves (a start in another frame would count others): past 3/2 W the crossings
+    /// are sampled first where they may be and it is cheaper (about W per move from the sample), then the plan keeps
+    /// W per move's total.
+    fn cap(&mut self, cap: WorkCap) {
+        let n = self.scene.p.len().max(1) as u64;
+        let m = self.scene.prepared.edges.len() as u64;
+        let area = self.floor
+            * math::powf(
+                self.scene.prepared.tuning.area_range,
+                1.0 - self.compactness,
+            );
+        let per_move = |gathered: u64| gathered.saturating_mul(2) / n;
+        let over = |work: u64| work.saturating_mul(2) > cap.work.saturating_mul(3);
+        let mut work = per_move(self.scene.gathered_at(area, None));
+        if over(work)
+            && cap.sample
+            && self.crossings == Crossings::Free
+            && self.scene.dense.is_none()
+        {
+            // A move's crossing work from the sample is its degree times the partners: about W on average
+            let size = (cap.work.saturating_mul(n) / (2 * m).max(1)).max(SAMPLE_FLOOR);
+            // Half the edges or more would sample about every pair: the run stays exact and takes the cap alone
+            if size.saturating_mul(2) < m {
+                #[allow(clippy::cast_possible_truncation, reason = "below the edge count")]
+                let size = size as usize;
+                let partners = PairSample::draw(&self.scene.prepared.edges, size, self.seed)
+                    .partners
+                    .iter()
+                    .map(|p| p.len() as u64)
+                    .sum();
+                let sampled = per_move(self.scene.gathered_at(area, Some(partners)));
+                // Kept only when it is cheaper: on a smaller graph the floor and the exact clearance can gather more
+                if sampled < work {
+                    self.scene.densify(size, self.seed);
+                    work = sampled;
+                }
+            }
+        }
+        self.work = Some(work);
+        if over(work) {
+            #[allow(clippy::cast_possible_truncation, reason = "at most the full plan")]
+            let limit = (u128::from(self.full) * u128::from(cap.work) / u128::from(work)) as u64;
+            self.capped = Some(limit);
+            self.fit(limit);
+            self.begin();
+        }
     }
 
     /// Names the start the run began from, and why `start: Auto` picked it, for `chosen`.
@@ -320,6 +399,7 @@ impl Annealing {
                     .as_ref()
                     .map_or(0, |dense| u32::try_from(dense.per_edge).unwrap_or(u32::MAX)),
             ),
+            crossing_work: self.work,
             stopped: self.stopped,
             ..kosmeo_core::Chosen::default()
         }
@@ -674,7 +754,11 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point]) {
 impl Engine for Annealing {
     fn step(&mut self, n: u32) -> Step {
         for _ in 0..n {
-            if self.budget.is_some_and(|budget| self.ran >= budget) {
+            if self
+                .budget
+                .or(self.capped)
+                .is_some_and(|budget| self.ran >= budget)
+            {
                 self.phase = Phase::Done;
             }
             if self.phase == Phase::Done {
@@ -731,7 +815,10 @@ impl Engine for Annealing {
             units: self.ran,
             planned: self.planned,
             auto: self.budget.is_none(),
-            cut: self.budget.is_some_and(|budget| budget < self.full),
+            cut: self
+                .budget
+                .or(self.capped)
+                .is_some_and(|budget| budget < self.full),
         };
         Some(self.after.map_or(own, |spent| spent.and(own)))
     }

@@ -389,6 +389,14 @@ impl FromStr for CrossingSample {
                     range: "\"auto\", \"off\" or a partner count above 0",
                 }),
                 Ok(count) => Ok(Self::Pairs(count)),
+                // Digits past u32 are a number out of range, not a name
+                Err(_) if text.bytes().all(|b| b.is_ascii_digit()) => {
+                    Err(LayoutError::OptionOutOfRange {
+                        option: "crossing_sample",
+                        value: text.parse().unwrap_or(f64::INFINITY),
+                        range: "\"auto\", \"off\" or a partner count above 0",
+                    })
+                }
                 Err(_) => Err(LayoutError::UnknownName {
                     option: "crossing_sample",
                     name: text.to_owned(),
@@ -781,7 +789,8 @@ pub struct LayoutOptions {
     /// pick). With `detail: Fast` the energy presets are drawn as `classic` from there up.
     pub exact_below: u32,
     /// The energy presets in 2D: crossings counted on a fixed sample of edge pairs, scaled up to every pair, in place of
-    /// every pair (`Off`); `Auto` is `Off` for now.
+    /// every pair (`Off`); `Auto` is `Off` for now. A run that holds its crossings (a forest) or counts none (`stress`)
+    /// keeps every pair whatever it says; the 3D and built forms refuse a count.
     pub crossing_sample: CrossingSample,
     /// `hide: Auto`: the largest share of the nodes a type may hide and still be chosen.
     pub most_hidden_nodes: f32,
@@ -1304,6 +1313,13 @@ impl LayoutOptions {
                 "a whole number from 1 to 100",
             );
         }
+        if self.crossing_sample == CrossingSample::Pairs(0) {
+            return refuse(
+                "crossing_sample",
+                0.0,
+                "\"auto\", \"off\" or a partner count above 0",
+            );
+        }
         if self.budget == WorkBudget::Units(0) {
             return refuse(
                 "budget",
@@ -1668,6 +1684,13 @@ mod tests {
             ),
             (
                 LayoutOptions {
+                    crossing_sample: CrossingSample::Pairs(0),
+                    ..base()
+                },
+                "crossing_sample",
+            ),
+            (
+                LayoutOptions {
                     cluster_separation: 1.5,
                     ..base()
                 },
@@ -1739,6 +1762,13 @@ mod tests {
         assert!(matches!(
             "some".parse::<CrossingSample>(),
             Err(LayoutError::UnknownName {
+                option: "crossing_sample",
+                ..
+            })
+        ));
+        assert!(matches!(
+            "99999999999".parse::<CrossingSample>(),
+            Err(LayoutError::OptionOutOfRange {
                 option: "crossing_sample",
                 ..
             })

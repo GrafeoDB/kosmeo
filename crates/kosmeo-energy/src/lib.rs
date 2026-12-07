@@ -69,6 +69,7 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 ///
 /// # Errors
 ///
+/// [`LayoutError::Unsupported`] for an option the 3D or built form ignores (a `crossing_sample` count among them);
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
 /// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
 /// isn't a finite number of 0 or more;
@@ -112,13 +113,6 @@ pub fn create_with(
             layout,
             node_count: input.node_count,
             limit: exact.saturating_sub(1),
-        });
-    }
-    if options.crossing_sample == CrossingSample::Pairs(0) {
-        return Err(LayoutError::OptionOutOfRange {
-            option: "crossing_sample",
-            value: 0.0,
-            range: "\"auto\", \"off\" or a partner count above 0",
         });
     }
     if let Some(grouped) = &settings.grouped {
@@ -412,6 +406,10 @@ fn unsupported(options: &LayoutOptions, formed: bool) -> Option<&'static str> {
         ("block_width", space && options.block_width.is_some()),
         ("subtree_rows", space && options.subtree_rows == Switch::On),
         ("band_width", space && options.band_width.is_some()),
+        (
+            "crossing_sample",
+            space && matches!(options.crossing_sample, CrossingSample::Pairs(_)),
+        ),
     ]
     .into_iter()
     .find_map(|(option, set)| set.then_some(option))
@@ -767,13 +765,15 @@ mod tests {
         // Auto stays exact until its threshold is measured
         assert_eq!(auto, off);
         assert_ne!(on.positions, off.positions);
-        let zero = LayoutOptions {
-            crossing_sample: CrossingSample::Pairs(0),
+        // The 3D forms count no crossings on a sample: asked for there, it is refused, not ignored
+        let space = LayoutOptions {
+            crossing_sample: CrossingSample::Pairs(8),
+            dimensions: kosmeo_core::Dimensions::Three,
             ..LayoutOptions::preset(Preset::Kosmeo)
         };
         assert!(matches!(
-            create(&input, &zero).err(),
-            Some(LayoutError::OptionOutOfRange {
+            create(&input, &space).err(),
+            Some(LayoutError::Unsupported {
                 option: "crossing_sample",
                 ..
             })

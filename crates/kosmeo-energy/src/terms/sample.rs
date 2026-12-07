@@ -35,25 +35,39 @@ impl PairSample {
                 incident[end as usize].push(e);
             }
         }
-        // Per edge, the edges sharing a node with it (itself included), sorted
-        let near: Vec<Vec<u32>> = edges
+        for list in &mut incident {
+            list.dedup();
+        }
+        // Per edge, the edges sharing no node with it: a merge of its ends' incident lists, so memory stays O(m) (a
+        // list of neighbouring edges per edge would hold the sum of the squared degrees)
+        let counted: Vec<usize> = edges
             .iter()
-            .map(|ends| {
-                let mut near: Vec<u32> = ends
-                    .iter()
-                    .flat_map(|&end| incident[end as usize].iter().copied())
-                    .collect();
-                near.sort_unstable();
-                near.dedup();
-                near
+            .map(|&[a, b]| {
+                let (left, right) = (&incident[a as usize], &incident[b as usize]);
+                let (mut at_left, mut at_right, mut near) = (0, 0, 0);
+                while at_left < left.len() || at_right < right.len() {
+                    match (left.get(at_left), right.get(at_right)) {
+                        (Some(one), Some(other)) if one == other => {
+                            (at_left, at_right) = (at_left + 1, at_right + 1);
+                        }
+                        (Some(one), Some(other)) if one < other => at_left += 1,
+                        (Some(_), None) => at_left += 1,
+                        _ => at_right += 1,
+                    }
+                    near += 1;
+                }
+                m - near
             })
             .collect();
+        let shares = |e: usize, f: u32| {
+            let [c, d] = edges[f as usize];
+            edges[e].contains(&c) || edges[e].contains(&d)
+        };
         let mut rng = Rng::new(seed);
         let mut partners = vec![std::collections::BTreeSet::new(); m];
         for e in 0..m {
             let id = u32::try_from(e).expect("edge ids come from u32 edge counts");
-            let counted = m - near[e].len();
-            let want = per_edge.min(counted);
+            let want = per_edge.min(counted[e]);
             if partners[e].len() >= want {
                 continue;
             }
@@ -61,11 +75,11 @@ impl PairSample {
                 partners[e].insert(f);
                 partners[f as usize].insert(id);
             };
-            if counted <= 4 * per_edge {
+            if counted[e] <= per_edge.saturating_mul(4) {
                 // Few to choose from: every counted partner, then a partial shuffle picks
                 let mut pool: Vec<u32> = (0..id)
                     .chain(id + 1..u32::try_from(m).expect("edge ids come from u32 edge counts"))
-                    .filter(|f| near[e].binary_search(f).is_err())
+                    .filter(|&f| !shares(e, f))
                     .collect();
                 let mut i = 0;
                 while partners[e].len() < want {
@@ -78,7 +92,7 @@ impl PairSample {
                 while partners[e].len() < want {
                     let f =
                         u32::try_from(rng.below(m)).expect("edge ids come from u32 edge counts");
-                    if near[e].binary_search(&f).is_err() {
+                    if !shares(e, f) {
                         pick(f, &mut partners);
                     }
                 }
@@ -89,7 +103,7 @@ impl PairSample {
             .map(std::collections::BTreeSet::len)
             .sum::<usize>()
             / 2;
-        let counted_pairs = near.iter().map(|near| m - near.len()).sum::<usize>() / 2;
+        let counted_pairs = counted.iter().sum::<usize>() / 2;
         #[allow(clippy::cast_precision_loss, reason = "pair counts far below 2^53")]
         let scale = if sampled == 0 {
             1.0

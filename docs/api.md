@@ -213,6 +213,21 @@ A chunk is the engine's own unit: `step(1)`, one iteration, on `classic` and `mu
 
 The slicing never changes the final result: it is byte-identical to the direct run at every `sliceMs`. The frames in between differ with the chunking and the clock, as the positions between `step` calls do (see the budget above); pin hashes on the result, not on a frame.
 
+### graphology
+
+```ts
+import { fromGraphology, assignPositions } from "kosmeo/graphology";
+
+const input = fromGraphology(graph, { size: "size", weight: "weight", edgeType: "type" });
+const options = new Options();
+options.preset = "classic";
+Object.assign(options, { size: input.size, edgeWeights: input.edgeWeights, edgeType: input.edgeType, types: input.types });
+const result = await runLayout(input.nodeCount, input.edges, options);
+assignPositions(graph, input.ids, result.positions); // sets x and y on every node
+```
+
+`kosmeo/graphology` is plain JavaScript with no dependency and no engine import, so it works beside every entry; it is the counterpart of Python's `kosmeo.networkx`. `fromGraphology(graph, attributes?)` takes any graphology graph (directed, undirected, mixed or multi) and returns `{ ids, nodeCount, edges, size?, edgeWeights?, edgeType?, types? }`: node ids in graphology's order (node `i` of the layout is `ids[i]`), edges as index pairs with self-loops and parallel edges kept, and for each attribute named, the arrays under the `Options` names they go to. `size` and `weight` name number attributes; `edgeType` names an attribute whose values become edge types, numbered in order of first appearance and named in `types`. Every node or edge must have a named attribute: the first without one, or with a number that isn't finite, throws a `KosmeoError` with code `InvalidOption` naming it, as the Python adapters do. `assignPositions(graph, ids, positions, { dimensions })` writes the engine's flat positions back as the node attributes `x`, `y` and, with `dimensions: 3`, `z`; positions of another length throw a `RangeError`. Both are duck-typed: an object with `order`, `forEachNode` and `forEachEdge` (and `setNodeAttribute` to write) will do, and one without throws a `TypeError` naming what it lacks.
+
 ## Python package
 
 `kosmeo.layout(node_count, edges, preset=..., seed=..., ...)` takes the same keyword arguments as the WASM options, for Python 3.13 to 3.15 (one abi3 wheel serves the whole range). `on_progress=fn` calls `fn(fraction)` after every batch of steps. Adapters: `kosmeo.networkx.layout(G)` and `kosmeo.igraph.layout(g)`.

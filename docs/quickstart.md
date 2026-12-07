@@ -108,6 +108,8 @@ Each engine also has an entry of its own, so a page loads only the engine it dra
 
 The 3D names follow their 2D preset. A preset of another engine throws a `KosmeoError` with code `EngineNotEnabled` whose message names the entry to import, and `presetNames()` lists only the entry's presets. `entryOf(name)` from `kosmeo/entries` (plain JavaScript, no module) gives `"energy"`, `"force"` or `"layered"` for a preset or 3D name, for code that imports an entry per layout.
 
+graphology graphs lay out directly: `fromGraphology(graph)` from `kosmeo/graphology` gives the node count, edges and attribute arrays a run takes, and `assignPositions(graph, ids, positions)` writes the result back as `x` and `y` (see the [API](api.md#graphology)).
+
 ## Python
 
 ```bash

@@ -117,6 +117,12 @@ for (const form of ["wasm.js", "asset/index.js", "index.js", "browser.js"]) {
   await entry.default(fetches(form) ? { module_or_path: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) } : undefined);
   if (entry.backend?.() !== "wasm") failures.push(`kosmeo (${form}): backend() is ${entry.backend?.()} after init(), not "wasm"`);
 }
+// ... and after initSync() as after init(): a fresh copy of each, the glue's module given as bytes
+for (const form of ["wasm.js", "asset/index.js"]) {
+  const entry = await import(new URL(`${form}?sync`, pkg).href);
+  entry.initSync({ module: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) });
+  if (entry.backend() !== "wasm") failures.push(`kosmeo (${form}): backend() is ${entry.backend()} after initSync(), not "wasm"`);
+}
 // The "browser" condition's entry (browser.js, the asset form with the JS fallback) exports what index.js does
 for (const dir of ["", "energy/", "force/", "layered/"]) {
   const names = async (form: string) => Object.keys(await import(new URL(`${dir}${form}`, pkg).href)).sort().join();

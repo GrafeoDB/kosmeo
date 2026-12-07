@@ -148,6 +148,9 @@ if [[ $FULL -eq 1 ]]; then
         npm run view:build
         npm run view:size
         if [[ -n $PY ]]; then "$PY" scripts/check_jsr.py view; fi
+        # Both npm packages hold what they should, and JSR's dry run of the kit
+        npm pack --dry-run -w kosmeo -w kosmeo-view
+        (cd view && npx -y jsr@0.14.3 publish --dry-run)
         # The screenshot baselines are Linux renders: Playwright runs in Docker off Linux
         if [[ $(uname -s) == Linux ]] || docker info >/dev/null 2>&1; then npm run view:e2e
         else echo "Docker not running; screenshot tests skipped (CI runs them)"; fi

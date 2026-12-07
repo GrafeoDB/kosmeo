@@ -10,7 +10,10 @@ use kosmeo_core::rng::Rng;
 pub struct PairSample {
     /// Per edge, its partners in the sample, in id order, each pair listed at both its edges.
     pub partners: Vec<Vec<u32>>,
-    /// The pairs the crossing terms count (two edges that share no node) over the pairs sampled.
+    /// The pairs the crossing terms count (two edges that share no node) over the pairs sampled. One ratio for every
+    /// pair: it assumes each counted pair is equally likely in the sample, which holds while edges draw their full quota.
+    /// An edge with fewer counted partners than the quota takes them all, so on uneven graphs its pairs weigh more
+    /// than they should.
     pub scale: f64,
 }
 

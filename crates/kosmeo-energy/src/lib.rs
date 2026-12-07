@@ -315,10 +315,12 @@ pub fn create_with(
         ),
         |(area, crossings, reason)| (area, crossings, Some(reason)),
     );
-    // Held crossings need every pair counted: a forest keeps its sum exact
+    // Held crossings need every pair counted: a forest keeps its sum exact. A count of half the edges or more would
+    // sample about every pair, in a list per edge: the edge grid counts them all for less
     if let CrossingSample::Pairs(per_edge) = options.crossing_sample
         && crossings == Crossings::Free
         && scene.counts_crossings()
+        && (per_edge as usize).saturating_mul(2) < input.edges.len()
     {
         scene.densify(per_edge as usize, options.seed);
     }
@@ -765,6 +767,10 @@ mod tests {
         // Auto stays exact until its threshold is measured
         assert_eq!(auto, off);
         assert_ne!(on.positions, off.positions);
+        // A count of half the edges or more samples about every pair: the run counts them all, without a list per edge
+        let all = run(CrossingSample::Pairs(120));
+        assert_eq!(all.chosen.crossing_sample, Some(0));
+        assert_eq!(all.positions, off.positions);
         // The 3D forms count no crossings on a sample: asked for there, it is refused, not ignored
         let space = LayoutOptions {
             crossing_sample: CrossingSample::Pairs(8),

@@ -11,6 +11,9 @@ extend-exclude = [
     ".ruff_cache/",
     # Lab results: node names and generated keys
     "lab/*.json",
+    # The gallery's datasets: place, pathway and people names, and jean.dat kept unchanged
+    "docs/assets/graphs/*.json",
+    "docs/assets/graphs/jean.dat",
     # Generated docs assets: font licences and the Zensical template's unicode-ranges
     "docs/stylesheets/",
 ]
@@ -31,3 +34,5 @@ Pich = "Pich"
 vor = "vor"
 # Cytoscape.js's layout option naming the elements a layout runs on (kosmeo/cytoscape)
 eles = "eles"
+# The Texas synthetic grid's name (ACTIVSg2000, in the credits)
+ACTIV = "ACTIV"

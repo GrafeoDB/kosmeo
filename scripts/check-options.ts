@@ -827,6 +827,14 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     while (!run.step(1000)) {}
     return run.result();
   };
+  const exact = finished(make("kosmeo", (o) => (o.crossingSample = "off")));
+  const sampled = finished(make("kosmeo", (o) => (o.crossingSample = 8)));
+  expect("chosen.crossingSample reports the partners per edge, 0 for every pair", exact.chosen.crossingSample === 0 && sampled.chosen.crossingSample === 8);
+  expect("crossingSample is null off the energy presets", finished(make("classic")).chosen.crossingSample === null);
+  const none = caught(make("kosmeo", (o) => (o.crossingSample = 0)));
+  expect("crossingSample 0 is OptionOutOfRange", none?.code === "OptionOutOfRange" && none.detail.option === "crossing_sample");
+  const word = caught(make("kosmeo", (o) => (o.crossingSample = "many")));
+  expect("an unknown crossingSample is refused", word !== null);
   const plain = finished(make("classic"));
   expect("chosen has no tuning or restarts by default", !("tuning" in plain.chosen) && !("restarts" in plain.chosen));
   const tuned = finished(make("classic", (o) => (o.tuning = { dragHops: 2, placeReach: 2 })));

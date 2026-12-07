@@ -2,6 +2,22 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.3.0] - Unreleased
+
+Kit release: kosmeo ships kosmeo-view, React views of its layouts, as a second npm package with its own changelog ([view/CHANGELOG.md](view/CHANGELOG.md)). The Rust crates and the Python package take only fixes that leave positions unchanged, so a 0.2.1 layout gives the same positions on 0.3.0.
+
+### Added
+
+- **kosmeo-view is published**: the npm package `kosmeo-view` draws kosmeo's layouts in React and needs `kosmeo` `~0.3.0`. Its versions follow kosmeo's minor; a kit patch is tagged `view-vX.Y.Z`.
+- **graphology graphs lay out directly**: `fromGraphology(graph)` from `kosmeo/graphology` gives the node count, edges and attribute arrays a run takes, and `assignPositions(graph, ids, positions)` writes the result back as `x` and `y`. Plain JavaScript with no dependency, so it works beside every entry.
+- **Cytoscape.js lays out with kosmeo**: `cytoscape.use(kosmeo)` from `kosmeo/cytoscape`, then `cy.layout({ name: "kosmeo", preset })`. Nodes keep their bounding boxes clear, and Cytoscape's own `fit`, `animate` and `padding` work as in its built-in layouts.
+- **React Flow lays out with kosmeo**: `layoutReactFlow(nodes, edges, { preset })` from `kosmeo/reactflow` returns the nodes with their top-left `position` set, keeping their measured rectangles clear. No dependency and no React.
+- **The WebAssembly entries say which build they are**: `backend()` on `kosmeo/wasm`, `kosmeo/asset` and their per-engine forms returns `"wasm"` once `init()` has resolved and `null` before, as the main entry's does.
+
+### Fixed
+
+- **The Python package carries its licence**: the source distribution includes `LICENSE` and names it in its metadata.
+
 ## [0.2.1] - 2026-12-06
 
 Interaction and speed release: a node drags live with `hide`, `hide` in 3D takes `previous`, `grouped` keeps its group boxes apart and `stress` runs faster. `grouped` gives new positions below 1,000 nodes, and `stress` in 2D from `exactBelow` (1,000) nodes up; stay on 0.2.0 for the old layouts. The crates.io job of 0.2.0 stopped at `kosmeo-energy`, so its crates were published by hand; the release job is fixed.

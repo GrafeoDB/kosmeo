@@ -273,6 +273,17 @@ jobs:
         working-directory: crates/bindings/wasm/pkg
         run: npm publish --provenance --access public
 
+      - uses: denoland/setup-deno@v2
+
+      # The CDNs fetch from npm on first request, which can lag the publish: a few tries before it fails
+      - name: Loads from jsDelivr and esm.sh
+        run: |
+          for try in 1 2 3 4 5; do
+            deno run --allow-net scripts/check-cdn.ts "${GITHUB_REF_NAME#v}" && exit 0
+            sleep 60
+          done
+          exit 1
+
   # The kit, after the engine on a minor (its kosmeo range must resolve on npm), alone on a view-v tag
   publish-view:
     name: Publish kosmeo-view to npm

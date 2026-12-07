@@ -289,7 +289,7 @@ jobs:
     name: Publish kosmeo-view to npm
     runs-on: ubuntu-latest
     needs: [check-version, publish-npm]
-    if: ${{ !cancelled() && needs.check-version.outputs.view == 'true' && (needs.check-version.outputs.engine != 'true' || needs.publish-npm.result == 'success') }}
+    if: ${{ !cancelled() && needs.check-version.result == 'success' && needs.check-version.outputs.view == 'true' && (needs.check-version.outputs.engine != 'true' || needs.publish-npm.result == 'success') }}
     environment: npm
     permissions:
       contents: read

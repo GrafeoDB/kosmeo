@@ -24,6 +24,8 @@ npm install kosmeo        # browser and Node, WebAssembly
 uv add kosmeo             # Python
 ```
 
+On JSR (`@kosmeo/kosmeo`) the engine comes without its plain-JavaScript fallback; a page whose Content Security Policy refuses WebAssembly uses `npm:kosmeo`.
+
 ## Example
 
 Rust:
@@ -50,6 +52,16 @@ const result = await runLayout(3, new Uint32Array([0, 1, 1, 2]), options, {
 draw(result.positions);
 result.free();
 options.free();
+```
+
+A graphology graph goes in and gets its positions back through `kosmeo/graphology`:
+
+```js
+import { fromGraphology, assignPositions } from "kosmeo/graphology";
+
+const { ids, nodeCount, edges } = fromGraphology(graph);
+const result = await runLayout(nodeCount, edges, options);
+assignPositions(graph, ids, result.positions); // x and y on every node
 ```
 
 Python:
@@ -137,7 +149,7 @@ In 3D, the same call with `dimensions: 3`, each tile seen from one fixed oblique
 - **Deterministic:** the same input and seed give the same positions, in every binding.
 - **Tunable to the constant:** `tuning` sets any of 32 engine constants (clearances, the anneal schedule, coarsening, the measures' gaps) and `restarts` keeps the best of several energy runs; unset, both leave the layout as it was.
 - **Steppable:** `step(n)` for animated layouts, and `finish()` to end a run early with a clean result on the caller's own time limit; no engine reads a clock.
-- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 314, 201 and 244 KB gzipped, against 407 KB for every engine.
+- **Loading:** `kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 318, 203 and 246 KB gzipped, against 410 KB for every engine.
 
 > Note: above 500 nodes the default can take a while; use `classic` for speed.
 

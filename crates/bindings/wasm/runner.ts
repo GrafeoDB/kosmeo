@@ -63,7 +63,8 @@ declare const scheduler: { yield?: () => Promise<void> } | undefined;
 // bytes): it starts at one annealing move, doubles up to ENERGY_MOVES while a chunk takes under a quarter of sliceMs,
 // and falls back to one move when a chunk runs over sliceMs. So an expensive move (`kosmeo` near 1,000 nodes, 10.6 ms
 // each in WASM) runs one per chunk, and cheap ones (`stress`, where one move per step costs 16 % more time than 16)
-// are batched. A force engine's chunk is step(1), one iteration.
+// are batched. A force engine's chunk is step(1): one iteration, or on a `multilevel` level past 2,048 nodes one part
+// of it (at most 2,048 nodes' forces), so its slices stay short at any size.
 const ENERGY_MOVES = 16;
 
 const aborted = () => new DOMException("the layout was aborted", "AbortError");

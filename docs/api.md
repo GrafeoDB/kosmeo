@@ -200,7 +200,7 @@ Runs a layout without blocking the thread it is on: the main thread, a Worker or
 
 | Option | Meaning |
 | --- | --- |
-| `sliceMs` | Milliseconds of work before yielding to the event loop, through `scheduler.yield`, else a `MessageChannel` message, else `setTimeout(0)`. The clock is read only between chunks, so the longest slice is `sliceMs` plus one chunk: one iteration on `classic` and `multilevel`, one to 16 annealing moves on the energy presets (sized from the clock, one move once a chunk runs over `sliceMs`). An iteration grows with the graph, longer on `multilevel` than on `classic`; one `kosmeo` move near 1,000 nodes takes 10.6 ms in WASM |
+| `sliceMs` | Milliseconds of work before yielding to the event loop, through `scheduler.yield`, else a `MessageChannel` message, else `setTimeout(0)`. The clock is read only between chunks, so the longest slice is `sliceMs` plus one chunk: one iteration on `classic`, one iteration or at most 2,048 nodes' forces of one on `multilevel`, one to 16 annealing moves on the energy presets (sized from the clock, one move once a chunk runs over `sliceMs`). A `classic` iteration grows with the graph; one `kosmeo` move near 1,000 nodes takes 10.6 ms in WASM |
 | `onFrame` | Called with `{ positions, progress }`: `positions()` and `progress()` as the direct API gives them |
 | `frameMs` | Frames come at least this many milliseconds apart, and always at a level change of the force engine |
 | `frames` | `false`: no `onFrame` calls, the same slicing (for reduced motion) |
@@ -209,7 +209,7 @@ Runs a layout without blocking the thread it is on: the main thread, a Worker or
 | `control` | An object the runner fills before the first chunk: `canDrag`, and `drag` and `release` on the live layout, which take effect at the next chunk. Once the run is freed (done, aborted or failed) they throw `InvalidState`; to drag a finished layout, drive a `Layout` of your own |
 | `resumeFrom` | Positions, such as the last frame's, passed as `previous` with no pins (and the caller's `Options` left as it came): `classic` starts from them in the caller's coordinates, its mean move held to `moveKind`'s cap. The presets that take no `previous` refuse it with `Unsupported` |
 
-A chunk is the engine's own unit: `step(1)`, one iteration, on `classic` and `multilevel`; 16 annealing moves on the energy presets; the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.
+A chunk is the engine's own unit: `step(1)`, one iteration on `classic`, and on `multilevel` one iteration or, on a level past 2,048 nodes, one part of it (the positions are the same to the bit); 16 annealing moves on the energy presets; the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.
 
 The slicing never changes the final result: it is byte-identical to the direct run at every `sliceMs`. The frames in between differ with the chunking and the clock, as the positions between `step` calls do (see the budget above); pin hashes on the result, not on a frame.
 

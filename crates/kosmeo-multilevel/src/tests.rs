@@ -1653,3 +1653,31 @@ fn drag_refuses_where_it_isnt_built_and_bad_input() {
         Err(LayoutError::OptionOutOfRange { option: "node", .. })
     ));
 }
+
+#[test]
+fn multilevel_splits_a_large_iteration_across_steps_and_keeps_its_bytes() {
+    let n = u32::try_from(crate::run::PART).expect("PART fits in u32") + 1_000;
+    let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, 4 * n));
+    let options = LayoutOptions {
+        measures: Some(false),
+        ..LayoutOptions::preset(Preset::Multilevel)
+    };
+    let whole = run(&input, &options);
+    let mut engine = create(&input, &options).expect("multilevel is built");
+    // A call that runs part of an iteration ends with the iteration count, the level and done all unchanged
+    let mut partial = 0;
+    loop {
+        let before = engine.progress();
+        let step = engine.step(1);
+        let after = engine.progress();
+        if step.done {
+            break;
+        }
+        if after.iterations == before.iterations && after.level == before.level {
+            partial += 1;
+        }
+    }
+    assert!(partial > 0, "no step ran part of an iteration");
+    let parts = engine.result();
+    assert_eq!(whole.positions, parts.positions);
+}

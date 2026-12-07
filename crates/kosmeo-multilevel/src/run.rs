@@ -31,6 +31,10 @@ use crate::space::{cast, in_ball, length, sub};
 const ROOM_STEP: f64 = kosmeo_core::options::Tuning::DEFAULT.room_step;
 /// The projection moves nodes off edges only up to this many edges.
 pub const FULL_PROJECTION: usize = 2000;
+/// The most nodes whose spring forces one `step` evaluates: a larger level's iteration spreads over several steps, so
+/// `runLayout`'s slices stay short from 9,000 nodes (one finest iteration there took 9 ms in Node); the positions are
+/// the same to the bit.
+pub(crate) const PART: usize = 2_048;
 
 /// The forces of a preset.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -772,43 +776,50 @@ impl<const D: usize> Run<D> {
     }
 
     /// One iteration on the current level, then the convergence test; a level the plan gives no iterations ends
-    /// without one.
-    fn iterate(&mut self) {
+    /// without one. A spring level past [`PART`] nodes runs its iteration in parts, one per call. Returns the nodes
+    /// whose forces it evaluated (a whole level's count for an iteration in one, or none run).
+    fn iterate(&mut self) -> usize {
+        let n = self.p.len();
         if self.reopen.is_some() {
             self.iterate_reopen();
-            return;
+            return n;
         }
-        // The allowance is checked between iterations: a level overshoots it by at most the iteration that crossed it
-        if self.spent_level >= self.allowance {
-            self.cut = true;
-            self.finish_level();
-            self.update_progress();
-            return;
-        }
-        // In space, the spheres pushed apart before the forces' step, every `collide_every` iterations
-        let every = self.plan.space.collide_every;
-        if D == 3 && self.level == 0 && every > 0 && self.iterations.is_multiple_of(every) {
-            self.collide();
-        }
-        if D == 2 && !self.targets.is_empty() {
-            self.hold();
+        let under_way = matches!(&self.forces, Forces::Spring(spring) if spring.under_way());
+        if !under_way {
+            // The allowance is checked between iterations: a level overshoots it by at most the iteration that
+            // crossed it
+            if self.spent_level >= self.allowance {
+                self.cut = true;
+                self.finish_level();
+                self.update_progress();
+                return n;
+            }
+            // In space, the spheres pushed apart before the forces' step, every `collide_every` iterations
+            let every = self.plan.space.collide_every;
+            if D == 3 && self.level == 0 && every > 0 && self.iterations.is_multiple_of(every) {
+                self.collide();
+            }
+            if D == 2 && !self.targets.is_empty() {
+                self.hold();
+            }
         }
         let graph = if self.level == 0 {
             &self.graph
         } else {
             &self.levels[self.level - 1].graph
         };
-        let (moved, energy, cost) = match &mut self.forces {
+        let (evaluated, moved, energy, cost) = match &mut self.forces {
             Forces::Classic(forces) => {
                 let (moved, energy) = forces.iterate(&mut self.p);
-                (moved, energy, forces.evaluations())
+                (n, moved, energy, forces.evaluations())
             }
-            Forces::Spring(spring) => {
-                let (moved, energy) = spring.iterate(&mut self.p, graph);
-                (moved, energy, spring.evaluations())
-            }
+            Forces::Spring(spring) => match spring.iterate_part(&mut self.p, graph, PART) {
+                (evaluated, Some((moved, energy))) => {
+                    (evaluated, moved, energy, spring.evaluations())
+                }
+                (evaluated, None) => return evaluated,
+            },
         };
-        let n = self.p.len();
         let length = mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit);
         self.energy = energy;
         self.iterations += 1;
@@ -826,6 +837,7 @@ impl<const D: usize> Run<D> {
             self.finish_level();
         }
         self.update_progress();
+        evaluated
     }
 
     /// One iteration of a reopened relax: the region moves, the rest is fixed; it ends at [`DRAG_CAP`] iterations or
@@ -1768,9 +1780,8 @@ impl<const D: usize> Engine for Run<D> {
     fn step(&mut self, n: u32) -> Step {
         let mut units = 0;
         while !self.done {
-            self.iterate();
+            units += self.iterate();
             self.fix_turn();
-            units += self.p.len();
             if units >= n as usize {
                 break;
             }

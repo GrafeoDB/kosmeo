@@ -131,11 +131,11 @@ if ($Full) {
             Invoke-Check "uvx --with dist/$Wheel --with pytest --with networkx --with igraph 'ty==1.0.0' check python tests"
         } finally { Pop-Location }
         # The sdist holds no build output, with the wheel just built sitting in dist/
-        Invoke-Check "python scripts/test_check_sdist.py"
+        Invoke-Check "uv run --no-project python scripts/test_check_sdist.py"
         Remove-Item -Recurse -Force target/sdist -ErrorAction SilentlyContinue
         Invoke-Check "uvx maturin sdist -m crates/bindings/python/Cargo.toml --out target/sdist"
         $Sdist = (Get-ChildItem target/sdist/*.tar.gz | Select-Object -First 1).FullName
-        Invoke-Check "python scripts/check_sdist.py $Sdist"
+        Invoke-Check "uv run --no-project python scripts/check_sdist.py '$Sdist'"
     } else {
         Write-Host "maturin or uv missing; skipped"
     }

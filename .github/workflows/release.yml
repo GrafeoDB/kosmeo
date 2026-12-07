@@ -273,6 +273,14 @@ jobs:
         working-directory: crates/bindings/wasm/pkg
         run: npm publish --provenance --access public
 
+  # A job of its own, so a CDN that lags or fails can't fail publish-npm and with it the kit's publish
+  check-cdn:
+    name: Loads from jsDelivr and esm.sh
+    runs-on: ubuntu-latest
+    needs: publish-npm
+    steps:
+      - uses: actions/checkout@v7
+
       - uses: denoland/setup-deno@v2
 
       # The CDNs fetch from npm on first request, which can lag the publish: a few tries before it fails

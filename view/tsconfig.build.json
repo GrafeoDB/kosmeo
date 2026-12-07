@@ -8,6 +8,6 @@
     "rootDir": "src",
     "types": ["vite/client"]
   },
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+  "files": ["src/index.ts"],
+  "include": []
 }

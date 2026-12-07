@@ -32,17 +32,20 @@ test("every tile is drawn in light and dark, the same bytes on every run", () =>
 test("each SVG is small enough for a README", () => {
   for (const [name, svg] of Object.entries(svgs(first))) {
     const kb = gzipSync(svg).length / 1024;
-    assert.ok(kb < 60, `${name} is ${kb.toFixed(1)} kB gzipped`);
+    // comanche draws every edge of its 7,920 nodes (84 kB gzipped); thinning them would change the picture
+    const budget = name.startsWith("commanche-") ? 90 : 60;
+    assert.ok(kb < budget, `${name} is ${kb.toFixed(1)} kB gzipped`);
   }
 });
 
-test("each tile carries its caption as a text line at the bottom, light and dark", () => {
+test("each tile carries its caption as two text lines at the bottom, light and dark", () => {
   const all = svgs(first);
   for (const tile of TILES) for (const mode of ["light", "dark"]) {
     const svg = all[`${tile.id}-${mode}.svg`];
-    const line = svg.match(/<text class="caption"[^>]*>([^<]*)<\/text>/);
-    assert.ok(line, `${tile.id}-${mode} has a caption line`);
-    assert.equal(line[1].replace(/&amp;/g, "&").replace(/&#39;/g, "'"), tile.caption);
+    // Two lines, the preset and dimension over the dataset, big enough to read at a README's tile width
+    const lines = [...svg.matchAll(/<text class="caption"[^>]*>([^<]*)<\/text>/g)].map((m) => m[1].replace(/&amp;/g, "&").replace(/&#39;/g, "'"));
+    assert.equal(lines.length, 2, `${tile.id}-${mode} has two caption lines`);
+    assert.equal(lines.join(" · "), tile.caption);
   }
 });
 
@@ -64,25 +67,40 @@ test("a preset the package does not have is skipped, the others are still drawn"
   assert.deepEqual(written.sort(), [`${TILES[0].id}-dark.svg`, `${TILES[0].id}-light.svg`]);
 });
 
+// The folder tree in 2D: the gallery's own tree tiles are 3D or rows of subtrees, so the tree tests draw this one
+let tree: string;
+const folders = () => JSON.parse(readFileSync(new URL("../docs/assets/graphs/folders.json", import.meta.url), "utf8"));
+test.before(async () => {
+  const out = temp();
+  await buildGallery({ outDir: out, tiles: [{ id: "tree", preset: "tree", graph: "folders", main: "root", caption: "tree · 2D · Folder tree" }] });
+  tree = readFileSync(join(out, "tree-light.svg"), "utf8");
+});
+
 test("the tree tile fills its frame instead of drawing a strip", () => {
-  const svg = readFileSync(join(first, "tree-light.svg"), "utf8");
-  const ys = [...svg.matchAll(/<circle cx="[\d.]+" cy="([\d.]+)"/g)].map((m) => Number(m[1]));
-  // the drawing area is 292 px tall (360 less the label row and padding); a one-row tree of 380 nodes uses about 30
-  assert.ok(Math.max(...ys) - Math.min(...ys) > 150, `tree spans ${Math.max(...ys) - Math.min(...ys)} px of 292`);
+  const ys = [...tree.matchAll(/<circle cx="[\d.]+" cy="([\d.]+)"/g)].map((m) => Number(m[1]));
+  // the drawing area is 240 px tall (360 less the label row, caption and padding); a one-row tree of 380 nodes uses about 30
+  assert.ok(Math.max(...ys) - Math.min(...ys) > 150, `tree spans ${Math.max(...ys) - Math.min(...ys)} px of 240`);
 });
 
 test("trees are drawn root at the top: kosmeo's y points up, SVG's down", () => {
-  const svg = readFileSync(join(first, "tree-light.svg"), "utf8");
-  const ys = [...svg.matchAll(/<circle cx="[\d.]+" cy="([\d.]+)"/g)].map((m) => Number(m[1]));
-  const g = JSON.parse(readFileSync(new URL("../docs/assets/graphs/folders.json", import.meta.url), "utf8"));
-  // in 2D the circles are drawn in node order, so the root's circle is ys[root]
-  assert.equal(ys.length, g.nodeType.length);
-  assert.equal(ys[g.root], Math.min(...ys), `root at ${ys[g.root]}, top node at ${Math.min(...ys)}`);
+  const circles = [...tree.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  const g = folders();
+  assert.equal(circles.length, g.nodeType.length);
+  // circles are grouped by colour, not in node order: the root is the top node if as many edges end there as it has
+  const [x, y] = circles.reduce((a, b) => (b[1] < a[1] ? b : a));
+  const ends = [...tree.matchAll(/M([\d.-]+) ([\d.-]+)l([\d.-]+) ([\d.-]+)/g)].flatMap((m) => {
+    const [x0, y0, dx, dy] = m.slice(1).map(Number);
+    return [[x0, y0], [Math.round((x0 + dx) * 10) / 10, Math.round((y0 + dy) * 10) / 10]];
+  });
+  const degree = g.edges.flat().filter((v: number) => v === g.root).length;
+  assert.ok(degree > 1);
+  assert.equal(ends.filter(([ex, ey]) => ex === x && ey === y).length, degree, `top node at (${x}, ${y})`);
 });
 
 test("no node is drawn invisible: a faded node keeps its fade", () => {
   for (const [name, svg] of Object.entries(svgs(first))) {
-    const fades = [...svg.matchAll(/opacity="([\d.]+)"/g)].map((m) => Number(m[1]));
+    // a fade is drawn as a class style (opacity:0.4) or an attribute (opacity="0.4")
+    const fades = [...svg.matchAll(/opacity[:=]"?([\d.]+)/g)].map((m) => Number(m[1]));
     assert.ok(fades.every((o) => o > 0), `${name} has a node at opacity 0`);
   }
 });

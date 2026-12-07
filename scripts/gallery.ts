@@ -10,7 +10,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const GRAPHS = join(ROOT, "docs", "assets", "graphs");
 const OUT = join(ROOT, "docs", "assets", "gallery");
 const SEED = 7;
-const W = 480, H = 360, PAD = 16, TOP = 40, CAPTION = 26;
+const W = 480, H = 360, PAD = 16, TOP = 40, CAPTION = 52;
 
 export interface Tile {
   id: string;
@@ -95,6 +95,12 @@ export function oblique([x, y, z]: Vec3, [cx, cy, cz]: Vec3): [number, number, n
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 // one decimal, or whole pixels on large graphs, where a tenth of a pixel only costs bytes
 let f1 = (v: number) => (Math.round(v * 10) / 10).toString();
+/** An edge as a move and a relative line: the end is the rounded start plus the difference of the rounded ends, so it
+ *  lands on the same pixel as an absolute one, in fewer bytes. */
+const line = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+  const d = (u: number, v: number) => (Math.round((Number(f1(v)) - Number(f1(u))) * 10) / 10).toString();
+  return `M${f1(a.x)} ${f1(a.y)}l${d(a.x, b.x)} ${d(a.y, b.y)}`;
+};
 const tenth = f1, whole = (v: number) => Math.round(v).toString();
 
 // sRGB mix of two #rrggbb token colours, for the node fill (the ring's colour at 38 % on the surface).
@@ -225,9 +231,13 @@ function spectrum(tile: Tile, g: Graph, res: Drawn, pts: Point[]): Float64Array 
   const named = res.dims === 3 && res.drawnAs && res.drawnAs !== tile.preset ? res.drawnAs : `${tile.preset}${res.dims === 3 ? " · 3D" : ""}`;
   const label = `${named}${tile.options?.hide ? " · hide" : ""} · ${n.toLocaleString("en-US")} nodes`;
   parts.push(`<text x="${PAD}" y="26" fill="${t["muted-foreground"]}" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12">${label}</text>`);
-  // The caption sits in the tile, so a README can wrap the tiles as images and still name each one
+  // The caption sits in the tile, so a README can wrap the tiles as images and still name each one: two lines, the
+  // preset and dimension over the dataset, at a size that still reads with the tile shown 264 px wide
   const xml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/'/g, "&#39;");
-  parts.push(`<text class="caption" x="${PAD}" y="${H - PAD}" fill="${t.foreground}" font-family='${t["font-ui"]}' font-size="14">${xml(tile.caption)}</text>`);
+  const cut = tile.caption.lastIndexOf(" · ");
+  for (const [k, line] of [tile.caption.slice(0, cut), tile.caption.slice(cut + 3)].entries()) {
+    parts.push(`<text class="caption" x="${PAD}" y="${H - PAD - 24 * (1 - k)}" fill="${t.foreground}" font-family='${t["font-ui"]}' font-size="20">${xml(line)}</text>`);
+  }
   // grouped: each group's region as a hairline box
   for (let b = 0; res.dims === 2 && b + 3 < res.groupBounds.length; b += 4) {
     const [ax, ay] = [at.ox + (res.groupBounds[b] - at.x0) * at.scale, at.oy + (at.y1 - res.groupBounds[b + res.dims + 1]) * at.scale];
@@ -237,31 +247,37 @@ function spectrum(tile: Tile, g: Graph, res: Drawn, pts: Point[]): Float64Array 
   let near = "", far = "";
   for (let e = 0; e < g.edges.length; e += 2) {
     const a = g.edges[e], b = g.edges[e + 1], pa = p(a), pb = p(b);
-    const seg = `M${f1(pa.x)} ${f1(pa.y)}L${f1(pb.x)} ${f1(pb.y)}`;
+    const seg = line(pa, pb);
     if (hidden(a) || hidden(b) || (res.dims === 3 && Math.min(at.pts[a].depth, at.pts[b].depth) < 0.5)) far += seg; else near += seg;
   }
   const edgeOpacity = n > 500 ? 0.28 : 0.5;
   if (far) parts.push(`<path d="${far}" stroke="${t["edge-strong"]}" stroke-opacity="${(edgeOpacity / 2.5).toFixed(2)}" fill="none"/>`);
   if (near) parts.push(`<path d="${near}" stroke="${t["edge-strong"]}" stroke-opacity="${edgeOpacity}" fill="none"/>`);
   let dashed = "";
-  for (let d = 0; d + 2 < res.derived.length; d += 3) { const pa = p(res.derived[d]), pb = p(res.derived[d + 1]); dashed += `M${f1(pa.x)} ${f1(pa.y)}L${f1(pb.x)} ${f1(pb.y)}`; }
+  for (let d = 0; d + 2 < res.derived.length; d += 3) { const pa = p(res.derived[d]), pb = p(res.derived[d + 1]); dashed += line(pa, pb); }
   if (dashed) parts.push(`<path d="${dashed}" stroke="${t["edge-strong"]}" stroke-dasharray="3 3" fill="none"/>`);
   // nodes, far to near, grouped by colour and fade
   const order = [...Array(n).keys()].sort((a, b) => at.pts[a].depth - at.pts[b].depth || a - b);
+  // One class per fill, stroke and fade: a 3D tile changes style at almost every node (drawn far to near), and a
+  // class keeps that from repeating the colours on each group (the large tiles stay within a README's budget)
   let open = "", run = "";
+  const styles = new Map<string, string>();
   const flush = () => { if (run) parts.push(open + run + "</g>"); run = ""; };
   for (const i of order) {
     const c = spec ? ramp(t, spec[i], tile.spectrum === "sweep" ? SWEEP : RAMP) : t[`data-${(g.nodeType[i] % 8) + 1}`];
     const fade = hidden(i) ? 0.35 : res.dims === 3 ? 0.35 + 0.65 * at.pts[i].depth : 1;
     const r = res.dims === 3 ? radius * (0.7 + 0.5 * at.pts[i].depth) : radius;
-    const head = `<g fill="${mix(t.surface, c, 0.38)}" stroke="${c}" stroke-width="${ring}"${fade < 1 ? ` opacity="${fade.toFixed(2)}"` : ""}>`;
+    const style = `fill:${mix(t.surface, c, 0.38)};stroke:${c};stroke-width:${ring}${fade < 1 ? `;opacity:${fade.toFixed(2)}` : ""}`;
+    if (!styles.has(style)) styles.set(style, `c${styles.size}`);
+    const head = `<g class="${styles.get(style)}">`;
     if (head !== open) { flush(); open = head; }
     const q = p(i);
     run += `<circle cx="${f1(q.x)}" cy="${f1(q.y)}" r="${f1(r)}"/>`;
   }
   flush();
   const title = `${tile.preset} on ${g.name}, laid out by kosmeo`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img"><title>${title}</title>${parts.join("")}</svg>\n`;
+  const css = styles.size ? `<style>${[...styles].map(([style, name]) => `.${name}{${style}}`).join("")}</style>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img"><title>${title}</title>${css}${parts.join("")}</svg>\n`;
 }
 
 /** Draws the tiles into outDir. */

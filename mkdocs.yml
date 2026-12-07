@@ -39,6 +39,7 @@ theme:
 
 nav:
   - Home: index.md
+  - Gallery: gallery.md
   - Quickstart: quickstart.md
   - Presets & engines: presets.md
   - API: api.md

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
-{#- The stage script loads on every page, so it is ready when instant navigation reaches the home page. -#}
+{#- The stage and gallery scripts load on every page, so they are ready when instant navigation reaches their page. -#}
 {% block scripts %}
   {{ super() }}
   <script type="module" src="{{ 'assets/home.js' | url }}"></script>
+  <script type="module" src="{{ 'assets/gallery.js' | url }}"></script>
 {% endblock %}

@@ -26,8 +26,8 @@
 use std::fmt::Write as _;
 
 use kosmeo::{
-    Chosen, CrossingSample, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide,
-    LayoutError, LayoutOptions, Preset, Switch, TUNING, Term, Tuning, WorkBudget,
+    Chosen, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
+    LayoutOptions, Preset, Switch, TUNING, Term, Tuning, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -268,11 +268,6 @@ pub struct Options {
     /// 1,000 when unset.
     #[wasm_bindgen(js_name = exactBelow)]
     pub exact_below: Option<u32>,
-    /// The energy presets in 2D: `"auto"` (the default, every pair for now), `"off"` (every pair) or a partner count per
-    /// edge: crossings counted on a fixed sample of edge pairs, scaled up to every pair. `result().chosen.crossingSample`
-    /// reports the count, 0 for every pair.
-    #[wasm_bindgen(js_name = crossingSample)]
-    pub crossing_sample: JsValue,
     /// `hide: "auto"`: the largest share of the nodes a type may hide and still be chosen; 0.5 when unset.
     #[wasm_bindgen(js_name = mostHiddenNodes)]
     pub most_hidden_nodes: Option<f32>,
@@ -528,27 +523,6 @@ fn tuning_of(value: &JsValue) -> Result<Tuning, KosmeoError> {
 }
 
 /// An auto switch from `true`, `false`, `"auto"`, `"on"` or `"off"`; unset is `"auto"`.
-/// `crossingSample`: unset or `"auto"`, `"off"`, or a partner count above 0.
-fn crossing_sample_of(value: &JsValue) -> Result<CrossingSample, KosmeoError> {
-    if value.is_undefined() || value.is_null() {
-        return Ok(CrossingSample::Auto);
-    }
-    let wrong = || {
-        KosmeoError::invalid(
-            "crossingSample",
-            "crossingSample is \"auto\", \"off\" or a partner count above 0",
-        )
-    };
-    let text = match value.as_f64() {
-        Some(count) if count.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&count) => {
-            format!("{count}")
-        }
-        Some(_) => return Err(wrong()),
-        None => value.as_string().ok_or_else(wrong)?,
-    };
-    Ok(text.parse()?)
-}
-
 fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoError> {
     if value.is_undefined() || value.is_null() {
         return Ok(Switch::Auto);
@@ -647,12 +621,9 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> Str
         format!(",\"restarts\":{{\"runs\":{runs},\"kept\":{kept}}}")
     });
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"crossingSample\":{},\"goals\":{goals},\"drag\":{}{tuning}{restarts}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{}{tuning}{restarts}}}",
         quoted(chosen.engine),
         quoted(chosen.place),
-        chosen
-            .crossing_sample
-            .map_or("null".to_owned(), |count| count.to_string()),
         chosen.drag
     )
 }
@@ -1015,7 +986,6 @@ impl Layout {
                 .transpose()?
                 .unwrap_or(defaults.detail),
             exact_below: given.exact_below.unwrap_or(defaults.exact_below),
-            crossing_sample: crossing_sample_of(&given.crossing_sample)?,
             most_hidden_nodes: given
                 .most_hidden_nodes
                 .unwrap_or(defaults.most_hidden_nodes),
@@ -1317,12 +1287,11 @@ impl Finished {
     /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
     /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null,
-    /// layering: "longest-path" | "breadth" | null, stopped: { early, fraction } | null, crossingSample: number | null,
-    /// goals: { honoured, fixed, ignored } }`.
+    /// layering: "longest-path" | "breadth" | null, stopped: { early, fraction } | null, goals: { honoured, fixed,
+    /// ignored } }`.
     /// Each part is set by the layouts it applies to; `budget` by the iterative ones: the units spent (exact), the
     /// units planned, whether the budget was `"auto"`, and whether the budget, not convergence, ended the run;
-    /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `crossingSample` by the energy presets in 2D: the
-    /// sampled partners per edge, 0 for every pair; `start` by the energy presets: the
+    /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `start` by the energy presets: the
     /// start (`"planar"`, `"classic"`, `"pivot"`, ...), the area mode (`"schedule"`, `"one"` or `"floor"`) and, with
     /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`); `stopped` by a run ended early with `finish()`: the
     /// share of its planned work it ran; `layering` by `layered` and `stack`: how nodes were put on layers; `goals`

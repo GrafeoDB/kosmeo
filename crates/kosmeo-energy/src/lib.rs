@@ -37,11 +37,10 @@ pub mod weights;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::{
-    BudgetUse, CrossingSample, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result,
-    Start, WorkBudget,
+    BudgetUse, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start, WorkBudget,
 };
 
-use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, WorkCap, min_area};
+use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, min_area};
 use crate::prepared::Prepared;
 use crate::presets::PresetStart;
 use crate::scene::Scene;
@@ -69,7 +68,7 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 ///
 /// # Errors
 ///
-/// [`LayoutError::Unsupported`] for an option the 3D or built form ignores (a `crossing_sample` count among them);
+/// [`LayoutError::Unsupported`] for an option the 3D or built form ignores;
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
 /// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
 /// isn't a finite number of 0 or more;
@@ -300,7 +299,7 @@ pub fn create_with(
             (planar(), "planar")
         }
     };
-    // Built once below: dense when it samples, exact otherwise
+    // Built once, by the run's first start
     let mut scene = Scene::unbuilt(prepared, start, weights, options.shape, edge_length);
     scene.rings =
         rings.map(|(rings, chosen)| RingTerm::new(rings, chosen.weight, &scene.p, edge_length));
@@ -316,17 +315,6 @@ pub fn create_with(
         ),
         |(area, crossings, reason)| (area, crossings, Some(reason)),
     );
-    // Held crossings need every pair counted: a forest keeps its sum exact. A count of half the edges or more would
-    // sample about every pair, in a list per edge: the edge grid counts them all for less
-    if let CrossingSample::Pairs(per_edge) = options.crossing_sample
-        && crossings == Crossings::Free
-        && scene.counts_crossings()
-        && (per_edge as usize).saturating_mul(2) < input.edges.len()
-    {
-        scene.densify(per_edge as usize, options.seed);
-    } else {
-        scene.rebuild();
-    }
     Ok(Box::new(
         Annealing::new(
             scene,
@@ -352,11 +340,7 @@ pub fn create_with(
             // The cap bounds `auto` alone: a numeric budget is the caller's bound
             settings
                 .work_cap
-                .filter(|_| options.budget == WorkBudget::Auto)
-                .map(|work| WorkCap {
-                    work,
-                    sample: options.crossing_sample == CrossingSample::Auto,
-                }),
+                .filter(|_| options.budget == WorkBudget::Auto),
         )
         .started(started, reason)
         .after(bootstrap),
@@ -419,10 +403,6 @@ fn unsupported(options: &LayoutOptions, formed: bool) -> Option<&'static str> {
         ("block_width", space && options.block_width.is_some()),
         ("subtree_rows", space && options.subtree_rows == Switch::On),
         ("band_width", space && options.band_width.is_some()),
-        (
-            "crossing_sample",
-            space && matches!(options.crossing_sample, CrossingSample::Pairs(_)),
-        ),
     ]
     .into_iter()
     .find_map(|(option, set)| set.then_some(option))
@@ -776,132 +756,46 @@ mod tests {
     }
 
     #[test]
-    fn a_run_past_the_work_cap_keeps_the_total_of_w_per_move() {
+    fn a_run_past_the_work_cap_keeps_the_larger_total_of_w_per_move() {
         let kosmeo = || LayoutOptions::preset(Preset::Kosmeo);
-        let free = capped(SMALL, None, kosmeo());
-        // Never cut, the count is still read: work per move from the start's build
-        let wide = capped(SMALL, Some(u64::MAX), kosmeo());
+        let graph = [60, 240];
+        let free = capped(graph, None, kosmeo());
+        // Never cut, the count is still read: work per move from the start drawn at the target area
+        let wide = capped(graph, Some(u64::MAX), kosmeo());
         let work = wide.chosen.crossing_work.unwrap();
         assert!(work > 0);
         assert_eq!(wide.positions, free.positions);
         let full = free.chosen.budget.unwrap().planned;
-        let exact = || LayoutOptions {
-            crossing_sample: CrossingSample::Off,
-            ..kosmeo()
-        };
-        // At 3/2 W exactly or under: nothing changes, sampled or not
-        let under = (2 * work).div_ceil(3);
-        assert_eq!(capped(SMALL, Some(under), kosmeo()), wide);
+        // Past 3/2 W per move, a graph under the references' 999 nodes keeps what a reference run spends: here that
+        // covers the whole plan, so nothing changes
+        let past = (2 * work).div_ceil(3) - 1;
+        assert!(work * 2 > past * 3);
         assert_eq!(
-            capped(SMALL, Some(under), exact()).positions,
+            capped(graph, Some(past), kosmeo()).positions,
             free.positions
         );
-        // Just past it, exact: the plan keeps W per move's total, still `auto`, and says it was cut
-        let past = capped(SMALL, Some(under - 1), exact());
-        let used = past.chosen.budget.unwrap();
+        // With W a twentieth of the work, the reference's total no longer covers it: the plan keeps
+        // full x W x 999 / (60 x work) moves, still `auto`, and says it was cut
+        let w = work / 20;
+        let cut = capped(graph, Some(w), kosmeo());
+        let used = cut.chosen.budget.unwrap();
         assert!(used.auto && used.cut, "{used:?}");
+        let kept = full * w * 999 / (60 * work);
         assert!(
-            used.planned <= full * (under - 1) / work,
-            "{used:?} against {full}"
+            used.planned <= kept && used.planned * 2 >= kept,
+            "{used:?} against {kept}"
         );
-        assert!(
-            used.planned * 2 >= full * (under - 1) / work,
-            "{used:?} against {full}"
-        );
-        assert_eq!(past.chosen.crossing_sample, Some(0));
-        assert_eq!(past.chosen.crossing_work, Some(work));
-        // Under `auto` a sample that gathers more than the exact count isn't kept: here 64 partners per edge (the
-        // floor) and the exact clearance cost more than every pair, so the run is the exact one, cut
-        assert_eq!(capped(SMALL, Some(under - 1), kosmeo()), past);
-        // A numeric budget is the caller's bound: never cut by the cap
+        assert_eq!(cut.chosen.crossing_work, Some(work));
+        // Counts, never times: the same graph and options decide the same every time
+        assert_eq!(capped(graph, Some(w), kosmeo()), cut);
+        // A number budget is the caller's bound: never cut by the cap
         let numeric = LayoutOptions {
             budget: WorkBudget::Units(full),
             ..kosmeo()
         };
-        let bound = capped(SMALL, Some(1), numeric.clone());
-        assert_eq!(bound.positions, capped(SMALL, None, numeric).positions);
+        let bound = capped(graph, Some(1), numeric.clone());
+        assert_eq!(bound.positions, capped(graph, None, numeric).positions);
         assert_eq!(bound.chosen.crossing_work, None);
-    }
-
-    /// The small graph of the cap's tests, and a dense one where a sample is cheaper than every pair.
-    const SMALL: [u32; 2] = [60, 240];
-    const DENSE: [u32; 2] = [100, 2_000];
-
-    #[test]
-    fn a_dense_run_past_the_work_cap_samples_its_crossings_first() {
-        let kosmeo = || LayoutOptions::preset(Preset::Kosmeo);
-        let work = capped(DENSE, Some(u64::MAX), kosmeo())
-            .chosen
-            .crossing_work
-            .unwrap();
-        // W a tenth of the exact work: the sample is sized for about W per move from it, 64 partners at least
-        let w = work / 10;
-        let sampled = capped(DENSE, Some(w), kosmeo());
-        let size = (w * 100 / 4_000).max(64);
-        assert_eq!(
-            sampled.chosen.crossing_sample,
-            Some(u32::try_from(size).unwrap())
-        );
-        // The cap counts the sampled run's own work: the sample's crossings and the exact clearance
-        let after = sampled.chosen.crossing_work.unwrap();
-        assert!(after < work, "{after} against {work}");
-        let used = sampled.chosen.budget.unwrap();
-        assert_eq!(used.cut, after * 2 > w * 3, "{used:?}");
-        // `off` takes the cap alone, on the exact count, so it is cut at least as hard
-        let exact = capped(
-            DENSE,
-            Some(w),
-            LayoutOptions {
-                crossing_sample: CrossingSample::Off,
-                ..kosmeo()
-            },
-        );
-        assert_eq!(exact.chosen.crossing_work, Some(work));
-        assert!(exact.chosen.budget.unwrap().planned <= used.planned);
-        // Counts, never times: the same graph and options decide the same every time
-        assert_eq!(capped(DENSE, Some(w), kosmeo()), sampled);
-    }
-
-    #[test]
-    fn crossing_sample_counts_crossings_on_the_sample_and_says_so() {
-        let input = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 240));
-        let run = |crossing_sample| {
-            let options = LayoutOptions {
-                crossing_sample,
-                steps_per_node: 40,
-                ..LayoutOptions::preset(Preset::Kosmeo)
-            };
-            let mut run = create(&input, &options).unwrap();
-            while !run.step(1_000).done {}
-            run.result()
-        };
-        let (off, auto, on) = (
-            run(CrossingSample::Off),
-            run(CrossingSample::Auto),
-            run(CrossingSample::Pairs(8)),
-        );
-        assert_eq!(off.chosen.crossing_sample, Some(0));
-        assert_eq!(on.chosen.crossing_sample, Some(8));
-        // Auto stays exact until its threshold is measured
-        assert_eq!(auto, off);
-        assert_ne!(on.positions, off.positions);
-        // A count of half the edges or more samples about every pair: the run counts them all, without a list per edge
-        let all = run(CrossingSample::Pairs(120));
-        assert_eq!(all.chosen.crossing_sample, Some(0));
-        assert_eq!(all.positions, off.positions);
-        // The 3D forms count no crossings on a sample: asked for there, it is refused, not ignored
-        let space = LayoutOptions {
-            crossing_sample: CrossingSample::Pairs(8),
-            dimensions: kosmeo_core::Dimensions::Three,
-            ..LayoutOptions::preset(Preset::Kosmeo)
-        };
-        assert!(matches!(
-            create(&input, &space).err(),
-            Some(LayoutError::Unsupported {
-                option: "crossing_sample",
-                ..
-            })
-        ));
     }
 
     #[test]

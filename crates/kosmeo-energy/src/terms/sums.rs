@@ -61,39 +61,6 @@ pub fn edge_pairs(scene: &Scene, e: u32, mut each: impl FnMut(u32, [i64; 3])) ->
     let ends = prepared.edges[e as usize];
     let [pa, pb] = ends.map(|end| scene.p[end as usize]);
     let mut sums = [0_i64; 3];
-    if let Some(dense) = &scene.dense {
-        // Crossings over the sampled partners, clearance over every edge within reach on the close grid
-        for &f in &dense.sample.partners[e as usize] {
-            let [pc, pd] = prepared.edges[f as usize].map(|end| scene.p[end as usize]);
-            if cross(pa, pb, pc, pd) {
-                let c = [1, q(cos2(pa, pb, pc, pd)), 0];
-                sums[0] += 1;
-                sums[1] += c[1];
-                each(f, c);
-            }
-        }
-        dense.close.near_segment(
-            pa,
-            pb,
-            delta,
-            |f| scene.edge_rect(f as usize),
-            |f| {
-                let other = prepared.edges[f as usize];
-                if ends.iter().any(|end| other.contains(end)) {
-                    return;
-                }
-                let [pc, pd] = other.map(|end| scene.p[end as usize]);
-                if !cross(pa, pb, pc, pd) {
-                    let c = q(phi(segment_segment(pa, pb, pc, pd), delta));
-                    if c != 0 {
-                        sums[2] += c;
-                        each(f, [0, 0, c]);
-                    }
-                }
-            },
-        );
-        return sums;
-    }
     scene.edge_grid.near_segment(
         pa,
         pb,

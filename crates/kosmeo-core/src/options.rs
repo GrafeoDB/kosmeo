@@ -362,53 +362,6 @@ impl FromStr for Detail {
     }
 }
 
-/// How the energy presets in 2D count crossings on a dense graph (`crossing_sample`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum CrossingSample {
-    /// Every pair, as `Off`, until the threshold that turns the sample on is measured.
-    #[default]
-    Auto,
-    /// Every pair of edges whose paths meet on the edge grid.
-    Off,
-    /// About this many partners per edge, drawn from the seed once; the crossing sums are scaled up to every pair.
-    /// Edge clearance stays exact.
-    Pairs(u32),
-}
-
-impl FromStr for CrossingSample {
-    type Err = LayoutError;
-
-    fn from_str(text: &str) -> Result<Self> {
-        match text {
-            "auto" => Ok(Self::Auto),
-            "off" => Ok(Self::Off),
-            _ => match text.parse::<u32>() {
-                Ok(0) => Err(LayoutError::OptionOutOfRange {
-                    option: "crossing_sample",
-                    value: 0.0,
-                    range: "\"auto\", \"off\" or a partner count above 0",
-                }),
-                Ok(count) => Ok(Self::Pairs(count)),
-                // Digits past u32 are a number out of range, not a name
-                Err(_) if text.bytes().all(|b| b.is_ascii_digit()) => {
-                    Err(LayoutError::OptionOutOfRange {
-                        option: "crossing_sample",
-                        // an integer parse: `f64`'s parser would add about 15 KB to every WebAssembly entry
-                        value: text
-                            .parse::<u64>()
-                            .map_or(f64::INFINITY, |count| count as f64),
-                        range: "\"auto\", \"off\" or a partner count above 0",
-                    })
-                }
-                Err(_) => Err(LayoutError::UnknownName {
-                    option: "crossing_sample",
-                    name: text.to_owned(),
-                }),
-            },
-        }
-    }
-}
-
 named_enum! {
     /// Which way `tree` grows.
     TreeDirection {
@@ -791,10 +744,6 @@ pub struct LayoutOptions {
     /// start gives way to the pivot start (`focus` and `grouped` keep their ring and group starts; `start: Auto` keeps its
     /// pick). With `detail: Fast` the energy presets are drawn as `classic` from there up.
     pub exact_below: u32,
-    /// The energy presets in 2D: crossings counted on a fixed sample of edge pairs, scaled up to every pair, in place of
-    /// every pair (`Off`); `Auto` is `Off` for now. A run that holds its crossings (a forest) or counts none (`stress`)
-    /// keeps every pair whatever it says; the 3D and built forms refuse a count.
-    pub crossing_sample: CrossingSample,
     /// `hide: Auto`: the largest share of the nodes a type may hide and still be chosen.
     pub most_hidden_nodes: f32,
     /// `hide: Auto`: the largest share of the edges a type may hide and still be chosen.
@@ -910,7 +859,6 @@ impl Default for LayoutOptions {
             band_width: None,
             detail: Detail::Auto,
             exact_below: 1_000,
-            crossing_sample: CrossingSample::Auto,
             most_hidden_nodes: 0.5,
             most_hidden_edges: 0.5,
             hide_relayout: Switch::Auto,
@@ -1316,13 +1264,6 @@ impl LayoutOptions {
                 "a whole number from 1 to 100",
             );
         }
-        if self.crossing_sample == CrossingSample::Pairs(0) {
-            return refuse(
-                "crossing_sample",
-                0.0,
-                "\"auto\", \"off\" or a partner count above 0",
-            );
-        }
         if self.budget == WorkBudget::Units(0) {
             return refuse(
                 "budget",
@@ -1687,13 +1628,6 @@ mod tests {
             ),
             (
                 LayoutOptions {
-                    crossing_sample: CrossingSample::Pairs(0),
-                    ..base()
-                },
-                "crossing_sample",
-            ),
-            (
-                LayoutOptions {
                     cluster_separation: 1.5,
                     ..base()
                 },
@@ -1746,39 +1680,6 @@ mod tests {
                 term: "cross",
                 value: 1.5
             })
-        );
-    }
-
-    #[test]
-    fn crossing_sample_reads_auto_off_and_a_partner_count() {
-        assert_eq!("auto".parse(), Ok(CrossingSample::Auto));
-        assert_eq!("off".parse(), Ok(CrossingSample::Off));
-        assert_eq!("48".parse(), Ok(CrossingSample::Pairs(48)));
-        assert_eq!(
-            "0".parse::<CrossingSample>(),
-            Err(LayoutError::OptionOutOfRange {
-                option: "crossing_sample",
-                value: 0.0,
-                range: "\"auto\", \"off\" or a partner count above 0",
-            })
-        );
-        assert!(matches!(
-            "some".parse::<CrossingSample>(),
-            Err(LayoutError::UnknownName {
-                option: "crossing_sample",
-                ..
-            })
-        ));
-        assert!(matches!(
-            "99999999999".parse::<CrossingSample>(),
-            Err(LayoutError::OptionOutOfRange {
-                option: "crossing_sample",
-                ..
-            })
-        ));
-        assert_eq!(
-            LayoutOptions::default().crossing_sample,
-            CrossingSample::Auto
         );
     }
 }

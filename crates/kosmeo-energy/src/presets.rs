@@ -42,8 +42,8 @@ pub struct Settings {
     /// `grouped`: its groups, start and `group` term; `None` elsewhere.
     pub grouped: Option<GroupSettings>,
     /// W, the cap on work per move in 2D (0.3.0 spec, E5 step 3): the crossing candidates a move may gather on
-    /// average. Under `budget: "auto"` a run past 1.5 W first counts its crossings on a sample (`crossing_sample:
-    /// "auto"`), then keeps the total it would spend at W per move. `None` never cuts.
+    /// average. Under `budget: "auto"` a run past 1.5 W keeps the larger total of W per move over its own plan and
+    /// over its preset's plan on the references (999 nodes). `None` never cuts.
     pub work_cap: Option<u64>,
 }
 

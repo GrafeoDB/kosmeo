@@ -19,7 +19,6 @@ use kosmeo_core::{BudgetUse, Engine, Progress, Step};
 
 use crate::prepared::Prepared;
 use crate::scene::Scene;
-use crate::terms::sample::PairSample;
 
 /// Compactness 0 is this many times the size floor, geometric in between (design section 4.4).
 pub const RANGE: f64 = Tuning::DEFAULT.area_range;
@@ -106,19 +105,9 @@ pub struct Finish {
     pub measures: bool,
 }
 
-/// The cap on work per move (0.3.0 spec, E5 step 3), decided once at create on the start positions' candidate
-/// counts: a run past [`WorkCap::work`] times 3/2 first counts its crossings on a sample, if it may, then keeps the
-/// total it would spend at [`WorkCap::work`] per move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorkCap {
-    /// W: the crossing candidates a move may gather on average (the preset's `work_cap`).
-    pub work: u64,
-    /// Whether the crossings may be counted on a sample first (`crossing_sample: "auto"`).
-    pub sample: bool,
-}
-
-/// A sampled run's partners per edge are never fewer, so the estimate stays stable on the densest graphs.
-pub const SAMPLE_FLOOR: u64 = 64;
+/// The nodes of the references W is measured on (999 nodes at 4 edges per node): a smaller graph past the cap keeps
+/// what its preset's run on them spends.
+pub const REFERENCE_NODES: u64 = 999;
 
 /// Where a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,7 +201,7 @@ impl Annealing {
         seed: u64,
         finish: Finish,
         budget: Option<u64>,
-        work_cap: Option<WorkCap>,
+        work_cap: Option<u64>,
     ) -> Self {
         let counted = scene.counts_crossings();
         scene.held = crossings == Crossings::Held;
@@ -294,49 +283,28 @@ impl Annealing {
         self.planned = self.schedule().min(budget);
     }
 
-    /// The cap on work per move, from the candidates the start's queries gather drawn at the main phase's target
-    /// area, where the run spends its moves (a start in another frame would count others): past 3/2 W the crossings
-    /// are sampled first where they may be and it is cheaper (about W per move from the sample), then the plan keeps
-    /// W per move's total.
-    fn cap(&mut self, cap: WorkCap) {
+    /// The cap on work per move W (0.3.0 spec, E5 step 3), from the crossing candidates the start's queries gather
+    /// drawn at the main phase's target area, where the run spends its moves (a start in another frame would count
+    /// others). Past 3/2 W per move, the run keeps the larger total of W per move over its own plan and over its
+    /// preset's plan on the references, so a dense graph spends at most what a reference run does.
+    fn cap(&mut self, w: u64) {
         let n = self.scene.p.len().max(1) as u64;
-        let m = self.scene.prepared.edges.len() as u64;
         let area = self.floor
             * math::powf(
                 self.scene.prepared.tuning.area_range,
                 1.0 - self.compactness,
             );
-        let per_move = |gathered: u64| gathered.saturating_mul(2) / n;
-        let over = |work: u64| work.saturating_mul(2) > cap.work.saturating_mul(3);
-        let mut work = per_move(self.scene.gathered_at(area, None));
-        if over(work)
-            && cap.sample
-            && self.crossings == Crossings::Free
-            && self.scene.dense.is_none()
-        {
-            // A move's crossing work from the sample is its degree times the partners: about W on average
-            let size = (cap.work.saturating_mul(n) / (2 * m).max(1)).max(SAMPLE_FLOOR);
-            // Half the edges or more would sample about every pair: the run stays exact and takes the cap alone
-            if size.saturating_mul(2) < m {
-                #[allow(clippy::cast_possible_truncation, reason = "below the edge count")]
-                let size = size as usize;
-                let partners = PairSample::draw(&self.scene.prepared.edges, size, self.seed)
-                    .partners
-                    .iter()
-                    .map(|p| p.len() as u64)
-                    .sum();
-                let sampled = per_move(self.scene.gathered_at(area, Some(partners)));
-                // Kept only when it is cheaper: on a smaller graph the floor and the exact clearance can gather more
-                if sampled < work {
-                    self.scene.densify(size, self.seed);
-                    work = sampled;
-                }
-            }
-        }
+        let work = self.scene.gathered_at(area).saturating_mul(2) / n;
         self.work = Some(work);
-        if over(work) {
-            #[allow(clippy::cast_possible_truncation, reason = "at most the full plan")]
-            let limit = (u128::from(self.full) * u128::from(cap.work) / u128::from(work)) as u64;
+        if work.saturating_mul(2) <= w.saturating_mul(3) {
+            return;
+        }
+        // full x W x max(n, reference) / (n x work), in moves
+        let limit = u128::from(self.full) * u128::from(w) * u128::from(n.max(REFERENCE_NODES))
+            / (u128::from(n) * u128::from(work));
+        if limit < u128::from(self.full) {
+            #[allow(clippy::cast_possible_truncation, reason = "below the full plan")]
+            let limit = limit as u64;
             self.capped = Some(limit);
             self.fit(limit);
             self.begin();
@@ -393,12 +361,6 @@ impl Annealing {
             start: Some(self.started.0),
             area: Some(self.area.name()),
             start_reason: self.started.1,
-            crossing_sample: Some(
-                self.scene
-                    .dense
-                    .as_ref()
-                    .map_or(0, |dense| u32::try_from(dense.per_edge).unwrap_or(u32::MAX)),
-            ),
             crossing_work: self.work,
             stopped: self.stopped,
             ..kosmeo_core::Chosen::default()

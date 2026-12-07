@@ -118,22 +118,6 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
         kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
 
 
-def test_crossing_sample_takes_auto_off_or_a_count_and_reports_it():
-    grid = [(r * 6 + c, r * 6 + c + 1) for r in range(6) for c in range(5)]
-    grid += [(r * 6 + c, r * 6 + c + 6) for r in range(5) for c in range(6)]
-    off = kosmeo.layout(36, grid, "kosmeo", steps_per_node=30, crossing_sample="off")
-    assert off["chosen"]["crossing_sample"] == 0
-    auto = kosmeo.layout(36, grid, "kosmeo", steps_per_node=30)
-    assert auto["positions"] == off["positions"]
-    sampled = kosmeo.layout(36, grid, "kosmeo", steps_per_node=30, crossing_sample=8)
-    assert sampled["chosen"]["crossing_sample"] == 8
-    assert kosmeo.layout(4, EDGES, "tree")["chosen"]["crossing_sample"] is None
-    with pytest.raises(ValueError, match="crossing_sample"):
-        kosmeo.layout(4, EDGES, "kosmeo", crossing_sample=0)
-    with pytest.raises(ValueError, match="crossing_sample"):
-        kosmeo.layout(4, EDGES, "kosmeo", crossing_sample="many")
-
-
 def test_focus_and_grouped_report_what_they_chose_and_are_built_from_1000_nodes():
     focus = kosmeo.layout(4, EDGES, "focus", steps_per_node=30, exact_below=3)
     assert focus["drawn_as"] == "focus" and focus["chosen"]["engine"] == "energy"

@@ -11,7 +11,6 @@ use crate::prepared::Prepared;
 use crate::terms;
 use crate::terms::focus::RingTerm;
 use crate::terms::group::GroupTerm;
-use crate::terms::sample::PairSample;
 use crate::terms::sums::{self, Sums};
 use crate::weights::Weights;
 
@@ -52,20 +51,6 @@ pub struct Scene {
     pub groups: Option<GroupTerm>,
     /// Whether a move's crossings are counted even with their terms off, for a run that keeps no move adding one.
     pub held: bool,
-    /// A dense run's crossing terms (0.3.0 spec, E5 step 2b): set only over the threshold; `None` keeps every query as
-    /// it was.
-    pub dense: Option<Dense>,
-}
-
-/// The crossing terms of a dense run: crossings from a fixed pair sample, clearance exact on a grid of its own.
-#[derive(Debug, Clone)]
-pub struct Dense {
-    /// The pairs whose crossings count, and the scale to every pair.
-    pub sample: PairSample,
-    /// The partners asked for per edge (`chosen.crossing_sample`).
-    pub per_edge: usize,
-    /// The edges again, in cells about the clearance reach wide, for `edge_edge` alone.
-    pub close: Segments,
 }
 
 impl Scene {
@@ -82,8 +67,7 @@ impl Scene {
         scene
     }
 
-    /// [`Scene::new`] without its grids and sums: the caller builds them once, with [`Scene::rebuild`] or
-    /// [`Scene::densify`], so a dense run doesn't build the exact sums first only to replace them.
+    /// [`Scene::new`] without its grids and sums: the caller builds them once, with [`Scene::rebuild`].
     pub(crate) fn unbuilt(
         prepared: Prepared,
         p: Vec<Point>,
@@ -121,7 +105,6 @@ impl Scene {
             rings: None,
             groups: None,
             held: false,
-            dense: None,
         };
         scene.unit = scene.regress();
         scene
@@ -149,22 +132,10 @@ impl Scene {
         self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge)
     }
 
-    /// Turns the dense crossing terms on: about `per_edge` sampled partners per edge, drawn from `seed`.
-    pub fn densify(&mut self, per_edge: usize, seed: u64) {
-        let sample = PairSample::draw(&self.prepared.edges, per_edge, seed);
-        self.dense = Some(Dense {
-            sample,
-            per_edge,
-            close: Segments::new(&[], self.close_cell()),
-        });
-        self.rebuild();
-    }
-
     /// The crossing candidates every edge's query gathers, summed (each pair counted from both edges), with the
     /// layout grown or shrunk about its centre to `area`: what the cap on work per move reads (0.3.0 spec, E5 step 3).
-    /// As the scene counts its crossings, or, given `partners` (a sample's entries, summed over the edges), as a
-    /// dense run would: the sample, then the clearance on the close grid. Counts only; the scene is unchanged.
-    pub(crate) fn gathered_at(&self, area: f64, partners: Option<u64>) -> u64 {
+    /// Counts only; the scene is unchanged.
+    pub(crate) fn gathered_at(&self, area: f64) -> u64 {
         if !self.counts_crossings() {
             return 0;
         }
@@ -183,19 +154,9 @@ impl Scene {
         let ends: Vec<[Point; 2]> = (0..self.prepared.edges.len())
             .map(|e| self.edge_ends(e).map(at))
             .collect();
-        let partners = partners.or_else(|| {
-            self.dense
-                .as_ref()
-                .map(|dense| dense.sample.partners.iter().map(|p| p.len() as u64).sum())
-        });
-        let cell = if partners.is_some() {
-            self.close_cell()
-        } else {
-            self.edge_length
-        };
         let delta = self.prepared.tuning.delta_edge_edge * self.edge_length;
-        let grid = Segments::new(&ends, cell);
-        let mut total = partners.unwrap_or(0);
+        let grid = Segments::new(&ends, self.edge_length);
+        let mut total = 0;
         for &[a, b] in &ends {
             grid.near_segment(
                 a,
@@ -208,11 +169,6 @@ impl Scene {
         total
     }
 
-    /// The close grid's cell: the clearance reach, so a query gathers about the edges within it.
-    fn close_cell(&self) -> f64 {
-        self.prepared.tuning.delta_edge_edge * self.edge_length
-    }
-
     /// Both grids from the current positions, cells one edge length wide.
     pub(crate) fn rebuild(&mut self) {
         let nodes: Vec<Rect> = (0..self.p.len()).map(|u| self.node_rect(u)).collect();
@@ -221,10 +177,6 @@ impl Scene {
             .collect();
         self.node_grid = Grid::new(&nodes, self.edge_length);
         self.edge_grid = Segments::new(&edges, self.edge_length);
-        let cell = self.close_cell();
-        if let Some(dense) = &mut self.dense {
-            dense.close = Segments::new(&edges, cell);
-        }
         self.sums = Sums::build(self);
     }
 
@@ -255,10 +207,6 @@ impl Scene {
             let now = self.edge_ends(e as usize);
             self.edge_grid.remove(e, a, b);
             self.edge_grid.insert(e, now[0], now[1]);
-            if let Some(dense) = &mut self.dense {
-                dense.close.remove(e, a, b);
-                dense.close.insert(e, now[0], now[1]);
-            }
         }
     }
 
@@ -423,11 +371,9 @@ impl Scene {
                 clippy::cast_precision_loss,
                 reason = "fixed-point sums far below 2^53 in practice"
             )]
-            // A dense run's crossing sums count its sampled pairs: scaled to every pair here
-            let scale = self.dense.as_ref().map_or(1.0, |dense| dense.sample.scale);
             let weigh = |[crossed, shallow, close]: [i64; 3]| {
-                (scale * w.get(Term::Cross) * crossed as f64
-                    + scale * w.get(Term::CrossAngle) * (shallow as f64 / sums::Q)
+                (w.get(Term::Cross) * crossed as f64
+                    + w.get(Term::CrossAngle) * (shallow as f64 / sums::Q)
                     + w.get(Term::EdgeEdge) * (close as f64 / sums::Q))
                     / norm.edges
             };
@@ -610,97 +556,35 @@ mod tests {
 
     #[test]
     fn building_each_edge_once_gives_the_sums_a_touch_per_node_gives() {
-        // Captions on, so the label slots count too; exact and dense, after moves
-        let exact = crowded(5, 80, 400, 300.0);
-        let mut dense = exact.clone();
-        dense.densify(6, 3);
-        for mut scene in [exact, dense] {
-            assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
-            shuffle(&mut scene, 4, 200);
-            assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
-        }
+        // Captions on, so the label slots count too; after moves
+        let mut scene = crowded(5, 80, 400, 300.0);
+        assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
+        shuffle(&mut scene, 4, 200);
+        assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
     }
 
     #[test]
     fn a_build_counts_the_candidates_the_edge_queries_gather() {
-        let exact = crowded(5, 80, 400, 300.0);
-        let mut dense = exact.clone();
-        dense.densify(6, 3);
-        for scene in [exact, dense] {
-            let delta = scene.prepared.tuning.delta_edge_edge * scene.edge_length;
-            let mut want = 0_u64;
-            for e in 0..scene.prepared.edges.len() {
-                let [a, b] = scene.edge_ends(e);
-                let grid = match &scene.dense {
-                    Some(dense) => {
-                        want += dense.sample.partners[e].len() as u64;
-                        &dense.close
-                    }
-                    None => &scene.edge_grid,
-                };
-                grid.near_segment(a, b, delta, |f| scene.edge_rect(f as usize), |_| want += 1);
-            }
-            assert!(want > 0);
-            let area = scene.shape.area(&scene.p);
-            assert_eq!(scene.gathered_at(area, None), want);
-            // Counted on a copy: the scene is unchanged, and shrunk to a quarter its edges gather more of each other
-            let before = scene.p.clone();
-            assert!(scene.gathered_at(area / 4.0, None) > want);
-            assert_eq!(scene.p, before);
-        }
-        // As a dense run would gather: the sample's entries, then the clearance on the close grid
-        let mut exact = crowded(5, 80, 400, 300.0);
-        let area = exact.shape.area(&exact.p);
-        let partners: u64 = PairSample::draw(&exact.prepared.edges, 6, 3)
-            .partners
-            .iter()
-            .map(|p| p.len() as u64)
-            .sum();
-        let predicted = exact.gathered_at(area, Some(partners));
-        exact.densify(6, 3);
-        assert_eq!(exact.gathered_at(area, None), predicted);
-    }
-
-    #[test]
-    fn dense_sums_stay_exact_after_moves_and_a_rescale() {
-        let mut scene = crowded(6, 80, 400, 300.0);
-        scene.densify(6, 3);
-        assert!(scene.dense.is_some());
-        shuffle(&mut scene, 9, 300);
-        assert_eq!(scene.sums, Sums::build(&scene));
-        for v in 0..scene.p.len() {
-            let kept = scene.sums.local(&scene, v).1;
-            let queried = sums::crossings_until(&scene, v, |_| false).unwrap();
-            assert_eq!(kept, queried, "node {v}");
-        }
-        scene.rescale(scene.area * 2.0, 0.0, f64::INFINITY);
-        assert_eq!(scene.sums, Sums::build(&scene));
-    }
-
-    #[test]
-    fn dense_clearance_is_exact_and_crossings_count_the_sampled_pairs() {
-        use kosmeo_core::geometry::cross;
-        let exact = crowded(7, 80, 400, 300.0);
-        let mut dense = exact.clone();
-        dense.densify(6, 3);
-        let sample = &dense.dense.as_ref().unwrap().sample;
-        for e in 0..exact.prepared.edges.len() {
-            let [was, now] = [&exact, &dense].map(|scene| scene.sums.edges[e]);
-            assert_eq!(was[sums::CLOSE], now[sums::CLOSE], "edge {e}'s clearance");
-            let [pa, pb] = dense.edge_ends(e);
-            let crossed = sample.partners[e]
-                .iter()
-                .filter(|&&f| {
-                    let [pc, pd] = dense.edge_ends(f as usize);
-                    cross(pa, pb, pc, pd)
-                })
-                .count();
-            assert_eq!(
-                now[sums::CROSSED],
-                i64::try_from(crossed).unwrap(),
-                "edge {e}"
+        let scene = crowded(5, 80, 400, 300.0);
+        let delta = scene.prepared.tuning.delta_edge_edge * scene.edge_length;
+        let mut want = 0_u64;
+        for e in 0..scene.prepared.edges.len() {
+            let [a, b] = scene.edge_ends(e);
+            scene.edge_grid.near_segment(
+                a,
+                b,
+                delta,
+                |f| scene.edge_rect(f as usize),
+                |_| want += 1,
             );
         }
+        assert!(want > 0);
+        let area = scene.shape.area(&scene.p);
+        assert_eq!(scene.gathered_at(area), want);
+        // Counted on a copy: the scene is unchanged, and shrunk to a quarter its edges gather more of each other
+        let before = scene.p.clone();
+        assert!(scene.gathered_at(area / 4.0) > want);
+        assert_eq!(scene.p, before);
     }
 
     #[test]

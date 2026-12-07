@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use layout::{
-    CrossingSample, Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
-    LayoutOptions, Measures, Preset, Start, Switch, TUNING, Term, Tuning, WorkBudget,
+    Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
+    Measures, Preset, Start, Switch, TUNING, Term, Tuning, WorkBudget,
 };
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
@@ -237,8 +237,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// into them), `group` (per node, for `grouped`). `hide` (2.5D; in 3D one band behind, with `previous` too, of three coordinates a node): `None`, `"auto"` or `{"node": name, "edge": name}`;
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
 /// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `"auto"` by default, always banded past 4:1; `chosen["subtree_rows"]["reason"]` is `"wide"`, `"auto"` or `"on"`) with `band_width`, `detail`
-/// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `crossing_sample` (the energy presets in 2D: `"auto"`, `"off"` or a
-/// partner count per edge; `chosen["crossing_sample"]` is the count, 0 for every pair), `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
+/// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
 /// `hide_score_budget`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`; `chosen` reports `focus` (`{"node", "rings"}`) and `grouped` (`{"source": "group", "node_type" or "communities", "groups"}`), or `None`. The dict also holds `layer`,
 /// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the chosen type and its candidates, or `None`) and
 /// `group_bounds`, `hide_candidates` and `hidden_types` (lists of the same dicts), and `drawn_as` with `drawn_reason`
@@ -259,7 +258,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
     edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, measures = None,
     previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, layering = None, dimensions = None,
     types = None, node_types = None, group = None, hide = None, derived_cap = None, focus_rings = None,
-    leaf_stacking = None, block_width = None, subtree_rows = None, band_width = None, detail = None, exact_below = None, crossing_sample = None, most_hidden_nodes = None,
+    leaf_stacking = None, block_width = None, subtree_rows = None, band_width = None, detail = None, exact_below = None, most_hidden_nodes = None,
     most_hidden_edges = None, hide_relayout = None, hide_score_budget = None, simplex_up_to = None,
     equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
@@ -315,7 +314,6 @@ fn layout_graph<'py>(
     band_width: Option<u32>,
     detail: Option<&str>,
     exact_below: Option<u32>,
-    crossing_sample: Option<&Bound<'py, PyAny>>,
     most_hidden_nodes: Option<f32>,
     most_hidden_edges: Option<f32>,
     hide_relayout: Option<&Bound<'py, PyAny>>,
@@ -457,7 +455,6 @@ fn layout_graph<'py>(
             .map_err(to_py)?
             .unwrap_or(defaults.detail),
         exact_below: exact_below.unwrap_or(defaults.exact_below),
-        crossing_sample: crossing_sample_of(crossing_sample)?,
         most_hidden_nodes: most_hidden_nodes.unwrap_or(defaults.most_hidden_nodes),
         most_hidden_edges: most_hidden_edges.unwrap_or(defaults.most_hidden_edges),
         hide_relayout: switch_of(hide_relayout, "hide_relayout")?,
@@ -635,7 +632,6 @@ fn layout_graph<'py>(
     }
     // `layout()` runs to the end, so a run is never stopped here; the key keeps the shape of the other bindings
     chosen.set_item("stopped", py.None())?;
-    chosen.set_item("crossing_sample", result.chosen.crossing_sample)?;
     let goals = PyDict::new(py);
     goals.set_item("honoured", &result.chosen.goals.honoured)?;
     goals.set_item("fixed", &result.chosen.goals.fixed)?;
@@ -735,27 +731,6 @@ fn gravity_of(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<f64>> {
 }
 
 /// An auto switch from `None` ("auto"), `True`, `False`, `"auto"`, `"on"` or `"off"`.
-/// `crossing_sample`: `None` or `"auto"`, `"off"`, or a partner count above 0.
-fn crossing_sample_of(value: Option<&Bound<'_, PyAny>>) -> PyResult<CrossingSample> {
-    let Some(value) = value.filter(|v| !v.is_none()) else {
-        return Ok(CrossingSample::Auto);
-    };
-    let wrong = || {
-        invalid(
-            "crossing_sample",
-            "crossing_sample is \"auto\", \"off\" or a partner count above 0".to_owned(),
-        )
-    };
-    let text = if value.is_instance_of::<PyBool>() {
-        return Err(wrong());
-    } else if let Ok(count) = value.extract::<u32>() {
-        count.to_string()
-    } else {
-        value.extract::<String>().map_err(|_| wrong())?
-    };
-    text.parse().map_err(to_py)
-}
-
 fn switch_of(value: Option<&Bound<'_, PyAny>>, option: &'static str) -> PyResult<Switch> {
     let Some(value) = value.filter(|v| !v.is_none()) else {
         return Ok(Switch::Auto);

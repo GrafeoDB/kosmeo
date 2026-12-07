@@ -11,7 +11,7 @@
 //!
 //! Per row: nodes, edges; `work`, the exact crossing candidates per move the cap reads (`chosen.crossing_work` of an
 //! uncut run), and that over the references' most for the preset (W is that most); then the run as the preset ships
-//! it: create time, `chosen.crossing_sample`, its own `crossing_work`, planned moves, whether the cap cut them, the
+//! it: create time, its own `crossing_work`, planned moves, whether the cap cut them, the
 //! mean time of the first moves and the run time that extrapolates to (an upper estimate: early moves are the
 //! dearest).
 use std::time::Instant;
@@ -21,7 +21,7 @@ use kosmeo_test_graphs::{SAMPLE, clustered, gnm};
 
 /// Moves timed per run; the run's time is extrapolated from them.
 const TIMED: u32 = 300;
-/// A sample stops early past this many seconds.
+/// Timing stops early past this many seconds.
 const SAMPLE_LIMIT: f64 = 20.0;
 /// The presets whose 2D moves count crossings.
 const COUNTING: [Preset; 4] = [
@@ -127,7 +127,7 @@ fn main() {
     // The references' most work per move, per preset: the first two graphs
     let mut reference = vec![0_u64; presets.len()];
     println!(
-        "graph	preset	nodes	edges	work	over_ref	create_s	sample	run_work	planned	cut	ms_per_move	run_s"
+        "graph	preset	nodes	edges	work	over_ref	create_s	run_work	planned	cut	ms_per_move	run_s"
     );
     for (index, (name, input)) in graphs.iter().enumerate() {
         let n = input.node_count;
@@ -171,8 +171,7 @@ fn main() {
             #[allow(clippy::cast_precision_loss, reason = "a time for reading")]
             let run_s = create + per_move * used.planned as f64;
             println!(
-                "{row}	{work}	{over:.2}	{create:.2}	{}	{}	{}	{}	{:.3}	{run_s:.0}",
-                chosen.crossing_sample.unwrap_or(0),
+                "{row}	{work}	{over:.2}	{create:.2}	{}	{}	{}	{:.3}	{run_s:.0}",
                 chosen.crossing_work.map_or("-".into(), |w| w.to_string()),
                 used.planned,
                 used.cut,

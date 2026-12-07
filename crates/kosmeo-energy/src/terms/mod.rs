@@ -9,7 +9,6 @@ pub mod clearance;
 pub mod crossing;
 pub mod focus;
 pub mod group;
-pub mod sample;
 pub mod shape;
 pub mod sibling;
 pub mod stability;

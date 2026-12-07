@@ -355,7 +355,7 @@ def wasm_entry(path: Path, about: str, runner: str) -> None:
     path.write_text(
         f"""// {about}
 import {{ Layout as RawLayout, Options as Raw }} from "./kosmeo.js";
-import initGlue from "./kosmeo.js";
+import initGlue, {{ initSync as initGlueSync }} from "./kosmeo.js";
 import {{ runner }} from "{runner}";
 export * from "./kosmeo.js";
 let ready = false;
@@ -363,6 +363,13 @@ let ready = false;
 /** Loads the engine (the glue's init); later calls resolve at once. */
 export default async function init(module_or_path) {{
   const output = await initGlue(module_or_path);
+  ready = true;
+  return output;
+}}
+
+/** The glue's initSync, which backend() then reports as init()'s. */
+export function initSync(module) {{
+  const output = initGlueSync(module);
   ready = true;
   return output;
 }}

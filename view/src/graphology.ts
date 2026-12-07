@@ -21,8 +21,8 @@ export interface FromGraphologyOptions {
 }
 
 /**
- * A graphology graph as the views take it: `nodes` and `edges` (ids, labels, attributes as properties, and a node's
- * `x` and `y` as its position), and `layout`, the engine's arrays from kosmeo/graphology in the same order. Throws
+ * A graphology graph as the views take it: `nodes` and `edges` (ids, labels, a copy of each attribute map as
+ * properties, its values shared with the graph, and a node's finite `x` and `y` as its position), and `layout`, the engine's arrays from kosmeo/graphology in the same order. Throws
  * what kosmeo/graphology throws for a node or edge without a named number attribute.
  */
 export function fromGraphology(graph: GraphologyGraph, options: FromGraphologyOptions = {}) {
@@ -42,7 +42,7 @@ export function fromGraphology(graph: GraphologyGraph, options: FromGraphologyOp
       id,
       labels,
       properties: { ...attributes },
-      ...(typeof x === "number" && typeof y === "number" ? { position: { x, y } } : {}),
+      ...(typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y) ? { position: { x, y } } : {}),
     });
   });
   const edges: { id: string; type: string; source: string; target: string; properties: Attributes }[] = [];

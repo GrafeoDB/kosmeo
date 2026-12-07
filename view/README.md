@@ -11,14 +11,16 @@ npm install kosmeo-view kosmeo react react-dom
 ```tsx
 import { GraphView } from "kosmeo-view";
 
-<GraphView
-  nodes={[{ id: "a" }, { id: "b" }, { id: "c" }]}
-  edges={[
-    { source: "a", target: "b" },
-    { source: "b", target: "c" },
-  ]}
-  seed={7}
-/>;
+// Outside the component: the view lays out again whenever it gets new node or edge arrays
+const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }];
+const edges = [
+  { source: "a", target: "b" },
+  { source: "b", target: "c" },
+];
+
+export function App() {
+  return <GraphView nodes={nodes} edges={edges} seed={7} />;
+}
 ```
 
 kosmeo-view versions move in step with kosmeo: kosmeo-view 0.3 draws what kosmeo 0.3 returns.

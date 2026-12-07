@@ -5,23 +5,29 @@ set -u
 CHECK="$(cd "$(dirname "$0")" && pwd)/check-versions.sh"
 failed=0
 
-# npm stands in for the registry: `npm view kosmeo@RANGE version` prints $PUBLISHED, the versions a range reaches
-stub="$(mktemp -d)"
+# Every tree and the stub under one folder, removed on exit
+base="$(mktemp -d)"
+trap 'rm -rf "$base"' EXIT
+# npm stands in for the registry: `npm view kosmeo@$RANGE version` prints $PUBLISHED, the versions that range reaches;
+# any other query prints nothing, so a check asking for the wrong range fails
+stub="$base/stub"
+mkdir "$stub"
 printf '%s
-' '[ -n "${PUBLISHED:-}" ] && echo "$PUBLISHED"' 'exit 0' > "$stub/npm.sh"
-export KOSMEO_NPM="bash $stub/npm.sh" PUBLISHED=0.3.0
+' '[ -n "${PUBLISHED:-}" ] && [ "$2" = "kosmeo@$RANGE" ] && echo "$PUBLISHED"' 'exit 0' > "$stub/npm.sh"
+export KOSMEO_NPM="bash $stub/npm.sh" PUBLISHED=0.3.0 RANGE='~0.3.0'
 
 # A tree holding the version files: engine version, kit version, the kit's kosmeo range, pyproject's version, and
-# the engine's and the kit's jsr.json versions (each its package.json's unless given)
+# the engine's and the kit's jsr.json versions (each its package.json's unless given), and the engine's package.json
+# version (the engine version unless given)
 tree() {
   local dir
-  dir="$(mktemp -d)"
+  dir="$(mktemp -d "$base/tree.XXXXXX")"
   mkdir -p "$dir/crates/bindings/python" "$dir/crates/bindings/wasm" "$dir/view"
   printf '[workspace.package]\nversion = "%s"\nedition = "2024"\n' "$1" > "$dir/Cargo.toml"
   printf '[project]\nname = "kosmeo"\nversion = "%s"\n' "${4:-$1}" > "$dir/crates/bindings/python/pyproject.toml"
-  printf '{\n  "name": "kosmeo",\n  "version": "%s"\n}\n' "$1" > "$dir/crates/bindings/wasm/package.json"
+  printf '{\n  "name": "kosmeo",\n  "version": "%s"\n}\n' "${7:-$1}" > "$dir/crates/bindings/wasm/package.json"
   printf '{\n  "name": "kosmeo-view",\n  "version": "%s",\n  "dependencies": {\n    "kosmeo": "%s"\n  }\n}\n' "$2" "$3" > "$dir/view/package.json"
-  printf '{\n  "name": "@kosmeo/kosmeo",\n  "version": "%s"\n}\n' "${5:-$1}" > "$dir/crates/bindings/wasm/jsr.json"
+  printf '{\n  "name": "@kosmeo/kosmeo",\n  "version": "%s"\n}\n' "${5:-${7:-$1}}" > "$dir/crates/bindings/wasm/jsr.json"
   printf '{\n  "name": "@kosmeo/view",\n  "version": "%s"\n}\n' "${6:-$2}" > "$dir/view/jsr.json"
   echo "$dir"
 }
@@ -62,6 +68,9 @@ expect "a minor tag refuses the engine's jsr.json behind" v0.3.0 "$(tree 0.3.0 0
 expect "a minor tag refuses the kit's jsr.json behind" v0.3.0 "$(tree 0.3.0 0.3.0 '~0.3.0' 0.3.0 0.3.0 0.2.1)" 1 "view/jsr.json"
 expect "an engine patch refuses its jsr.json behind" v0.3.1 "$(tree 0.3.1 0.3.0 '~0.3.0' 0.3.1 0.3.0)" 1 "crates/bindings/wasm/jsr.json"
 expect "a kit patch refuses its jsr.json behind" view-v0.3.1 "$(tree 0.3.0 0.3.1 '~0.3.0' 0.3.0 0.3.0 0.3.0)" 1 "view/jsr.json"
+expect "a minor tag refuses the engine's package.json behind" v0.3.0 "$(tree 0.3.0 0.3.0 '~0.3.0' '' '' '' 0.2.1)" 1 "crates/bindings/wasm/package.json"
+expect "an engine patch refuses its package.json behind" v0.3.1 "$(tree 0.3.1 0.3.0 '~0.3.0' '' '' '' 0.3.0)" 1 "crates/bindings/wasm/package.json"
+RANGE='~0.4.0' expect "a kit patch asks npm for its own range" view-v0.3.1 "$(tree 0.3.0 0.3.1 '~0.3.0')" 1 "kosmeo@~0.3.0"
 expect "an unknown tag is refused" release-1 "$(tree 0.3.0 0.3.0 '~0.3.0')" 1 "release-1"
 
 exit $failed

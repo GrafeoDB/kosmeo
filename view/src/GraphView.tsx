@@ -11,7 +11,8 @@ export interface GraphViewProps {
 
 /** Lays the graph out with kosmeo's `classic` and draws it as SVG, nodes as circles and edges as lines. */
 export function GraphView({ nodes, edges, seed }: GraphViewProps) {
-  const [positions, setPositions] = useState<Float32Array | null>(null);
+  // The positions with the nodes they were laid out for: until a new graph's own layout is in, nothing is drawn
+  const [laid, setLaid] = useState<{ nodes: GraphViewProps["nodes"]; positions: Float32Array } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -20,19 +21,23 @@ export function GraphView({ nodes, edges, seed }: GraphViewProps) {
     (async () => {
       await init();
       const options = new Options();
-      options.preset = "classic";
-      if (seed !== undefined) options.seed = seed;
-      const result = await runLayout(nodes.length, pairs, options, { frames: false });
-      options.free();
-      if (live) setPositions(result.positions.slice());
-      result.free();
-    })();
+      try {
+        options.preset = "classic";
+        if (seed !== undefined) options.seed = seed;
+        const result = await runLayout(nodes.length, pairs, options, { frames: false });
+        if (live) setLaid({ nodes, positions: result.positions.slice() });
+        result.free();
+      } finally {
+        options.free();
+      }
+    })().catch(console.error);
     return () => {
       live = false;
     };
   }, [nodes, edges, seed]);
 
-  if (!positions) return <svg data-testid="graph" />;
+  if (laid?.nodes !== nodes || !nodes.length) return <svg data-testid="graph" />;
+  const { positions } = laid;
   const at = new Map(nodes.map((node, i) => [node.id, i]));
   // y points up in layout units; SVG's points down
   const x = (i: number) => positions[2 * i];

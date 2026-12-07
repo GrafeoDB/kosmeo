@@ -62,6 +62,7 @@ import { fromGraphology, assignPositions } from "kosmeo/graphology";
 const { ids, nodeCount, edges } = fromGraphology(graph);
 const result = await runLayout(nodeCount, edges, options);
 assignPositions(graph, ids, result.positions); // x and y on every node
+result.free();
 ```
 
 Python:

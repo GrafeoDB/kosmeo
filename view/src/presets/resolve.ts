@@ -6,7 +6,8 @@ import type { CustomPreset, CustomSide, Palette, PresetSide, ViewPreset } from "
 const WRITTEN = Object.entries(PALETTE_TOKENS).filter(([field]) => field !== "other") as [keyof Omit<Palette, "data">, string][];
 
 function resolveSide(own: CustomSide | undefined, base: PresetSide): PresetSide {
-  if (!own) return base;
+  // a copy: the caller may change what it gets, never kosmeo's own preset
+  if (!own) return { ...base, data: [...base.data], tokens: { ...base.tokens } };
   const given = own.tokens ?? {};
   // each palette field: the side's own, else drawn from a token the side gives, else kosmeo's
   const field = (name: keyof Omit<Palette, "data">) => own[name] ?? given[PALETTE_TOKENS[name]] ?? base[name];

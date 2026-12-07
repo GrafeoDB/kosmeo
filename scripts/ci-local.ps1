@@ -98,7 +98,8 @@ if ($Full) {
         Invoke-Check "node scripts/check-adapters.ts"
         Invoke-Check "npx tsc -p scripts/adapter-types"
         # Needs Playwright's Chromium (npx -w kosmeo-view playwright install chromium)
-        Invoke-Check "node scripts/check-bundlers.ts"
+        node -e 'const { chromium } = require(''playwright''); process.exit(require(''fs'').existsSync(chromium.executablePath()) ? 0 : 1)'
+        if ($LASTEXITCODE -eq 0) { Invoke-Check "node scripts/check-bundlers.ts" } else { Write-Host "Playwright's Chromium not installed; bundler check skipped (CI runs it)" }
         Invoke-Check "bash scripts/test_check_view_boundary.sh"
         Invoke-Check "bash scripts/check-view-boundary.sh"
         foreach ($Script in @("typecheck", "lint", "test", "build", "size")) { Invoke-Check "npm run view:$Script" }
@@ -130,11 +131,11 @@ if ($Full) {
             Invoke-Check "uvx --with dist/$Wheel --with pytest --with networkx --with igraph 'ty==1.0.0' check python tests"
         } finally { Pop-Location }
         # The sdist holds no build output, with the wheel just built sitting in dist/
-        Invoke-Check "python scripts/test_check_sdist.py"
+        Invoke-Check "uv run --no-project python scripts/test_check_sdist.py"
         Remove-Item -Recurse -Force target/sdist -ErrorAction SilentlyContinue
         Invoke-Check "uvx maturin sdist -m crates/bindings/python/Cargo.toml --out target/sdist"
         $Sdist = (Get-ChildItem target/sdist/*.tar.gz | Select-Object -First 1).FullName
-        Invoke-Check "python scripts/check_sdist.py $Sdist"
+        Invoke-Check "uv run --no-project python scripts/check_sdist.py '$Sdist'"
     } else {
         Write-Host "maturin or uv missing; skipped"
     }

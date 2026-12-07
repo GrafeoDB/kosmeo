@@ -108,6 +108,10 @@ impl<const D: usize> Spring<D> {
     /// has its force, the moves that end it. Each force reads only the positions at the iteration's start, which
     /// nothing moves until the last part, so an iteration in parts is the whole iteration to the bit. Returns how many
     /// forces it evaluated and, when the iteration ended, the total distance moved and the energy.
+    ///
+    /// The caller must leave `p` and `graph` as they are between the parts of one iteration (from the part that starts
+    /// it until the one that ends it): nothing checks that, and a change between parts makes the result no longer the
+    /// whole iteration's.
     pub fn iterate_part(
         &mut self,
         p: &mut [[f64; D]],
@@ -252,8 +256,10 @@ mod tests {
                 assert!(count <= 7);
                 evaluated += count;
                 if let Some(ended) = ended {
+                    assert!(!parts.under_way(), "the pass has ended");
                     break ended;
                 }
+                assert!(parts.under_way(), "a pass is under way between its parts");
                 assert_eq!(q, before, "no node moves before the pass ends");
             };
             assert_eq!(evaluated, n);

@@ -5,11 +5,14 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHECK="$ROOT/scripts/check-view-boundary.sh"
 failed=0
+# Every tree under one folder, removed on exit
+base="$(mktemp -d)"
+trap 'rm -rf "$base"' EXIT
 
 # A minimal tree: the two scanned folders and node_modules/kosmeo linked to the engine package folder
 tree() {
   local dir
-  dir="$(mktemp -d)"
+  dir="$(mktemp -d "$base/tree.XXXXXX")"
   mkdir -p "$dir/crates/kosmeo/src" "$dir/crates/bindings/wasm/pkg" "$dir/scripts" "$dir/node_modules" "$dir/elsewhere"
   echo 'pub fn layout() {}' > "$dir/crates/kosmeo/src/lib.rs"
   echo 'echo build' > "$dir/scripts/build.sh"
@@ -57,7 +60,7 @@ expect "a kosmeo that is not the workspace engine fails" 1 "kosmeo is not the wo
 t="$(tree)"; rm -rf "$t/node_modules/kosmeo"
 expect "a missing kosmeo fails" 1 "kosmeo is not the workspace engine" "$t"
 # A node that can't run (missing, or WSL's bash without one) must fail the check, not pass it silently
-fake="$(mktemp -d)"; printf '%s\n' '#!/bin/sh' 'exit 3' > "$fake/node"; chmod +x "$fake/node"
+fake="$base/fake"; mkdir "$fake"; printf '%s\n' '#!/bin/sh' 'exit 3' > "$fake/node"; chmod +x "$fake/node"
 t="$(tree)"; PATH="$fake:$PATH" expect "a node that fails fails the check" 1 "could not run node" "$t"
 # npm keeps the root link to the workspace and nests a registry copy for the kit when the range stops matching
 t="$(tree)"; mkdir -p "$t/view/node_modules/kosmeo"

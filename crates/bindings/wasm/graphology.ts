@@ -101,6 +101,7 @@ export function assignPositions(
 ): void {
   lacking(graph, ["setNodeAttribute"]);
   const dimensions = options.dimensions ?? 2;
+  if (dimensions !== 2 && dimensions !== 3) throw new RangeError(`dimensions is ${dimensions}; 2 or 3`);
   if (positions.length !== ids.length * dimensions) {
     throw new RangeError(`${positions.length} positions for ${ids.length} nodes in ${dimensions}D; expected ${ids.length * dimensions}`);
   }

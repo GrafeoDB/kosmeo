@@ -59,16 +59,16 @@ KosmeoLayout.prototype.run = function run(this: { options: Record<string, any> }
     return { width: w, height: h };
   });
   const engine = Object.fromEntries(Object.entries(options).filter(([key]) => !OURS.has(key)));
-  layoutBoxes(boxes, edges, engine).then(
-    (centres) => nodes.layoutPositions(layout, options, (n) => {
+  // A throw while the positions are applied goes to `error` as the engine's refusals do
+  layoutBoxes(boxes, edges, engine)
+    .then((centres) => nodes.layoutPositions(layout, options, (n) => {
       const i = index.get(n.id())!;
       return { x: centres[2 * i], y: centres[2 * i + 1] };
-    }),
-    (error) => {
+    }))
+    .catch((error) => {
       if (options.error) options.error(error);
       else throw error;
-    },
-  );
+    });
   return this;
 };
 

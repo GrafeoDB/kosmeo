@@ -25,6 +25,8 @@ function side(tokens: Tokens, mode: Mode): PresetSide {
   const get = (token: string) => {
     const value = tokens[mode]?.[token];
     if (typeof value !== "string") throw new Error(`design token "${token}" missing in ${mode}`);
+    // the tokens below keep #rrggbb values only: a palette colour in another form would draw unlike its DOM token
+    if (!HEX.test(value)) throw new Error(`design token "${token}" in ${mode} is ${value}, not #rrggbb`);
     return value;
   };
   return {

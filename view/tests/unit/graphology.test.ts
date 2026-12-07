@@ -28,7 +28,7 @@ const triangle = graph(
 );
 
 describe("fromGraphology", () => {
-  it("gives the nodes the views take: ids, properties and a position where x and y are numbers", () => {
+  it("gives the nodes the views take: ids, properties and a position where x and y are finite numbers", () => {
     const { nodes } = fromGraphology(triangle);
     expect(nodes).toEqual([
       {
@@ -40,6 +40,19 @@ describe("fromGraphology", () => {
       { id: "b", labels: [], properties: { label: "Bob", kind: "person", size: 1 } },
       { id: "c", labels: [], properties: { label: "Acme", kind: ["company", "customer"], size: 2 } },
     ]);
+  });
+
+  it("gives no position where x or y is not finite", () => {
+    const { nodes } = fromGraphology(
+      graph(
+        [
+          ["a", { x: Number.NaN, y: 1 }],
+          ["b", { x: 1, y: Infinity }],
+        ],
+        [],
+      ),
+    );
+    expect(nodes.map((node) => node.position)).toEqual([undefined, undefined]);
   });
 
   it("reads the labels from the category attribute, one or a list", () => {
@@ -59,10 +72,13 @@ describe("fromGraphology", () => {
     expect(fromGraphology(triangle).edges.map((edge) => edge.type)).toEqual(["", "", ""]);
   });
 
-  it("copies the attributes, so the views can't change the graph", () => {
+  it("copies each attribute map, so the views can't set or delete the graph's attributes; the values are shared", () => {
     const { nodes } = fromGraphology(triangle);
     nodes[0].properties.label = "changed";
+    delete nodes[1].properties.kind;
     expect(fromGraphology(triangle).nodes[0].properties.label).toBe("Alice");
+    expect(fromGraphology(triangle).nodes[1].properties.kind).toBe("person");
+    expect(fromGraphology(triangle).nodes[2].properties.kind).toBe(nodes[2].properties.kind);
   });
 
   it("gives the engine's arrays from kosmeo/graphology, in the same order", () => {

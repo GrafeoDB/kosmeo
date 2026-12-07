@@ -10,14 +10,14 @@
 .md-header__topic:first-child .md-ellipsis { font-weight: 700; }
 
 /* Home: headline, stage, facts, gallery. Hairlines, 3px boxes, 7px controls. */
-/* the hero: the animated mark at the left of the headline and its line, the actions below both; on a phone the mark sits above */
-.kosmeo-hero { display: grid; grid-template-columns: auto 1fr; gap: 0 1.4rem; align-items: center; padding: 1.2rem 0 0.4rem; }
-.kosmeo-hero__mark { width: 7rem; height: auto; }
-.kosmeo-hero__text { min-width: 0; }
+/* the hero: headline, line and actions on the page's left edge, the animated mark filling the right; on a phone the mark sits small above */
+.kosmeo-hero { display: grid; grid-template-columns: 1fr auto; gap: 0 2rem; align-items: center; padding: 1.2rem 0 0.4rem; }
+.kosmeo-hero__mark { grid-column: 2; grid-row: 1 / span 2; width: 14rem; height: auto; }
+.kosmeo-hero__text { grid-column: 1; grid-row: 1; align-self: end; min-width: 0; }
 .kosmeo-hero__actions { margin-top: 1.2rem; }
 .md-typeset .kosmeo-hero__title { margin: 0 0 0.4rem; font-size: 2.1rem; font-weight: 700; line-height: 1.15; color: var(--md-default-fg-color); text-wrap: balance; }
 .kosmeo-hero__line { margin: 0; max-width: 52ch; color: var(--md-default-fg-color--light); }
-.kosmeo-hero__actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.kosmeo-hero__actions { grid-column: 1; grid-row: 2; align-self: start; display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
 /* the template's primary is the header's colour, the page background; the call to action takes the link teal */
 .md-typeset .kosmeo-hero__actions .md-button { margin: 0; border-radius: 7px; }
 .md-typeset .kosmeo-hero__actions .md-button--primary { border-color: var(--md-typeset-a-color); color: var(--md-default-bg-color); background: var(--md-typeset-a-color); }
@@ -99,7 +99,9 @@
   .md-typeset .kosmeo-hero__title { font-size: 1.6rem; }
   .kosmeo-stage__canvas { height: 18rem; }
   .kosmeo-hero { grid-template-columns: 1fr; }
-  .kosmeo-hero__mark { width: 4.5rem; margin-bottom: 0.6rem; }
+  .kosmeo-hero__mark { grid-column: 1; grid-row: 1; width: 4.5rem; margin-bottom: 0.6rem; }
+  .kosmeo-hero__text { grid-row: 2; }
+  .kosmeo-hero__actions { grid-row: 3; }
   .kosmeo-facts, .kosmeo-parts { grid-template-columns: 1fr; }
   .kosmeo-parts > section + section { padding-left: 0; border-left: 0; border-top: 1px solid var(--md-default-bg-color--lightest); }
   .kosmeo-gallery { grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }

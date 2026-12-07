@@ -36,6 +36,16 @@ test("each SVG is small enough for a README", () => {
   }
 });
 
+test("each tile carries its caption as a text line at the bottom, light and dark", () => {
+  const all = svgs(first);
+  for (const tile of TILES) for (const mode of ["light", "dark"]) {
+    const svg = all[`${tile.id}-${mode}.svg`];
+    const line = svg.match(/<text class="caption"[^>]*>([^<]*)<\/text>/);
+    assert.ok(line, `${tile.id}-${mode} has a caption line`);
+    assert.equal(line[1].replace(/&amp;/g, "&").replace(/&#39;/g, "'"), tile.caption);
+  }
+});
+
 test("gallery.json gives each tile's graph and measures", () => {
   const rows = index(first);
   assert.equal(rows.length, TILES.length);

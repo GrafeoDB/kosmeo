@@ -10,7 +10,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const GRAPHS = join(ROOT, "docs", "assets", "graphs");
 const OUT = join(ROOT, "docs", "assets", "gallery");
 const SEED = 7;
-const W = 480, H = 360, PAD = 16, TOP = 40;
+const W = 480, H = 360, PAD = 16, TOP = 40, CAPTION = 26;
 
 export interface Tile {
   id: string;
@@ -153,7 +153,7 @@ function fit(pos: ArrayLike<number>, dims: number, n: number) {
     x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
     if (dims === 3) { z0 = Math.min(z0, pos[i * 3 + 2]); z1 = Math.max(z1, pos[i * 3 + 2]); }
   }
-  const w = W - 2 * PAD - 12, h = H - TOP - PAD - 12;
+  const w = W - 2 * PAD - 12, h = H - TOP - CAPTION - PAD - 12;
   const s = Math.min(w / (x1 - x0 || 1), h / (y1 - y0 || 1));
   const ox = PAD + 6 + (w - (x1 - x0) * s) / 2, oy = TOP + 6 + (h - (y1 - y0) * s) / 2;
   const out: Point[] = [];
@@ -225,6 +225,9 @@ function spectrum(tile: Tile, g: Graph, res: Drawn, pts: Point[]): Float64Array 
   const named = res.dims === 3 && res.drawnAs && res.drawnAs !== tile.preset ? res.drawnAs : `${tile.preset}${res.dims === 3 ? " · 3D" : ""}`;
   const label = `${named}${tile.options?.hide ? " · hide" : ""} · ${n.toLocaleString("en-US")} nodes`;
   parts.push(`<text x="${PAD}" y="26" fill="${t["muted-foreground"]}" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12">${label}</text>`);
+  // The caption sits in the tile, so a README can wrap the tiles as images and still name each one
+  const xml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/'/g, "&#39;");
+  parts.push(`<text class="caption" x="${PAD}" y="${H - PAD}" fill="${t.foreground}" font-family='${t["font-ui"]}' font-size="14">${xml(tile.caption)}</text>`);
   // grouped: each group's region as a hairline box
   for (let b = 0; res.dims === 2 && b + 3 < res.groupBounds.length; b += 4) {
     const [ax, ay] = [at.ox + (res.groupBounds[b] - at.x0) * at.scale, at.oy + (at.y1 - res.groupBounds[b + res.dims + 1]) * at.scale];

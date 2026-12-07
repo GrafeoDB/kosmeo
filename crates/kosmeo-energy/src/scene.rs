@@ -11,6 +11,7 @@ use crate::prepared::Prepared;
 use crate::terms;
 use crate::terms::focus::RingTerm;
 use crate::terms::group::GroupTerm;
+use crate::terms::sample::PairSample;
 use crate::terms::sums::{self, Sums};
 use crate::weights::Weights;
 
@@ -51,6 +52,18 @@ pub struct Scene {
     pub groups: Option<GroupTerm>,
     /// Whether a move's crossings are counted even with their terms off, for a run that keeps no move adding one.
     pub held: bool,
+    /// A dense run's crossing terms (0.3.0 spec, E5 step 2b): set only over the threshold; `None` keeps every query as
+    /// it was.
+    pub dense: Option<Dense>,
+}
+
+/// The crossing terms of a dense run: crossings from a fixed pair sample, clearance exact on a grid of its own.
+#[derive(Debug, Clone)]
+pub struct Dense {
+    /// The pairs whose crossings count, and the scale to every pair.
+    pub sample: PairSample,
+    /// The edges again, in cells about the clearance reach wide, for `edge_edge` alone.
+    pub close: Segments,
 }
 
 impl Scene {
@@ -92,6 +105,7 @@ impl Scene {
             rings: None,
             groups: None,
             held: false,
+            dense: None,
         };
         scene.unit = scene.regress();
         scene.rebuild();
@@ -120,6 +134,21 @@ impl Scene {
         self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge)
     }
 
+    /// Turns the dense crossing terms on: about `per_edge` sampled partners per edge, drawn from `seed`.
+    pub fn densify(&mut self, per_edge: usize, seed: u64) {
+        let sample = PairSample::draw(&self.prepared.edges, per_edge, seed);
+        self.dense = Some(Dense {
+            sample,
+            close: Segments::new(&[], self.close_cell()),
+        });
+        self.rebuild();
+    }
+
+    /// The close grid's cell: the clearance reach, so a query gathers about the edges within it.
+    fn close_cell(&self) -> f64 {
+        self.prepared.tuning.delta_edge_edge * self.edge_length
+    }
+
     /// Both grids from the current positions, cells one edge length wide.
     pub(crate) fn rebuild(&mut self) {
         let nodes: Vec<Rect> = (0..self.p.len()).map(|u| self.node_rect(u)).collect();
@@ -128,6 +157,10 @@ impl Scene {
             .collect();
         self.node_grid = Grid::new(&nodes, self.edge_length);
         self.edge_grid = Segments::new(&edges, self.edge_length);
+        let cell = self.close_cell();
+        if let Some(dense) = &mut self.dense {
+            dense.close = Segments::new(&edges, cell);
+        }
         self.sums = Sums::build(self);
     }
 
@@ -155,9 +188,13 @@ impl Scene {
         self.node_grid.remove(id, &before.0);
         self.node_grid.insert(id, &self.node_rect(v));
         for (&e, &[a, b]) in self.prepared.incident[v].iter().zip(&before.1) {
+            let now = self.edge_ends(e as usize);
             self.edge_grid.remove(e, a, b);
-            let [a, b] = self.edge_ends(e as usize);
-            self.edge_grid.insert(e, a, b);
+            self.edge_grid.insert(e, now[0], now[1]);
+            if let Some(dense) = &mut self.dense {
+                dense.close.remove(e, a, b);
+                dense.close.insert(e, now[0], now[1]);
+            }
         }
     }
 
@@ -322,9 +359,11 @@ impl Scene {
                 clippy::cast_precision_loss,
                 reason = "fixed-point sums far below 2^53 in practice"
             )]
+            // A dense run's crossing sums count its sampled pairs: scaled to every pair here
+            let scale = self.dense.as_ref().map_or(1.0, |dense| dense.sample.scale);
             let weigh = |[crossed, shallow, close]: [i64; 3]| {
-                (w.get(Term::Cross) * crossed as f64
-                    + w.get(Term::CrossAngle) * (shallow as f64 / sums::Q)
+                (scale * w.get(Term::Cross) * crossed as f64
+                    + scale * w.get(Term::CrossAngle) * (shallow as f64 / sums::Q)
                     + w.get(Term::EdgeEdge) * (close as f64 / sums::Q))
                     / norm.edges
             };
@@ -485,6 +524,66 @@ mod tests {
         assert_terms_match_the_reference(&scene);
         scene.rescale(scene.area * 2.0, 0.0, f64::INFINITY);
         assert_terms_match_the_reference(&scene);
+    }
+
+    /// Random moves, kept or put back as annealing does.
+    fn shuffle(scene: &mut Scene, seed: u64, moves: usize) {
+        let mut rng = kosmeo_core::rng::Rng::new(seed);
+        for _ in 0..moves {
+            let v = rng.below(scene.p.len());
+            let old = scene.p[v];
+            scene.p[v] = [
+                old[0] + 80.0 * rng.next_f64() - 40.0,
+                old[1] + 80.0 * rng.next_f64() - 40.0,
+            ];
+            if rng.next_f64() < 0.5 {
+                scene.moved(v, old);
+            } else {
+                scene.p[v] = old;
+            }
+        }
+    }
+
+    #[test]
+    fn dense_sums_stay_exact_after_moves_and_a_rescale() {
+        let mut scene = crowded(6, 80, 400, 300.0);
+        scene.densify(6, 3);
+        assert!(scene.dense.is_some());
+        shuffle(&mut scene, 9, 300);
+        assert_eq!(scene.sums, Sums::build(&scene));
+        for v in 0..scene.p.len() {
+            let kept = scene.sums.local(&scene, v).1;
+            let queried = sums::crossings_until(&scene, v, |_| false).unwrap();
+            assert_eq!(kept, queried, "node {v}");
+        }
+        scene.rescale(scene.area * 2.0, 0.0, f64::INFINITY);
+        assert_eq!(scene.sums, Sums::build(&scene));
+    }
+
+    #[test]
+    fn dense_clearance_is_exact_and_crossings_count_the_sampled_pairs() {
+        use kosmeo_core::geometry::cross;
+        let exact = crowded(7, 80, 400, 300.0);
+        let mut dense = exact.clone();
+        dense.densify(6, 3);
+        let sample = &dense.dense.as_ref().unwrap().sample;
+        for e in 0..exact.prepared.edges.len() {
+            let [was, now] = [&exact, &dense].map(|scene| scene.sums.edges[e]);
+            assert_eq!(was[sums::CLOSE], now[sums::CLOSE], "edge {e}'s clearance");
+            let [pa, pb] = dense.edge_ends(e);
+            let crossed = sample.partners[e]
+                .iter()
+                .filter(|&&f| {
+                    let [pc, pd] = dense.edge_ends(f as usize);
+                    cross(pa, pb, pc, pd)
+                })
+                .count();
+            assert_eq!(
+                now[sums::CROSSED],
+                i64::try_from(crossed).unwrap(),
+                "edge {e}"
+            );
+        }
     }
 
     #[test]

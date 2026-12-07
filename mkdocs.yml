@@ -43,6 +43,7 @@ nav:
   - Presets & engines: presets.md
   - API: api.md
   - Test graphs: test-graphs.md
+  - Credits: credits.md
   - Changelog: changelog.md
 
 markdown_extensions:

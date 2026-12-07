@@ -300,7 +300,8 @@ pub fn create_with(
             (planar(), "planar")
         }
     };
-    let mut scene = Scene::new(prepared, start, weights, options.shape, edge_length);
+    // Built once below: dense when it samples, exact otherwise
+    let mut scene = Scene::unbuilt(prepared, start, weights, options.shape, edge_length);
     scene.rings =
         rings.map(|(rings, chosen)| RingTerm::new(rings, chosen.weight, &scene.p, edge_length));
     scene.groups =
@@ -323,6 +324,8 @@ pub fn create_with(
         && (per_edge as usize).saturating_mul(2) < input.edges.len()
     {
         scene.densify(per_edge as usize, options.seed);
+    } else {
+        scene.rebuild();
     }
     Ok(Box::new(
         Annealing::new(

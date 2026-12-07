@@ -77,6 +77,20 @@ impl Scene {
         shape: Shape,
         edge_length: f64,
     ) -> Self {
+        let mut scene = Self::unbuilt(prepared, p, weights, shape, edge_length);
+        scene.rebuild();
+        scene
+    }
+
+    /// [`Scene::new`] without its grids and sums: the caller builds them once, with [`Scene::rebuild`] or
+    /// [`Scene::densify`], so a dense run doesn't build the exact sums first only to replace them.
+    pub(crate) fn unbuilt(
+        prepared: Prepared,
+        p: Vec<Point>,
+        weights: Weights,
+        shape: Shape,
+        edge_length: f64,
+    ) -> Self {
         let n = p.len().max(1) as f64;
         let centre = [
             p.iter().map(|q| q[0]).sum::<f64>() / n,
@@ -110,7 +124,6 @@ impl Scene {
             dense: None,
         };
         scene.unit = scene.regress();
-        scene.rebuild();
         scene
     }
 

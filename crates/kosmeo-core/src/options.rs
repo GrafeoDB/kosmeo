@@ -393,7 +393,10 @@ impl FromStr for CrossingSample {
                 Err(_) if text.bytes().all(|b| b.is_ascii_digit()) => {
                     Err(LayoutError::OptionOutOfRange {
                         option: "crossing_sample",
-                        value: text.parse().unwrap_or(f64::INFINITY),
+                        // an integer parse: `f64`'s parser would add about 15 KB to every WebAssembly entry
+                        value: text
+                            .parse::<u64>()
+                            .map_or(f64::INFINITY, |count| count as f64),
                         range: "\"auto\", \"off\" or a partner count above 0",
                     })
                 }

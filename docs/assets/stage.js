@@ -212,7 +212,6 @@ export function mount(root, { base }) {
     stat.textContent = text; root.toggleAttribute("aria-busy", busy);
   }
 
-  let first = true; // the first layout is placed without frames: the hero's mark is the page's one moving element then
   async function run() {
     running?.abort();
     const ctl = (running = new AbortController());
@@ -226,8 +225,7 @@ export function mount(root, { base }) {
       const o = new k.Options();
       try {
         optionsFor(o, g, preset, seed, { w: box.w - 36, h: box.h - 36 });
-        const frames = FORCE.has(preset) && !reduced.matches && !first;
-        first = false;
+        const frames = FORCE.has(preset) && !reduced.matches;
         const t = win.performance.now();
         const r = await k.runLayout(g.nodeType.length, new Uint32Array(g.edges), o, {
           frames, signal: ctl.signal, frameMs: 100,

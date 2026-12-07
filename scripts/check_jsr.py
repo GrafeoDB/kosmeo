@@ -73,6 +73,8 @@ def problems(pkg: Path) -> list[str]:
                     f"{npm[wasm]['types']} lacks {', '.join(sorted(missing))}, which {entry['types']} exports"
                 )
         else:
+            if fallback in npm:
+                found.append(f'"{key}" has the fallback "{fallback}" but no "{wasm}" for JSR to point at')
             expected[key] = target(entry)
     exports = jsr.get("exports", {})
     for key in sorted(set(expected) | set(exports)):

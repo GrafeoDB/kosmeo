@@ -65,9 +65,9 @@ INCLUDE = [
 ]
 
 
-def package(jsr_exports=JSR, include=INCLUDE, drop=(), sizes=None, types=None):
+def package(jsr_exports=JSR, include=INCLUDE, drop=(), sizes=None, types=None, npm=NPM):
     root = Path(tempfile.mkdtemp())
-    (root / "package.json").write_text(json.dumps({"exports": NPM}), encoding="utf-8")
+    (root / "package.json").write_text(json.dumps({"exports": npm}), encoding="utf-8")
     jsr = {"exports": jsr_exports, "publish": {"include": include, "exclude": ["!" + p for p in include]}}
     (root / "jsr.json").write_text(json.dumps(jsr), encoding="utf-8")
     for name, text in {**{f: "x" * (sizes or {}).get(f, 10) for f in JS}, **TYPES, **(types or {})}.items():
@@ -95,6 +95,13 @@ assert names(package(types={"entries.d.ts": inline}) / "entries.d.ts") == {"Foo"
 says(problems(package({**JSR, "./js": "./js/index.js"})), "./js")
 says(problems(package({**JSR, ".": "./index.js"})), '"."')
 says(problems(package({k: v for k, v in JSR.items() if k != "./entries"})), "./entries")
+
+# An entry with a fallback has a WASM build for JSR to point at
+lone = {k: v for k, v in JSR.items() if k != "./energy/wasm"} | {"./energy": "./energy/index.js"}
+found = problems(
+    package(lone, [*INCLUDE, "energy/index.js"], npm={k: v for k, v in NPM.items() if k != "./energy/wasm"})
+)
+assert found == ['"./energy" has the fallback "./energy/js" but no "./energy/wasm" for JSR to point at'], found
 
 # The WASM build exports every name the main entry does
 says(

@@ -151,7 +151,7 @@ def rust_layout(G, labels, start, opts, steps):
         captions=[(en.CHAR * len(labels[k]), en.CAP_H) for k in keys],
         edge_types=[types.index(t) if t in types else 0 for _, _, t in G.edges(data='type')],
         start=start if isinstance(start, str) else [tuple(map(float, p)) for p in start],
-        dials=opts.get('dials') or None, weights=opts.get('weights') or None,
+        dials=opts.get('dials') or None, term_weights=opts.get('weights') or None,
         compactness=opts.get('compactness', en.COMPACTNESS), steps_per_node=steps, project=opts.get('project', True))
     out['pos'] = {k: tuple(p) for k, p in zip(keys, out['positions'])}
     return out
@@ -197,6 +197,11 @@ def main():
             vname, _, spec = a.partition('=')
             try: variants.append((vname, parse_variant(spec)))
             except (KeyError, ValueError) as e: sys.exit(f'variant {vname}: {e}')
+    # The Rust engine has no shape, push or normalised spectral start: refuse them rather than run without them
+    if engine == 'rust':
+        for vname, w in variants:
+            lacking = [o for o in ('shape', 'push') if o in w] + (['start=spectral-norm'] if w.get('start') == 'spectral-norm' else [])
+            if lacking: sys.exit(f"variant {vname}: --engine rust doesn't take {', '.join(lacking)}")
     gs = graphs(); only = only or list(gs)
     lab = json.load(open(out)) if os.path.exists(out) else {'weights': en.WEIGHTS, 'graphs': {}}
     lab['weights'] = en.WEIGHTS

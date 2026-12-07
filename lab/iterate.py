@@ -139,7 +139,7 @@ def mode_job(args):
     return name, lname, {'two_half': half, 'depth': md.depth(G, pos), 'space': free, 'seconds': round(time.time() - t, 1)}
 
 
-def rust_layout(G, labels, start, opts, steps):
+def rust_layout(G, labels, start, opts, steps, seed=7):
     """The same layout on the Rust engine (the kosmeo package): the lab's captions, edge types and options,
     `start` as positions (the planar start, which Rust doesn't build yet) or "spectral". Returns the positions by key
     and the engine's measures, target and floor (L^2 per node) and missed goals."""
@@ -147,7 +147,7 @@ def rust_layout(G, labels, start, opts, steps):
     keys = list(G.nodes); ix = {k: i for i, k in enumerate(keys)}
     types = sorted({t for _, _, t in G.edges(data='type') if t is not None})
     out = kosmeo.layout(
-        len(keys), [(ix[a], ix[b]) for a, b in G.edges], 'kosmeo', 7,
+        len(keys), [(ix[a], ix[b]) for a, b in G.edges], 'kosmeo', seed,
         captions=[(en.CHAR * len(labels[k]), en.CAP_H) for k in keys],
         edge_types=[types.index(t) if t in types else 0 for _, _, t in G.edges(data='type')],
         start=start if isinstance(start, str) else [tuple(map(float, p)) for p in start],

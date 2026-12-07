@@ -27,7 +27,9 @@ describe("colour presets", () => {
 
   it("gives print's categories four shapes in turn, and the others none", () => {
     expect(PRESETS.print.shapes).toEqual(["circle", "square", "triangle", "diamond", "circle", "square", "triangle", "diamond"]);
-    expect(PRESETS.kosmeo.shapes).toBeUndefined();
+    for (const name of ["kosmeo", "neutral", "high-contrast", "colour-blind"] as const) {
+      expect(PRESETS[name].shapes).toBeUndefined();
+    }
   });
 
   it("refuses tokens that one side lacks", async () => {

@@ -79,6 +79,7 @@ await refusal("cytoscape passes on an unknown preset", { preset: "nope" }, (e) =
 await refusal("cytoscape passes on an engine refusal", { preset: "tree", budget: 5 }, (e) => e.name === "KosmeoError");
 await refusal("cytoscape passes on an unknown option", { nope: 1 }, (e) => e instanceof TypeError);
 await refusal("cytoscape refuses 3D", { preset: "ball" }, (e) => e.code === "Unsupported");
+await refusal("cytoscape passes on a throw while placing", { preset: "classic", transform: () => { throw new Error("placing"); } }, (e) => e.message === "placing");
 
 // React Flow: top-left positions, measured sizes, and the default radius for a node not measured yet
 const nodes: Node[] = width.map((w, i) => ({

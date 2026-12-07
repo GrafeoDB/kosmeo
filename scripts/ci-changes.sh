@@ -22,7 +22,7 @@ else
       crates/bindings/wasm/*) wasm=true view=true ;;
       crates/* | recipes/* | rust-toolchain.toml | Cargo.toml | Cargo.lock | clippy.toml | deny.toml)
         engine=true python=true wasm=true view=true ;;
-      scripts/build-wasm.* | scripts/check-*.ts | scripts/adapter-types/* | scripts/build_js.py | scripts/inline_wasm.py | scripts/self_types.py | scripts/test_self_types.py | scripts/check_jsr.py | scripts/test_check_jsr.py)
+      scripts/build-wasm.* | scripts/check-*.ts | scripts/adapter-types/* | scripts/bundlers/* | scripts/build_js.py | scripts/inline_wasm.py | scripts/self_types.py | scripts/test_self_types.py | scripts/check_jsr.py | scripts/test_check_jsr.py)
         wasm=true view=true ;;
       scripts/check-view-boundary.sh | scripts/test_check_view_boundary.sh) view=true ;;
       scripts/publish_order.py | scripts/test_publish_order.py) engine=true ;;

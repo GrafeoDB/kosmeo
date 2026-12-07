@@ -97,6 +97,8 @@ if ($Full) {
         Invoke-Check "node scripts/check-graphology.ts"
         Invoke-Check "node scripts/check-adapters.ts"
         Invoke-Check "npx tsc -p scripts/adapter-types"
+        # Needs Playwright's Chromium (npx -w kosmeo-view playwright install chromium)
+        Invoke-Check "node scripts/check-bundlers.ts"
         Invoke-Check "bash scripts/test_check_view_boundary.sh"
         Invoke-Check "bash scripts/check-view-boundary.sh"
         foreach ($Script in @("typecheck", "lint", "test", "build", "size")) { Invoke-Check "npm run view:$Script" }

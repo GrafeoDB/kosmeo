@@ -407,7 +407,7 @@ wasm_entry(
     "// beside this file, or takes `{ module_or_path }` (a URL, a Response, or the bytes, as in Node).",
     "../runner.js",
 )
-(pkg / "index.js").write_text(
+MAIN = (
     """// The kosmeo entry. init() loads the WASM build; where the page refuses WebAssembly (a Content-Security-Policy
 // without 'wasm-unsafe-eval', or no WebAssembly at all) it loads the plain-JavaScript build of the same engine
 // instead, which gives the same bytes, about 1.8 times slower. The classes are bound once init() resolves.
@@ -448,9 +448,19 @@ export const runLayout = runner(() => {
   return Layout;
 });
 """
-    + IS_KOSMEO_ERROR,
-    encoding="utf-8",
+    + IS_KOSMEO_ERROR
 )
+(pkg / "index.js").write_text(MAIN, encoding="utf-8")
+# The "browser" condition's entry: the same, with the WASM build's module as a .wasm file (`asset/`) instead of base64,
+# so bundlers emit it as an asset; the JS fallback stays a dynamic import, which they split out. It names index.js's
+# declarations itself, as package.json's exports give the two one `types`
+BROWSER = (
+    "// For bundlers (the package's \"browser\" condition): index.js with the WASM build's module as a .wasm file\n"
+    "// (asset/index.js) instead of inlined.\n" + MAIN.replace('await import("./wasm.js")', 'await import("./asset/index.js")')
+)
+if BROWSER.count("./asset/index.js") != 1:
+    sys.exit("build_js.py: the main entry's WASM import changed; update the browser entry")
+(pkg / "browser.js").write_text('// @ts-self-types="./index.d.ts"\n' + BROWSER, encoding="utf-8")
 (pkg / "index.d.ts").write_text(
     """export { Layout, LayoutResult, Options, presetDials, layoutName, presetNames } from "./kosmeo.js";
 /**

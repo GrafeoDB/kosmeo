@@ -20,6 +20,7 @@
   "exports": {
     ".": {
       "types": "./index.d.ts",
+      "browser": "./browser.js",
       "default": "./index.js"
     },
     "./js": {
@@ -36,6 +37,7 @@
     },
     "./energy": {
       "types": "./energy/index.d.ts",
+      "browser": "./energy/browser.js",
       "default": "./energy/index.js"
     },
     "./energy/js": {
@@ -52,6 +54,7 @@
     },
     "./force": {
       "types": "./force/index.d.ts",
+      "browser": "./force/browser.js",
       "default": "./force/index.js"
     },
     "./force/js": {
@@ -68,6 +71,7 @@
     },
     "./layered": {
       "types": "./layered/index.d.ts",
+      "browser": "./layered/browser.js",
       "default": "./layered/index.js"
     },
     "./layered/js": {
@@ -102,6 +106,7 @@
   "files": [
     "index.js",
     "index.d.ts",
+    "browser.js",
     "kosmeo.js",
     "kosmeo.d.ts",
     "wasm.js",

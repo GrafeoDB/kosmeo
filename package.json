@@ -51,6 +51,8 @@
   },
   "devDependencies": {
     "@xyflow/react": "^13.0.3",
-    "cytoscape": "^3.35.0"
+    "cytoscape": "^3.35.0",
+    "esbuild": "^0.28.2",
+    "webpack": "^5.113.0"
   }
 }

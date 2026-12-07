@@ -74,17 +74,19 @@ const kosmeoError = (build: () => unknown, code: string, text: string): boolean 
     return e?.name === "KosmeoError" && e.code === code && String(e.message).includes(text);
   }
 };
+// The forms that fetch the module as a file, which Node can't: they are given its bytes
+const fetches = (form: string) => form.startsWith("asset/") || form === "browser.js";
 let forms = 0;
 for (const [dir, engines, own] of ENTRIES) {
   const draws = every.filter((name) => engines.includes(entryOf(name)));
   const refused = every.filter((name) => !draws.includes(name));
   // wasm.js first: index.js loads it, which would leave its backend() already set
-  for (const form of ["wasm.js", "asset/index.js", "index.js", "js/index.js"]) {
+  for (const form of ["wasm.js", "asset/index.js", "index.js", "browser.js", "js/index.js"]) {
     const where = `kosmeo/${dir} (${form})`;
     const entry = await import(new URL(`${dir}/${form}`, pkg).href);
     const wasm = form !== "js/index.js";
     if (wasm && form !== "index.js" && entry.backend?.() !== null) failures.push(`${where}: backend() is ${entry.backend?.()} before init()`);
-    await entry.default(form.startsWith("asset/") ? { module_or_path: readFileSync(new URL(`${dir}/asset/kosmeo_bg.wasm`, pkg)) } : undefined);
+    await entry.default(fetches(form) ? { module_or_path: readFileSync(new URL(`${dir}/asset/kosmeo_bg.wasm`, pkg)) } : undefined);
     if (wasm && entry.backend?.() !== "wasm") failures.push(`${where}: backend() is ${entry.backend?.()} after init(), not "wasm"`);
     const names = entry.presetNames().map((p: { name: string }) => p.name);
     if (names.join() !== draws.join()) failures.push(`${where}: presetNames() is ${names.join()}, expected ${draws.join()}`);
@@ -109,11 +111,17 @@ for (const [dir, engines, own] of ENTRIES) {
   }
 }
 // The root's WASM forms say which build they are, as index.js does: null before init(), "wasm" after
-for (const form of ["wasm.js", "asset/index.js", "index.js"]) {
+for (const form of ["wasm.js", "asset/index.js", "index.js", "browser.js"]) {
   const entry = await import(new URL(form, pkg).href);
   if (form !== "index.js" && entry.backend?.() !== null) failures.push(`kosmeo (${form}): backend() is ${entry.backend?.()} before init()`);
-  await entry.default(form.startsWith("asset/") ? { module_or_path: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) } : undefined);
+  await entry.default(fetches(form) ? { module_or_path: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) } : undefined);
   if (entry.backend?.() !== "wasm") failures.push(`kosmeo (${form}): backend() is ${entry.backend?.()} after init(), not "wasm"`);
+}
+// The "browser" condition's entry (browser.js, the asset form with the JS fallback) exports what index.js does
+for (const dir of ["", "energy/", "force/", "layered/"]) {
+  const names = async (form: string) => Object.keys(await import(new URL(`${dir}${form}`, pkg).href)).sort().join();
+  const [main, browser] = [await names("index.js"), await names("browser.js")];
+  if (main !== browser) failures.push(`kosmeo/${dir}browser.js exports ${browser}, index.js ${main}`);
 }
 if (failures.length) {
   console.error("FAIL:", failures.join("; "));

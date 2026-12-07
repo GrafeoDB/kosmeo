@@ -348,6 +348,8 @@ jobs:
       - working-directory: view
         run: npx -y jsr@0.14.3 publish --dry-run
       - run: npx -w kosmeo-view playwright install --with-deps chromium
+      # Vite, esbuild and webpack bundle the engine through its "browser" condition and the page runs WASM in Chromium
+      - run: node scripts/check-bundlers.ts
       - run: npm run view:e2e
       - if: failure()
         uses: actions/upload-artifact@v7

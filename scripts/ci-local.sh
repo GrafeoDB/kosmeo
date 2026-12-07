@@ -135,6 +135,8 @@ if [[ $FULL -eq 1 ]]; then
         node scripts/check-graphology.ts
         node scripts/check-adapters.ts
         npx tsc -p scripts/adapter-types
+        # Needs Playwright's Chromium (npx -w kosmeo-view playwright install chromium)
+        node scripts/check-bundlers.ts
         bash scripts/test_check_view_boundary.sh
         bash scripts/check-view-boundary.sh
         npm run view:typecheck

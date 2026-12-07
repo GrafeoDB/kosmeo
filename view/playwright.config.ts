@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
 // KV_E2E_PORT lets a second checkout run its own demo server beside one already on 5270
-const PORT = Number(process.env.KV_E2E_PORT ?? 5270);
+const PORT = Number(process.env.KV_E2E_PORT || 5270);
 
 export default defineConfig({
   testDir: "tests/e2e",

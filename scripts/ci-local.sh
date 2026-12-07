@@ -137,7 +137,9 @@ if [[ $FULL -eq 1 ]]; then
         node scripts/check-adapters.ts
         npx tsc -p scripts/adapter-types
         # Needs Playwright's Chromium (npx -w kosmeo-view playwright install chromium)
-        node scripts/check-bundlers.ts
+        if node -e 'const { chromium } = require("playwright"); process.exit(require("fs").existsSync(chromium.executablePath()) ? 0 : 1)'; then
+            node scripts/check-bundlers.ts
+        else echo "Playwright's Chromium not installed; bundler check skipped (CI runs it)"; fi
         bash scripts/test_check_view_boundary.sh
         bash scripts/check-view-boundary.sh
         npm run view:typecheck

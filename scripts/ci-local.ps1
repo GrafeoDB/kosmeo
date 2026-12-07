@@ -98,7 +98,8 @@ if ($Full) {
         Invoke-Check "node scripts/check-adapters.ts"
         Invoke-Check "npx tsc -p scripts/adapter-types"
         # Needs Playwright's Chromium (npx -w kosmeo-view playwright install chromium)
-        Invoke-Check "node scripts/check-bundlers.ts"
+        node -e 'const { chromium } = require(''playwright''); process.exit(require(''fs'').existsSync(chromium.executablePath()) ? 0 : 1)'
+        if ($LASTEXITCODE -eq 0) { Invoke-Check "node scripts/check-bundlers.ts" } else { Write-Host "Playwright's Chromium not installed; bundler check skipped (CI runs it)" }
         Invoke-Check "bash scripts/test_check_view_boundary.sh"
         Invoke-Check "bash scripts/check-view-boundary.sh"
         foreach ($Script in @("typecheck", "lint", "test", "build", "size")) { Invoke-Check "npm run view:$Script" }

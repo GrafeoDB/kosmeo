@@ -1,0 +1,51 @@
+{
+  "name": "kosmeo-workspace",
+  "private": true,
+  "description": "The kosmeo repository's npm workspaces: the built engine package and the kosmeo-view kit, linked so the kit builds against the engine of the same commit.",
+  "workspaces": [
+    "crates/bindings/wasm/pkg",
+    "view"
+  ],
+  "scripts": {
+    "engine": "bash scripts/build-wasm.sh",
+    "view:build": "npm run build -w kosmeo-view",
+    "view:test": "npm run test -w kosmeo-view",
+    "view:lint": "npm run lint -w kosmeo-view",
+    "view:typecheck": "npm run typecheck -w kosmeo-view",
+    "view:e2e": "npm run e2e -w kosmeo-view",
+    "view:size": "npm run size -w kosmeo-view"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=22.18.0",
+      "onFail": "error"
+    }
+  },
+  "overrides": {
+    "typescript-eslint": {
+      "typescript": "7.0.2"
+    },
+    "@typescript-eslint/eslint-plugin": {
+      "typescript": "7.0.2"
+    },
+    "@typescript-eslint/parser": {
+      "typescript": "7.0.2"
+    },
+    "@typescript-eslint/type-utils": {
+      "typescript": "7.0.2"
+    },
+    "@typescript-eslint/utils": {
+      "typescript": "7.0.2"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "typescript": "7.0.2"
+    },
+    "@typescript-eslint/project-service": {
+      "typescript": "7.0.2"
+    },
+    "@typescript-eslint/tsconfig-utils": {
+      "typescript": "7.0.2"
+    }
+  }
+}

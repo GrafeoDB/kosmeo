@@ -9,6 +9,9 @@ name: Release
 #   publish and its own trusted publisher (GrafeoDB/kosmeo, release.yml, environment crates-io) before this workflow
 #   can publish it; until then the crates job stops at the first one that isn't set up.
 # - npm's trusted publisher may have lapsed by then; re-add it (GrafeoDB/kosmeo, release.yml, environment npm).
+#
+# conda-forge (placeholder, kosmeo is not on conda-forge yet): a conda-forge feedstock builds kosmeo from the PyPI
+# sdist (build-sdist below) and its bot opens the update PR per release, so no conda job belongs in this workflow.
 
 on:
   push:
@@ -141,6 +144,9 @@ jobs:
           name: wheels-${{ matrix.os }}-${{ matrix.target }}
           path: dist
 
+  # conda-forge placeholder: the feedstock builds from this sdist, so it must keep Cargo.lock and
+  # crates/bindings/python/LICENSE (the recipe's licence check needs it). A later check could build it here the way
+  # the feedstock does (rattler-build with cargo-bundle-licenses), so a broken sdist fails before PyPI.
   build-sdist:
     name: Source distribution
     runs-on: ubuntu-latest

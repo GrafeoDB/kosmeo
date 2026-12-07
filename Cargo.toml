@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "Apache-2.0"
@@ -22,11 +22,11 @@ authors = ["S.T. Grond"]
 
 [workspace.dependencies]
 # Internal crates
-kosmeo-core = { path = "crates/kosmeo-core", version = "0.2.1" }
-kosmeo-energy = { path = "crates/kosmeo-energy", version = "0.2.1" }
-kosmeo-multilevel = { path = "crates/kosmeo-multilevel", version = "0.2.1" }
-kosmeo-layered = { path = "crates/kosmeo-layered", version = "0.2.1" }
-kosmeo = { path = "crates/kosmeo", version = "0.2.1", default-features = false }
+kosmeo-core = { path = "crates/kosmeo-core", version = "0.3.0" }
+kosmeo-energy = { path = "crates/kosmeo-energy", version = "0.3.0" }
+kosmeo-multilevel = { path = "crates/kosmeo-multilevel", version = "0.3.0" }
+kosmeo-layered = { path = "crates/kosmeo-layered", version = "0.3.0" }
+kosmeo = { path = "crates/kosmeo", version = "0.3.0", default-features = false }
 
 # Error handling
 thiserror = "2.0"

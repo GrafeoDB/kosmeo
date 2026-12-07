@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "kosmeo"
-version = "0.2.1"
+version = "0.3.0"
 description = "Fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D, from Rust"
 readme = "README.md"
 license = { text = "Apache-2.0" }

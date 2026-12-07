@@ -1,4 +1,4 @@
-"""Checks a built package against what JSR gets (jsr.json beside package.json, as in crates/bindings/wasm/pkg and view/).
+"""Checks a built package against what JSR gets (jsr.json beside package.json, as in the engine's built package and the kit's folder).
 
 - JSR's exports are npm's without the plain-JavaScript fallback (`./js` and each `<entry>/js`), and an entry that has
   a fallback (`.`, `./energy`, ...) points at its WASM build (`./wasm`, `./energy/wasm`, ...) instead. That build's

@@ -51,7 +51,7 @@ expect "an unknown folder sets every flag" "$ALL" "new-folder/x.txt"
 expect "the pre-commit config sets every flag" "$ALL" ".pre-commit-config.yaml"
 expect "the licence sets every flag" "$ALL" "LICENSE"
 expect "a path with a space sets every flag" "$ALL" "new folder/x.txt"
-expect "a path git quotes sets every flag" "$ALL" '"view/cafÃ©.ts"'
+expect "a path git quotes sets every flag" "$ALL" '"view/été.ts"'
 expect "two areas set both" "view docs" "view/README.md" "docs/api.md"
 expect "a rename's old and new side both count" "engine python wasm view rust" "crates/kosmeo-core/src/x.rs" "view/src/x.rs"
 expect "no change sets nothing" ""

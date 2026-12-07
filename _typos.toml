@@ -29,3 +29,5 @@ Pach = "Pach"
 Pich = "Pich"
 # Walker's tidy-tree variable names in trees/tidy.rs
 vor = "vor"
+# Cytoscape.js's layout option naming the elements a layout runs on (kosmeo/cytoscape)
+eles = "eles"

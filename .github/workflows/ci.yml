@@ -358,11 +358,11 @@ jobs:
           path: view/test-results
           retention-days: 7
 
-  # The site builds (as pages.yml builds it, without deploying)
+  # The site builds (as pages.yml builds it, without deploying); a WASM change too, as the site copies the package
   docs:
     name: Docs build
     needs: changes
-    if: needs.changes.outputs.docs == 'true'
+    if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -31,6 +31,14 @@ describe("custom presets", () => {
     expect(preset.light.tokens.link).toBe("#123456");
   });
 
+  it("gives a copy of a side it leaves out, so changing it leaves kosmeo's preset as it was", () => {
+    const preset = resolvePreset({});
+    preset.light.data[0] = "#000000";
+    preset.light.tokens.background = "#000000";
+    expect(kosmeo.light.data[0]).not.toBe("#000000");
+    expect(kosmeo.light.tokens.background).not.toBe("#000000");
+  });
+
   it("fills the category slots it leaves out from kosmeo", () => {
     const preset = resolvePreset({ light: { data: ["#111111"] } });
     expect(preset.light.data).toEqual(["#111111", ...kosmeo.light.data.slice(1)]);

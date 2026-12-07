@@ -105,7 +105,7 @@ if [[ $FULL -eq 1 ]]; then
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
         node scripts/check-fallback.ts
         # What JSR gets: npm's exports without the JS fallback, within JSR's size limits
-        if [[ -n $PY ]]; then "$PY" scripts/check_jsr.py crates/bindings/wasm/pkg; fi
+        if [[ -n $PY ]]; then "$PY" scripts/check_jsr.py crates/bindings/wasm/pkg; else echo "python not found; JSR check skipped (CI runs it)"; fi
         # The option surface and runLayout, on each of the four entries
         for entry in crates/bindings/wasm/pkg/wasm.js crates/bindings/wasm/pkg/index.js crates/bindings/wasm/pkg/js/index.js crates/bindings/wasm/pkg/asset/index.js; do
             node scripts/check-options.ts "$entry"
@@ -123,7 +123,8 @@ if [[ $FULL -eq 1 ]]; then
         done
         # The site's gallery and stage
         node --test scripts/gallery.test.ts scripts/stage.test.ts
-        touch target/js-checks.ok
+        # Without python the JSR check didn't run: no stamp, so the next run doesn't skip it
+        if [[ -n $PY ]]; then touch target/js-checks.ok; fi
     else
         echo "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     fi

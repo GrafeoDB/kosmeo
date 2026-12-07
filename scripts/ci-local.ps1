@@ -92,7 +92,8 @@ if ($Full) {
 
     Write-Host "`n== kit (kosmeo-view) =="
     if ((Test-NodeModern) -and (Test-Path "crates/bindings/wasm/pkg/kosmeo.js") -and (Test-Have "bash")) {
-        Invoke-Check "npm install --no-audit --no-fund"
+        # As CI installs: the lockfile as it is, never updated (a dev server holding node_modules open fails it)
+        Invoke-Check "npm ci --no-audit --no-fund"
         # The engine's adapters, which need the workspace's dev dependencies
         Invoke-Check "node scripts/check-graphology.ts"
         Invoke-Check "node scripts/check-adapters.ts"

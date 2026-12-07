@@ -16,7 +16,8 @@ export default defineConfig({
   webServer: {
     command: `npx vite demo --config vite.config.ts --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}`,
-    reuseExistingServer: !process.env.CI,
+    // Only a server on a port asked for: by default a server already on 5270 (maybe another checkout's) fails the run
+    reuseExistingServer: !process.env.CI && !!process.env.KV_E2E_PORT,
     timeout: 60_000,
   },
 });

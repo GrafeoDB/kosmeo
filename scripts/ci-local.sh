@@ -131,7 +131,8 @@ if [[ $FULL -eq 1 ]]; then
 
     step "kit (kosmeo-view)"
     if node_modern && [[ -e $PKG ]]; then
-        npm install --no-audit --no-fund
+        # As CI installs: the lockfile as it is, never updated (a dev server holding node_modules open on Windows fails it)
+        npm ci --no-audit --no-fund
         # The engine's adapters, which need the workspace's dev dependencies
         node scripts/check-graphology.ts
         node scripts/check-adapters.ts

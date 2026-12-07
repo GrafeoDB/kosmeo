@@ -298,8 +298,10 @@ jobs:
   # on a miss, then linked by the npm workspace
   view:
     name: Kit (kosmeo-view)
-    needs: changes
-    if: needs.changes.outputs.view == 'true'
+    # After the wasm job when it runs, so the package comes from its cache instead of a second build; when it is skipped
+    # (a kit-only change) the job builds the package itself
+    needs: [changes, wasm]
+    if: always() && needs.changes.outputs.view == 'true' && contains(fromJSON('["success", "skipped"]'), needs.wasm.result)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -362,8 +364,9 @@ jobs:
   # The site builds (as pages.yml builds it, without deploying); a WASM change too, as the site copies the package
   docs:
     name: Docs build
-    needs: changes
-    if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.wasm == 'true'
+    # After the wasm job when it runs, as the kit's job is
+    needs: [changes, wasm]
+    if: always() && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.wasm == 'true') && contains(fromJSON('["success", "skipped"]'), needs.wasm.result)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

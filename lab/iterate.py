@@ -210,7 +210,7 @@ def main():
     # The Rust engine has no shape, push or normalised spectral start: refuse them rather than run without them
     if engine == 'rust':
         for vname, w in variants:
-            lacking = [o for o in ('shape', 'push') if o in w] + (['start=spectral-norm'] if w.get('start') == 'spectral-norm' else [])
+            lacking = [o for o in ('shape', 'push') if w.get(o)] + (['start=spectral-norm'] if w.get('start') == 'spectral-norm' else [])
             if lacking: sys.exit(f"variant {vname}: --engine rust doesn't take {', '.join(lacking)}")
     gs = graphs(); only = only or list(gs)
     lab = json.load(open(out)) if os.path.exists(out) else {'weights': en.WEIGHTS, 'graphs': {}}

@@ -47,7 +47,7 @@ test("gallery.json gives each tile's graph and measures", () => {
 
 test("a preset the package does not have is skipped, the others are still drawn", async () => {
   const out = temp();
-  const tiles: Tile[] = [{ id: "nope", preset: "springs-unbuilt", graph: "sample" }, TILES[0]];
+  const tiles: Tile[] = [{ id: "nope", preset: "springs-unbuilt", graph: "sample", caption: "nope" }, TILES[0]];
   const { written, skipped } = await buildGallery({ outDir: out, tiles });
   assert.deepEqual(skipped.map((s) => s.tile), ["nope"]);
   assert.ok(skipped[0].reason.length > 0);

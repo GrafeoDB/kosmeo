@@ -161,11 +161,13 @@ def job(args):
     name, vname, opts, steps = args
     G, labels = graphs()[name]
     t = time.time()
+    # What is saved holds every option the run took, the start and engine included, so a regeneration reruns it as is
+    saved = {**opts, 'start': opts.get('start', 'planar'), 'engine': opts.get('engine', 'python')}
     opts = dict(opts); start = opts.pop('start', 'planar'); steps = int(opts.pop('steps', steps))
     if opts.pop('engine', 'python') == 'rust':
         P = 'spectral' if start.startswith('spectral') else start_of(name, G, labels, start != 'plain')
         out = rust_layout(G, labels, P, opts, steps)
-        return name, vname, opts, steps, out['pos'], round(time.time() - t, 1), [], (out['target'], out['floor']), None, None
+        return name, vname, saved, steps, out['pos'], round(time.time() - t, 1), [], (out['target'], out['floor']), None, None
     if start.startswith('spectral'):
         # Spectral positions at the target area, so the scale steps only fine-tune
         g = en.Graph(G, labels); P = en.spectral_start(g, normalised=start == 'spectral-norm')
@@ -175,7 +177,15 @@ def job(args):
     pos = en.layout(G, labels, steps_per_node=steps, start=P, **opts)
     target = en.layout.target / len(pos) / en.L ** 2 if en.layout.target else None
     if target: target = (target, en.layout.floor / len(pos) / en.L ** 2)
-    return name, vname, opts, steps, pos, round(time.time() - t, 1), en.layout.scales, target, en.layout.projection, en.layout.before
+    return name, vname, saved, steps, pos, round(time.time() - t, 1), en.layout.scales, target, en.layout.projection, en.layout.before
+
+
+def order_layouts(lab, names):
+    """The layouts of the graphs `names` in the page's order (ORDER first, the rest after, as they were); a graph the
+    run didn't touch keeps its order, so its bytes stay the same."""
+    for name in names:
+        row = lab['graphs'][name]
+        row['layouts'] = dict(sorted(row['layouts'].items(), key=lambda kv: ORDER.index(kv[0]) if kv[0] in ORDER else len(ORDER)))
 
 
 def main():
@@ -238,8 +248,7 @@ def main():
                                                      'changed': {**opts['weights'], **{f'dial.{k}': v for k, v in opts['dials'].items()},
                                                                  **{k: opts[k] for k in ('shape', 'compactness') if k in opts}}}
             print(f'{name:10} {vname:16}', {k: (float(v) if isinstance(v, np.floating) else v) for k, v in m.items()}, flush=True)
-    for row in lab['graphs'].values():
-        row['layouts'] = dict(sorted(row['layouts'].items(), key=lambda kv: ORDER.index(kv[0]) if kv[0] in ORDER else len(ORDER)))
+    order_layouts(lab, only)
     json.dump(lab, open(out, 'w'), default=float)   # the layouts are saved before the modes run
     # The 2.5D and 3D modes of every layout that has none yet
     mjobs = [(name, lname, l['pos'], l.get('options', {})) for name in only for lname, l in lab['graphs'][name]['layouts'].items() if modes and 'modes' not in l]

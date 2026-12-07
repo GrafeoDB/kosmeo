@@ -93,7 +93,7 @@ onmessage = async ({ data: { nodeCount, edges, last } }) => {
 };
 ```
 
-Pages that refuse WebAssembly still lay out: the `kosmeo` entry falls back to a plain-JavaScript build of the same engine when instantiating the module fails, with byte-identical positions. `backend()` reports `"wasm"` or `"js"`, and `kosmeo/js` imports the JS build directly.
+Pages that refuse WebAssembly still lay out: the `kosmeo` entry falls back to a plain-JavaScript build of the same engine when instantiating the module fails, with byte-identical positions. `backend()` reports `"wasm"` or `"js"` (`kosmeo/wasm` and `kosmeo/asset` report `"wasm"`), and `kosmeo/js` imports the JS build directly. JSR's `@kosmeo/kosmeo` has no fallback: its `kosmeo` entry is `kosmeo/wasm`, so such pages use `npm:kosmeo`.
 
 The `kosmeo` and `kosmeo/wasm` entries carry the module inlined as base64, so a bundler has no file to resolve. `kosmeo/asset` is the same WASM build with the module as a separate file, `kosmeo_bg.wasm`, which `init()` fetches and compiles while it downloads (`WebAssembly.instantiateStreaming`); this skips decoding about 1 MB of base64 before the first step, which matters most in a Worker. Bundlers that handle `new URL("...", import.meta.url)` (Vite, webpack 5, Rollup with a URL plugin) copy the file. A server that sends it without the `application/wasm` MIME type still works, through a slower fallback. In Node, pass the bytes: `await init({ module_or_path: readFileSync(...) })`.
 

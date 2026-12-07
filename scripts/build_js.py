@@ -10,7 +10,8 @@ bundler target into <pkg>/js and turn the module into JavaScript with binaryen's
 - writes `js/index.js` (the WASM build's API: `init()` resolves at once), `wasm.js` (the WASM build, `kosmeo/wasm`),
   `asset/index.js` (the WASM build with its module as a file, `kosmeo/asset`) and the package's main entry `index.js`, which loads the WASM build and switches to the JS build when the page refuses
   WebAssembly. `js/index.js` and `wasm.js` hand out an `Options` that refuses a value of the wrong type, which the
-  generated setters would coerce (a string seed to 0, any string to `true`);
+  generated setters would coerce (a string seed to 0, any string to `true`). `wasm.js` and `asset/index.js` also give
+  the main entry's `backend()`, so JSR (whose `kosmeo` is the WASM build, without the JS fallback) has its whole API;
 - emits the runner (`crates/bindings/wasm/runner.ts`, written by hand) into the package as `runner.js`, and has each
   entry export `runLayout` bound to its own `Layout`.
 
@@ -354,9 +355,22 @@ def wasm_entry(path: Path, about: str, runner: str) -> None:
     path.write_text(
         f"""// {about}
 import {{ Layout as RawLayout, Options as Raw }} from "./kosmeo.js";
+import initGlue from "./kosmeo.js";
 import {{ runner }} from "{runner}";
 export * from "./kosmeo.js";
-export {{ default }} from "./kosmeo.js";
+let ready = false;
+
+/** Loads the engine (the glue's init); later calls resolve at once. */
+export default async function init(module_or_path) {{
+  const output = await initGlue(module_or_path);
+  ready = true;
+  return output;
+}}
+
+/** Which build init() loaded: "wasm" once it has resolved; null before. As the main entry's, which can also say "js". */
+export function backend() {{
+  return ready ? "wasm" : null;
+}}
 """
         + GUARD
         + """export const Options = guarded(Raw);
@@ -370,6 +384,8 @@ export const runLayout = runner(() => Layout);
     path.with_name(path.stem + ".d.ts").write_text(
         """export * from "./kosmeo.js";
 export { default } from "./kosmeo.js";
+/** Which build init() loaded: "wasm" once it has resolved; null before. */
+export function backend(): "wasm" | "js" | null;
 """
         + ERROR_TYPES
         + RUNNER_TYPES,

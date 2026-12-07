@@ -10,7 +10,8 @@ export default defineConfig({
   plugins: [react()],
   build: {
     lib: { entry: { index: "src/index.ts" }, formats: ["es"], fileName: (_format, name) => `${name}.js` },
-    rollupOptions: { external },
+    // JSR pairs the entry with its declarations only through this first line (package.json's `types`, relative)
+    rollupOptions: { external, output: { banner: '// @ts-self-types="./types/index.d.ts"' } },
   },
   test: {
     environment: "jsdom",

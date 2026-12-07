@@ -78,10 +78,14 @@ let forms = 0;
 for (const [dir, engines, own] of ENTRIES) {
   const draws = every.filter((name) => engines.includes(entryOf(name)));
   const refused = every.filter((name) => !draws.includes(name));
-  for (const form of ["index.js", "wasm.js", "asset/index.js", "js/index.js"]) {
+  // wasm.js first: index.js loads it, which would leave its backend() already set
+  for (const form of ["wasm.js", "asset/index.js", "index.js", "js/index.js"]) {
     const where = `kosmeo/${dir} (${form})`;
     const entry = await import(new URL(`${dir}/${form}`, pkg).href);
+    const wasm = form !== "js/index.js";
+    if (wasm && form !== "index.js" && entry.backend?.() !== null) failures.push(`${where}: backend() is ${entry.backend?.()} before init()`);
     await entry.default(form.startsWith("asset/") ? { module_or_path: readFileSync(new URL(`${dir}/asset/kosmeo_bg.wasm`, pkg)) } : undefined);
+    if (wasm && entry.backend?.() !== "wasm") failures.push(`${where}: backend() is ${entry.backend?.()} after init(), not "wasm"`);
     const names = entry.presetNames().map((p: { name: string }) => p.name);
     if (names.join() !== draws.join()) failures.push(`${where}: presetNames() is ${names.join()}, expected ${draws.join()}`);
     const options = new entry.Options();
@@ -103,6 +107,13 @@ for (const [dir, engines, own] of ENTRIES) {
     }
     forms++;
   }
+}
+// The root's WASM forms say which build they are, as index.js does: null before init(), "wasm" after
+for (const form of ["wasm.js", "asset/index.js", "index.js"]) {
+  const entry = await import(new URL(form, pkg).href);
+  if (form !== "index.js" && entry.backend?.() !== null) failures.push(`kosmeo (${form}): backend() is ${entry.backend?.()} before init()`);
+  await entry.default(form.startsWith("asset/") ? { module_or_path: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) } : undefined);
+  if (entry.backend?.() !== "wasm") failures.push(`kosmeo (${form}): backend() is ${entry.backend?.()} after init(), not "wasm"`);
 }
 if (failures.length) {
   console.error("FAIL:", failures.join("; "));

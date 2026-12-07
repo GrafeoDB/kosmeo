@@ -4,7 +4,10 @@
 // (`kosmeo/energy`, `kosmeo/force`, `kosmeo/layered`) in each of its forms draws a preset of its own, refuses one of
 // another engine with EngineNotEnabled naming the entry that draws it, and lists in presetNames() what `kosmeo/entries`
 // says it draws. Run after ./scripts/build-wasm.sh: node scripts/check-wasm.ts
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import init, { Layout, Options, presetNames } from "../crates/bindings/wasm/pkg/kosmeo.js";
 import { entryOf } from "../crates/bindings/wasm/pkg/entries.js";
 
@@ -117,10 +120,19 @@ for (const form of ["wasm.js", "asset/index.js", "index.js", "browser.js"]) {
   await entry.default(fetches(form) ? { module_or_path: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) } : undefined);
   if (entry.backend?.() !== "wasm") failures.push(`kosmeo (${form}): backend() is ${entry.backend?.()} after init(), not "wasm"`);
 }
-// ... and after initSync() as after init(): a fresh copy of each, the glue's module given as bytes
+// ... and after initSync() as after init(): each from a fresh copy of the package, so its glue is not yet initialised
+// and instantiates the module from the bytes given
 for (const form of ["wasm.js", "asset/index.js"]) {
-  const entry = await import(new URL(`${form}?sync`, pkg).href);
+  const copy = mkdtempSync(join(tmpdir(), "kosmeo-sync-"));
+  cpSync(fileURLToPath(pkg), copy, { recursive: true });
+  const entry = await import(pathToFileURL(join(copy, form)).href);
+  if (entry.backend() !== null) failures.push(`kosmeo (${form}): a fresh copy's backend() is ${entry.backend()} before initSync()`);
   entry.initSync({ module: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) });
+  const options = new entry.Options();
+  options.preset = "circle";
+  const drawn = new entry.Layout(4, new Uint32Array([0, 1, 1, 2, 2, 3]), options);
+  if (!drawn.positions().every(Number.isFinite)) failures.push(`kosmeo (${form}): no layout after initSync()`);
+  rmSync(copy, { recursive: true, force: true });
   if (entry.backend() !== "wasm") failures.push(`kosmeo (${form}): backend() is ${entry.backend()} after initSync(), not "wasm"`);
 }
 // The "browser" condition's entry (browser.js, the asset form with the JS fallback) exports what index.js does

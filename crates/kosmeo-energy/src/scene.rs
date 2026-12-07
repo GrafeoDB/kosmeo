@@ -548,6 +548,19 @@ mod tests {
     }
 
     #[test]
+    fn building_each_edge_once_gives_the_sums_a_touch_per_node_gives() {
+        // Captions on, so the label slots count too; exact and dense, after moves
+        let exact = crowded(5, 80, 400, 300.0);
+        let mut dense = exact.clone();
+        dense.densify(6, 3);
+        for mut scene in [exact, dense] {
+            assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
+            shuffle(&mut scene, 4, 200);
+            assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
+        }
+    }
+
+    #[test]
     fn dense_sums_stay_exact_after_moves_and_a_rescale() {
         let mut scene = crowded(6, 80, 400, 300.0);
         scene.densify(6, 3);

@@ -62,6 +62,8 @@ pub struct Scene {
 pub struct Dense {
     /// The pairs whose crossings count, and the scale to every pair.
     pub sample: PairSample,
+    /// The partners asked for per edge (`chosen.crossing_sample`).
+    pub per_edge: usize,
     /// The edges again, in cells about the clearance reach wide, for `edge_edge` alone.
     pub close: Segments,
 }
@@ -139,6 +141,7 @@ impl Scene {
         let sample = PairSample::draw(&self.prepared.edges, per_edge, seed);
         self.dense = Some(Dense {
             sample,
+            per_edge,
             close: Segments::new(&[], self.close_cell()),
         });
         self.rebuild();

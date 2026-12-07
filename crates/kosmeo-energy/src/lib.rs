@@ -37,7 +37,8 @@ pub mod weights;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::{
-    BudgetUse, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start, WorkBudget,
+    BudgetUse, CrossingSample, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result,
+    Start, WorkBudget,
 };
 
 use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, min_area};
@@ -111,6 +112,13 @@ pub fn create_with(
             layout,
             node_count: input.node_count,
             limit: exact.saturating_sub(1),
+        });
+    }
+    if options.crossing_sample == CrossingSample::Pairs(0) {
+        return Err(LayoutError::OptionOutOfRange {
+            option: "crossing_sample",
+            value: 0.0,
+            range: "\"auto\", \"off\" or a partner count above 0",
         });
     }
     if let Some(grouped) = &settings.grouped {
@@ -313,6 +321,13 @@ pub fn create_with(
         ),
         |(area, crossings, reason)| (area, crossings, Some(reason)),
     );
+    // Held crossings need every pair counted: a forest keeps its sum exact
+    if let CrossingSample::Pairs(per_edge) = options.crossing_sample
+        && crossings == Crossings::Free
+        && scene.counts_crossings()
+    {
+        scene.densify(per_edge as usize, options.seed);
+    }
     Ok(Box::new(
         Annealing::new(
             scene,
@@ -727,6 +742,42 @@ mod tests {
         assert_eq!(result.chosen.start, Some("classic"));
         assert_eq!(result.measures.crossings, start);
         assert_eq!(count(&result.positions), start);
+    }
+
+    #[test]
+    fn crossing_sample_counts_crossings_on_the_sample_and_says_so() {
+        let input = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 240));
+        let run = |crossing_sample| {
+            let options = LayoutOptions {
+                crossing_sample,
+                steps_per_node: 40,
+                ..LayoutOptions::preset(Preset::Kosmeo)
+            };
+            let mut run = create(&input, &options).unwrap();
+            while !run.step(1_000).done {}
+            run.result()
+        };
+        let (off, auto, on) = (
+            run(CrossingSample::Off),
+            run(CrossingSample::Auto),
+            run(CrossingSample::Pairs(8)),
+        );
+        assert_eq!(off.chosen.crossing_sample, Some(0));
+        assert_eq!(on.chosen.crossing_sample, Some(8));
+        // Auto stays exact until its threshold is measured
+        assert_eq!(auto, off);
+        assert_ne!(on.positions, off.positions);
+        let zero = LayoutOptions {
+            crossing_sample: CrossingSample::Pairs(0),
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        assert!(matches!(
+            create(&input, &zero).err(),
+            Some(LayoutError::OptionOutOfRange {
+                option: "crossing_sample",
+                ..
+            })
+        ));
     }
 
     #[test]

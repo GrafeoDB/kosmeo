@@ -314,6 +314,12 @@ impl Annealing {
             start: Some(self.started.0),
             area: Some(self.area.name()),
             start_reason: self.started.1,
+            crossing_sample: Some(
+                self.scene
+                    .dense
+                    .as_ref()
+                    .map_or(0, |dense| u32::try_from(dense.per_edge).unwrap_or(u32::MAX)),
+            ),
             stopped: self.stopped,
             ..kosmeo_core::Chosen::default()
         }

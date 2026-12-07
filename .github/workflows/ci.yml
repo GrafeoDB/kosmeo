@@ -267,6 +267,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - run: uv run --with numpy --with networkx --with scipy python lab/test_energy.py
       - run: uv run --with numpy --with networkx --with scipy python lab/test_graphs.py
+      - run: uv run --with numpy --with networkx --with scipy python lab/test_iterate.py
       # The Rust engine through the Python package: deterministic on three seeds (its comparison with the lab is
       # skipped until the room-check floors agree). abi3-py313: the runner's default 3.12 is too old for the wheel
       - uses: actions/setup-python@v7

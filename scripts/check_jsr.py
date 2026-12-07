@@ -31,7 +31,9 @@ def names(dts: Path) -> set[str]:
     text = dts.read_text(encoding="utf-8")
     out = {"default" if m.group(1) else m.group(2) for m in DECLARED.finditer(text)}
     for m in LISTED.finditer(text):
-        out |= {item.split(" as ")[-1].strip() for item in m.group(1).split(",") if item.strip()}
+        # An inline `type` modifier (`export { type Foo }`) is no part of the name
+        items = [re.sub(r"^type\s+", "", item.strip()) for item in m.group(1).split(",")]
+        out |= {item.split(" as ")[-1].strip() for item in items if item}
     for m in STAR.finditer(text):
         out |= names(dts.parent / re.sub(r"\.js$", ".d.ts", m.group(1))) - {"default"}
     return out

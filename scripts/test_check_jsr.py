@@ -87,6 +87,9 @@ assert problems(package()) == [], problems(package())
 # A declaration file's names, re-exports followed
 assert names(package() / "wasm.d.ts") == {"Layout", "initSync", "default", "backend"}, names(package() / "wasm.d.ts")
 assert names(package() / "index.d.ts") == {"Layout", "default", "backend"}
+# An inline type modifier is no part of the name
+inline = 'export { type Foo, type Bar as Baz, Qux } from "./kosmeo.js";\n'
+assert names(package(types={"entries.d.ts": inline}) / "entries.d.ts") == {"Foo", "Baz", "Qux"}
 
 # The exports: npm's without the JS fallback, "." and each engine on the WASM build
 says(problems(package({**JSR, "./js": "./js/index.js"})), "./js")

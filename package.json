@@ -48,5 +48,9 @@
     "@typescript-eslint/tsconfig-utils": {
       "typescript": "7.0.2"
     }
+  },
+  "devDependencies": {
+    "@xyflow/react": "^13.0.3",
+    "cytoscape": "^3.35.0"
   }
 }

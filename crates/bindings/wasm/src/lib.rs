@@ -1333,4 +1333,27 @@ mod tests {
         expected.sort_unstable();
         assert_eq!(sorted, expected);
     }
+
+    /// entries.d.ts's `PresetName` lists every preset and 3D name, so a typed `preset` takes no other.
+    #[test]
+    fn preset_name_lists_every_name() {
+        let declared = include_str!("../entries.d.ts");
+        let union = declared
+            .split_once("export type PresetName =")
+            .and_then(|(_, rest)| rest.split_once(';'))
+            .map(|(union, _)| union)
+            .expect("entries.d.ts declares PresetName");
+        let mut typed: Vec<&str> = union
+            .split('|')
+            .map(|name| name.trim().trim_matches('"'))
+            .filter(|name| !name.is_empty())
+            .collect();
+        let mut expected: Vec<&str> = Preset::ALL
+            .iter()
+            .flat_map(|&p| [Some(p.name()), p.name_3d()].into_iter().flatten())
+            .collect();
+        typed.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(typed, expected);
+    }
 }

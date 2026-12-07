@@ -110,6 +110,8 @@ The 3D names follow their 2D preset. A preset of another engine throws a `Kosmeo
 
 graphology graphs lay out directly: `fromGraphology(graph)` from `kosmeo/graphology` gives the node count, edges and attribute arrays a run takes, and `assignPositions(graph, ids, positions)` writes the result back as `x` and `y` (see the [API](api.md#graphology)).
 
+Cytoscape.js lays out with `cytoscape.use(kosmeo)` from `kosmeo/cytoscape`, then `cy.layout({ name: "kosmeo", preset })` (see the [API](api.md#cytoscapejs)). React Flow lays out with `layoutReactFlow(nodes, edges, { preset })` from `kosmeo/reactflow`, which returns the nodes with their positions set (see the [API](api.md#react-flow)).
+
 ## Python
 
 ```bash

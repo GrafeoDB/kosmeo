@@ -228,6 +228,29 @@ assignPositions(graph, input.ids, result.positions); // sets x and y on every no
 
 `kosmeo/graphology` is plain JavaScript with no dependency and no engine import, so it works beside every entry; it is the counterpart of Python's `kosmeo.networkx`. `fromGraphology(graph, attributes?)` takes any graphology graph (directed, undirected, mixed or multi) and returns `{ ids, nodeCount, edges, size?, edgeWeights?, edgeType?, types? }`: node ids in graphology's order (node `i` of the layout is `ids[i]`), edges as index pairs with self-loops and parallel edges kept, and for each attribute named, the arrays under the `Options` names they go to. `size` and `weight` name number attributes; `edgeType` names an attribute whose values become edge types, numbered in order of first appearance and named in `types`. Every node or edge must have a named attribute: the first without one, or with a number that isn't finite, throws a `KosmeoError` with code `InvalidOption` naming it, as the Python adapters do. `assignPositions(graph, ids, positions, { dimensions })` writes the engine's flat positions back as the node attributes `x`, `y` and, with `dimensions: 3`, `z`; positions of another length throw a `RangeError`. Both are duck-typed: an object with `order`, `forEachNode` and `forEachEdge` (and `setNodeAttribute` to write) will do, and one without throws a `TypeError` naming what it lacks.
 
+### Cytoscape.js
+
+```ts
+import cytoscape from "cytoscape";
+import kosmeo, { type KosmeoLayoutOptions } from "kosmeo/cytoscape";
+
+cytoscape.use(kosmeo);
+const options: KosmeoLayoutOptions = { name: "kosmeo", preset: "classic", animate: true };
+cy.layout(options).run();
+```
+
+`kosmeo/cytoscape` is a layout extension with no dependency. Cytoscape's own layout options (`fit`, `padding`, `animate`, `animationDuration`, `animationEasing`, `animateFilter`, `nodeDimensionsIncludeLabels`, `spacingFactor`, `transform`, `zoom`, `pan`, `ready`, `stop`) work as in its built-in layouts; every other option goes to the engine's `Options`, and an unknown one is refused. `engine` takes an entry module to run, such as `await import("kosmeo/layered")`; without it the extension imports `kosmeo`. Each node is laid out as the rectangle of its bounding box (its label's too with `nodeDimensionsIncludeLabels`), kept clear of the others. The layered presets (`layered`, `tree`, `radial`, `balloon`, `circle` and their 3D names), which place without caption boxes, keep a circle of half the diagonal clear instead; with mixed sizes `radial` (and, by about 1 px, `layered` and `tree` on graphs that aren't trees) can still overlap until 0.4.0. Setting `size`, `captions` or `tuning.captionGap` hands those to the engine as given. The run is asynchronous: `layoutstart`, `layoutready` and `layoutstop` fire when the positions are applied, as with Cytoscape's discrete layouts. A refusal goes to the `error(e)` option (a `KosmeoError` for the engine's own), or surfaces as an unhandled rejection without one. Compound nodes' parents are not placed, as in Cytoscape's other layouts; 2D only. In TypeScript, annotate the options with `KosmeoLayoutOptions` and pass the variable, as above: it checks the preset and every option key, while Cytoscape's own types refuse the keys of an object literal that its built-in layouts don't have.
+
+### React Flow
+
+```ts
+import { layoutReactFlow } from "kosmeo/reactflow";
+
+setNodes(await layoutReactFlow(nodes, edges, { preset: "layered" }));
+```
+
+`kosmeo/reactflow` fills the slot React Flow's layouting guide gives Dagre and ELK, with no dependency and no React. `layoutReactFlow(nodes, edges, options?)` returns the nodes with `position` set to each one's top-left corner, everything else kept. A node's size is its `measured.width` and `measured.height`; a node not measured yet is a square of twice the default radius (`tuning.defaultRadius`, 7). Sizes, captions and `engine` work as in the Cytoscape extension. It rejects with the engine's `KosmeoError` when the engine refuses, and with a `RangeError` for an edge naming a node not in `nodes`; 2D only.
+
 ## Python package
 
 `kosmeo.layout(node_count, edges, preset=..., seed=..., ...)` takes the same keyword arguments as the WASM options, for Python 3.13 to 3.15 (one abi3 wheel serves the whole range). `on_progress=fn` calls `fn(fraction)` after every batch of steps. Adapters: `kosmeo.networkx.layout(G)` and `kosmeo.igraph.layout(g)`.

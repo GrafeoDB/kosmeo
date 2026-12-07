@@ -2,9 +2,10 @@
 // in package.json. Run after the build.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-const view = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const view = fileURLToPath(new URL("..", import.meta.url));
 const budget: number = JSON.parse(readFileSync(join(view, "package.json"), "utf8")).sizeBudget;
 const files = readdirSync(join(view, "dist"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
 const bytes = files.reduce((sum, entry) => sum + gzipSync(readFileSync(join(entry.parentPath, entry.name)), { level: 9 }).length, 0);

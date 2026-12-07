@@ -5,9 +5,13 @@ set -u
 CHECK="$(cd "$(dirname "$0")" && pwd)/check-versions.sh"
 failed=0
 
+# Every tree and the stub under one folder, removed on exit
+base="$(mktemp -d)"
+trap 'rm -rf "$base"' EXIT
 # npm stands in for the registry: `npm view kosmeo@$RANGE version` prints $PUBLISHED, the versions that range reaches;
 # any other query prints nothing, so a check asking for the wrong range fails
-stub="$(mktemp -d)"
+stub="$base/stub"
+mkdir "$stub"
 printf '%s
 ' '[ -n "${PUBLISHED:-}" ] && [ "$2" = "kosmeo@$RANGE" ] && echo "$PUBLISHED"' 'exit 0' > "$stub/npm.sh"
 export KOSMEO_NPM="bash $stub/npm.sh" PUBLISHED=0.3.0 RANGE='~0.3.0'
@@ -17,7 +21,7 @@ export KOSMEO_NPM="bash $stub/npm.sh" PUBLISHED=0.3.0 RANGE='~0.3.0'
 # version (the engine version unless given)
 tree() {
   local dir
-  dir="$(mktemp -d)"
+  dir="$(mktemp -d "$base/tree.XXXXXX")"
   mkdir -p "$dir/crates/bindings/python" "$dir/crates/bindings/wasm" "$dir/view"
   printf '[workspace.package]\nversion = "%s"\nedition = "2024"\n' "$1" > "$dir/Cargo.toml"
   printf '[project]\nname = "kosmeo"\nversion = "%s"\n' "${4:-$1}" > "$dir/crates/bindings/python/pyproject.toml"

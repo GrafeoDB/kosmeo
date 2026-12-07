@@ -32,6 +32,12 @@ describe("colour presets", () => {
     }
   });
 
+  it("refuses a palette colour not written as #rrggbb", async () => {
+    const tokens = JSON.parse(read("tokens/kosmeo.json")) as Tokens;
+    tokens.light.input = "#fff";
+    await expect(buildPresetTs("kosmeo", tokens)).rejects.toThrow(/"input" in light is #fff/);
+  });
+
   it("refuses tokens that one side lacks", async () => {
     const tokens = JSON.parse(read("tokens/kosmeo.json")) as Tokens;
     delete tokens.dark["data-8"];

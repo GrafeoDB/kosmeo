@@ -115,6 +115,9 @@ says(
 says(problems(package(include=[p for p in INCLUDE if p != "wasm.js"])), "./wasm.js")
 says(problems(package(drop=["entries.js"])), "entries.js")
 
+# An include may be a glob
+assert problems(package(include=["*.js", "*.d.ts", "energy/*", "LICENSE"])) == []
+
 # JSR's limits, held below: the published set under 20 MB in all, no file over 4 MB (the limits shrunk for the test)
 check_jsr.MAX_FILE, check_jsr.MAX_TOTAL = 200, 1000
 says(problems(package(sizes={"wasm.js": 201})), "wasm.js")

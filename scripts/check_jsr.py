@@ -50,8 +50,9 @@ def fallback_and_wasm(key: str) -> tuple[str, str]:
 def published(pkg: Path, include: list[str]) -> list[Path]:
     files = []
     for entry in include:
-        path = pkg / entry
-        files += [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
+        # an entry may be a glob, as JSR's include allows (`src/**/*.ts`)
+        for path in sorted(pkg.glob(entry)):
+            files += [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
     return files
 
 

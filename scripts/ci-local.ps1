@@ -38,7 +38,7 @@ foreach ($Features in @("", "energy", "multilevel", "layered")) {
     Invoke-Check "cargo test -p kosmeo --no-default-features --features '$Features'"
 }
 Invoke-Check "cargo run --release -p kosmeo-test-graphs --example recipes"
-if (Test-Have "python") { Invoke-Check "python scripts/test_publish_order.py" } else { Write-Host "python not found; skipped (CI runs it)" }
+if (Test-Have "python") { Invoke-Check "python scripts/test_publish_order.py"; Invoke-Check "python scripts/test_self_types.py"; Invoke-Check "python scripts/test_check_jsr.py" } else { Write-Host "python not found; skipped (CI runs it)" }
 
 Write-Host "`n== lab self-checks =="
 if (Test-Have "uv") {
@@ -50,6 +50,11 @@ if (Test-Have "uv") {
 } else {
     Write-Host "uv not found; skipped (CI runs the lab tests through uv)"
 }
+
+Write-Host "`n== repo scripts =="
+if (Test-Have "bash") {
+    foreach ($Script in @("test_ci_changes.sh", "test_check_versions.sh", "check-view-boundary.sh imports")) { Invoke-Check "bash scripts/$Script" }
+} else { Write-Host "bash not found; skipped" }
 
 Write-Host "`n== policy: typos =="
 if (Test-Have "typos") { Invoke-Check "typos" } else { Write-Host "typos not found; skipped" }
@@ -64,6 +69,8 @@ if ($Full) {
         Invoke-Check "node scripts/check-wasm.ts"
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
         Invoke-Check "node scripts/check-fallback.ts"
+        # What JSR gets: npm's exports without the JS fallback, within JSR's size limits
+        if (Test-Have "python") { Invoke-Check "python scripts/check_jsr.py crates/bindings/wasm/pkg" }
         # The option surface and runLayout, on each of the four entries
         foreach ($Entry in @("crates/bindings/wasm/pkg/wasm.js", "crates/bindings/wasm/pkg/index.js", "crates/bindings/wasm/pkg/js/index.js", "crates/bindings/wasm/pkg/asset/index.js")) {
             Invoke-Check "node scripts/check-options.ts $Entry"
@@ -83,6 +90,26 @@ if ($Full) {
         Write-Host "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     }
 
+    Write-Host "`n== kit (kosmeo-view) =="
+    if ((Test-NodeModern) -and (Test-Path "crates/bindings/wasm/pkg/kosmeo.js") -and (Test-Have "bash")) {
+        Invoke-Check "npm install --no-audit --no-fund"
+        # The engine's adapters, which need the workspace's dev dependencies
+        Invoke-Check "node scripts/check-graphology.ts"
+        Invoke-Check "node scripts/check-adapters.ts"
+        Invoke-Check "npx tsc -p scripts/adapter-types"
+        Invoke-Check "bash scripts/test_check_view_boundary.sh"
+        Invoke-Check "bash scripts/check-view-boundary.sh"
+        foreach ($Script in @("typecheck", "lint", "test", "build", "size")) { Invoke-Check "npm run view:$Script" }
+        if (Test-Have "python") { Invoke-Check "python scripts/check_jsr.py view" }
+        # The screenshot baselines are Linux renders: Playwright runs in Docker here
+        # Through cmd: under "Stop", PowerShell 5.1 turns docker's stderr into a terminating error
+        $DockerUp = $false
+        if (Test-Have "docker") { cmd /c "docker info >nul 2>&1"; $DockerUp = ($LASTEXITCODE -eq 0) }
+        if ($DockerUp) { Invoke-Check "npm run view:e2e" } else { Write-Host "Docker not running; screenshot tests skipped (CI runs them)" }
+    } else {
+        Write-Host "node 22.18+, bash or the built engine package is missing; skipped"
+    }
+
     Write-Host "`n== python package =="
     if ((Test-Have "maturin") -and (Test-Have "uv")) {
         # A wheel of an earlier version would be tested instead: build into an emptied folder
@@ -91,6 +118,8 @@ if ($Full) {
         try { Invoke-Check "maturin build --release --out dist" } finally { Pop-Location }
         $Wheel = (Get-ChildItem crates/bindings/python/dist/*.whl | Select-Object -First 1).Name
         Invoke-Check "uv run --no-project --python 3.13 --with crates/bindings/python/dist/$Wheel --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests"
+        # The lab's check of the Rust engine through the same wheel
+        Invoke-Check "uv run --no-project --python 3.13 --with crates/bindings/python/dist/$Wheel --with numpy --with networkx --with scipy python lab/test_rust.py"
         # ruff and ty against the built wheel so the native _kosmeo import resolves; versions as ci.yml pins them
         Push-Location crates/bindings/python
         try {
@@ -98,6 +127,12 @@ if ($Full) {
             Invoke-Check "uvx ruff@0.17.6 format --check"
             Invoke-Check "uvx --with dist/$Wheel --with pytest --with networkx --with igraph 'ty==1.0.0' check python tests"
         } finally { Pop-Location }
+        # The sdist holds no build output, with the wheel just built sitting in dist/
+        Invoke-Check "python scripts/test_check_sdist.py"
+        Remove-Item -Recurse -Force target/sdist -ErrorAction SilentlyContinue
+        Invoke-Check "uvx maturin sdist -m crates/bindings/python/Cargo.toml --out target/sdist"
+        $Sdist = (Get-ChildItem target/sdist/*.tar.gz | Select-Object -First 1).FullName
+        Invoke-Check "python scripts/check_sdist.py $Sdist"
     } else {
         Write-Host "maturin or uv missing; skipped"
     }

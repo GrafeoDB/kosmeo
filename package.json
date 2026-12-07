@@ -1,6 +1,7 @@
 {
   "name": "kosmeo-workspace",
   "private": true,
+  "type": "module",
   "description": "The kosmeo repository's npm workspaces: the built engine package and the kosmeo-view kit, linked so the kit builds against the engine of the same commit.",
   "workspaces": [
     "crates/bindings/wasm/pkg",

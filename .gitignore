@@ -1,5 +1,6 @@
 # Rust / Cargo
 /target/
+/target-before/
 **/*.rs.bk
 
 # WASM package
@@ -35,3 +36,10 @@ lab/start-*.pkl
 
 # The site's copy of the WebAssembly package (pages.yml copies it from crates/bindings/wasm/pkg)
 docs/assets/kosmeo/
+
+# npm workspaces (the root) and the kosmeo-view kit
+/node_modules/
+view/node_modules/
+view/dist/
+view/test-results/
+view/playwright-report/

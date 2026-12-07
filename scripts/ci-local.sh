@@ -58,8 +58,11 @@ cargo run --release -p kosmeo-test-graphs --example recipes
 
 step "publish order"
 # python3 where it runs (Linux, macOS), python where only that does (Windows)
-if python3 -c "" 2>/dev/null; then python3 scripts/test_publish_order.py
-elif have python; then python scripts/test_publish_order.py
+if python3 -c "" 2>/dev/null; then PY=python3; elif have python; then PY=python; else PY=""; fi
+if [[ -n $PY ]]; then
+    "$PY" scripts/test_publish_order.py
+    "$PY" scripts/test_self_types.py
+    "$PY" scripts/test_check_jsr.py
 else echo "python not found; skipped (CI runs it)"; fi
 
 step "lab self-checks"
@@ -69,6 +72,11 @@ if have uv; then
 else
     echo "uv not found; skipped (CI runs the lab tests through uv)"
 fi
+
+step "repo scripts"
+bash scripts/test_ci_changes.sh
+bash scripts/test_check_versions.sh
+bash scripts/check-view-boundary.sh imports
 
 step "policy: typos"
 if have typos; then typos; else echo "typos not found; skipped"; fi
@@ -96,6 +104,8 @@ if [[ $FULL -eq 1 ]]; then
         node scripts/check-wasm.ts
         # The main entry switches to the plain-JS build where WebAssembly is refused (design section 13)
         node scripts/check-fallback.ts
+        # What JSR gets: npm's exports without the JS fallback, within JSR's size limits
+        if [[ -n $PY ]]; then "$PY" scripts/check_jsr.py crates/bindings/wasm/pkg; fi
         # The option surface and runLayout, on each of the four entries
         for entry in crates/bindings/wasm/pkg/wasm.js crates/bindings/wasm/pkg/index.js crates/bindings/wasm/pkg/js/index.js crates/bindings/wasm/pkg/asset/index.js; do
             node scripts/check-options.ts "$entry"
@@ -118,6 +128,28 @@ if [[ $FULL -eq 1 ]]; then
         echo "node 22.18+, wasm-bindgen or the wasm32 target is missing; skipped"
     fi
 
+    step "kit (kosmeo-view)"
+    if node_modern && [[ -e $PKG ]]; then
+        npm install --no-audit --no-fund
+        # The engine's adapters, which need the workspace's dev dependencies
+        node scripts/check-graphology.ts
+        node scripts/check-adapters.ts
+        npx tsc -p scripts/adapter-types
+        bash scripts/test_check_view_boundary.sh
+        bash scripts/check-view-boundary.sh
+        npm run view:typecheck
+        npm run view:lint
+        npm run view:test
+        npm run view:build
+        npm run view:size
+        if [[ -n $PY ]]; then "$PY" scripts/check_jsr.py view; fi
+        # The screenshot baselines are Linux renders: Playwright runs in Docker off Linux
+        if [[ $(uname -s) == Linux ]] || docker info >/dev/null 2>&1; then npm run view:e2e
+        else echo "Docker not running; screenshot tests skipped (CI runs them)"; fi
+    else
+        echo "node 22.18+ or the built engine package is missing; skipped"
+    fi
+
     step "python package"
     if have maturin && have uv; then
         # A wheel of an earlier version would be tested too: build into an emptied folder
@@ -125,11 +157,18 @@ if [[ $FULL -eq 1 ]]; then
         (cd crates/bindings/python && maturin build --release --out dist)
         uv run --no-project --python 3.13 --with "$(ls crates/bindings/python/dist/*.whl)" \
             --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests
+        # The lab's check of the Rust engine through the same wheel
+        uv run --no-project --python 3.13 --with "$(ls crates/bindings/python/dist/*.whl)" \
+            --with numpy --with networkx --with scipy python lab/test_rust.py
         # ruff and ty against the built wheel so the native _kosmeo import resolves; versions as ci.yml pins them
         (cd crates/bindings/python &&
             uvx ruff@0.17.6 check &&
             uvx ruff@0.17.6 format --check &&
             uvx --with "$(ls dist/*.whl)" --with pytest --with networkx --with igraph "ty==1.0.0" check python tests)
+        # The sdist holds no build output, with the wheel just built sitting in dist/
+        uv run --no-project python scripts/test_check_sdist.py
+        rm -rf target/sdist && uvx maturin sdist -m crates/bindings/python/Cargo.toml --out target/sdist
+        uv run --no-project python scripts/check_sdist.py target/sdist/*.tar.gz
     else
         echo "maturin or uv missing; skipped"
     fi

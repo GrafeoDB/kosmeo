@@ -50,6 +50,29 @@ repos:
         files: ^Cargo\.(toml|lock)$
         pass_filenames: false
 
+  # The kit (view/): lint and format the staged files, and a quick incremental type check; the full typecheck and
+  # Playwright stay in CI
+  - repo: local
+    hooks:
+      - id: view-eslint
+        name: eslint (kosmeo-view)
+        entry: bash -c 'cd view && npx eslint --flag unstable_native_nodejs_ts_config --fix "${@#view/}"' --
+        language: system
+        files: ^view/.*\.(ts|tsx)$
+
+      - id: view-prettier
+        name: prettier (kosmeo-view)
+        entry: bash -c 'cd view && npx prettier --write --ignore-unknown "${@#view/}"' --
+        language: system
+        files: ^view/
+
+      - id: view-typecheck
+        name: tsc (kosmeo-view)
+        entry: bash -c 'cd view && npx tsc -p tsconfig.json --incremental --tsBuildInfoFile node_modules/.cache/tsbuildinfo'
+        language: system
+        files: ^view/.*\.(ts|tsx)$
+        pass_filenames: false
+
   # Python hooks (the Python package; the lab is a prototype in its own compact style)
   - repo: local
     hooks:

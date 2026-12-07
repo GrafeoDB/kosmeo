@@ -85,6 +85,18 @@
     "./entries": {
       "types": "./entries.d.ts",
       "default": "./entries.js"
+    },
+    "./graphology": {
+      "types": "./graphology.d.ts",
+      "default": "./graphology.js"
+    },
+    "./cytoscape": {
+      "types": "./cytoscape.d.ts",
+      "default": "./cytoscape.js"
+    },
+    "./reactflow": {
+      "types": "./reactflow.d.ts",
+      "default": "./reactflow.js"
     }
   },
   "files": [
@@ -102,6 +114,13 @@
     "layered/",
     "entries.js",
     "entries.d.ts",
+    "graphology.js",
+    "graphology.d.ts",
+    "cytoscape.js",
+    "cytoscape.d.ts",
+    "reactflow.js",
+    "reactflow.d.ts",
+    "boxes.js",
     "LICENSE",
     "NOTICE"
   ],

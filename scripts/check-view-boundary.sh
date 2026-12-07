@@ -11,7 +11,7 @@ status=0
 tooling=(check-view-boundary.sh test_check_view_boundary.sh ci-local.sh ci-local.ps1 ci-changes.sh test_ci_changes.sh
   check-versions.sh test_check_versions.sh)
 # ../view in any depth, a view/ path starting a word (quoted or not; not preview/ or src/view/), the package name
-hits="$(grep -rnE '(\.\./)+view\b|(^|[^[:alnum:]_./-])view/|kosmeo-view' crates scripts \
+hits="$(grep -rnIE '(\.\./)+view\b|(^|[^[:alnum:]_./-])view/|kosmeo-view' crates scripts \
   "${tooling[@]/#/--exclude=}" --exclude-dir=pkg --exclude-dir=target --exclude-dir=node_modules --exclude-dir=.venv \
   2>&1)"
 case $? in # grep: 0 found, 1 none, anything else an error, which must not read as clean

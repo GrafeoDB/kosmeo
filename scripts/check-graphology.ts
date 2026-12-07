@@ -68,6 +68,7 @@ same("2D positions written as x and y", ["a", "b", "c"].map((id) => [target.attr
 assignPositions(target, plain.ids, new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), { dimensions: 3 });
 same("3D positions written as x, y and z", [target.attributes.get("c")!.x, target.attributes.get("c")!.y, target.attributes.get("c")!.z], [7, 8, 9]);
 throws("positions of another length", () => assignPositions(target, plain.ids, new Float32Array(5)), (e) => e instanceof RangeError);
+throws("dimensions other than 2 or 3", () => assignPositions(target, plain.ids, new Float32Array(12), { dimensions: 4 as never }), (e) => e instanceof RangeError && /dimensions/.test(e.message));
 throws("a target without setNodeAttribute", () => assignPositions({} as never, plain.ids, new Float32Array(6)), (e) => e instanceof TypeError && /setNodeAttribute/.test(e.message));
 
 // What it reads is what the engine takes: the arrays go into Options under their own names

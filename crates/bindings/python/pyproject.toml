@@ -35,6 +35,8 @@ igraph = ["igraph>=0.11"]
 features = ["pyo3/extension-module", "pyo3/abi3-py313"]
 module-name = "kosmeo._kosmeo"
 python-source = "python"
+# Local builds land in dist/ (gitignored); maturin would still pack them into the sdist
+exclude = [{ path = "dist/**/*", format = "sdist" }]
 
 [tool.ruff]
 line-length = 100

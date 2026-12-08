@@ -84,11 +84,14 @@ export function captionPlaces(
     let left = x + r + CAPTION_GAP;
     let middle = y;
     if (left + w > width - LABEL_EDGE) left = x - r - CAPTION_GAP - w;
-    if (left < LABEL_EDGE) {
+    // Neither side fits, or the node lies past the stage's right edge so its left side does not either
+    if (left < LABEL_EDGE || left + w > width - LABEL_EDGE) {
       left = Math.max(LABEL_EDGE, Math.min(x - w / 2, width - LABEL_EDGE - w));
       const below = y + r + CAPTION_GAP;
       middle = below + tall <= height ? below + tall / 2 : y - r - CAPTION_GAP - tall / 2;
     }
+    // The label layer clips: a node at the stage's top or foot keeps its caption inside
+    middle = Math.min(Math.max(middle, tall / 2), height - tall / 2);
     taken.push([left, middle - tall / 2, left + w, middle + tall / 2]);
     placed.push({ i: chosen.i, left, y: middle });
   }

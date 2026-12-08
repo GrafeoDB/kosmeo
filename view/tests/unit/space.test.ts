@@ -61,6 +61,17 @@ describe("captionPlaces", () => {
     expect(captionPlaces([at(0, 190, 50, 190)], 200, 100, 0)).toEqual([{ i: 0, left: 6, y: 63 }]);
   });
 
+  it("holds a selected caption inside the stage when its node is past the right edge", () => {
+    const [placed] = captionPlaces([at(0, 500, 50)], 200, 100, 0);
+    expect(placed.left).toBeGreaterThanOrEqual(4);
+    expect(placed.left + 40).toBeLessThanOrEqual(196);
+  });
+
+  it("holds a selected caption beside a node at the stage's top or foot inside the stage", () => {
+    expect(captionPlaces([at(0, 20, 2)], 200, 100, 0)).toEqual([{ i: 0, left: 26, y: 7 }]);
+    expect(captionPlaces([at(0, 20, 99)], 200, 100, 0)).toEqual([{ i: 0, left: 26, y: 93 }]);
+  });
+
   it("gives a selected caption wrapped to more lines the room of all its lines", () => {
     const chosen = { ...at(0, 20, 50, 100), height: 28 };
     expect(captionPlaces([chosen, at(1, 60, 66)], 200, 100, 0)).toEqual([{ i: 0, left: 26, y: 50 }]);

@@ -716,27 +716,35 @@ test.describe("live drag", () => {
   });
 
   test("a drag while the layout runs keeps it running, and the node ends where it was dropped", async ({ page }) => {
-    // kosmeo's worker is held for 3 s right after it says the layout drags, so the drag lands mid-run whatever the
-    // machine: the drag waits in the worker and takes effect between two batches once it goes on
-    page.on(
-      "worker",
-      (worker) =>
-        void worker
-          .evaluate(() => {
-            const scope = self as unknown as { postMessage(m: unknown, t?: Transferable[]): void };
-            const post = scope.postMessage.bind(scope);
-            scope.postMessage = (message, transfer) => {
-              post(message, transfer);
-              if (message && typeof message === "object" && "canDrag" in message) {
-                console.log("kosmeo held");
-                const end = Date.now() + 3000;
-                while (Date.now() < end);
-              }
-            };
-          })
-          .catch(() => {}),
-    );
-    const heldNow = page.waitForEvent("console", (message) => message.text() === "kosmeo held");
+    // kosmeo's worker is held right after it says the layout drags, on a synchronous request the test answers once the
+    // drag is done, so the drag lands mid-run however slow the machine: it waits in the worker and takes effect
+    // between two batches once the worker goes on
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let held = () => {};
+    const heldNow = new Promise<void>((resolve) => (held = resolve));
+    await page.route("**/__kosmeo-hold", async (route) => {
+      held();
+      await released;
+      await route.fulfill({ body: "" });
+    });
+    const holdAfterStart = () => {
+      const scope = self as unknown as { postMessage(m: unknown, t?: Transferable[]): void };
+      const post = scope.postMessage.bind(scope);
+      scope.postMessage = (message, transfer) => {
+        post(message, transfer);
+        if (message && typeof message === "object" && "canDrag" in message) {
+          const hold = new XMLHttpRequest();
+          hold.open("GET", "/__kosmeo-hold", false);
+          hold.send();
+        }
+      };
+    };
+    // In the worker's own script, ahead of its code: patched once the worker started, it could say it drags first
+    await page.route(/engine-(wasm|js)\.worker\.ts/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `(${holdAfterStart})();\n${await response.text()}` });
+    });
     await page.goto(graphPage("dark", "&nodes=300&edges=600&earlystart=0"));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await page.waitForFunction(() => !!(window as any).__gu?.sigma);
@@ -750,6 +758,7 @@ test.describe("live drag", () => {
     const [pin] = await ofType(page, "pin");
     const id = pin.id as string;
     const dropped = (await places(page))[id];
+    release();
     await expect(page.locator(".gu-graph")).toHaveAttribute("data-layout", "done", { timeout: 15_000 });
     await settled(page);
     expect(near((await places(page))[id], dropped)).toBe(true);

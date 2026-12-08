@@ -1,3 +1,8 @@
+/* ThemeProvider's root: it carries the preset's tokens for the kit below and draws no box of its own */
+.gu-theme {
+  display: contents;
+}
+
 .gu-theme-switch {
   display: inline-flex;
   align-items: center;

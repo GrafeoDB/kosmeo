@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ThemeProvider, ThemeSwitch, useTheme } from "../../src/index.js";
+import { PRESETS, ThemeProvider, ThemeSwitch, useTheme } from "../../src/index.js";
 import { DARK, LIGHT } from "../../src/theme/palette.js";
 
 function Probe({ onPalette }: { onPalette: (p: unknown) => void }) {
@@ -74,9 +74,9 @@ describe("theme", () => {
         <ThemeSwitch />
       </ThemeProvider>,
     );
-    expect(palette).toBe(DARK);
+    expect(palette).toEqual(DARK);
     await userEvent.click(screen.getByRole("button"));
-    expect(palette).toBe(LIGHT);
+    expect(palette).toEqual(LIGHT);
   });
 
   it("storage blocked: opens dark and the switch still works", async () => {
@@ -98,17 +98,41 @@ describe("theme", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
   });
 
-  it("palettes replaces the colours", async () => {
-    const dummy = { light: { ...LIGHT, background: "light-dummy" }, dark: { ...DARK, background: "dark-dummy" } };
-    let palette: unknown;
+  it("a preset by name colours the canvases and sets its tokens on the kit's root, in both themes", async () => {
+    let palette: Record<string, unknown> | undefined;
     render(
-      <ThemeProvider palettes={dummy}>
-        <Probe onPalette={(p) => (palette = p)} />
+      <ThemeProvider preset="print">
+        <Probe onPalette={(p) => (palette = p as never)} />
         <ThemeSwitch />
       </ThemeProvider>,
     );
-    expect(palette).toBe(dummy.dark);
+    const root = document.querySelector<HTMLElement>(".gu-theme")!;
+    expect(root.dataset.preset).toBe("print");
+    expect(palette!.background).toBe(PRESETS.print.dark.background);
+    expect(root.style.getPropertyValue("--gu-background")).toBe(PRESETS.print.dark.tokens.background);
     await userEvent.click(screen.getByRole("button", { name: "Switch to light theme" }));
-    expect(palette).toBe(dummy.light);
+    expect(palette!.data).toEqual(PRESETS.print.light.data);
+    expect(root.style.getPropertyValue("--gu-data-1")).toBe(PRESETS.print.light.data[0]);
+  });
+
+  it("an app's own preset takes kosmeo's for what it leaves out; kosmeo is the default", () => {
+    let palette: Record<string, unknown> | undefined;
+    const view = render(
+      <ThemeProvider preset={{ name: "mine", dark: { background: "#123456" } }}>
+        <Probe onPalette={(p) => (palette = p as never)} />
+      </ThemeProvider>,
+    );
+    expect(palette!.background).toBe("#123456");
+    expect(palette!.surface).toBe(PRESETS.kosmeo.dark.surface);
+    expect(document.querySelector<HTMLElement>(".gu-theme")!.style.getPropertyValue("--gu-background")).toBe("#123456");
+    view.unmount();
+    render(
+      <ThemeProvider>
+        <Probe onPalette={(p) => (palette = p as never)} />
+      </ThemeProvider>,
+    );
+    expect(document.querySelector<HTMLElement>(".gu-theme")!.dataset.preset).toBe("kosmeo");
+    expect(palette).toEqual(DARK);
+    expect(DARK.data).toEqual(PRESETS.kosmeo.dark.data);
   });
 });

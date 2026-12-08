@@ -30,6 +30,24 @@ export function App() {
 
 Labels colour nodes by type and properties caption them: `{ id: "a", labels: ["Person"], properties: { name: "Ada" } }`. An edge may carry an `id`, a `type` and `properties` too. Without an `id` an edge is named by its ends and its place in the list, so give `id` when edges carry a selection or other state. `fromGraphology(graph)` builds both arrays from a graphology graph.
 
+## Colours
+
+The views draw in kosmeo's colours by default. `ThemeProvider` sets the theme (dark or light; `ThemeSwitch` keeps the reader's choice) and a `preset` for both sides: one of the kit's presets by name, or an app's own.
+
+```tsx
+import { ThemeProvider, ThemeSwitch } from "kosmeo-view";
+
+<ThemeProvider preset="high-contrast">
+  <ThemeSwitch />
+  <GraphView nodes={nodes} edges={edges} />
+</ThemeProvider>;
+```
+
+- **The presets**: `kosmeo` (the default), `neutral` (low-chroma greys with one accent, to sit inside another product), `high-contrast` (text at 7:1 and marks at 3:1 against the background, in both themes), `colour-blind` (category colours that stay apart under the common colour deficiencies) and `print` (black on white, categories told apart by shade).
+- **An app's own**: an object with `light` and `dark` sides, each any of the palette's fields (`data` for the 8 category colours, `background`, `edge`, ...) and `tokens` for the DOM. What it leaves out is kosmeo's (`resolvePreset` gives the full preset).
+- **Where it applies**: the canvases draw with the preset's palette, and its tokens are set as `--gu-*` custom properties on the kit's root, so nodes and legend swatches always agree. The page's own CSS is left alone.
+- **Next, in 0.3.1**: a `PresetPicker` an app may place, and `print`'s node shapes per category (circle, square, triangle, diamond) in 2D and 3D.
+
 ## Paths between selected nodes
 
 Select nodes one by one (a click, then Shift+click or Shift+Enter) and the view lights the shortest path through them in selection order and fades the rest. Each selected node gets a badge ("start" on the first, its leg's hops on the others), the note gives the hops, and P and Shift+P walk the path. A box selection draws no path. `directed` follows relationships from source to target only; the default counts a hop either way. The path draws in 2D and 2.5D; in 3D the stage says it shows in the 2D view.

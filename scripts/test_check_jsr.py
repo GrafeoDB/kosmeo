@@ -95,6 +95,8 @@ assert names(package(types={"entries.d.ts": inline}) / "entries.d.ts") == {"Foo"
 says(problems(package({**JSR, "./js": "./js/index.js"})), "./js")
 says(problems(package({**JSR, ".": "./index.js"})), '"."')
 says(problems(package({k: v for k, v in JSR.items() if k != "./entries"})), "./entries")
+# A stylesheet is npm's only: JSR exports modules
+assert problems(package(npm={**NPM, "./style.css": "./style.css"})) == []
 
 # An entry with a fallback has a WASM build for JSR to point at
 lone = {k: v for k, v in JSR.items() if k != "./energy/wasm"} | {"./energy": "./energy/index.js"}

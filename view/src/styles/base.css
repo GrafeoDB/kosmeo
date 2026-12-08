@@ -1,0 +1,62 @@
+.gu-root {
+  box-sizing: border-box;
+  font: 400 13px/1.45 var(--gu-font-ui);
+  color: var(--gu-foreground);
+  background: var(--gu-background);
+}
+
+.gu-root *,
+.gu-root *::before,
+.gu-root *::after {
+  box-sizing: inherit;
+}
+
+/* A small uppercase mono heading above a group */
+.gu-eyebrow {
+  margin: 16px 0 4px;
+  color: var(--gu-muted-foreground);
+  font: 500 11px/1.4 var(--gu-font-mono);
+  font-variant-ligatures: none;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Read by assistive technology, not drawn: live announcements such as Copied */
+.gu-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Pressed: a 6% shade of the text colour over the control's own fill (darker in light, lighter in dark), with no
+   motion, so a press reads the same under reduced motion. 6% keeps muted text at 4.5:1 on a hovered muted fill */
+:is(
+    .gu-button,
+    .gu-theme-switch,
+    .gu-view-switch button,
+    .gu-zoom button,
+    .gu-box-toggle,
+    .gu-legend-hide,
+    .gu-swatch-button,
+    .gu-card-close,
+    .gu-graph3d-fit,
+    .gu-graph3d-fly,
+    .gu-choice-item,
+    .gu-style-colour,
+    .gu-style-caption,
+    .gu-style-sizes button,
+    .gu-menu [role="menuitem"]
+  ):active:not(:disabled, [aria-disabled="true"]) {
+  background-image: linear-gradient(color-mix(in srgb, var(--gu-foreground) 6%, transparent), color-mix(in srgb, var(--gu-foreground) 6%, transparent));
+}
+
+/* Every part honours the attribute, whatever display its class sets; until-found stays findable in the page */
+[hidden]:not([hidden="until-found" i]) {
+  display: none !important;
+}

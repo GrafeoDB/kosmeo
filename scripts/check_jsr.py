@@ -2,7 +2,8 @@
 
 - JSR's exports are npm's without the plain-JavaScript fallback (`./js` and each `<entry>/js`), and an entry that has
   a fallback (`.`, `./energy`, ...) points at its WASM build (`./wasm`, `./energy/wasm`, ...) instead. That build's
-  declarations export every name the entry's do, so the two APIs can't drift apart.
+  declarations export every name the entry's do, so the two APIs can't drift apart. A stylesheet (`./style.css`)
+  is npm's only: JSR exports modules, so it ships the file without an export.
 - Every export is a file JSR publishes (`publish.include`) and exists.
 - The published files stay under JSR's limits (jsr.io/docs/quotas-and-limits): under 20 MB in all, none over 4 MB
   (the troubleshooting page's per-file limit, the lower of the two it states).
@@ -63,7 +64,7 @@ def problems(pkg: Path) -> list[str]:
 
     expected = {}
     for key, entry in npm.items():
-        if key == "./js" or key.endswith("/js"):
+        if key == "./js" or key.endswith("/js") or key.endswith(".css"):
             continue
         fallback, wasm = fallback_and_wasm(key)
         if fallback in npm and wasm in npm:

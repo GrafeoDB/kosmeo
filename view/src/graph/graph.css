@@ -1,0 +1,598 @@
+/* The graph view and its floating parts: legend, zoom, view switch. */
+
+.gu-graph {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--gu-background);
+  /* Box select reads its height (cqh); every child is absolutely placed, so the containment changes no size */
+  container-type: size;
+}
+
+/* GraphView's stage="surface": the graph on a card, as the home page shows it */
+.gu-graph[data-stage="surface"] {
+  background: var(--gu-surface);
+}
+
+.gu-graph-stage {
+  position: absolute;
+  inset: 0;
+}
+
+/* The view's one renderer draws here, across results and the written states between them */
+.gu-graph-layer {
+  position: absolute;
+  inset: 0;
+}
+
+/* The focus target for focus coming back to the graph: over the stage, letting every pointer through */
+.gu-graph-focus {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gu-graph-focus:focus {
+  outline: none;
+}
+
+.gu-graph-focus:focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: calc(-1 * var(--gu-focus-width));
+}
+
+.gu-graph > .gu-state-note {
+  position: absolute;
+  inset: 0;
+}
+
+/* A view its container gives no height: the note hangs from its top edge, as the view has no room to hold it, and
+   takes no room itself, so the view stays flat until its container has a height */
+.gu-graph[data-flat] {
+  overflow: visible;
+}
+
+.gu-graph[data-flat] > .gu-state-note {
+  bottom: auto;
+  height: auto;
+}
+
+/* Floating parts: popover surface, hairline, the one shadow */
+.gu-float {
+  position: absolute;
+  z-index: 1;
+  background: var(--gu-popover);
+  color: var(--gu-popover-foreground);
+  border: 1px solid var(--gu-border);
+  border-radius: var(--gu-radius-box);
+  box-shadow: var(--gu-shadow-float);
+}
+
+.gu-float button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.gu-float button:focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: var(--gu-focus-offset);
+}
+
+/* The space under the view switch, for a float that sits below it: the app's tools on a narrow stage, the note */
+.gu-root {
+  --gu-view-switch-clear: calc(24px + var(--gu-density-compact-control));
+}
+
+/* View switch: a segmented control, top-left. Never wider than the room left of the zoom column: past it, it scrolls,
+   faded at a cut edge */
+.gu-view-switch {
+  top: 12px;
+  left: 12px;
+  display: flex;
+  max-width: calc(100% - 78px);
+  padding: 2px;
+  border-radius: var(--gu-radius-control);
+}
+
+.gu-view-switch-track {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: calc(var(--gu-radius-control) - 2px);
+}
+
+.gu-view-switch-track[data-cut="start"] {
+  mask-image: linear-gradient(to right, transparent, black 24px);
+}
+
+.gu-view-switch-track[data-cut="end"] {
+  mask-image: linear-gradient(to left, transparent, black 24px);
+}
+
+.gu-view-switch-track[data-cut="start end"] {
+  mask-image: linear-gradient(to right, transparent, black 24px, black calc(100% - 24px), transparent);
+}
+
+.gu-view-switch button {
+  flex: none;
+  height: var(--gu-density-compact-control);
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--gu-radius-control) - 2px);
+  background: none;
+  color: var(--gu-muted-foreground);
+  font: 400 12px/1 var(--gu-font-ui);
+  white-space: nowrap;
+}
+
+.gu-view-switch button:hover {
+  color: var(--gu-foreground);
+}
+
+.gu-view-switch button[aria-checked="true"] {
+  background: var(--gu-selected);
+  color: var(--gu-foreground);
+}
+
+/* Legend: bottom-left, leaving room for the zoom controls */
+.gu-legend {
+  left: 12px;
+  /* Above a drawer over the stage (--gu-graph-cover, set by the view) */
+  bottom: calc(12px + var(--gu-graph-cover, 0px));
+  /* Never wider than the room left of the zoom controls (and of Box select beside them), on a very narrow stage too */
+  min-width: min(150px, calc(100% - 78px - var(--gu-box-shift, 0px)));
+  max-width: min(260px, calc(100% - 78px - var(--gu-box-shift, 0px)));
+  /* Clear of the view switch above it, and of the app's tools and note (--gu-graph-top-clear, set by the view), also
+     when a drawer lifts it; it scrolls past that, and keeps one row (its padding, border and a 22px row) on a stage
+     too short for more */
+  max-height: max(40px, calc(100% - max(72px, var(--gu-graph-top-clear, 0px) + 12px) - var(--gu-graph-cover, 0px)));
+  overflow-y: auto;
+  padding: 8px 12px;
+}
+
+.gu-legend ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gu-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 0;
+  font: 400 12px/1.5 var(--gu-font-mono);
+  font-variant-ligatures: none;
+}
+
+/* A label's dot, drawn like a node: a ring in the category colour over a 38% fill. The element also carries
+   gu-legend-swatch, its 0.1 name, for app styles that target it */
+.gu-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--gu-swatch);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--gu-swatch) 38%, var(--gu-background));
+}
+
+/* A label drawn as squares or diamonds shows its swatch in that shape, as the home page does */
+.gu-swatch[data-shape="square"] {
+  border-radius: 2px;
+}
+
+.gu-swatch[data-shape="diamond"] {
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.85);
+}
+
+.gu-legend-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The header that folds the list */
+.gu-legend-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  /* A 24px target (WCAG 2.5.8), clear of the first row's toggle */
+  min-height: 24px;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.gu-legend-fold .gu-eyebrow {
+  margin: 0;
+}
+
+.gu-legend-fold::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border: solid var(--gu-muted-foreground);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform var(--gu-duration-fast) var(--gu-ease-out);
+}
+
+/* Folded, the legend is just its header row: no gap under it */
+.gu-legend-fold[aria-expanded="false"] {
+  margin-bottom: 0;
+}
+
+.gu-legend-fold[aria-expanded="false"]::after {
+  transform: translateY(1px) rotate(-135deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gu-legend-fold::after {
+    transition: none;
+  }
+}
+
+/* The hide toggle: pressed means hidden. A 24px target (WCAG 2.5.8); the margins keep the row and the icon where
+   they were at 22px */
+.gu-legend-hide {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -3px -5px -3px -1px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--gu-radius-control);
+  background: none;
+  color: var(--gu-muted-foreground);
+}
+
+.gu-legend-hide:hover {
+  background: var(--gu-muted);
+  color: var(--gu-foreground);
+}
+
+/* A hidden category stays readable, as the row is how it comes back: only its swatch fades */
+.gu-legend li[data-hidden="true"] .gu-legend-name,
+.gu-legend li[data-hidden="true"] .gu-legend-count {
+  color: var(--gu-muted-foreground);
+}
+
+.gu-legend li[data-hidden="true"] .gu-swatch {
+  opacity: 0.45;
+}
+
+/* A category on the lower layer (2.5D): its swatch as faint as its nodes, and a marker saying where they are */
+.gu-legend li[data-lowered="true"] .gu-swatch {
+  opacity: 0.25;
+}
+
+.gu-legend-lowered {
+  /* Shrinks before the row overflows a narrow legend: the toggle beside it says the same */
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 8px;
+  color: var(--gu-muted-foreground);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gu-legend-count {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--gu-muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The zoom column's height: three controls, the two hairlines between them and its own border. Box select reads it */
+.gu-graph {
+  --gu-zoom-height: calc(3 * var(--gu-density-compact-control) + 4px);
+}
+
+/* Zoom: bottom-right, a column of icon buttons split by hairlines */
+.gu-zoom {
+  right: 12px;
+  bottom: calc(12px + var(--gu-graph-cover, 0px));
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: var(--gu-zoom-height);
+}
+
+.gu-zoom button {
+  display: grid;
+  place-items: center;
+  width: var(--gu-density-compact-control);
+  height: var(--gu-density-compact-control);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gu-muted-foreground);
+}
+
+/* ~, not +: each button's tooltip sits between them */
+.gu-zoom button ~ button {
+  border-top: 1px solid var(--gu-border);
+}
+
+.gu-zoom button:hover {
+  color: var(--gu-foreground);
+  background: var(--gu-accent);
+}
+
+.gu-zoom svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+/* Box select: a toggle above the zoom column, pressed while a drag on the stage draws a selection. Where the stage
+   left above a cover is too short for both (a landscape phone with the inspector drawer open), it sits beside the
+   column instead, level with its bottom, and the legend leaves room for it too: --gu-box-short is 0 or less with
+   room and large without, so --gu-box-shift is 0 or the toggle's width and gap. The lengths resolve in the children,
+   against this container's height (cqh) */
+.gu-graph:has(> .gu-box-toggle) {
+  /* The zoom column, then a gap */
+  --gu-box-up: calc(var(--gu-zoom-height) + 8px);
+  /* The room both need: the margins (the top one under the app's tools and note), the column and its gap, and the toggle */
+  --gu-box-room: calc(12px + var(--gu-box-up) + var(--gu-density-compact-control) + 2px + max(12px, var(--gu-graph-top-clear, 0px)));
+  --gu-box-short: calc((var(--gu-box-room) - (100cqh - var(--gu-graph-cover, 0px))) * 1000);
+  --gu-box-shift: clamp(0px, var(--gu-box-short), var(--gu-density-compact-control) + 2px + 8px);
+}
+
+.gu-box-toggle {
+  right: calc(12px + var(--gu-box-shift));
+  bottom: calc(12px + var(--gu-graph-cover, 0px) + var(--gu-box-up) - clamp(0px, var(--gu-box-short), var(--gu-box-up)));
+  display: grid;
+  place-items: center;
+  width: calc(var(--gu-density-compact-control) + 2px);
+  height: calc(var(--gu-density-compact-control) + 2px);
+  padding: 0;
+  color: var(--gu-muted-foreground);
+  cursor: pointer;
+}
+
+.gu-box-toggle:focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: var(--gu-focus-offset);
+}
+
+.gu-box-toggle:hover {
+  color: var(--gu-foreground);
+  background: var(--gu-accent);
+}
+
+.gu-box-toggle[data-pressed] {
+  color: var(--gu-foreground);
+  background: var(--gu-selected);
+}
+
+.gu-box-toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+/* The rectangle a box selection drags out: a hairline in the focus colour over a faint wash */
+.gu-graph-box {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--gu-ring);
+  background: color-mix(in srgb, var(--gu-ring) 10%, transparent);
+}
+
+.gu-graph-box[data-on] {
+  display: block;
+}
+
+/* The hairline from the node a connect starts at to the pointer */
+.gu-graph-connect {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.gu-graph-connect line {
+  stroke: var(--gu-ring);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+/* Node popover: the card beside a clicked node, on AnchoredCard */
+/* The labels leave room for Close, top right */
+.gu-node-popover-sheet .gu-node-popover-labels {
+  padding-right: 44px;
+}
+
+/* PropertyList: hairline rows of a mono key and a mono value, in NodePopover and the details cards. One grid, so the
+   keys share a column: at least 72px, growing with the keys up to 40% of the card */
+.gu-property-list {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  column-gap: 10px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gu-property-list li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  padding: 4px 0;
+  border-top: 1px solid var(--gu-border);
+}
+
+.gu-property-key {
+  min-width: 72px;
+  overflow: hidden;
+  color: var(--gu-muted-foreground);
+  font: 400 11px/1.5 var(--gu-font-mono);
+  font-variant-ligatures: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gu-property-value {
+  min-width: 0;
+  font: 400 11px/1.5 var(--gu-font-mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+}
+
+.gu-property-empty {
+  margin: 8px 0 0;
+  color: var(--gu-muted-foreground);
+  font-size: 12px;
+}
+
+/* The relationship card: a small eyebrow above the title, and the type in mono, as the tables show types */
+.gu-relationship-card .gu-eyebrow {
+  margin: 0;
+}
+
+.gu-relationship-card .gu-card-title {
+  font-family: var(--gu-font-mono);
+  font-variant-ligatures: none;
+}
+
+.gu-node-popover-more {
+  margin: 4px 0 0;
+  color: var(--gu-muted-foreground);
+  font-size: 11px;
+}
+
+.gu-node-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+/* The app's tools and note, in one grid along the top so they never cover each other: the tools top right, under the
+   view switch on a stage up to 600px wide; the note centred under the switch, and under the tools */
+.gu-graph-top {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  left: 12px;
+  z-index: 1;
+  display: grid;
+  grid-template-areas: "top" "note";
+  justify-items: center;
+  row-gap: 6px;
+  /* Only the floats take the pointer, not the stage between them */
+  pointer-events: none;
+}
+
+/* Holds the note under the view switch when the tools are shorter than it, or absent */
+.gu-graph-top::before {
+  content: "";
+  grid-area: top;
+  height: calc(var(--gu-view-switch-clear) - 18px);
+}
+
+.gu-graph-top > .gu-graph-tools {
+  position: relative;
+  grid-area: top;
+  justify-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: var(--gu-radius-control);
+  pointer-events: auto;
+}
+
+@container (max-width: 600px) {
+  .gu-graph-top > .gu-graph-tools {
+    margin-top: calc(var(--gu-view-switch-clear) - 12px);
+  }
+}
+
+.gu-graph-note {
+  grid-area: note;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.gu-graph-note > .gu-float {
+  position: static;
+  margin: 0;
+  padding: 6px 10px;
+  font: 400 12px/1.4 var(--gu-font-ui);
+}
+
+/* The app's note, then the view's own (a layout kosmeo refused) */
+.gu-graph-note > .gu-float + .gu-float {
+  margin-top: 6px;
+}
+
+/* The 2D | 2.5D | 3D switch in the graph's tools: the view switch's look, its indicator sliding to the choice */
+.gu-dimension-switch {
+  position: relative;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--gu-radius-control);
+  background: var(--gu-background);
+}
+
+.gu-dimension-switch-indicator {
+  position: absolute;
+  left: var(--segmented-control-indicator-left);
+  top: var(--segmented-control-indicator-top);
+  width: var(--segmented-control-indicator-width);
+  height: var(--segmented-control-indicator-height);
+  border-radius: calc(var(--gu-radius-control) - 2px);
+  background: var(--gu-selected);
+  transition:
+    left var(--gu-duration-fast) var(--gu-ease-out),
+    width var(--gu-duration-fast) var(--gu-ease-out);
+}
+
+.gu-dimension-switch [data-slot="segmented-control-item"] {
+  position: relative;
+  height: var(--gu-density-compact-control);
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--gu-radius-control) - 2px);
+  background: none;
+  color: var(--gu-muted-foreground);
+  font: 400 12px/1 var(--gu-font-ui);
+  white-space: nowrap;
+}
+
+.gu-dimension-switch [data-slot="segmented-control-item"]:hover,
+.gu-dimension-switch [data-slot="segmented-control-item"][data-checked] {
+  color: var(--gu-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gu-dimension-switch-indicator {
+    transition: none;
+  }
+}

@@ -1,9 +1,408 @@
+import { StrictMode, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { GraphView } from "../src/index.ts";
+import {
+  CategoryProvider,
+  DIMENSIONS,
+  displayName,
+  GraphStage,
+  GraphView,
+  GraphView3D,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuPopup,
+  NodeDetailsCard,
+  pca3,
+  RelationshipCard,
+  ThemeProvider,
+  ThemeSwitch,
+  ViewCoverContext,
+  ViewNote,
+  ViewSwitch,
+  type Dimension,
+  type GraphData,
+  type GraphStageProps,
+  type GraphView3DApi,
+  type GraphView3DProps,
+  type GraphViewApi,
+  type GraphViewProps,
+  type LayoutName,
+  type MainView,
+  type Point3,
+} from "../src/index.ts";
+import { useAssignFrom } from "../src/colour/CategoryProvider.tsx";
+import { engineStart, lastEngineTiming, type EngineTiming } from "../src/graph/layout.ts";
+import { researchGraph } from "../tests/fixtures/research.ts";
+import { communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
+import "./demo.css";
+import { PathPart } from "./path.tsx";
 
-// A ring of 30 nodes with five chords: fixed, so the screenshot test has one picture to hold
-const nodes = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}` }));
-const ring = nodes.map((_, i) => ({ source: `n${i}`, target: `n${(i + 1) % 30}` }));
-const chords = [0, 6, 12, 18, 24].map((i) => ({ source: `n${i}`, target: `n${(i + 15) % 30}` }));
+// The kit's test page. It routes by query string, so the end-to-end tests open one case at a time:
+//   ?part=graph            (default) GraphView on the research fixture (48 nodes), kosmeo classic, with a view switch
+//                          (Graph, Table); &dimension=2d|2.5d|3d puts it on GraphStage, writing a switch back to the URL
+//   ?part=graph3d          the same, opening on 3D, under StrictMode; window.__gu.workers counts the web workers started
+//                          and still running, window.__gu.remount() mounts the 3D view afresh; &given=1 places the nodes
+//                          at a PCA of made-up vectors; &toggles=1 adds the Edges and Labels switches
+//   ?part=details          the first relationship's card, or with &node=1 the hub's full properties; &sheet=1 as a sheet
+//   ?part=plain            GraphView on a plain graph: 12 nodes by id alone, 14 edges by their ends alone (one pair twice)
+//   ?part=path             the candidate looks for the path between selected nodes (path.tsx)
+//   &theme=dark|light      the theme when none is stored
+//   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
+//   &sample=star           a lab and ten people in a star; &home=1 the home look (surface, sans captions, no arrows)
+//   &layout=NAME           a kosmeo preset, circular, random or given; any other name is sent to kosmeo, which refuses it
+//   &cap=MS                the layout time limit (0: none); &natural=0 stretches a small graph to the stage;
+//                          &earlystart=0 starts kosmeo after the renderer took the graph in
+//   &interact=1            box select, pinning, context menu, double click and connect, each pushed to window.__gu.events;
+//                          &highlight=TEXT, &hide=Label (comma-separated, null for Other) and &connect=<node id>
+//   &legend=1              the legend's hide toggles and fold, held here; &hide= and &folded=1 their first state
+//   &tools=1, &note=TEXT   the app's tools float (Find and Layout) and its note float
+//   &cover=N               N pixels at the bottom of the stage covered, as by a drawer
+//   &layers=Type|auto      the 2.5D view: that node type (or kosmeo's pick) on the lower layer
+// window.__gu.rerun() shows a fresh copy of the graph, run() does so after a running note, show("one" | "star" |
+// "research") swaps that graph in, expand(id, n) adds n new neighbours around a node, edit(id) adds one without a layout
 
-createRoot(document.getElementById("root")!).render(<GraphView nodes={nodes} edges={[...ring, ...chords]} seed={7} />);
+declare global {
+  interface Window {
+    /** Demo only: the views' APIs and what they reported, for the end-to-end tests. */
+    __gu?: Partial<GraphViewApi> & {
+      selected?: string | null;
+      events?: unknown[];
+      rerun?(): void;
+      run?(): void;
+      show?(answer: Answer): void;
+      expand?(id: string, count?: number): void;
+      edit?(id: string): void;
+      three?: GraphView3DApi;
+      /** The positions the 3D view had when it called onReady. */
+      firstPositions?: [string, Point3][];
+      remount?(): void;
+      workers?: { created: number; live: number };
+      /** Where the last kosmeo run's time went, and on which backend. */
+      engineTiming?(): EngineTiming | null;
+    };
+  }
+}
+
+type Answer = "one" | "star" | "research";
+
+const params = new URLSearchParams(location.search);
+const part = params.get("part") ?? "graph";
+const theme = params.get("theme") === "light" ? "light" : "dark";
+const cover = Number(params.get("cover")) || 0;
+const nodes = Number(params.get("nodes") ?? 0);
+const edges = Number(params.get("edges") ?? 0);
+const capMs = params.has("cap") ? Number(params.get("cap")) : undefined;
+const layout = (params.get("layout") ?? undefined) as LayoutName | undefined;
+const hidden = params
+  .get("hide")
+  ?.split(",")
+  .map((h) => (h === "null" ? null : h));
+if (params.get("earlystart") === "0") engineStart.early = false;
+
+window.__gu = { engineTiming: () => lastEngineTiming };
+
+const report = (event: unknown) => {
+  window.__gu = { ...window.__gu, events: [...(window.__gu?.events ?? []), event] };
+};
+const select = (id: string | null) => {
+  window.__gu = { ...window.__gu, selected: id };
+};
+
+const ANSWERS: Record<Answer, () => GraphData> = { one: oneGraph, star: starGraph, research: researchGraph };
+const firstGraph = (): GraphData =>
+  nodes > 0
+    ? params.get("gen") === "communities"
+      ? communitiesGraph(nodes, edges)
+      : largeGraph(nodes, edges)
+    : params.get("sample") === "star"
+      ? starGraph()
+      : researchGraph();
+
+/** ?tools=1 and ?note=: the app's tools float and note. */
+const floats: { tools?: ReactNode; note?: ReactNode } = {
+  tools: params.has("tools") ? (
+    <>
+      <input className="demo-find" aria-label="Find" placeholder="Find" />
+      <Menu>
+        <MenuButton size="sm">Layout</MenuButton>
+        <MenuPopup>
+          <MenuItem>Force</MenuItem>
+          <MenuItem>Circle</MenuItem>
+        </MenuPopup>
+      </Menu>
+    </>
+  ) : undefined,
+  note: params.get("note") ?? undefined,
+};
+
+/** The interaction props of ?interact=1, each reporting to window.__gu.events. */
+function useInteraction(): Partial<GraphViewProps> {
+  const [connectFrom, setConnectFrom] = useState(params.get("connect"));
+  if (!params.has("interact")) return {};
+  return {
+    onSelectMany: (ids) => report({ type: "selectMany", ids }),
+    onPin: (id) => report({ type: "pin", id }),
+    onContextMenu: (target, point) => report({ type: "contextMenu", target, point }),
+    onDoubleClick: (target) => report({ type: "doubleClick", target }),
+    highlight: params.get("highlight") ?? undefined,
+    hiddenCategories: hidden,
+    connectFrom,
+    onConnect: (source, target) => {
+      report({ type: "connect", source, target });
+      setConnectFrom(null);
+    },
+    onConnectCancel: () => {
+      report({ type: "connectCancel" });
+      setConnectFrom(null);
+    },
+  };
+}
+
+/** The graph with `count` new papers the node `id` authored. */
+function grow(graph: GraphData, id: string, count: number): GraphData {
+  const ids = Array.from({ length: count }, (_, k) => `${id}-${graph.nodes.length + k}`);
+  return {
+    nodes: [...graph.nodes, ...ids.map((n) => ({ id: n, labels: ["Paper"], properties: { title: n } }))],
+    edges: [...graph.edges, ...ids.map((n) => ({ id: `${n}-authored`, type: "AUTHORED", source: id, target: n, properties: {} }))],
+  };
+}
+
+/** The graph with the node `id` marked as edited, as a property change. */
+function edited(graph: GraphData, id: string): GraphData {
+  return { ...graph, nodes: graph.nodes.map((n) => (n.id === id ? { ...n, properties: { ...n.properties, edited: true } } : n)) };
+}
+
+/** ?given=1: each node at the PCA of a made-up 8-dimensional vector, as a vector space would place it. */
+function givenPositions(graph: GraphData): Map<string, Point3> {
+  const vectors = graph.nodes.map((_, i) => Array.from({ length: 8 }, (_, d) => Math.sin(i * 1.7 + d * 0.9) * (8 - d)));
+  const points = pca3(vectors);
+  return new Map(graph.nodes.map((n, i) => [n.id, points[i]]));
+}
+
+type Shown = { graph: GraphData; anchorId: string | null; relayout: "auto" | "none" };
+
+function Main() {
+  const [{ graph, anchorId, relayout }, setShown] = useState<Shown>(() => ({ graph: firstGraph(), anchorId: null, relayout: "auto" }));
+  const [running, setRunning] = useState(false);
+  const [view, setView] = useState<MainView>(part === "graph3d" ? "3d" : "graph");
+  const [mount, setMount] = useState(0);
+  const interaction = useInteraction();
+  // ?legend=1: the legend's hide toggles and fold, held here as an app would
+  const [hiddenNow, setHiddenNow] = useState(hidden ?? []);
+  const [folded, setFolded] = useState(params.has("folded"));
+  // ?toggles=1: the 3D view's Edges and Labels switches, held here as an app would
+  const [showEdges, setShowEdges] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
+  const [dimension, setDimension] = useState(() => DIMENSIONS.find((d) => d === params.get("dimension")) ?? null);
+  const given = useMemo(() => (params.has("given") ? givenPositions(graph) : undefined), [graph]);
+
+  useEffect(() => {
+    const fresh = (): Shown => ({ graph: firstGraph(), anchorId: null, relayout: "auto" });
+    window.__gu = {
+      ...window.__gu,
+      rerun: () => setShown(fresh()),
+      run: () => {
+        setRunning(true);
+        setTimeout(() => {
+          setShown(fresh());
+          setRunning(false);
+        }, 0);
+      },
+      show: (answer) => setShown({ graph: ANSWERS[answer](), anchorId: null, relayout: "auto" }),
+      expand: (id, count = 6) => setShown((s) => ({ graph: grow(s.graph, id, count), anchorId: id, relayout: "auto" })),
+      edit: (id) => setShown((s) => ({ graph: edited(grow(s.graph, id, 1), id), anchorId: null, relayout: "none" })),
+      remount: () => setMount((m) => m + 1),
+    };
+  }, []);
+
+  const legend: Partial<GraphViewProps> = params.has("legend")
+    ? {
+        hiddenCategories: hiddenNow,
+        onToggleCategory: (c) => setHiddenNow((h) => (h.includes(c) ? h.filter((x) => x !== c) : [...h, c])),
+        legendFolded: folded,
+        onLegendFoldChange: setFolded,
+      }
+    : {};
+  const shared: GraphStageProps["view"] = {
+    placeholder: running ? <ViewNote kind="note" message="Running the query." /> : null,
+    layoutCapMs: capMs,
+    ...(params.get("natural") === "0" ? { fitNatural: false } : {}),
+    anchorId,
+    relayout,
+    ...interaction,
+    ...legend,
+    ...floats,
+    ...(params.has("home") ? { stage: "surface" as const, labelFont: "sans" as const, arrows: false } : {}),
+    onReady: (api) => {
+      window.__gu = {
+        ...window.__gu,
+        graph: api?.graph,
+        sigma: api?.sigma,
+        focusTarget: api?.focusTarget,
+        settled: api?.settled,
+        layoutState: api?.layoutState,
+        screenOf: api?.screenOf,
+        drawing: api?.drawing,
+        unpin: api?.unpin,
+      };
+    },
+    onSelect: select,
+  };
+  const shared3d: Omit<GraphView3DProps, "nodes" | "edges" | "layout" | "hide"> = {
+    ...floats,
+    ...(params.has("toggles") ? { showEdges, showLabels, onShowEdgesChange: setShowEdges, onShowLabelsChange: setShowLabels } : {}),
+    onReady: (api) => {
+      window.__gu = { ...window.__gu, three: api, firstPositions: [...api.positions()] };
+    },
+    onSelect: select,
+  };
+  const pickDimension = (d: Dimension) => {
+    setDimension(d);
+    params.set("dimension", d);
+    history.replaceState(null, "", `?${params}`);
+  };
+  const hide = params.has("layers") ? (params.get("layers") === "auto" ? ("auto" as const) : { node: params.get("layers")! }) : undefined;
+
+  return (
+    <div className={`demo-canvas demo-main demo-main-${view}`}>
+      {view === "table" ? (
+        <p className="demo-table">
+          {graph.nodes.length} nodes, {graph.edges.length} relationships
+        </p>
+      ) : view === "3d" ? (
+        <GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />
+      ) : dimension ? (
+        <GraphStage
+          nodes={graph.nodes}
+          edges={graph.edges}
+          dimension={dimension}
+          onDimensionChange={pickDimension}
+          layout={layout}
+          view={shared}
+          view3d={shared3d}
+        />
+      ) : (
+        <GraphView nodes={graph.nodes} edges={graph.edges} layout={layout} hide={hide} {...shared} />
+      )}
+      {/* 3D is a view of its own on ?part=graph3d only: on ?part=graph the dimension switch (&dimension=) offers it */}
+      <ViewSwitch value={view} onChange={setView} views={part === "graph3d" ? ["graph", "3d", "table"] : ["graph", "table"]} />
+    </div>
+  );
+}
+
+// ?part=graph3d: count the workers, so the tests can tell that a StrictMode mount starts one layout, and that it ends
+if (part === "graph3d" && typeof Worker === "function") {
+  const counts = { created: 0, live: 0 };
+  window.__gu.workers = counts;
+  window.Worker = class extends Worker {
+    #done = false;
+    constructor(...args: ConstructorParameters<typeof Worker>) {
+      super(...args);
+      counts.created++;
+      counts.live++;
+    }
+    terminate() {
+      if (!this.#done) counts.live--;
+      this.#done = true;
+      super.terminate();
+    }
+  };
+}
+
+/** ?part=details: the first relationship's card, or with &node=1 the hub's full properties; &sheet=1 as on a phone. */
+function Details() {
+  const graph = useMemo(() => researchGraph(), []);
+  useAssignFrom(graph);
+  const [open, setOpen] = useState(true);
+  const name = (id: string) => displayName(graph.nodes.find((n) => n.id === id)!);
+  const [hub] = graph.nodes;
+  const [edge] = graph.edges;
+  const place = { anchor: { x: 120, y: 140 }, sheet: params.has("sheet"), onClose: () => setOpen(false) };
+  return (
+    <div className="demo-canvas gu-graph">
+      {/* A stand-in for GraphView's focus target, where the card returns focus */}
+      <div className="gu-graph-focus" tabIndex={0} role="group" aria-label="Graph canvas" />
+      <button type="button" className="gu-button gu-button-secondary" onClick={() => setOpen(true)}>
+        Open the card
+      </button>
+      {open &&
+        (params.has("node") ? (
+          <NodeDetailsCard
+            {...place}
+            name={displayName(hub)}
+            labels={hub.labels}
+            node={hub}
+            properties={{ ...hub.properties, _schema: true, city: "Rotterdam", a_longer_property_key: "kept whole in the sheet" }}
+            hideUnderscored
+          />
+        ) : (
+          <RelationshipCard
+            {...place}
+            type={edge.type}
+            from={name(edge.source)}
+            to={name(edge.target)}
+            properties={{ since: 2018, order: 1, share: 0.42, _internal: "hidden" }}
+            hideUnderscored
+          />
+        ))}
+    </div>
+  );
+}
+
+// ?part=plain: no labels, properties, ids or types, as an app may give a graph
+const PLAIN_NODES = Array.from({ length: 12 }, (_, i) => ({ id: `v${i}` }));
+const PLAIN_EDGES = [
+  ...PLAIN_NODES.map((n, i) => ({ source: n.id, target: PLAIN_NODES[(i + 1) % 12].id })),
+  { source: "v0", target: "v6" },
+  { source: "v0", target: "v6" },
+];
+
+function Plain() {
+  return (
+    <div className="demo-canvas demo-main">
+      <GraphView
+        nodes={PLAIN_NODES}
+        edges={PLAIN_EDGES}
+        onReady={(api) => {
+          window.__gu = { ...window.__gu, graph: api?.graph, sigma: api?.sigma, settled: api?.settled };
+        }}
+      />
+    </div>
+  );
+}
+
+function Demo() {
+  return (
+    <div className="gu-root demo">
+      <header className="demo-top">
+        <span className="demo-name">kosmeo-view</span>
+        <span className="demo-part">{part}</span>
+        <span className="demo-spacer" />
+        <ThemeSwitch />
+      </header>
+      {part === "details" ? (
+        <Details />
+      ) : part === "plain" ? (
+        <Plain />
+      ) : part === "path" ? (
+        <PathPart />
+      ) : part === "graph3d" ? (
+        <StrictMode>
+          <Main />
+        </StrictMode>
+      ) : (
+        <Main />
+      )}
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <ThemeProvider defaultTheme={theme}>
+    <CategoryProvider>
+      <ViewCoverContext.Provider value={cover}>
+        <Demo />
+      </ViewCoverContext.Provider>
+    </CategoryProvider>
+  </ThemeProvider>,
+);

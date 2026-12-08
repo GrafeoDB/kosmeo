@@ -164,7 +164,7 @@ Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up
 
 ## The viewer
 
-`kosmeo-view` draws kosmeo's layouts in React: the graph is laid out by the kosmeo engine and drawn by these views. 0.3.0 is its first release; the views move here from Grafeo's UI during 0.3.0, and until then the package holds a placeholder `GraphView`.
+`kosmeo-view` draws kosmeo's layouts in React: the graph is laid out by the kosmeo engine and drawn by these views, in 2D, 2.5D and 3D.
 
 ```sh
 npm install kosmeo-view kosmeo react react-dom
@@ -172,6 +172,7 @@ npm install kosmeo-view kosmeo react react-dom
 
 ```tsx
 import { GraphView } from "kosmeo-view";
+import "kosmeo-view/style.css";
 
 // Outside the component: the view lays out again whenever it gets new node or edge arrays
 const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }];
@@ -181,9 +182,18 @@ const edges = [
 ];
 
 export function App() {
-  return <GraphView nodes={nodes} edges={edges} seed={7} />;
+  // The view fills its container, which needs a height
+  return (
+    <div style={{ height: 480 }}>
+      <GraphView nodes={nodes} edges={edges} />
+    </div>
+  );
 }
 ```
+
+Labels colour nodes by type and properties caption them: `{ id: "a", labels: ["Person"], properties: { name: "Ada" } }`.
+
+On JSR (`@kosmeo/view`) the stylesheet is a module: `injectStyles()` from `@kosmeo/view/styles` adds it to the page.
 
 More in [view/README.md](view/README.md).
 
@@ -198,7 +208,7 @@ More in [view/README.md](view/README.md).
 | `kosmeo-layered` | [crates.io](https://crates.io/crates/kosmeo-layered) | The layered engine |
 | `kosmeo` | [npm](https://www.npmjs.com/package/kosmeo), [JSR](https://jsr.io/@kosmeo/kosmeo) (`@kosmeo/kosmeo`) | The engine for the browser and Node, WebAssembly |
 | `kosmeo` | [PyPI](https://pypi.org/project/kosmeo/) | The engine for Python |
-| `kosmeo-view` | [npm](https://www.npmjs.com/package/kosmeo-view) | The React views |
+| `kosmeo-view` | [npm](https://www.npmjs.com/package/kosmeo-view), [JSR](https://jsr.io/@kosmeo/view) (`@kosmeo/view`) | The React views |
 
 kosmeo and kosmeo-view share a version: kosmeo-view 0.3 draws what kosmeo 0.3 returns.
 

@@ -30,7 +30,7 @@ function side(tokens: Tokens, mode: Mode): PresetSide {
     return value;
   };
   return {
-    data: Array.from({ length: DATA_SLOTS }, (_, slot) => get(dataToken(slot))),
+    data: Array.from({ length: DATA_SLOTS }, (_, slot) => get(dataToken(slot))) as PresetSide["data"],
     ...(Object.fromEntries(Object.entries(PALETTE_TOKENS).map(([field, token]) => [field, get(token)])) as Omit<Palette, "data">),
     tokens: Object.fromEntries(Object.entries(tokens[mode]).filter(([, value]) => HEX.test(value))),
   };

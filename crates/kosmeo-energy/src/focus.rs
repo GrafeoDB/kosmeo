@@ -14,7 +14,8 @@ use kosmeo_core::{FocusRings, Graph, math};
 /// How `focus` is drawn. The preset sets these; a caller of [`crate::create_with`] may set any of them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusSettings {
-    /// The weight of the `ring` term, per node: how hard a node is held on the ring its hops from the main node give it.
+    /// The weight of the `ring` term, per node: how hard a node is held on the ring its hops from the main node
+    /// give it.
     pub weight: f64,
     /// The gap between two nodes on a ring, in ring spacings: a ring is widened until its nodes fit this far apart,
     /// and a ring filled by rank takes `floor(2 pi k / on_ring)` nodes.

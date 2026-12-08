@@ -1,0 +1,8 @@
+{
+  "name": "lesmis-kosmeo",
+  "about": "kosmeo · 2D · Les Misérables",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

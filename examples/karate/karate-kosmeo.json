@@ -1,0 +1,8 @@
+{
+  "name": "karate-kosmeo",
+  "about": "kosmeo · 2D · Zachary's karate club",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

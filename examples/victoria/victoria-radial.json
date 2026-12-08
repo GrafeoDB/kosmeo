@@ -1,0 +1,9 @@
+{
+  "name": "victoria-radial",
+  "about": "radial · 2D · Queen Victoria's descendants",
+  "preset": "radial",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  }
+}

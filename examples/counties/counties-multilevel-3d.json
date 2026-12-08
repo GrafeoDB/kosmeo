@@ -1,0 +1,9 @@
+{
+  "name": "counties-multilevel-3d",
+  "about": "multilevel · 3D · US county adjacency",
+  "preset": "multilevel",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "zoo-geant-kosmeo",
+  "about": "kosmeo · 2D · GÉANT 2012",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

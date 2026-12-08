@@ -1,0 +1,8 @@
+{
+  "name": "polbooks-classic",
+  "about": "classic · 2D · Political books 2004",
+  "preset": "classic",
+  "options": {
+    "seed": 7
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "polbooks-springs",
+  "about": "springs · 2D · Political books 2004",
+  "preset": "springs",
+  "options": {
+    "seed": 7
+  }
+}

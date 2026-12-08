@@ -1,0 +1,9 @@
+{
+  "name": "netscience-stress-3d",
+  "about": "stress · 3D · Network science coauthors",
+  "preset": "stress",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

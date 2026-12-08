@@ -1,0 +1,8 @@
+{
+  "name": "current-springs",
+  "about": "springs · 2D · Pied Piper sample (kosmeo today)",
+  "preset": "springs",
+  "options": {
+    "seed": 7
+  }
+}

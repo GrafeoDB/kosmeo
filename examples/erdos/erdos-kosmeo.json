@@ -1,0 +1,8 @@
+{
+  "name": "erdos-kosmeo",
+  "about": "kosmeo · 2D · Erdős collaborators",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

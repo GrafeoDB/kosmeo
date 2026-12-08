@@ -1,0 +1,8 @@
+{
+  "name": "polblogs-grouped",
+  "about": "grouped · 2D · Political blogs 2004",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

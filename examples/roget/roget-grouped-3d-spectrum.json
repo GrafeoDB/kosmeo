@@ -1,0 +1,10 @@
+{
+  "name": "roget-grouped-3d-spectrum",
+  "about": "grouped (islands) · 3D · Roget's Thesaurus (1879)",
+  "preset": "grouped",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  },
+  "spectrum": "radius"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "current-kosmeo-3d",
+  "about": "kosmeo · 3D · Pied Piper sample (kosmeo today)",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

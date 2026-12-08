@@ -1,0 +1,9 @@
+{
+  "name": "current-classic-3d",
+  "about": "classic · 3D · Clustered 1,000 (kosmeo today)",
+  "preset": "classic",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

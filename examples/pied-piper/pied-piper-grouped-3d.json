@@ -1,0 +1,9 @@
+{
+  "name": "pied-piper-grouped-3d",
+  "about": "grouped (islands) · 3D · Pied Piper, the full story",
+  "preset": "grouped",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "current-cone",
+  "about": "tree (cone) · 3D · Folder tree (kosmeo today)",
+  "preset": "tree",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 379,
+    "seed": 7
+  }
+}

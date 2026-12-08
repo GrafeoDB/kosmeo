@@ -1,0 +1,8 @@
+{
+  "name": "counties-grouped",
+  "about": "grouped · 2D · US county adjacency",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

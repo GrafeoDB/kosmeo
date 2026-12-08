@@ -1,0 +1,12 @@
+{
+  "name": "current-tree",
+  "about": "tree · 2D · Folder tree (kosmeo today)",
+  "preset": "tree",
+  "options": {
+    "frameWidth": 436,
+    "frameHeight": 292,
+    "subtreeRows": "auto",
+    "mainNode": 379,
+    "seed": 7
+  }
+}

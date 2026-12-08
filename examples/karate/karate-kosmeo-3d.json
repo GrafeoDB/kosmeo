@@ -1,0 +1,9 @@
+{
+  "name": "karate-kosmeo-3d",
+  "about": "kosmeo · 3D · Zachary's karate club",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "netscience-kosmeo-hide",
+  "about": "kosmeo (hide) · 2.5D · Network science coauthors",
+  "preset": "kosmeo",
+  "options": {
+    "hide": "auto",
+    "seed": 7
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "sicilian-balloon",
+  "about": "balloon · 2D · Sicilian Defence openings",
+  "preset": "balloon",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  }
+}

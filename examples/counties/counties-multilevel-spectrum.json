@@ -1,0 +1,9 @@
+{
+  "name": "counties-multilevel-spectrum",
+  "about": "multilevel · 2D · US county adjacency",
+  "preset": "multilevel",
+  "options": {
+    "seed": 7
+  },
+  "spectrum": "sweep"
+}

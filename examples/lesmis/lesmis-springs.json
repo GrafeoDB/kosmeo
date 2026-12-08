@@ -1,0 +1,8 @@
+{
+  "name": "lesmis-springs",
+  "about": "springs · 2D · Les Misérables",
+  "preset": "springs",
+  "options": {
+    "seed": 7
+  }
+}

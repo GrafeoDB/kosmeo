@@ -1,0 +1,9 @@
+{
+  "name": "polblogs-multilevel-spectrum",
+  "about": "multilevel · 2D · Political blogs 2004",
+  "preset": "multilevel",
+  "options": {
+    "seed": 7
+  },
+  "spectrum": "degree"
+}

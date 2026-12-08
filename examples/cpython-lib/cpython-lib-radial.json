@@ -1,0 +1,9 @@
+{
+  "name": "cpython-lib-radial",
+  "about": "radial · 2D · CPython's Lib folder",
+  "preset": "radial",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  }
+}

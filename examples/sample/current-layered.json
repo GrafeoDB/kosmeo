@@ -1,0 +1,8 @@
+{
+  "name": "current-layered",
+  "about": "layered · 2D · Pied Piper sample (kosmeo today)",
+  "preset": "layered",
+  "options": {
+    "seed": 7
+  }
+}

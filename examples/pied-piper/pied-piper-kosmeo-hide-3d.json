@@ -1,0 +1,10 @@
+{
+  "name": "pied-piper-kosmeo-hide-3d",
+  "about": "kosmeo (hide) · 3D · Pied Piper, the full story",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "hide": "auto",
+    "seed": 7
+  }
+}

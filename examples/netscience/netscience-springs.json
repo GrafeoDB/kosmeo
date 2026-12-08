@@ -1,0 +1,8 @@
+{
+  "name": "netscience-springs",
+  "about": "springs · 2D · Network science coauthors",
+  "preset": "springs",
+  "options": {
+    "seed": 7
+  }
+}

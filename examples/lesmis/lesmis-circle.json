@@ -1,0 +1,8 @@
+{
+  "name": "lesmis-circle",
+  "about": "circle · 2D · Les Misérables",
+  "preset": "circle",
+  "options": {
+    "seed": 7
+  }
+}

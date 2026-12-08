@@ -1,0 +1,9 @@
+{
+  "name": "pied-piper-focus",
+  "about": "focus · 2D · Pied Piper, the full story",
+  "preset": "focus",
+  "options": {
+    "mainNode": 51,
+    "seed": 7
+  }
+}

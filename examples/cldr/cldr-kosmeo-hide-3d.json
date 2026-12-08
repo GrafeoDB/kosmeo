@@ -1,0 +1,10 @@
+{
+  "name": "cldr-kosmeo-hide-3d",
+  "about": "kosmeo (hide) · 3D · Languages of the world's territories",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "hide": "auto",
+    "seed": 7
+  }
+}

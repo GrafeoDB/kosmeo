@@ -1,0 +1,10 @@
+{
+  "name": "victoria-focus-spectrum",
+  "about": "focus · 2D · Queen Victoria's descendants",
+  "preset": "focus",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  },
+  "spectrum": "hops"
+}

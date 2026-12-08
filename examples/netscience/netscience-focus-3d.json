@@ -1,0 +1,9 @@
+{
+  "name": "netscience-focus-3d",
+  "about": "focus (orbit) · 3D · Network science coauthors",
+  "preset": "focus",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

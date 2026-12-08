@@ -1,0 +1,8 @@
+{
+  "name": "zoo-kdl-grouped",
+  "about": "grouped · 2D · Kentucky Data Link backbone",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

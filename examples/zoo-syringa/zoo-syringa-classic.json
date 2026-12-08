@@ -1,0 +1,8 @@
+{
+  "name": "zoo-syringa-classic",
+  "about": "classic · 2D · Syringa Networks",
+  "preset": "classic",
+  "options": {
+    "seed": 7
+  }
+}

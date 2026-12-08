@@ -1,0 +1,9 @@
+{
+  "name": "current-radial",
+  "about": "radial · 2D · Folder tree (kosmeo today)",
+  "preset": "radial",
+  "options": {
+    "mainNode": 379,
+    "seed": 7
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "erdos-focus",
+  "about": "focus · 2D · Erdős collaborators",
+  "preset": "focus",
+  "options": {
+    "mainNode": 146,
+    "seed": 7
+  }
+}

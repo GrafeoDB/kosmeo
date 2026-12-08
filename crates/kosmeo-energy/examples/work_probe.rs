@@ -47,7 +47,12 @@ fn run(
     };
     let mut settings = kosmeo_energy::presets::settings(preset)?;
     if uncut {
-        settings.work_cap = Some(u64::MAX);
+        settings.work_cap = settings
+            .work_cap
+            .map(|cap| kosmeo_energy::presets::WorkCap {
+                per_move: u64::MAX,
+                ..cap
+            });
     }
     kosmeo_energy::create_with(input, &options, settings)
 }

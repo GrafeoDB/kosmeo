@@ -1,0 +1,9 @@
+{
+  "name": "reactome-balloon",
+  "about": "balloon · 2D · Human pathways (Reactome)",
+  "preset": "balloon",
+  "options": {
+    "mainNode": 2889,
+    "seed": 7
+  }
+}

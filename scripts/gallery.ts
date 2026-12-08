@@ -187,7 +187,8 @@ function spectrum(tile: Tile, g: Graph, res: Drawn, pts: Point[]): Float64Array 
   const adj: number[][] = Array.from({ length: n }, () => []);
   for (let e = 0; e < g.edges.length; e += 2) { adj[g.edges[e]].push(g.edges[e + 1]); adj[g.edges[e + 1]].push(g.edges[e]); }
   if (tile.spectrum === "hops") {
-    const start = tile.main && tile.main !== "root" ? g.labels.indexOf(tile.main) : g.root >= 0 ? g.root : 0;
+    const set = tile.options?.mainNode;
+    const start = typeof set === "number" ? set : tile.main && tile.main !== "root" ? g.labels.indexOf(tile.main) : g.root >= 0 ? g.root : 0;
     v.fill(-1); v[start] = 0; const q = [start];
     for (let h = 0; h < q.length; h++) for (const m of adj[q[h]]) if (v[m] < 0) { v[m] = v[q[h]] + 1; q.push(m); }
     let max = 0; for (const x of v) max = Math.max(max, x);
@@ -281,7 +282,7 @@ function spectrum(tile: Tile, g: Graph, res: Drawn, pts: Point[]): Float64Array 
 }
 
 /** Draws the tiles into outDir. */
-export async function buildGallery({ outDir = OUT, tiles = TILES }: { outDir?: string; tiles?: Tile[] } = {}): Promise<{
+export async function buildGallery({ outDir = OUT, tiles = TILES, graphsDir = GRAPHS }: { outDir?: string; tiles?: Tile[]; graphsDir?: string } = {}): Promise<{
   written: string[];
   skipped: { tile: string; reason: string }[];
 }> {
@@ -290,7 +291,7 @@ export async function buildGallery({ outDir = OUT, tiles = TILES }: { outDir?: s
   const written: string[] = [], skipped: { tile: string; reason: string }[] = [], rows: object[] = [];
   mkdirSync(outDir, { recursive: true });
   for (const tile of tiles) {
-    const g = (graphs[tile.graph] ??= readJson(join(GRAPHS, `${tile.graph}.json`)));
+    const g = (graphs[tile.graph] ??= readJson(join(graphsDir, `${tile.graph}.json`)));
     let res: Drawn;
     try { res = await layout(tile, g); } catch (e: any) {
       skipped.push({ tile: tile.id, reason: `${e?.code ?? e?.name ?? "Error"}: ${e?.message ?? e}` });

@@ -1,0 +1,8 @@
+{
+  "name": "football-grouped",
+  "about": "grouped · 2D · College football 1990",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

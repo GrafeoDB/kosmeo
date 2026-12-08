@@ -1,0 +1,9 @@
+{
+  "name": "flavor-kosmeo-3d",
+  "about": "kosmeo · 3D · Flavor network",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

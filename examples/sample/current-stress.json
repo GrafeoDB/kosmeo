@@ -1,0 +1,8 @@
+{
+  "name": "current-stress",
+  "about": "stress · 2D · Pied Piper sample (kosmeo today)",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

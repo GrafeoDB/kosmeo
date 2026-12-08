@@ -1,0 +1,10 @@
+{
+  "name": "sphere3-classic-3d-spectrum",
+  "about": "classic · 3D · Sphere mesh",
+  "preset": "classic",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  },
+  "spectrum": "sweep"
+}

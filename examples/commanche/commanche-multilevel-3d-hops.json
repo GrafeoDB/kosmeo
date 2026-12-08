@@ -1,0 +1,10 @@
+{
+  "name": "commanche-multilevel-3d-hops",
+  "about": "multilevel · 3D · Comanche helicopter",
+  "preset": "multilevel",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  },
+  "spectrum": "hops"
+}

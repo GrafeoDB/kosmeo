@@ -1,0 +1,8 @@
+{
+  "name": "roget-grouped",
+  "about": "grouped · 2D · Roget's Thesaurus (1879)",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

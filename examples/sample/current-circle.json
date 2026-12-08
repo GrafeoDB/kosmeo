@@ -1,0 +1,8 @@
+{
+  "name": "current-circle",
+  "about": "circle · 2D · Pied Piper sample (kosmeo today)",
+  "preset": "circle",
+  "options": {
+    "seed": 7
+  }
+}

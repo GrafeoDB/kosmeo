@@ -1,0 +1,9 @@
+{
+  "name": "polblogs-grouped-3d",
+  "about": "grouped (islands) · 3D · Political blogs 2004",
+  "preset": "grouped",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

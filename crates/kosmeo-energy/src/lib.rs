@@ -735,10 +735,24 @@ mod tests {
         assert_eq!(count(&result.positions), start);
     }
 
-    /// `kosmeo` on gnm(`n`, `m`) for 40 moves per node, with `work_cap` and the options given, run to the end.
+    /// `kosmeo` on gnm(`n`, `m`) for 40 moves per node, with W `work_cap` over the references' floor and the options
+    /// given, run to the end.
     fn capped(
-        [n, m]: [u32; 2],
+        graph: [u32; 2],
         work_cap: Option<u64>,
+        options: LayoutOptions,
+    ) -> kosmeo_core::LayoutResult {
+        let cap = work_cap.map(|per_move| presets::WorkCap {
+            per_move,
+            floor_nodes: optimise::anneal::REFERENCE_NODES,
+        });
+        capped_at(graph, cap, options)
+    }
+
+    /// As [`capped`], with the whole cap given.
+    fn capped_at(
+        [n, m]: [u32; 2],
+        work_cap: Option<presets::WorkCap>,
         options: LayoutOptions,
     ) -> kosmeo_core::LayoutResult {
         let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, m));
@@ -796,6 +810,49 @@ mod tests {
         let bound = capped(graph, Some(1), numeric.clone());
         assert_eq!(bound.positions, capped(graph, None, numeric).positions);
         assert_eq!(bound.chosen.crossing_work, None);
+    }
+
+    #[test]
+    fn a_smaller_floor_keeps_that_share_of_a_cut_run() {
+        let kosmeo = || LayoutOptions::preset(Preset::Kosmeo);
+        let graph = [60, 240];
+        let work = capped(graph, Some(u64::MAX), kosmeo())
+            .chosen
+            .crossing_work
+            .unwrap();
+        let w = work / 20;
+        let at = |floor_nodes| {
+            capped_at(
+                graph,
+                Some(presets::WorkCap {
+                    per_move: w,
+                    floor_nodes,
+                }),
+                kosmeo(),
+            )
+            .chosen
+            .budget
+            .unwrap()
+        };
+        let (reference, smaller) = (at(999), at(500));
+        assert!(smaller.cut, "{smaller:?}");
+        // The cut plan scales with the floor's node count: 500 of 999, within the plan's halving
+        let kept = reference.planned * 500 / 999;
+        assert!(
+            smaller.planned <= kept && smaller.planned * 2 >= kept,
+            "{smaller:?} against {kept}"
+        );
+        // springs keeps seven tenths of the references' floor, measured in Node; the others keep it whole
+        let floor = |preset| {
+            presets::settings(preset)
+                .unwrap()
+                .work_cap
+                .map(|c| c.floor_nodes)
+        };
+        assert_eq!(floor(Preset::Springs), Some(699));
+        for preset in [Preset::Kosmeo, Preset::Focus, Preset::Grouped] {
+            assert_eq!(floor(preset), Some(999), "{preset:?}");
+        }
     }
 
     #[test]

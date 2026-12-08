@@ -1,0 +1,9 @@
+{
+  "name": "current-ball",
+  "about": "circle (ball) · 3D · Pied Piper sample (kosmeo today)",
+  "preset": "circle",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

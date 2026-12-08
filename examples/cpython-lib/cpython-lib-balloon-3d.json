@@ -1,0 +1,10 @@
+{
+  "name": "cpython-lib-balloon-3d",
+  "about": "balloon (bubble) · 3D · CPython's Lib folder",
+  "preset": "balloon",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 0,
+    "seed": 7
+  }
+}

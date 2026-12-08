@@ -1,0 +1,8 @@
+{
+  "name": "zoo-cogent-stress",
+  "about": "stress · 2D · Cogent backbone",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

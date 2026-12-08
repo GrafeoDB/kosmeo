@@ -1,0 +1,9 @@
+{
+  "name": "flavor-bi-kosmeo-hide",
+  "about": "kosmeo (hide) · 2.5D · Ingredients and compounds",
+  "preset": "kosmeo",
+  "options": {
+    "hide": "auto",
+    "seed": 7
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "polbooks-grouped-3d",
+  "about": "grouped (islands) · 3D · Political books 2004",
+  "preset": "grouped",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

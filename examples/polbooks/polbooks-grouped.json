@@ -1,0 +1,8 @@
+{
+  "name": "polbooks-grouped",
+  "about": "grouped · 2D · Political books 2004",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

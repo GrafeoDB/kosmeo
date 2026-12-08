@@ -1,0 +1,9 @@
+{
+  "name": "current-balloon",
+  "about": "balloon · 2D · Folder tree (kosmeo today)",
+  "preset": "balloon",
+  "options": {
+    "mainNode": 379,
+    "seed": 7
+  }
+}

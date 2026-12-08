@@ -1,0 +1,8 @@
+{
+  "name": "usair-stress",
+  "about": "stress · 2D · US airline flights 2008",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

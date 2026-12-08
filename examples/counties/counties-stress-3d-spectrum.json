@@ -1,0 +1,10 @@
+{
+  "name": "counties-stress-3d-spectrum",
+  "about": "stress · 3D · US county adjacency",
+  "preset": "stress",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  },
+  "spectrum": "sweep"
+}

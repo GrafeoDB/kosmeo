@@ -1,0 +1,10 @@
+{
+  "name": "pied-piper-focus-3d",
+  "about": "focus (orbit) · 3D · Pied Piper, the full story",
+  "preset": "focus",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 51,
+    "seed": 7
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "bible-books-grouped",
+  "about": "grouped · 2D · Bible cross-references, by book",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

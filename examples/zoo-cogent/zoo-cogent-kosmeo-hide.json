@@ -1,0 +1,9 @@
+{
+  "name": "zoo-cogent-kosmeo-hide",
+  "about": "kosmeo (hide) · 2.5D · Cogent backbone",
+  "preset": "kosmeo",
+  "options": {
+    "hide": "auto",
+    "seed": 7
+  }
+}

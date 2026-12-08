@@ -1,0 +1,8 @@
+{
+  "name": "pied-piper-grouped",
+  "about": "grouped · 2D · Pied Piper, the full story",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

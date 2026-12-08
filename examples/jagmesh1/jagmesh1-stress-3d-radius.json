@@ -1,0 +1,10 @@
+{
+  "name": "jagmesh1-stress-3d-radius",
+  "about": "stress · 3D · jagmesh1 mesh",
+  "preset": "stress",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  },
+  "spectrum": "radius"
+}

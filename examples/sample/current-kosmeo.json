@@ -1,0 +1,8 @@
+{
+  "name": "current-kosmeo",
+  "about": "kosmeo · 2D · Pied Piper sample (kosmeo today)",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

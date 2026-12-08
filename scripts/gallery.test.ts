@@ -1,7 +1,7 @@
 // node --test scripts/gallery.test.ts   (after build-wasm: the gallery draws with the built package)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -65,6 +65,20 @@ test("a preset the package does not have is skipped, the others are still drawn"
   assert.deepEqual(skipped.map((s) => s.tile), ["nope"]);
   assert.ok(skipped[0].reason.length > 0);
   assert.deepEqual(written.sort(), [`${TILES[0].id}-dark.svg`, `${TILES[0].id}-light.svg`]);
+});
+
+test("a tile reads its graph from graphsDir, and mainNode as an option starts the hops as main does", async () => {
+  const graph = readFileSync(new URL("../docs/assets/graphs/pied-piper.json", import.meta.url), "utf8");
+  const dir = temp();
+  mkdirSync(join(dir, "pp"));
+  writeFileSync(join(dir, "pp", "graph.json"), graph);
+  const caption = "focus · 2D · Pied Piper";
+  const byLabel = temp(), byIndex = temp();
+  await buildGallery({ outDir: byLabel, tiles: [{ id: "t", preset: "focus", graph: "pied-piper", main: "Richard Hendricks", spectrum: "hops", caption }] });
+  const mainNode = JSON.parse(graph).labels.indexOf("Richard Hendricks");
+  const { skipped } = await buildGallery({ outDir: byIndex, graphsDir: dir, tiles: [{ id: "t", preset: "focus", graph: "pp/graph", options: { mainNode }, spectrum: "hops", caption }] });
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(svgs(byIndex), svgs(byLabel));
 });
 
 // The folder tree in 2D: the gallery's own tree tiles are 3D or rows of subtrees, so the tree tests draw this one

@@ -1,0 +1,9 @@
+{
+  "name": "flare-radial",
+  "about": "radial · 2D · Flare class hierarchy",
+  "preset": "radial",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  }
+}

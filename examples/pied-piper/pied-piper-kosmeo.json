@@ -1,0 +1,8 @@
+{
+  "name": "pied-piper-kosmeo",
+  "about": "kosmeo · 2D · Pied Piper, the full story",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

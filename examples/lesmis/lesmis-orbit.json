@@ -1,0 +1,10 @@
+{
+  "name": "lesmis-orbit",
+  "about": "focus (orbit) · 3D · Les Misérables",
+  "preset": "focus",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 10,
+    "seed": 7
+  }
+}

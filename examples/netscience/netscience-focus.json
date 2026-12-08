@@ -1,0 +1,9 @@
+{
+  "name": "netscience-focus",
+  "about": "focus · 2D · Network science coauthors",
+  "preset": "focus",
+  "options": {
+    "mainNode": 77,
+    "seed": 7
+  }
+}

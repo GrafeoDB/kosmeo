@@ -1,0 +1,8 @@
+{
+  "name": "current-grouped",
+  "about": "grouped · 2D · Pied Piper sample (kosmeo today)",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

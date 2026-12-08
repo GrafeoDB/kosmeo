@@ -1,0 +1,9 @@
+{
+  "name": "go-cellcycle-layered",
+  "about": "layered · 2D · Gene Ontology: cell cycle",
+  "preset": "layered",
+  "options": {
+    "mainNode": 58,
+    "seed": 7
+  }
+}

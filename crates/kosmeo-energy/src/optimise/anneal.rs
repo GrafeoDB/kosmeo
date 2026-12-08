@@ -201,7 +201,7 @@ impl Annealing {
         seed: u64,
         finish: Finish,
         budget: Option<u64>,
-        work_cap: Option<u64>,
+        work_cap: Option<crate::presets::WorkCap>,
     ) -> Self {
         let counted = scene.counts_crossings();
         scene.held = crossings == Crossings::Held;
@@ -286,8 +286,9 @@ impl Annealing {
     /// The cap on work per move W, from the crossing candidates the start's queries gather
     /// drawn at the main phase's target area, where the run spends its moves (a start in another frame would count
     /// others). Past 3/2 W per move, the run keeps the larger total of W per move over its own plan and over its
-    /// preset's plan on the references, so a dense graph spends at most what a reference run does.
-    fn cap(&mut self, w: u64) {
+    /// preset's plan on the cap's floor, so a dense graph spends at most what a reference run does.
+    fn cap(&mut self, cap: crate::presets::WorkCap) {
+        let w = cap.per_move;
         let n = self.scene.p.len().max(1) as u64;
         let area = self.floor
             * math::powf(
@@ -299,8 +300,8 @@ impl Annealing {
         if work.saturating_mul(2) <= w.saturating_mul(3) {
             return;
         }
-        // full x W x max(n, reference) / (n x work), in moves
-        let limit = u128::from(self.full) * u128::from(w) * u128::from(n.max(REFERENCE_NODES))
+        // full x W x max(n, floor) / (n x work), in moves
+        let limit = u128::from(self.full) * u128::from(w) * u128::from(n.max(cap.floor_nodes))
             / (u128::from(n) * u128::from(work));
         if limit < u128::from(self.full) {
             #[allow(clippy::cast_possible_truncation, reason = "below the full plan")]

@@ -16,10 +16,10 @@ The gallery draws kosmeo's layouts on public datasets. Each one is listed here w
 | Programming-language influence | `languages.json` | [Wikidata](https://www.wikidata.org/) (P737, influenced by) | Wikidata contributors | CC0 1.0 |
 | Human pathways (Reactome) | `reactome.json` | [Reactome](https://reactome.org/) | Reactome | CC0 1.0 |
 | Sicilian Defence openings | `sicilian.json` | [lichess chess-openings](https://github.com/lichess-org/chess-openings) | Lichess contributors | CC0 1.0 |
-| Pied Piper | `pied-piper.json` | Grafeo's Silicon Valley dataset | Grafeo | Apache-2.0 |
+| Pied Piper | `pied-piper.json` | [Grafeo's Silicon Valley dataset](https://github.com/GrafeoDB/grafeo/tree/main/datasets/silicon-valley) | Grafeo | Apache-2.0 |
 | Flights from Amsterdam | `ams.json` | [OpenFlights](https://openflights.org/data) | OpenFlights | ODbL 1.0 and DbCL 1.0 ([notice](https://github.com/GrafeoDB/kosmeo/blob/main/docs/assets/graphs/ams.NOTICE.md)) |
 | Languages of the world's territories | `cldr.json` | [Unicode CLDR](https://cldr.unicode.org/) | Unicode, Inc. | Unicode License v3 |
-| Folder tree | `folders.json` | kosmeo's own | kosmeo | Apache-2.0 |
+| Folder tree | `folders.json` | [GrafeoDB/grafeo](https://github.com/GrafeoDB/grafeo)'s folder layout | Grafeo | Apache-2.0 |
 | Ingredients and compounds | `flavor-bi.json` | [Zenodo 10.5281/zenodo.11449658](https://doi.org/10.5281/zenodo.11449658) | Y.-Y. Ahn, S. E. Ahnert, J. P. Bagrow, A.-L. Barabási | CC BY 4.0 |
 | Texas synthetic power grid | `grid2000.json` | [MATPOWER `case_ACTIVSg2000.m`](https://github.com/MATPOWER/matpower/blob/master/data/case_ACTIVSg2000.m) | A. B. Birchfield, T. Xu, K. M. Gegner, K. S. Shetye and T. J. Overbye (Texas A&M) | CC BY 4.0 |
 | Political blogs 2004 | `polblogs.json` | [SuiteSparse Newman/polblogs](https://sparse.tamu.edu/Newman/polblogs) | L. Adamic and N. Glance; M. Newman's network collection | CC BY 4.0 |

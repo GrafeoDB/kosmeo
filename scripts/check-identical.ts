@@ -10,6 +10,7 @@
 // plain-JavaScript build, `.../pkg/asset/index.js` for the entry with the module as a file, `.../pkg/energy/kosmeo.js`
 // for an engine entry, which runs only the cases of the presets it draws). The cases run in one
 // child process per core; with `KOSMEO_SHARD=k/n` set, this process runs only cases k, k + n, k + 2n and so on.
+// `KOSMEO_PART=k/n` (k from 1) checks only part k of n of the cases, so CI can split one entry over n jobs.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -17,7 +18,15 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [dir, entry = "crates/bindings/wasm/pkg/kosmeo.js"]: [string, string] = process.argv.slice(2);
-const cases = readFileSync(join(dir, "expected.txt"), "utf8").trim().split("\n");
+const [part, parts] = (process.env.KOSMEO_PART ?? "1/1").split("/").map(Number);
+if (!(Number.isInteger(part) && Number.isInteger(parts) && part >= 1 && part <= parts)) {
+  console.error(`KOSMEO_PART must be k/n with 1 <= k <= n, not ${process.env.KOSMEO_PART}`);
+  process.exit(2);
+}
+// Each case keeps its number in the whole list, which picks its chunk size
+const numbered = readFileSync(join(dir, "expected.txt"), "utf8").trim().split("\n")
+  .map((line, i) => ({ line, i })).filter(({ i }) => i % parts === part - 1);
+const cases = numbered.map(({ line }) => line);
 const verdict = (l: string) => l.startsWith("same") || l.startsWith("DIFFERENT") || l.startsWith("skipped");
 if (!process.env.KOSMEO_SHARD) {
   const shards = Math.min(availableParallelism(), cases.length);
@@ -38,7 +47,7 @@ if (!process.env.KOSMEO_SHARD) {
     process.exit(1);
   }
   const skipped = results.flatMap(([, out]) => out).filter((l) => l.startsWith("skipped")).length;
-  console.log(`ok: native and ${entry} give the same bytes${skipped ? `, ${skipped} cases of other engines skipped` : ""}`);
+  console.log(`ok: native and ${entry} give the same bytes on ${cases.length} cases${parts > 1 ? ` (part ${part} of ${parts})` : ""}${skipped ? `, ${skipped} cases of other engines skipped` : ""}`);
   process.exit(0);
 }
 const [shard, shards] = process.env.KOSMEO_SHARD.split("/").map(Number);
@@ -62,7 +71,7 @@ const CHUNKS = [1000, 512, 4096, 7, 0xffffffff];
 const failures: string[] = [];
 for (const [index, line] of cases.entries()) {
   if (index % shards !== shard) continue;
-  const chunk = CHUNKS[index % CHUNKS.length];
+  const chunk = CHUNKS[numbered[index].i % CHUNKS.length];
   const [file, preset, nodes, expected, ...extras] = line.split(" ");
   if (!drawn.has(preset)) {
     console.log(`skipped  ${file}  ${preset} is drawn by another entry`);

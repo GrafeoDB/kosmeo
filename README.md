@@ -21,7 +21,6 @@ Kosmeo is a fast, fully customisable, force-directed graph layout for the web, i
 <sub>THE LAYOUT</sub><br>
 <b><code>kosmeo</code></b>
 <p>Graph in, positions out, in 2D, 2.5D and 3D. One engine in Rust, WebAssembly and Python, with the same positions in each.</p>
-<a href="#the-layout"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/counties-multilevel-spectrum-dark.svg"><img alt="multilevel · 2D · US county adjacency" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/docs/assets/gallery/counties-multilevel-spectrum-light.svg" width="100%"></picture></a>
 <p><code>npm install kosmeo</code></p>
 <a href="#the-layout">The layout</a>
 </td>

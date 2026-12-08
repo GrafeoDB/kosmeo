@@ -37,7 +37,7 @@ export interface GestureView {
   connecting: string | null;
   /** Given, a click on a relationship selects it, and Shift+click a node toggles it in the box selection. */
   onSelect?(id: string | null): void;
-  onSelectMany?(ids: string[]): void;
+  onSelectMany?(ids: string[], by: "box" | "click"): void;
   onContextMenu?(target: GraphTarget, point: { x: number; y: number }): void;
   onDoubleClick?(target: GraphTarget): void;
   /** The box-select rectangle and the connect hairline, drawn without a React render per pointer move. */

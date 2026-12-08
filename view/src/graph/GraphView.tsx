@@ -22,6 +22,8 @@ import type { CategoryRegistry } from "../colour/slots.js";
 import type { CaptionOf } from "./display.js";
 import { graphData, type EdgeInput, type GraphData, type GraphEdge, type NodeInput } from "./data.js";
 import { ViewNote } from "../page/ViewNote.js";
+import { Button } from "../page/Button.js";
+import { findPath, pathEdges, withAnswer, type FindPathAnswer, type FindPathRequest } from "../path/index.js";
 import { ViewDefaults } from "./bare.js";
 import { viewNotes, type ViewNotes } from "./texts.js";
 import { applyStyles, type LabelStyles } from "../style/label-style.js";
@@ -204,9 +206,24 @@ export interface GraphViewProps {
    * A box selection: the nodes inside the rectangle dragged on the stage, `[]` for a box around none (nothing
    * selected); and Shift+click on a node, which adds it to the selected nodes (`selectedIds` and the selected node) or
    * takes it out. Given, the view shows the Box select toggle. A click still selects one node through `onSelect`; clear
-   * `selectedIds` there.
+   * `selectedIds` there. `by` is "click" for nodes picked one by one, which draw a path, and "box" for a box
+   * selection, also after Shift+clicks added to it.
    */
-  onSelectMany?(ids: string[]): void;
+  onSelectMany?(ids: string[], by: "box" | "click"): void;
+  /**
+   * The path between nodes selected one by one (a click, then Shift+click or Shift+Enter): with two or more, the
+   * shortest path through them in selection order is lit and the rest fades, with a badge on each selected node ("start"
+   * on the first, the hops of its leg on the others) and the hops in the note; P and Shift+P walk it. A box selection
+   * draws none, and an app's `match` is lit in its place. `directed` follows relationships from source to target only;
+   * default false (a hop is a hop). Picking several nodes needs `onSelectMany`.
+   */
+  directed?: boolean;
+  /**
+   * With it, the path's note offers "Find in the database": pressed, the view asks the app for the full shortest path,
+   * leg by leg, and shows it pending. The app merges what it finds into the graph it passes (`mergeGraph`) and resolves
+   * with null for a leg not connected at all; a rejection shows in the note. The view sends no query itself.
+   */
+  onFindPath?(request: FindPathRequest): Promise<FindPathAnswer>;
   /** The box-selected nodes. Leave it undefined to let the view keep its own. */
   selectedIds?: string[];
   /** "box": a drag on the stage draws a selection rectangle instead of panning. Shift+drag does it in "click" too. */
@@ -519,6 +536,8 @@ function GraphCanvas({
   onReady,
   onSelectMany,
   selectedIds,
+  directed = false,
+  onFindPath,
   selectionMode,
   onSelectionModeChange,
   pinnedIds,
@@ -555,7 +574,7 @@ function GraphCanvas({
   layout: layoutName = "classic",
   viewBox,
   fitNatural = true,
-  match = null,
+  match: matchIn = null,
   litTone = "highlight",
   stage = "background",
   labelFont = "mono",
@@ -608,10 +627,12 @@ function GraphCanvas({
     state: "idle",
   });
   // The view's own selection belongs to one graph, like its layout state: a new result starts with none
-  const [own, setOwn] = useState<{ graph: MultiDirectedGraph | null; id: string | null; many: string[] }>({
+  // `boxed`: a box made the selection (also when the app keeps it), so it draws no path
+  const [own, setOwn] = useState<{ graph: MultiDirectedGraph | null; id: string | null; many: string[]; boxed: boolean }>({
     graph: null,
     id: null,
     many: NONE,
+    boxed: false,
   });
   const [ownMode, setOwnMode] = useState<"click" | "box">("click");
   const mode = selectionMode ?? ownMode;
@@ -649,6 +670,7 @@ function GraphCanvas({
     connecting,
     selected: selectedId !== undefined ? selectedId : own.graph === graph ? own.id : null,
     many: selectedIds ?? (own.graph === graph ? own.many : NONE),
+    boxed: own.graph === graph && own.boxed,
   };
   const callbacks = useRef(latest);
   // Shift+click and Shift+Enter: set by the renderer effect for its graph
@@ -660,6 +682,50 @@ function GraphCanvas({
   const ownSelection = own.graph === graph ? own.id : null;
   const selected = selectedId !== undefined ? selectedId : ownSelection;
   const many = selectedIds ?? (own.graph === graph ? own.many : NONE);
+  // The path between nodes selected one by one, in selection order (the single selected node last); none from a box
+  const boxed = own.graph === graph && own.boxed;
+  const picked = boxed ? NONE : [...new Set([...many, ...(selected !== null && graph.hasNode(selected) ? [selected] : [])])];
+  const pickedKey = picked.length >= 2 ? JSON.stringify([picked, directed]) : null;
+  const loaded = useMemo(
+    () => (pickedKey === null ? null : findPath(result, picked, { directed })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pickedKey is picked's content and directed
+    [result, pickedKey],
+  );
+  // The database, asked through onFindPath for this selection: pending, its answer (legs not connected at all), or why not
+  type Asked = { key: string; before: (number | null)[] } & ({ state: "pending" } | { state: "done"; none: boolean[] } | { state: "failed"; message: string });
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const ask = asked !== null && asked.key === pickedKey ? asked : null;
+  const asking = useRef<AbortController | null>(null);
+  const present = picked.every((id) => graph.hasNode(id));
+  // A new selection, a graph without one of its nodes, or unmount aborts the question; a late answer is dropped
+  useEffect(() => () => asking.current?.abort(), [pickedKey, present]);
+  const askDatabase = () => {
+    if (!onFindPath || loaded === null || pickedKey === null) return;
+    asking.current?.abort();
+    const controller = new AbortController();
+    asking.current = controller;
+    const [key, before] = [pickedKey, loaded.legs.map((one) => one.hops)];
+    setAsked({ key, before, state: "pending" });
+    onFindPath({ ids: picked, directed, signal: controller.signal }).then(
+      (answer) => {
+        if (!controller.signal.aborted) setAsked({ key, before, state: "done", none: before.map((_, i) => answer.legs[i] === null) });
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setAsked({ key, before, state: "failed", message: error instanceof Error ? error.message : String(error) });
+      },
+    );
+  };
+  const path = loaded !== null && ask?.state === "done" ? withAnswer(loaded, ask.none) : loaded;
+  // The legs that connect are lit, the rest fades; an app's own match is lit instead
+  const pathMatch = useMemo(() => {
+    const legs = path?.legs.filter((one) => one.status === "connected") ?? [];
+    if (legs.length === 0) return null;
+    return {
+      nodes: [...new Set(legs.flatMap((one) => one.path))],
+      edges: [...new Set(legs.flatMap((one) => pathEdges(result.edges, one.path, directed)))],
+    };
+  }, [path, result, directed]);
+  const match = matchIn ?? pathMatch;
   const lit = useMemo(
     () => (highlight ? new Set(result.nodes.filter((n) => matchesHighlight(n, highlight, caption)).map((n) => n.id)) : null),
     [result, highlight, caption],
@@ -725,6 +791,40 @@ function GraphCanvas({
   const drawnCursor = focused ? cursor : null;
   const cursorRef = useRef(drawnCursor);
   const resultNode = useMemo(() => new Map(result.nodes.map((n) => [n.id, n])), [result]);
+  const nameOf = (id: string) => {
+    const node = resultNode.get(id);
+    return node ? caption(node) : id;
+  };
+  // What the note says of the path, leg by leg, and of the database's answer
+  const pathLines =
+    path === null
+      ? []
+      : [
+          path.legs
+            .map((one, i) => {
+              const [from, to] = [nameOf(one.from), nameOf(one.to)];
+              if (one.status === "not-connected") return texts.pathNotConnected(from, to);
+              if (one.status !== "connected") return texts.pathNotLoaded(from, to);
+              if (ask?.state !== "done") return texts.pathHops(one.hops!, from, to);
+              const said = texts.pathDatabase(one.hops!, ask.before[i]);
+              return path.legs.length > 1 ? `${from} to ${to}: ${said}` : said;
+            })
+            .join("; "),
+          ...(ask?.state === "pending" ? [texts.pathPending] : ask?.state === "failed" ? [texts.pathFailed(ask.message)] : []),
+        ];
+  // The path's nodes in order, for the screen reader and for P and Shift+P: the legs that connect, one after the other
+  const walk = useMemo(() => {
+    const ids: string[] = [];
+    for (const one of path?.legs ?? []) for (const id of one.status === "connected" ? one.path : []) if (ids[ids.length - 1] !== id) ids.push(id);
+    return ids;
+  }, [path]);
+  const badges =
+    path === null
+      ? []
+      : picked.map((id, i) => {
+          const one = path.legs[i - 1];
+          return { id, text: i === 0 ? texts.pathStart : one.status === "connected" ? texts.pathBadge(one.hops!) : texts.pathNone };
+        });
   const resultEdge = useMemo(() => new Map(result.edges.map((e, i) => [e.id, { edge: e, order: i }])), [result]);
   // The cursor node's relationships the cursor can step to (both ends shown), in the result order
   const relationshipsOf = useCallback(
@@ -899,6 +999,7 @@ function GraphCanvas({
     const legend = floatBox(".gu-legend");
     const tools = floatBox(".gu-graph-tools");
     const note = floatBox(".gu-graph-note");
+    const ask = floatBox(".gu-graph-path-ask");
     const views = floatBox(".gu-view-switch", rootRef.current?.parentElement ?? null);
     return [
       ...(legend ? [{ ...legend, edge: "bottom" as const, side: "left" as const }] : []),
@@ -906,8 +1007,46 @@ function GraphCanvas({
       ...(views ? [{ ...views, edge: "top" as const, side: "left" as const }] : []),
       // Centred: the fit's cut below it is what keeps the graph clear; the side only names the cut beside it
       ...(note ? [{ ...note, edge: "top" as const, side: "right" as const }] : []),
+      ...(ask ? [{ ...ask, edge: "top" as const, side: "right" as const }] : []),
     ];
   }, [floatBox]);
+  // Each path badge over its node, set in the frame Sigma draws, so it moves with the node and has no motion of its own;
+  // under reduced motion the badges wait out a layout that moves the nodes
+  const badgesRef = useRef<HTMLDivElement>(null);
+  const placeBadges = useEffectEvent(() => {
+    const layer = badgesRef.current;
+    const sigma = rendererRef.current?.sigma;
+    const stage = stageRef.current;
+    if (!layer || !sigma || !stage || rendererGraph.current !== graph) return;
+    layer.hidden = layout === "running" && prefersReducedMotion();
+    const box = stage.getBoundingClientRect();
+    const over = floats();
+    for (const badge of Array.from(layer.children) as HTMLElement[]) {
+      const id = badge.dataset.node!;
+      const shown = graph.hasNode(id) && !(sigma.getNodeState(id) as { isHidden?: boolean }).isHidden;
+      const data = shown ? sigma.getNodeDisplayData(id) : undefined;
+      badge.hidden = !data;
+      if (!data) continue;
+      const at = sigma.framedGraphToViewport({ x: data.x, y: data.y });
+      const radius = sigma.scaleSize(data.size);
+      badge.style.left = `${at.x}px`;
+      badge.style.top = `${at.y - radius}px`;
+      badge.removeAttribute("data-below");
+      // Under a float (the note, the tools), the badge goes below its node instead
+      const b = badge.getBoundingClientRect();
+      const [left, top, right, bottom] = [b.left - box.left, b.top - box.top, b.right - box.left, b.bottom - box.top];
+      if (over.some((f) => left < f.right && right > f.left && top < f.bottom && bottom > f.top)) {
+        badge.style.top = `${at.y + radius}px`;
+        badge.setAttribute("data-below", "");
+      }
+    }
+  });
+  // Placed again when they change; the captions then make room for them
+  const badgesKey = JSON.stringify(badges);
+  useLayoutEffect(() => {
+    placeBadges();
+    rendererRef.current?.relabel();
+  }, [badgesKey, layout]);
   // Read when a kosmeo layout starts: the box it lays the graph out for, the stage above a drawer inside the padding
   // (not the room beside the legend: the fit keeps the graph clear of that, whatever its shape)
   const layoutFrame = useEffectEvent((stage: HTMLElement, padding: number) => fitFrame(stage.clientWidth, stage.clientHeight, shellCover, padding));
@@ -1108,6 +1247,7 @@ function GraphCanvas({
       let drawn = false;
       onFrame = () => {
         view.current = { graph, bbox: sigma.getCustomBBox() ?? sigma.getBBox(), camera: sigma.getCamera().getState() };
+        placeBadges();
         if (!drawn) {
           drawn = true;
           own.layer.style.visibility = "";
@@ -1122,19 +1262,21 @@ function GraphCanvas({
         const single = one !== null && graph.hasNode(one) ? one : null;
         const ids = [...new Set([...now, ...(single === null ? [] : [single])])];
         const next = ids.includes(id) ? ids.filter((n) => n !== id) : [...ids, id];
-        setOwn({ graph, id: null, many: next });
-        callbacks.current.onSelectMany?.(next);
+        // Added to a box selection, it stays one; started from nothing, it is picked one by one
+        const boxed = ids.length > 0 && callbacks.current.boxed;
+        setOwn({ graph, id: null, many: next, boxed });
+        callbacks.current.onSelectMany?.(next, boxed ? "box" : "click");
         if (single !== null) callbacks.current.onSelect?.(null);
       };
       unwire = wireGestures(sigma, graph, stage, {
         view: (): GestureView => ({ ...callbacks.current, selectionMode: callbacks.current.mode, box: boxRef.current, line: lineRef.current }),
         select: (id) => {
-          setOwn({ graph, id, many: NONE });
+          setOwn({ graph, id, many: NONE, boxed: false });
           callbacks.current.onSelect?.(id);
         },
         selectMany: (ids) => {
-          setOwn({ graph, id: null, many: ids });
-          callbacks.current.onSelectMany?.(ids);
+          setOwn({ graph, id: null, many: ids, boxed: true });
+          callbacks.current.onSelectMany?.(ids, "box");
         },
         toggleMany: (id) => toggleRef.current(id),
         connect: (target) => {
@@ -1350,6 +1492,12 @@ function GraphCanvas({
     // The band a drawer covers: no caption goes under it
     const covered = coverRef.current;
     if (stage && covered > 0) boxes.push([0, stage.clientHeight - covered, stage.clientWidth, stage.clientHeight]);
+    // The path's badges: no caption goes under one
+    const box = stage?.getBoundingClientRect();
+    for (const badge of badgesRef.current?.querySelectorAll<HTMLElement>(".gu-graph-badge:not([hidden])") ?? []) {
+      const at = badge.getBoundingClientRect();
+      if (box) boxes.push([at.left - box.left, at.top - box.top, at.right - box.left, at.bottom - box.top]);
+    }
     return boxes;
   }, [floats]);
   // Labels keep clear of the legend and the tools: their boxes go to the label placement, which places again
@@ -1666,6 +1814,11 @@ function GraphCanvas({
       setEdgeCursorOf({ graph, node, id: list[next] });
       return;
     }
+    // P and Shift+P walk the path between the selected nodes, node by node
+    if ((e.key === "p" || e.key === "P") && walk.length > 0) {
+      const now = cursor === null ? -1 : walk.indexOf(cursor);
+      return moveTo(walk[e.shiftKey ? (now <= 0 ? walk.length - 1 : now - 1) : (now + 1) % walk.length]);
+    }
     if (cursor === null) return;
     if (edgeCursor !== null) {
       // On a relationship: Enter selects it (a connect takes only nodes), the menu opens at its middle, Escape goes
@@ -1673,7 +1826,7 @@ function GraphCanvas({
       if (e.key === "Enter") {
         e.preventDefault();
         if (connecting !== null) return;
-        setOwn({ graph, id: edgeCursor, many: NONE });
+        setOwn({ graph, id: edgeCursor, many: NONE, boxed: false });
         onSelect?.(edgeCursor);
       } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
         e.preventDefault();
@@ -1692,7 +1845,7 @@ function GraphCanvas({
       // As a click on the node: it finishes a connect under way, else selects; with Shift, as a Shift+click
       if (connecting === null && e.shiftKey && onSelectMany) toggleRef.current(cursor);
       else if (connecting === null) {
-        setOwn({ graph, id: cursor, many: NONE });
+        setOwn({ graph, id: cursor, many: NONE, boxed: false });
         onSelect?.(cursor);
       } else if (cursor !== connecting) {
         setEnded(connecting);
@@ -1723,6 +1876,15 @@ function GraphCanvas({
       style={{ "--gu-graph-cover": `${cover}px` } as CSSProperties}
     >
       <div className="gu-graph-stage" ref={stageRef} />
+      {showFloats && badges.length > 0 ? (
+        <div className="gu-graph-badges" ref={badgesRef} aria-hidden="true">
+          {badges.map((badge) => (
+            <span key={badge.id} className="gu-graph-badge" data-node={badge.id} hidden>
+              {badge.text}
+            </span>
+          ))}
+        </div>
+      ) : null}
       {/* The app's tools first in the Tab order, before the canvas, at the top as they are on screen */}
       {showFloats ? (
         <div className="gu-graph-top">
@@ -1731,7 +1893,21 @@ function GraphCanvas({
           <div className="gu-graph-note" role="status">
             {isSlotContent(note) ? <p className="gu-float">{note}</p> : null}
             {fallbackNote ? <p className="gu-float">{fallbackNote}</p> : null}
+            {pathLines.map((line, i) => (
+              <p key={i} className="gu-float gu-graph-path-note">
+                {line}
+                {i === 0 && walk.length > 1 ? <span className="gu-sr-only"> {texts.pathNodes(walk.map(nameOf))}</span> : null}
+              </p>
+            ))}
           </div>
+          {/* Beside the note, not in it: the live region says what changed, not the button */}
+          {onFindPath && path !== null && ask?.state !== "pending" && ask?.state !== "done" ? (
+            <div className="gu-float gu-graph-path-ask">
+              <Button size="sm" variant="ghost" onClick={askDatabase}>
+                {texts.pathFind}
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {/* Beside the stage, not around it: a click on the graph must not move focus here */}
@@ -1758,6 +1934,7 @@ function GraphCanvas({
         {onSelectMany ? <li>Shift+Enter adds the node to the selection or takes it out.</li> : null}
         {onContextMenu ? <li>Shift+F10 opens its menu.</li> : null}
         <li>Escape goes back to the node, then clears the cursor.</li>
+        {walk.length > 0 ? <li>P and Shift+P step along the path between the selected nodes.</li> : null}
         {layers?.hidden ? <li>{loweredDescription(layers.hidden)}</li> : null}
       </ul>
       <div className="gu-graph-box" ref={boxRef} />

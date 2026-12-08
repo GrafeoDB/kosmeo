@@ -102,3 +102,40 @@ function leg(next: Map<string, string[]>, from: string, to: string): PathLeg {
   path.reverse();
   return { status: "connected", from, to, hops: path.length - 1, path };
 }
+
+/** What a view asks the app through `onFindPath`: the full shortest path through the selected nodes, leg by leg. */
+export interface FindPathRequest {
+  /** The selected node ids in selection order, 2 or more; leg i runs from ids[i] to ids[i + 1]. */
+  ids: string[];
+  /** The view's `directed`: true follows relationships from source to target only. */
+  directed: boolean;
+  /** Aborted when the selection changes, the graph drops one of `ids`, or the view unmounts. */
+  signal: AbortSignal;
+}
+
+/**
+ * The app's answer, one entry per leg: the leg's nodes and edges, already merged into the graph the app passes the
+ * view (`mergeGraph`), or null where the ends are not connected at all.
+ */
+export interface FindPathAnswer {
+  legs: ({ nodes: { id: string }[]; edges: { source: string; target: string }[] } | null)[];
+}
+
+/**
+ * The edges a path runs along, by id: every edge between two consecutive nodes of it, parallel ones too, either way
+ * round unless `directed`. Self-loops are never on a path.
+ */
+export function pathEdges(edges: readonly { id: string; source: string; target: string }[], path: readonly string[], directed = false): string[] {
+  const step = (from: string, to: string) => `${from}\u0000${to}`;
+  const steps = new Set(path.slice(1).map((to, i) => step(path[i], to)));
+  const on = ({ source, target }: { source: string; target: string }) =>
+    source !== target && (steps.has(step(source, target)) || (!directed && steps.has(step(target, source))));
+  return edges.filter(on).map((edge) => edge.id);
+}
+
+/** `result` with the legs the database marked not connected at all (`none[i]` true) set so, and its status, hops and path after them. */
+export function withAnswer(result: PathResult, none: readonly boolean[]): PathResult {
+  if (!none.some(Boolean)) return result;
+  const legs = result.legs.map((one, i): PathLeg => (none[i] ? { ...one, status: "not-connected", hops: null, path: [] } : one));
+  return { status: pathStatus(legs), hops: null, path: [], legs };
+}

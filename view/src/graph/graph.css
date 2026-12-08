@@ -499,7 +499,7 @@
   left: 12px;
   z-index: 1;
   display: grid;
-  grid-template-areas: "top" "note";
+  grid-template-areas: "top" "note" "ask";
   justify-items: center;
   row-gap: 6px;
   /* Only the floats take the pointer, not the stage between them */
@@ -549,6 +549,44 @@
 /* The app's note, then the view's own (a layout kosmeo refused) */
 .gu-graph-note > .gu-float + .gu-float {
   margin-top: 6px;
+}
+
+/* "Find in the database", under the path's note */
+.gu-graph-top > .gu-graph-path-ask {
+  position: static;
+  grid-area: ask;
+  padding: 2px;
+  pointer-events: auto;
+}
+
+/* The path's badges, each over its selected node; under the floats, which come later */
+.gu-graph-badges {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.gu-graph-badge {
+  position: absolute;
+  translate: -50% calc(-100% - 4px);
+  padding: 1px 6px;
+  border: 1px solid var(--gu-border-strong);
+  border-radius: var(--gu-radius-control);
+  background: var(--gu-surface);
+  color: var(--gu-foreground);
+  font: 500 11px/1.4 var(--gu-font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gu-graph-badge[data-below] {
+  translate: -50% 4px;
+}
+
+.gu-graph-badge[hidden],
+.gu-graph-badges[hidden] {
+  display: none;
 }
 
 /* The 2D | 2.5D | 3D switch in the graph's tools: the view switch's look, its indicator sliding to the choice */

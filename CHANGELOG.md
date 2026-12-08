@@ -8,18 +8,18 @@ Kit release: kosmeo ships kosmeo-view, React views of its layouts, as a second p
 
 ### Added
 
-- **kosmeo-view is published**: React views of kosmeo's layouts in 2D and 3D, on npm (`kosmeo-view`) and JSR (`@kosmeo/view`), needing `kosmeo` `~0.3.0`; its changes are in [view/CHANGELOG.md](view/CHANGELOG.md). Its versions follow kosmeo's minor; a kit patch is tagged `view-vX.Y.Z`.
+- **kosmeo-view is published**: React views of kosmeo's layouts in 2D, 2.5D and 3D, on npm (`kosmeo-view`) and JSR (`@kosmeo/view`), needing `kosmeo` `~0.3.0`; its changes are in [view/CHANGELOG.md](view/CHANGELOG.md). Its versions follow kosmeo's minor; a kit patch is tagged `view-vX.Y.Z`.
 - **kosmeo is on JSR**: `@kosmeo/kosmeo` carries the same WebAssembly entries as npm's `kosmeo`, inlined and as files; pages that refuse WebAssembly use npm's plain-JavaScript fallback.
 - **graphology graphs lay out directly**: `fromGraphology(graph)` from `kosmeo/graphology` gives the node count, edges and attribute arrays a run takes, and `assignPositions(graph, ids, positions)` writes the result back as `x` and `y`. Plain JavaScript with no dependency, so it works beside every entry.
 - **Cytoscape.js lays out with kosmeo**: `cytoscape.use(kosmeo)` from `kosmeo/cytoscape`, then `cy.layout({ name: "kosmeo", preset })`. Nodes keep their bounding boxes clear, and Cytoscape's own `fit`, `animate` and `padding` work as in its built-in layouts.
 - **React Flow lays out with kosmeo**: `layoutReactFlow(nodes, edges, { preset })` from `kosmeo/reactflow` returns the nodes with their top-left `position` set, keeping their measured rectangles clear. No dependency and no React.
 - **The WebAssembly entries say which build they are**: `backend()` on `kosmeo/wasm`, `kosmeo/asset` and their per-engine forms returns `"wasm"` once `init()` has resolved and `null` before, as the main entry's does.
-- **Results report the work an energy move does**: `Chosen::crossing_work` in Rust, `chosen.crossingWork` in JavaScript and `chosen["crossing_work"]` in Python give the crossing candidates a move of an energy preset in 2D gathers on average, counted at create, which the run's cap is decided on.
+- **Results report the work an energy move does**: `Chosen::crossing_work` in Rust, `chosen.crossingWork` in JavaScript and `chosen["crossing_work"]` in Python give the crossing candidates a move of an energy preset in 2D gathers on average, counted at create on runs under `budget: "auto"`, which the run's cap is decided on.
 - **A gallery of 24 layouts on public datasets**: the README and [kosmeo.dev/gallery](https://kosmeo.dev/gallery/) show each preset in 2D, 2.5D or 3D on a graph it suits, with the options that drew it. The datasets' sources, licences and citations are on [kosmeo.dev/credits](https://kosmeo.dev/credits/).
 
 ### Changed
 
-- **Dense energy runs stop earlier**: under `budget: "auto"`, `kosmeo`, `focus`, `grouped` and `springs` in 2D shorten their schedule when a move gathers more than 1.5 times the crossing candidates of a 999-node random graph, to the work of a run on 999 nodes (699 for `springs`, 849 for `grouped`), and `chosen.budget.cut` reports it; on ams (249 nodes, 4,791 edges) `focus` runs 145,914 moves instead of 323,700, in 643 s instead of 1,629 s natively. Runs under that keep 0.2.1's positions, and a large enough number `budget` runs the old full schedule.
+- **Dense energy runs stop earlier**: under `budget: "auto"`, `kosmeo`, `focus`, `grouped` and `springs` in 2D shorten their schedule when a move gathers more than 1.5 times the crossing candidates of a 999-node random graph, to the larger of a 999-node run's work (699 nodes for `springs`, 849 for `grouped`) and a 999-node graph's work per move over the run's own schedule, and `chosen.budget.cut` reports it; on ams (249 nodes, 4,791 edges) `focus` runs 145,914 moves instead of 323,700, in 643 s instead of 1,629 s natively. Runs under that keep 0.2.1's positions, and a large enough number `budget` runs the old full schedule.
 - **Bundlers get the WebAssembly as a file**: under the `browser` condition each entry resolves to its asset form, with the plain-JavaScript fallback, so Vite, esbuild and webpack emit the module instead of inlining it. The quickstart says what each bundler needs.
 
 ### Fixed

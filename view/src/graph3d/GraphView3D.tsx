@@ -232,19 +232,23 @@ function Canvas3D({
     // Without ResizeObserver there is no telling when a hidden stage shows: start at once
     if (typeof ResizeObserver !== "function" || (stage.clientWidth > 0 && stage.clientHeight > 0)) return setSized(true);
     // A collapsed tab or a hidden page waits in silence; a stage that is shown, as wide as its container and 0 high is
-    // an app's container without a height
-    if (stage.checkVisibility?.() && stage.clientWidth > 0 && stage.clientHeight === 0) {
+    // an app's container without a height. Checked on mount and again when a hidden view shows. Without
+    // checkVisibility, a stage under `display: none` has no client rects
+    const checkFlat = () => {
+      const shown = stage.checkVisibility?.() ?? stage.getClientRects().length > 0;
+      if (!shown || stage.clientWidth === 0 || stage.clientHeight > 0) return;
       setFlat(true);
       if (!warnedFlat.current) {
         warnedFlat.current = true;
         console.warn("kosmeo-view: the 3D graph view has no height, so it waits: give its container a height");
       }
-    }
+    };
+    checkFlat();
     const watch = new ResizeObserver(() => {
       if (stage.clientWidth > 0 && stage.clientHeight > 0) {
         setFlat(false);
         setSized(true);
-      }
+      } else checkFlat();
     });
     watch.observe(stage);
     return () => watch.disconnect();

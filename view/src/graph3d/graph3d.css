@@ -32,6 +32,11 @@
   display: none;
 }
 
+/* Out of the tab order and the accessibility tree while 0 high; it keeps its layout box, so the size watch still runs */
+.gu-graph3d[data-flat] > .gu-graph3d-stage {
+  visibility: hidden;
+}
+
 .gu-graph3d[data-flat] > .gu-state-note {
   bottom: auto;
   height: auto;
@@ -73,6 +78,8 @@
 .gu-graph3d-labels span[data-selected] {
   max-width: calc(100% - 8px);
   white-space: normal;
+  /* A long identifier with no break in it wraps too */
+  overflow-wrap: anywhere;
   line-height: 1.3;
 }
 

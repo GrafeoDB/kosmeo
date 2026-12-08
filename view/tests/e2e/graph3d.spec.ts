@@ -466,6 +466,10 @@ test("a 3D view whose container has no height says so, once, and floats nothing 
   await page.goto("/?part=graph3d&flat=1");
   await expect(page.locator(".gu-graph3d > .gu-state-note")).toHaveText(VIEW_NOTES.noSize);
   await expect(page.locator(".gu-graph3d")).toHaveAttribute("data-flat", "true");
+  // Everything but the note is hidden: the floats (Fly, Fit, the tools, the captions) and the stage, out of the tab order
+  const rest = page.locator(".gu-graph3d > :not(.gu-state-note)");
+  expect(await rest.count()).toBeGreaterThan(1);
+  for (const part of await rest.all()) await expect(part).toBeHidden();
   await expect(page.getByRole("button", { name: "Fit" })).toBeHidden();
   expect(warnings).toHaveLength(1);
 });

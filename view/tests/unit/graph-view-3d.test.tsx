@@ -95,4 +95,56 @@ describe("GraphView3D", () => {
       quiet.mockRestore();
     }
   });
+
+  it.each([
+    ["with checkVisibility", true],
+    ["without checkVisibility, by its client rects", false],
+  ])("says so too when a hidden view shows later with no height (%s)", async (_name, native) => {
+    const observers: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(report: () => void) {
+          observers.push(report);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    // Mounted in a hidden tab: not shown and 0 wide, until the test shows it, still 0 high
+    const state = { shown: false, width: 0 };
+    const stage = (el: Element) => el.classList.contains("gu-graph3d-stage");
+    if (native) Object.defineProperty(HTMLElement.prototype, "checkVisibility", { configurable: true, value: () => state.shown });
+    Object.defineProperty(HTMLElement.prototype, "getClientRects", {
+      configurable: true,
+      value() {
+        return state.shown ? [{}] : [];
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return stage(this) ? state.width : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 0 });
+    try {
+      view({ ...graphResult });
+      await act(async () => {});
+      expect(screen.queryByText(VIEW_NOTES.noSize)).toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+      Object.assign(state, { shown: true, width: 800 });
+      act(() => observers.forEach((report) => report()));
+      expect(await screen.findByText(VIEW_NOTES.noSize)).toBeInTheDocument();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const key of ["checkVisibility", "getClientRects", "clientWidth", "clientHeight"])
+        delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+      vi.unstubAllGlobals();
+      warn.mockRestore();
+      quiet.mockRestore();
+    }
+  });
 });

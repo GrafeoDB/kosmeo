@@ -27,6 +27,11 @@
   overflow: visible;
 }
 
+/* Its floats too: on a stage 0 high they would land on whatever is above it */
+.gu-graph3d[data-flat] > :not(.gu-state-note, .gu-graph3d-stage) {
+  display: none;
+}
+
 .gu-graph3d[data-flat] > .gu-state-note {
   bottom: auto;
   height: auto;

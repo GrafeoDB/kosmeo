@@ -1,0 +1,10 @@
+{
+  "name": "ams-focus-3d",
+  "about": "focus (orbit) · 3D · Flights from Amsterdam",
+  "preset": "focus",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 47,
+    "seed": 7
+  }
+}

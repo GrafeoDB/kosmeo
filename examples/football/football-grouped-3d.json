@@ -1,0 +1,9 @@
+{
+  "name": "football-grouped-3d",
+  "about": "grouped (islands) · 3D · College football 1990",
+  "preset": "grouped",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

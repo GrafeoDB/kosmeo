@@ -1,0 +1,10 @@
+{
+  "name": "victoria-tree",
+  "about": "tree · 2D · Queen Victoria's descendants",
+  "preset": "tree",
+  "options": {
+    "subtreeRows": "auto",
+    "mainNode": 0,
+    "seed": 7
+  }
+}

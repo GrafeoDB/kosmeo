@@ -1,0 +1,10 @@
+{
+  "name": "primates-tree",
+  "about": "tree · 2D · Primates, to genus",
+  "preset": "tree",
+  "options": {
+    "subtreeRows": "auto",
+    "mainNode": 0,
+    "seed": 7
+  }
+}

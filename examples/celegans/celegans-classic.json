@@ -1,0 +1,8 @@
+{
+  "name": "celegans-classic",
+  "about": "classic · 2D · C. elegans nervous system",
+  "preset": "classic",
+  "options": {
+    "seed": 7
+  }
+}

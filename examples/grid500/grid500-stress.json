@@ -1,0 +1,8 @@
+{
+  "name": "grid500-stress",
+  "about": "stress · 2D · Synthetic power grid, 500 buses",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

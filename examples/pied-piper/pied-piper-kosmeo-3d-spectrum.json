@@ -1,0 +1,10 @@
+{
+  "name": "pied-piper-kosmeo-3d-spectrum",
+  "about": "kosmeo · 3D · Pied Piper, the full story",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  },
+  "spectrum": "hops"
+}

@@ -1,0 +1,863 @@
+// The three.js scene of the 3D view. GraphView3D loads this module on demand, like the 2D view loads Sigma: three.js
+// and the layout worker load only with the 3D view, and a browser without WebGL fails in createScene3D, where the
+// view catches it.
+import {
+  AmbientLight,
+  BackSide,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DirectionalLight,
+  Fog,
+  InstancedMesh,
+  LineBasicMaterial,
+  LineDashedMaterial,
+  LineSegments,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshPhongMaterial,
+  PerspectiveCamera,
+  Raycaster,
+  Scene,
+  SphereGeometry,
+  Spherical,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import type { Palette } from "../theme/types.js";
+import { ZOOM_DURATION } from "../graph/motion.js";
+import { mixOver } from "../colour/mix.js";
+import {
+  autoAlpha,
+  chosen,
+  growCap,
+  hideOnMove,
+  inkOf,
+  median,
+  overlapScale,
+  SCALE_3D_MAX,
+  SPACING_SHARE,
+  spacingOf,
+  type DensityLook,
+  type Drawing,
+} from "../graph/density.js";
+import { DIM, EDGE_TINT } from "../graph/model.js";
+import { applyInk } from "./ink.js";
+import { autoLinkDistance, fitDistance, SPHERE_RADIUS, toPositions, type LayoutNode, type Point3 } from "./space.js";
+import { startKosmeo3d } from "./kosmeo3d.js";
+import type { EngineFailure, EngineRequest, LayoutStopped } from "../graph/engine-run.js";
+import type { LayerData } from "../graph/layers.js";
+import { LAYOUT_CAP_MS } from "../graph/layout.js";
+import { isTap, PICK_RADIUS, pickNearest, type ScreenPoint } from "./pick.js";
+import { flyStep, look, NOTCH_SECONDS, STEP_MAX_SECONDS, type FlyKeys } from "./fly.js";
+
+/** A node as the scene draws it; GraphView3D reads these from the same graph model the 2D view paints. */
+export interface SceneNode {
+  id: string;
+  label: string;
+  /** The 2D view's radius in pixels (5 to 14). */
+  size: number;
+  /** The ring colour of its category. */
+  color: string;
+}
+
+/** A hide's lower layer: each node's and each given edge's opacity, 1 on the upper layer, and the derived relationships. */
+export interface Faint {
+  nodes: Float32Array;
+  /** In the order of the edges the scene was made with. */
+  edges: Float32Array;
+  /** kosmeo's [a, b, via] node index triples: a dashed relationship from a to b through the node via, behind. */
+  derived: Uint32Array;
+}
+
+/** A derived relationship's dash and gap, in link lengths. */
+const DASH = 0.12;
+
+export interface CameraState {
+  position: Point3;
+  target: Point3;
+  /** How far below the stage's middle the view's middle sits, as a share of the stage's height: the fit's room for floats. */
+  lowered: number;
+}
+
+export interface Scene3D {
+  /** Move the nodes, their edges and labels. Unknown ids are ignored; a node without a position stays where it is. */
+  setPositions(positions: Map<string, Point3>): void;
+  positions(): Map<string, Point3>;
+  /** A hide's lower layer, drawn faint (null: one layer); the selection draws its part of it whole. */
+  faint(layers: Faint | null): void;
+  /** New colours, captions and background in place: no position or camera changes. */
+  paint(nodes: SceneNode[], palette: Palette): void;
+  select(id: string | null): void;
+  show(options: { edges: boolean; labels: boolean }): void;
+  /** Frame every node; `ease` moves the camera there over a moment instead of at once. */
+  fit(ease: boolean): void;
+  /** Orbit around the target by these angles (radians). */
+  orbit(azimuth: number, polar: number): void;
+  /** Move closer (factor below 1) or further away. */
+  zoom(factor: number): void;
+  camera(): CameraState;
+  /** Whether the user moved the camera since the scene started (a drag, the wheel, the keyboard). */
+  moved(): boolean;
+  /**
+   * Fly mode: held keys move the camera, the mouse looks (with pointer lock from a click, or by dragging where there is
+   * none), the wheel moves forward and back. Off: orbit, as before. Clicks never select while the pointer is locked.
+   */
+  fly(on: boolean): void;
+  /** A fly key went down or up: forward, back, left, right, or fast (Shift). */
+  flyKey(key: keyof FlyKeys, down: boolean): void;
+  /** How the drawing adapts to the graph's density; "auto" for every field missing. */
+  density(look: DensityLook): void;
+  /** What the drawing chose for the graph's density. */
+  drawing(): Drawing;
+  dispose(): void;
+}
+
+/** The camera's vertical field of view, in degrees. */
+export const FOV = 50;
+/** Up to this many nodes get a caption; a larger cloud has none (they would cover it). */
+const LABELS_MAX = 300;
+/** The density is measured once the view has drawn nothing new for this long: never during a drag, an ease or a layout. */
+const INK_QUIET_MS = 200;
+/** The halo around the selected node, as a share of its radius. */
+const HALO = 1.45;
+
+/** The view's camera eases, damps and lays out in view unless reduced motion is asked for. */
+export function createScene3D(
+  stage: HTMLElement,
+  labelLayer: HTMLElement,
+  nodes: SceneNode[],
+  edges: [string, string][],
+  {
+    reducedMotion,
+    onPick,
+    given,
+    clearTop,
+  }: {
+    reducedMotion: boolean;
+    onPick(id: string | null): void;
+    given?: Map<string, Point3>;
+    /** The pixels at the stage's top under the app's floats (tools, note, view switch), which the fit keeps clear. */
+    clearTop?: () => number;
+  },
+): Scene3D {
+  // Throws without WebGL; nothing is added to the page before it
+  const renderer = new WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const canvas = renderer.domElement;
+  canvas.className = "gu-graph3d-canvas";
+  stage.append(canvas);
+
+  const scene = new Scene();
+  scene.background = new Color();
+  const camera = new PerspectiveCamera(FOV, 1, 0.1, 1000);
+  camera.position.set(0, 0, 100);
+  scene.add(new AmbientLight("white", 0.55));
+  const sun = new DirectionalLight("white", 0.9);
+  sun.position.set(5, 10, 7);
+  scene.add(sun);
+
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = !reducedMotion;
+  controls.dampingFactor = 0.08;
+  controls.zoomSpeed = 0.8;
+  let userMoved = false;
+  // OrbitControls starts on any press, a tap too: only a camera change while pressed is the user moving it. During an
+  // ease the changes are the ease's own, so there only a drag or the wheel (takeCamera) counts, and a tap leaves it
+  let pressed = false;
+  controls.addEventListener("start", () => {
+    pressed = true;
+  });
+  controls.addEventListener("change", () => {
+    if (pressed && !easing) userMoved = true;
+  });
+  const takeCamera = () => {
+    easing = null;
+    userMoved = true;
+  };
+  controls.addEventListener("end", () => {
+    pressed = false;
+  });
+
+  const index = new Map(nodes.map((n, i) => [n.id, i]));
+  const pos = new Float64Array(nodes.length * 3);
+  // The scale of a sphere: the layout's link length, or the typical spacing of the given positions
+  const unit = given ? spreadOf(given) / Math.cbrt(Math.max(nodes.length, 1)) || 1 : autoLinkDistance(nodes.length);
+  // The density's factor (density.ts): larger nodes where the layout spreads them past the link length
+  let nodeScale = 1;
+  const baseRadiusOf = (i: number) => unit * SPHERE_RADIUS * (nodes[i].size / 8);
+  const radiusOf = (i: number) => baseRadiusOf(i) * nodeScale;
+
+  // The background the ink nodes fill towards: one uniform for the node material, set again on a theme change
+  const inkBackground = { value: new Color() };
+  const sphere = new SphereGeometry(1, 24, 16);
+  const nodeMaterial = new MeshPhongMaterial({ color: "white" });
+  applyInk(nodeMaterial, inkBackground);
+  const mesh = new InstancedMesh(sphere, nodeMaterial, Math.max(nodes.length, 1));
+  mesh.count = nodes.length;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+
+  // The drawn edges, as indices into `edges` (no loops, no unknown ends), and as node index pairs
+  const kept = edges.flatMap(([s, t], j) => (s !== t && index.has(s) && index.has(t) ? [j] : []));
+  const edgeIds = kept.map((j) => [index.get(edges[j][0])!, index.get(edges[j][1])!]);
+  const edgeGeometry = new BufferGeometry();
+  const edgePositions = new BufferAttribute(new Float32Array(edgeIds.length * 6), 3);
+  edgeGeometry.setAttribute("position", edgePositions);
+  // Each end's colour: the edge grey, a category's tint, or either dimmed outside the selection
+  const edgeColors = new BufferAttribute(new Float32Array(edgeIds.length * 6), 3);
+  edgeGeometry.setAttribute("color", edgeColors);
+  // Faded by the density's alpha: drawn after the opaque nodes and writing no depth, so a faint edge never cuts a node
+  const edgeMaterial = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+  const lines = new LineSegments(edgeGeometry, edgeMaterial);
+  lines.frustumCulled = false;
+  scene.add(lines);
+  // A hide's derived relationships, the paths through the nodes behind: dashed, under the edges' alpha, and shown and
+  // hidden with them (a child of theirs)
+  const derivedGeometry = new BufferGeometry();
+  const derivedMaterial = new LineDashedMaterial({ vertexColors: true, transparent: true, depthWrite: false, dashSize: unit * DASH, gapSize: unit * DASH });
+  const derivedLines = new LineSegments(derivedGeometry, derivedMaterial);
+  derivedLines.frustumCulled = false;
+  lines.add(derivedLines);
+  let derivedIds: [number, number][] = [];
+  // The selection's own edges, whole whatever the alpha
+  const litGeometry = new BufferGeometry();
+  const litMaterial = new LineBasicMaterial({ vertexColors: true });
+  const litLines = new LineSegments(litGeometry, litMaterial);
+  litLines.frustumCulled = false;
+  scene.add(litLines);
+  // Each node's neighbours, for the selection's dimming
+  const neighbours = nodes.map(() => [] as number[]);
+  const incident = nodes.map(() => [] as number[]);
+  edgeIds.forEach(([a, b], k) => {
+    neighbours[a].push(b);
+    neighbours[b].push(a);
+    incident[a].push(k);
+    incident[b].push(k);
+  });
+
+  const haloMaterial = new MeshBasicMaterial({ side: BackSide });
+  const halo = new Mesh(sphere, haloMaterial);
+  halo.visible = false;
+  scene.add(halo);
+  let selected: number | null = null;
+  // The lower layer of a hide: each node's and edge's opacity, 1 on the upper layer
+  let lower: Faint | null = null;
+
+  // Captions: HTML over the canvas, placed each frame, so they use the interface's mono face
+  const labels = nodes.length <= LABELS_MAX ? nodes.map(() => labelLayer.appendChild(document.createElement("span"))) : [];
+
+  let dirty = true;
+  const matrix = new Matrix4();
+  // The density: the look asked for, the palette's colours it mixes, what it chose and when it last measured
+  let asked: DensityLook = {};
+  // The palette's, from the first paint
+  let colours = { edge: "gray", background: "black", highlight: "white" };
+  let drawn: Drawing = { edgeAlpha: 1, edgeTint: false, nodeScale: 1, edgesOnMove: "shown", depthCue: false, coverage: 0, medianEdge: 0, spacing: 0 };
+  let inkDue = true;
+  // The spheres' size is measured at the fitted view: on a new layout and on Fit, not after an orbit (which would read
+  // as jitter). A zoom leaves it: a sphere's radius and its spacing on screen both scale with the distance
+  let sizeDue = true;
+  // When the view last drew
+  let drewAt = 0;
+  let showEdges = true;
+  const fog = new Fog("black", 1, 2);
+  // Fly mode: the keys held, the graph's size (the speed's scale) and the last frame's time
+  let flying = false;
+  const keys: FlyKeys = { forward: false, back: false, left: false, right: false, fast: false };
+  let extent = unit;
+  let lastFrame = 0;
+
+  function place(): void {
+    for (let i = 0; i < nodes.length; i++) {
+      const r = radiusOf(i);
+      matrix.makeScale(r, r, r).setPosition(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+      mesh.setMatrixAt(i, matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    extent = Math.max(2 * (mesh.boundingSphere?.radius ?? 0), unit);
+    edgeIds.forEach(([a, b], k) => {
+      edgePositions.setXYZ(k * 2, pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]);
+      edgePositions.setXYZ(k * 2 + 1, pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]);
+    });
+    edgePositions.needsUpdate = true;
+    placeDerived();
+    placeHalo();
+    placeLit();
+    dirty = true;
+  }
+
+  /** The derived relationships between their ends, dashed along their length. */
+  function placeDerived(): void {
+    const at = new Float32Array(derivedIds.length * 6);
+    derivedIds.forEach(([a, b], k) => at.set([pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]], k * 6));
+    derivedGeometry.setAttribute("position", new BufferAttribute(at, 3));
+    derivedLines.computeLineDistances();
+  }
+
+  /** The selection's edges, whole and in the highlight colour, over the faded ones. */
+  function placeLit(): void {
+    const ks = selected === null ? [] : incident[selected];
+    const at = new Float32Array(ks.length * 6);
+    ks.forEach((k, j) => {
+      const [a, b] = edgeIds[k];
+      at.set([pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]], j * 6);
+    });
+    litGeometry.setAttribute("position", new BufferAttribute(at, 3));
+    const lit = new Color(colours.highlight);
+    litGeometry.setAttribute(
+      "color",
+      new BufferAttribute(
+        Float32Array.from({ length: ks.length * 6 }, (_, i) => [lit.r, lit.g, lit.b][i % 3]),
+        3,
+      ),
+    );
+  }
+
+  // Mixed colours, a handful per paint
+  const mixes = new Map<string, string>();
+  const mix = (colour: string, over: string, share: number) => {
+    const key = `${colour} ${over} ${share}`;
+    let out = mixes.get(key);
+    if (out === undefined) mixes.set(key, (out = mixOver(colour, over, share)));
+    return out;
+  };
+  const tmp = new Color();
+  /** Whether edges are tinted: asked for, or "auto" with nodes of 2 colours or more. */
+  const tints = () => asked.edgeTint !== "off" && nodes.some((n) => n.color !== nodes[0].color);
+  /**
+   * The nodes' and edges' colours: an edge inside one colour takes it, half into the grey (the tint); outside the
+   * selection and its neighbours everything dims to DIM over the background, as in 2D.
+   */
+  function colour(): void {
+    const lit = selected === null ? null : new Set([selected, ...neighbours[selected]]);
+    const tinted = tints();
+    // The selection and its neighbours draw whole, a lower layer's too; the rest dims, a lower layer at least to its opacity
+    const shade = (colour: string, whole: boolean, opacity = 1) => {
+      const alpha = whole ? 1 : Math.min(lit ? DIM : 1, opacity);
+      return alpha < 1 ? mix(colour, colours.background, alpha) : colour;
+    };
+    nodes.forEach((n, i) => mesh.setColorAt(i, tmp.set(shade(n.color, lit?.has(i) ?? false, lower?.nodes[i]))));
+    // A caption behind is as faint as its node, unless the selection raises it
+    labels.forEach((span, i) => (span.style.opacity = lower && lower.nodes[i] < 1 && !lit?.has(i) ? String(lower.nodes[i]) : ""));
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    edgeIds.forEach(([a, b], k) => {
+      const base = tinted && nodes[a].color === nodes[b].color ? mix(nodes[a].color, colours.edge, EDGE_TINT) : colours.edge;
+      tmp.set(shade(base, a === selected || b === selected, lower?.edges[kept[k]]));
+      edgeColors.setXYZ(k * 2, tmp.r, tmp.g, tmp.b);
+      edgeColors.setXYZ(k * 2 + 1, tmp.r, tmp.g, tmp.b);
+    });
+    edgeColors.needsUpdate = true;
+    const derived = new Float32Array(derivedIds.length * 6);
+    derivedIds.forEach(([a, b], k) => {
+      tmp.set(shade(colours.edge, a === selected || b === selected));
+      derived.set([tmp.r, tmp.g, tmp.b, tmp.r, tmp.g, tmp.b], k * 6);
+    });
+    derivedGeometry.setAttribute("color", new BufferAttribute(derived, 3));
+    placeLit();
+    drawn = { ...drawn, edgeTint: tinted };
+    dirty = true;
+  }
+
+  /**
+   * Measure the density and apply what it chose: the edges' alpha from their ink on screen, the nodes' size from the
+   * edges' length in the layout. Changes draw again; nothing changed draws nothing.
+   */
+  function ink(): void {
+    inkDue = false;
+    if (nodes.length === 0) return;
+    const screen = projected();
+    let { nodeScale: scale, spacing, sphereRadius, growCap: cap } = drawn;
+    if (sizeDue) {
+      sizeDue = false;
+      // The drawn spheres on screen at scale 1: the factor keeps most of them from covering a neighbour (overlapScale),
+      // and grows them only up to a readable size (growCap)
+      const toPixels = canvas.clientHeight / (2 * Math.tan((FOV * Math.PI) / 360));
+      const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+      const discs: number[] = [];
+      const at: number[] = [];
+      screen.forEach((p, i) => {
+        if (Math.abs(p.depth) >= 1 || p.x < 0 || p.y < 0 || p.x > width || p.y > height) return;
+        const r = (baseRadiusOf(i) / Math.max(camera.position.distanceTo(v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])), 1e-6)) * toPixels;
+        discs.push(p.x, p.y, r);
+        at.push(p.x, p.y);
+      });
+      sphereRadius = median(discs.filter((_, k) => k % 3 === 2));
+      const most = growCap(sphereRadius);
+      cap = most;
+      spacing = spacingOf(Float64Array.from(at), (2 * sphereRadius * SCALE_3D_MAX) / SPACING_SHARE);
+      scale = chosen(asked.nodeScale, () => overlapScale(Float64Array.from(discs), most));
+    }
+    const segments = new Float64Array(edgeIds.length * 4);
+    let k = 0;
+    for (const [a, b] of edgeIds) {
+      const p = screen[a];
+      const q = screen[b];
+      if (Math.abs(p.depth) >= 1 || Math.abs(q.depth) >= 1) continue;
+      segments.set([p.x, p.y, q.x, q.y], k);
+      k += 4;
+    }
+    const { coverage, medianEdge } = inkOf(segments.subarray(0, k), canvas.clientWidth, canvas.clientHeight);
+    const edgeAlpha = chosen(asked.edgeAlpha, () => autoAlpha(coverage));
+    const hide = hideOnMove(asked.edgesOnMove, edgeIds.length);
+    drawn = { ...drawn, edgeAlpha, nodeScale: scale, edgesOnMove: hide ? "hidden" : "shown", coverage, medianEdge, spacing, sphereRadius, growCap: cap };
+    if (edgeMaterial.opacity !== edgeAlpha) {
+      edgeMaterial.opacity = derivedMaterial.opacity = edgeAlpha;
+      dirty = true;
+    }
+    if (scale !== nodeScale) {
+      nodeScale = scale;
+      place();
+    }
+  }
+
+  function placeHalo(): void {
+    halo.visible = selected !== null;
+    if (selected === null) return;
+    const r = radiusOf(selected) * HALO;
+    halo.position.set(pos[selected * 3], pos[selected * 3 + 1], pos[selected * 3 + 2]);
+    halo.scale.set(r, r, r);
+  }
+
+  const v = new Vector3();
+  /** Each node's centre in canvas pixels, and its depth in normalised device coordinates (in view between -1 and 1). */
+  function projected(): (ScreenPoint & { depth: number })[] {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    return nodes.map((n, i) => {
+      v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]).project(camera);
+      return { id: n.id, x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h, depth: v.z };
+    });
+  }
+
+  // Caption widths, measured once per text, and again once the mono face has loaded
+  let widths: number[] = [];
+  void document.fonts?.ready.then(() => {
+    widths = [];
+    dirty = true;
+  });
+  /**
+   * Captions right of their node, nearest node first; one that would cross a nearer caption or a nearer node is
+   * left out for this frame, so the near side of the cloud reads cleanly.
+   */
+  function placeLabels(): void {
+    if (labels.length === 0 || labelLayer.hidden) return;
+    const toPixels = canvas.clientHeight / (2 * Math.tan((FOV * Math.PI) / 360));
+    const points = projected().map((p, i) => {
+      const distance = camera.position.distanceTo(v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+      return { ...p, i, r: (radiusOf(i) / Math.max(distance, 1e-6)) * toPixels };
+    });
+    const inView = points.filter((p) => p.depth > -1 && p.depth < 1).sort((a, b) => a.depth - b.depth);
+    const taken: [number, number, number, number][] = [];
+    for (const span of labels) span.style.visibility = "hidden";
+    inView.forEach((p, k) => {
+      const span = labels[p.i];
+      widths[p.i] ||= span.offsetWidth;
+      const box: [number, number, number, number] = [p.x + p.r + 4, p.y - 7, p.x + p.r + 4 + widths[p.i], p.y + 7];
+      const crosses = (b: number[]) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3];
+      if (taken.some(crosses)) return;
+      // A nearer node in front of the caption
+      if (inView.slice(0, k).some((q) => crosses([q.x - q.r, q.y - q.r, q.x + q.r, q.y + q.r]))) return;
+      taken.push(box);
+      span.style.visibility = "";
+      span.style.transform = `translate(${box[0].toFixed(1)}px, ${p.y.toFixed(1)}px) translateY(-50%)`;
+    });
+  }
+
+  let easing: { from: Vector3; fromTarget: Vector3; to: Vector3; toTarget: Vector3; start: number } | null = null;
+  let frame = 0;
+  const loop = (now: number) => {
+    frame = requestAnimationFrame(loop);
+    const seconds = lastFrame ? Math.min((now - lastFrame) / 1000, STEP_MAX_SECONDS) : 0;
+    lastFrame = now;
+    if (flying && (keys.forward || keys.back || keys.left || keys.right)) travel(flyStep(offset(), keys, seconds, extent));
+    if (easing) {
+      const t = Math.min(1, (now - easing.start) / ZOOM_DURATION);
+      const k = 1 - (1 - t) ** 3;
+      camera.position.lerpVectors(easing.from, easing.to, k);
+      controls.target.lerpVectors(easing.fromTarget, easing.toTarget, k);
+      if (t === 1) easing = null;
+      dirty = true;
+    }
+    const turning = controls.update();
+    if (turning) dirty = true;
+    // Above the threshold the edges hide while the camera moves (a drag, its damping, an ease, a flight)
+    const moving = pressed || turning || easing !== null || (flying && (keys.forward || keys.back || keys.left || keys.right));
+    const edgesNow = showEdges && !(drawn.edgesOnMove === "hidden" && moving);
+    if (lines.visible !== edgesNow) {
+      lines.visible = edgesNow;
+      dirty = true;
+    }
+    if (inkDue && now - drewAt >= INK_QUIET_MS) ink();
+    if (!dirty) return;
+    dirty = false;
+    inkDue = true;
+    drewAt = now;
+    // The fog runs from the near side of the graph to 3 radii past its far side, wherever the camera is
+    const sphere = mesh.boundingSphere;
+    if (scene.fog && sphere) {
+      const d = camera.position.distanceTo(sphere.center);
+      fog.near = Math.max(0, d - sphere.radius);
+      fog.far = d + 3 * sphere.radius;
+    }
+    renderer.render(scene, camera);
+    placeLabels();
+  };
+
+  // How far below the stage's middle the fit put the graph's middle, as a share of the stage's height
+  let lowered = 0;
+  /** Updates the projection, with the frame's middle `lowered` down the stage. */
+  function aim(): void {
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    if (lowered > 0 && w > 0 && h > 0) camera.setViewOffset(w, h, 0, -lowered * h, w, h);
+    else camera.clearViewOffset();
+  }
+
+  function resize(): void {
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    // A hidden stage has no size: keep the last one
+    if (w === 0 || h === 0) return;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    aim();
+    dirty = true;
+  }
+  resize();
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(resize) : null;
+  observer?.observe(stage);
+
+  // A tap (not an orbit drag) picks the node under it, or the nearest within a finger's reach; elsewhere clears
+  let down: { x: number; y: number } | null = null;
+  const raycaster = new Raycaster();
+  // A press in fly mode with a mouse takes pointer lock and never selects; with the lock held, clicks do nothing
+  let lookPress = false;
+  const locked = () => document.pointerLockElement === canvas;
+  const onDown = (e: PointerEvent) => {
+    down = { x: e.clientX, y: e.clientY };
+    lookPress = flying && (locked() || (e.pointerType === "mouse" && typeof canvas.requestPointerLock === "function"));
+    if (lookPress && !locked()) {
+      // Refused (an iframe without allow-pointer-lock, say): dragging looks instead
+      Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+    }
+  };
+  const onMove = (e: PointerEvent) => {
+    if (flying && (locked() || down)) {
+      const turned = look(offset(), e.movementX, e.movementY);
+      controls.target.copy(camera.position).add(v.fromArray(turned));
+      takeCamera();
+      dirty = true;
+      return;
+    }
+    // A press that leaves a tap's reach is an orbit drag: it takes the camera from an ease
+    if (down && easing && !isTap(down, { x: e.clientX, y: e.clientY })) takeCamera();
+  };
+  const onWheel = (e: WheelEvent) => {
+    if (flying) {
+      // OrbitControls is off: the page must not scroll under the view
+      e.preventDefault();
+      if (e.deltaY !== 0)
+        travel(flyStep(offset(), { forward: e.deltaY < 0, back: e.deltaY > 0, left: false, right: false, fast: e.shiftKey }, NOTCH_SECONDS, extent));
+      return;
+    }
+    if (easing) takeCamera();
+  };
+  const onUp = (e: PointerEvent) => {
+    const from = down;
+    down = null;
+    if (!from || lookPress || !isTap(from, { x: e.clientX, y: e.clientY })) return;
+    const box = canvas.getBoundingClientRect();
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    raycaster.setFromCamera(new Vector2((x / box.width) * 2 - 1, -(y / box.height) * 2 + 1), camera);
+    const hit = raycaster.intersectObject(mesh)[0];
+    const reach = e.pointerType === "mouse" ? PICK_RADIUS.mouse : PICK_RADIUS.touch;
+    const visible = projected().filter((p) => p.depth > -1 && p.depth < 1);
+    onPick(hit?.instanceId !== undefined ? nodes[hit.instanceId].id : pickNearest(visible, x, y, reach));
+  };
+  canvas.addEventListener("pointerdown", onDown);
+  canvas.addEventListener("pointermove", onMove);
+  canvas.addEventListener("pointerup", onUp);
+  canvas.addEventListener("wheel", onWheel, { passive: false });
+
+  /** The target minus the camera: the view direction, as long as the orbit's radius. */
+  function offset(): Point3 {
+    return [controls.target.x - camera.position.x, controls.target.y - camera.position.y, controls.target.z - camera.position.z];
+  }
+  /** Carry the camera and its target by `step`. */
+  function travel(step: Point3): void {
+    if (step[0] === 0 && step[1] === 0 && step[2] === 0) return;
+    v.fromArray(step);
+    camera.position.add(v);
+    controls.target.add(v);
+    takeCamera();
+    dirty = true;
+  }
+
+  function cameraTo(position: Vector3, target: Vector3, ease: boolean): void {
+    if (ease && !reducedMotion) {
+      easing = { from: camera.position.clone(), fromTarget: controls.target.clone(), to: position, toTarget: target, start: performance.now() };
+    } else {
+      easing = null;
+      camera.position.copy(position);
+      controls.target.copy(target);
+    }
+    dirty = true;
+  }
+
+  const spherical = new Spherical();
+  frame = requestAnimationFrame(loop);
+  return {
+    setPositions(positions) {
+      for (const [id, p] of positions) {
+        const i = index.get(id);
+        if (i !== undefined) pos.set(p, i * 3);
+      }
+      sizeDue = true;
+      place();
+    },
+    faint(layers) {
+      lower = layers;
+      // One dashed line per pair of ends, whichever node behind it runs through
+      const pairs = new Map<string, [number, number]>();
+      const d = layers?.derived ?? [];
+      for (let k = 0; k + 2 < d.length; k += 3)
+        if (d[k] !== d[k + 1] && d[k] < nodes.length && d[k + 1] < nodes.length) pairs.set(`${d[k]}>${d[k + 1]}`, [d[k], d[k + 1]]);
+      derivedIds = [...pairs.values()];
+      placeDerived();
+      colour();
+      dirty = true;
+    },
+    positions: () => toPositions(nodes, pos),
+    paint(painted, palette) {
+      (scene.background as Color).set(palette.background);
+      inkBackground.value.set(palette.background);
+      fog.color.set(palette.background);
+      for (const n of painted) {
+        const i = index.get(n.id);
+        if (i === undefined) continue;
+        nodes[i] = n;
+        if (labels[i]) labels[i].textContent = n.label;
+      }
+      widths = [];
+      colours = { edge: palette.edge, background: palette.background, highlight: palette.highlight };
+      mixes.clear();
+      colour();
+      haloMaterial.color.set(palette.selection);
+      labelLayer.style.color = palette.label;
+      // Sizes follow the label styles
+      place();
+    },
+    select(id) {
+      selected = id === null ? null : (index.get(id) ?? null);
+      placeHalo();
+      colour();
+    },
+    show({ edges, labels: showLabels }) {
+      showEdges = edges;
+      lines.visible = edges;
+      litLines.visible = edges;
+      labelLayer.hidden = !showLabels;
+      dirty = true;
+    },
+    fit(ease) {
+      if (nodes.length === 0) return;
+      sizeDue = true;
+      const min = new Vector3(Infinity, Infinity, Infinity);
+      const max = new Vector3(-Infinity, -Infinity, -Infinity);
+      const points = nodes.map((_, i) => ({ x: pos[i * 3], y: pos[i * 3 + 1], z: pos[i * 3 + 2] }));
+      for (const p of points) {
+        min.min(v.set(p.x, p.y, p.z));
+        max.max(v);
+      }
+      const centre = min.clone().add(max).multiplyScalar(0.5);
+      // The margin leaves the density's scale out, so Fit frames as the first fit did, before the density measured
+      const largest = nodes.reduce((r, _, i) => Math.max(r, baseRadiusOf(i)), 0);
+      // The graph stays clear of the floats at the top: framed in the height below them, with its middle lowered into
+      // that band. Floats over more than two thirds of the stage leave it the lowest third, under them
+      const height = stage.clientHeight;
+      const clear = height > 0 ? Math.max(0, clearTop?.() ?? 0) : 0;
+      const share = height > 0 ? Math.max(1 / 3, (height - clear) / height) : 1;
+      lowered = (1 - share) / 2;
+      const fov = (Math.atan(Math.tan((FOV * Math.PI) / 360) * share) * 360) / Math.PI;
+      const distance = Math.max(fitDistance(points, centre, fov, camera.aspect / share) + largest * 2, unit);
+      const direction = camera.position.clone().sub(controls.target);
+      if (direction.lengthSq() < 1e-12) direction.set(0.35, 0.3, 1);
+      direction.normalize();
+      camera.near = Math.max(distance / 1000, 1e-4);
+      camera.far = distance * 20;
+      aim();
+      controls.minDistance = unit * 0.2;
+      controls.maxDistance = distance * 8;
+      cameraTo(centre.clone().add(direction.multiplyScalar(distance)), centre, ease);
+    },
+    orbit(azimuth, polar) {
+      const offset = camera.position.clone().sub(controls.target);
+      spherical.setFromVector3(offset);
+      spherical.theta += azimuth;
+      spherical.phi = Math.min(Math.PI - 0.01, Math.max(0.01, spherical.phi + polar));
+      camera.position.copy(controls.target).add(offset.setFromSpherical(spherical));
+      camera.lookAt(controls.target);
+      takeCamera();
+      dirty = true;
+    },
+    zoom(factor) {
+      const offset = camera.position.clone().sub(controls.target);
+      const length = Math.min(controls.maxDistance, Math.max(controls.minDistance, offset.length() * factor));
+      camera.position.copy(controls.target).add(offset.setLength(length));
+      takeCamera();
+      dirty = true;
+    },
+    camera: () => ({ position: camera.position.toArray(), target: controls.target.toArray(), lowered }),
+    moved: () => userMoved,
+    fly(on) {
+      flying = on;
+      controls.enabled = !on;
+      for (const key of Object.keys(keys) as (keyof FlyKeys)[]) keys[key] = false;
+      if (!on && locked()) document.exitPointerLock();
+    },
+    flyKey(key, isDown) {
+      keys[key] = isDown;
+    },
+    density(next) {
+      asked = next;
+      sizeDue = true;
+      const cue = (next.depthCue ?? "auto") === "auto";
+      if ((scene.fog !== null) !== cue) {
+        scene.fog = cue ? fog : null;
+        // Fog is compiled into each shader: build them again
+        for (const m of [nodeMaterial, edgeMaterial, litMaterial, haloMaterial]) m.needsUpdate = true;
+      }
+      drawn = { ...drawn, depthCue: cue };
+      colour();
+      ink();
+    },
+    drawing: () => ({ ...drawn }),
+    dispose() {
+      cancelAnimationFrame(frame);
+      if (locked()) document.exitPointerLock();
+      observer?.disconnect();
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("wheel", onWheel);
+      controls.dispose();
+      sphere.dispose();
+      edgeGeometry.dispose();
+      litGeometry.dispose();
+      derivedGeometry.dispose();
+      derivedMaterial.dispose();
+      mesh.dispose();
+      for (const m of [nodeMaterial, edgeMaterial, litMaterial, haloMaterial]) m.dispose();
+      renderer.dispose();
+      // Browsers keep only a handful of WebGL contexts: give this one back now, not when it is collected
+      renderer.forceContextLoss();
+      canvas.remove();
+      for (const span of labels) span.remove();
+    },
+  };
+}
+
+/** The largest distance of a point from the points' centre. */
+function spreadOf(positions: Map<string, Point3>): number {
+  const all = [...positions.values()];
+  const centre = [0, 1, 2].map((d) => all.reduce((s, p) => s + p[d], 0) / Math.max(all.length, 1));
+  return all.reduce((r, p) => Math.max(r, Math.hypot(p[0] - centre[0], p[1] - centre[1], p[2] - centre[2])), 0);
+}
+
+/**
+ * kosmeo's request for a 3D layout, in the view's units: its link length, and each node's sphere radius. Always
+ * 3 dimensions, so a 2D preset that has a 3D form (classic, tree, radial…) lays out in 3D too; one without is refused.
+ */
+function kosmeoRequest(nodes: LayoutNode[], edges: [string, string][], preset: string, capMs: number, progress: boolean, hide?: Hide3D): EngineRequest {
+  const unit = autoLinkDistance(nodes.length);
+  const index = new Map(nodes.map((node, i) => [node.id, i]));
+  // One index space for node and edge types, as the 2D view's
+  const types = hide ? [...new Set([...hide.nodeTypes, ...hide.edgeTypes])] : [];
+  const typeAt = new Map(types.map((t, i) => [t, i]));
+  return {
+    ...(hide
+      ? {
+          hide: hide.choice,
+          types,
+          nodeType: Uint32Array.from(hide.nodeTypes, (t) => typeAt.get(t)!),
+          edgeType: Uint32Array.from(hide.edgeTypes, (t) => typeAt.get(t)!),
+        }
+      : {}),
+    nodeCount: nodes.length,
+    edges: Uint32Array.from(edges.flatMap(([s, t]) => [index.get(s)!, index.get(t)!])),
+    preset,
+    seed: 1,
+    size: Float32Array.from(nodes, (node) => unit * SPHERE_RADIUS * ((node.size ?? 8) / 8)),
+    captions: null,
+    edgeLength: unit,
+    frame: null,
+    previous: null,
+    pinned: null,
+    anchor: null,
+    capMs,
+    progress,
+    progressMs: 0,
+    options: { dimensions: 3 },
+  };
+}
+
+/** A hide for kosmeo in 3D: the choice, each node's type (its category) and each edge's, in the order given. */
+export interface Hide3D {
+  choice: NonNullable<EngineRequest["hide"]>;
+  nodeTypes: string[];
+  edgeTypes: string[];
+}
+
+/** A running layout; stop() ends it and frees its worker. */
+export interface Layout3DRun {
+  stop(): void;
+}
+
+/** The 3D view's layout when none is given, and the one a refused layout falls back to, as in 2D. */
+export const DEFAULT_3D_LAYOUT = "classic";
+
+/**
+ * Lays the nodes out with kosmeo in its worker (on this thread where the page has none), calling `onPositions` as they
+ * move (unless `progress` is false: then once, with the final positions) and with `done` set on the last call, which
+ * says whether the time limit `capMs` ended it early (LAYOUT_CAP_MS by default; 0 or null: none) and, with `hide`,
+ * kosmeo's layers. A `preset` kosmeo refuses is said to `onRefused`, and classic lays the graph out instead; a refused
+ * classic is said to `onFailed`, and nothing is laid out.
+ */
+export function startLayout3d(
+  nodes: LayoutNode[],
+  edges: [string, string][],
+  {
+    progress,
+    capMs = LAYOUT_CAP_MS,
+    preset = DEFAULT_3D_LAYOUT,
+    hide,
+    onRefused,
+    onFailed,
+  }: {
+    progress: boolean;
+    capMs?: number | null;
+    preset?: string;
+    hide?: Hide3D;
+    onRefused?(failure: EngineFailure): void;
+    onFailed?(failure: EngineFailure): void;
+  },
+  onPositions: (positions: Map<string, Point3>, done: boolean, end?: { stopped: LayoutStopped | null; layers?: LayerData }) => void,
+): Layout3DRun {
+  let run: Layout3DRun = startKosmeo3d(
+    kosmeoRequest(nodes, edges, preset, capMs || Infinity, progress, hide),
+    (update) =>
+      onPositions(toPositions(nodes, update.positions), update.done, update.done ? { stopped: update.stopped ?? null, layers: update.layers } : undefined),
+    (failure) => {
+      if (preset === DEFAULT_3D_LAYOUT) return onFailed?.(failure);
+      onRefused?.(failure);
+      run = startLayout3d(nodes, edges, { progress, capMs, hide, onFailed }, onPositions);
+    },
+  );
+  return { stop: () => run.stop() };
+}

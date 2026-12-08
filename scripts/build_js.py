@@ -10,7 +10,8 @@ bundler target into <pkg>/js and turn the module into JavaScript with binaryen's
 - writes `js/index.js` (the WASM build's API: `init()` resolves at once), `wasm.js` (the WASM build, `kosmeo/wasm`),
   `asset/index.js` (the WASM build with its module as a file, `kosmeo/asset`) and the package's main entry `index.js`, which loads the WASM build and switches to the JS build when the page refuses
   WebAssembly. `js/index.js` and `wasm.js` hand out an `Options` that refuses a value of the wrong type, which the
-  generated setters would coerce (a string seed to 0, any string to `true`);
+  generated setters would coerce (a string seed to 0, any string to `true`). `wasm.js` and `asset/index.js` also give
+  the main entry's `backend()`, so JSR (whose `kosmeo` is the WASM build, without the JS fallback) has its whole API;
 - emits the runner (`crates/bindings/wasm/runner.ts`, written by hand) into the package as `runner.js`, and has each
   entry export `runLayout` bound to its own `Layout`.
 
@@ -354,9 +355,29 @@ def wasm_entry(path: Path, about: str, runner: str) -> None:
     path.write_text(
         f"""// {about}
 import {{ Layout as RawLayout, Options as Raw }} from "./kosmeo.js";
+import initGlue, {{ initSync as initGlueSync }} from "./kosmeo.js";
 import {{ runner }} from "{runner}";
 export * from "./kosmeo.js";
-export {{ default }} from "./kosmeo.js";
+let ready = false;
+
+/** Loads the engine (the glue's init); later calls resolve at once. */
+export default async function init(module_or_path) {{
+  const output = await initGlue(module_or_path);
+  ready = true;
+  return output;
+}}
+
+/** The glue's initSync, which backend() then reports as init()'s. */
+export function initSync(module) {{
+  const output = initGlueSync(module);
+  ready = true;
+  return output;
+}}
+
+/** Which build init() loaded: "wasm" once it has resolved; null before. As the main entry's, which can also say "js". */
+export function backend() {{
+  return ready ? "wasm" : null;
+}}
 """
         + GUARD
         + """export const Options = guarded(Raw);
@@ -370,6 +391,8 @@ export const runLayout = runner(() => Layout);
     path.with_name(path.stem + ".d.ts").write_text(
         """export * from "./kosmeo.js";
 export { default } from "./kosmeo.js";
+/** Which build init() loaded: "wasm" once it has resolved; null before. */
+export function backend(): "wasm" | "js" | null;
 """
         + ERROR_TYPES
         + RUNNER_TYPES,
@@ -391,7 +414,7 @@ wasm_entry(
     "// beside this file, or takes `{ module_or_path }` (a URL, a Response, or the bytes, as in Node).",
     "../runner.js",
 )
-(pkg / "index.js").write_text(
+MAIN = (
     """// The kosmeo entry. init() loads the WASM build; where the page refuses WebAssembly (a Content-Security-Policy
 // without 'wasm-unsafe-eval', or no WebAssembly at all) it loads the plain-JavaScript build of the same engine
 // instead, which gives the same bytes, about 1.8 times slower. The classes are bound once init() resolves.
@@ -432,9 +455,19 @@ export const runLayout = runner(() => {
   return Layout;
 });
 """
-    + IS_KOSMEO_ERROR,
-    encoding="utf-8",
+    + IS_KOSMEO_ERROR
 )
+(pkg / "index.js").write_text(MAIN, encoding="utf-8")
+# The "browser" condition's entry: the same, with the WASM build's module as a .wasm file (`asset/`) instead of base64,
+# so bundlers emit it as an asset; the JS fallback stays a dynamic import, which they split out. It names index.js's
+# declarations itself, as package.json's exports give the two one `types`
+BROWSER = (
+    "// For bundlers (the package's \"browser\" condition): index.js with the WASM build's module as a .wasm file\n"
+    "// (asset/index.js) instead of inlined.\n" + MAIN.replace('await import("./wasm.js")', 'await import("./asset/index.js")')
+)
+if BROWSER.count("./asset/index.js") != 1:
+    sys.exit("build_js.py: the main entry's WASM import changed; update the browser entry")
+(pkg / "browser.js").write_text('// @ts-self-types="./index.d.ts"\n' + BROWSER, encoding="utf-8")
 (pkg / "index.d.ts").write_text(
     """export { Layout, LayoutResult, Options, presetDials, layoutName, presetNames } from "./kosmeo.js";
 /**

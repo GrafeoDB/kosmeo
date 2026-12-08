@@ -1,0 +1,9 @@
+{
+  "name": "dolphins-circle-3d",
+  "about": "circle (ball) · 3D · Dolphins of Doubtful Sound",
+  "preset": "circle",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

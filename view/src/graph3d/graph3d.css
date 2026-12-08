@@ -1,0 +1,98 @@
+/* The 3D view: the canvas, its captions and the Fly and Fit buttons, over the background like the 2D view. */
+
+.gu-graph3d {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--gu-background);
+  /* The tools' narrow-stage rule reads its width; every child is absolutely placed */
+  container-type: size;
+}
+
+/* The Edges and Labels switches in the tools: the segmented look, pressed while on */
+.gu-graph3d-switch {
+  flex: none;
+}
+
+.gu-graph3d > .gu-state-note {
+  position: absolute;
+  inset: 0;
+}
+
+.gu-graph3d-stage {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+
+/* Inset, as the canvas fills the view to its clipped edges */
+.gu-graph3d-stage:focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: calc(-1 * var(--gu-focus-width));
+}
+
+.gu-graph3d-canvas {
+  display: block;
+}
+
+.gu-graph3d-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.gu-graph3d-labels span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font: 500 11px/1 var(--gu-font-mono);
+  font-variant-ligatures: none;
+  white-space: nowrap;
+}
+
+/* Fly and Fit, side by side at the bottom right */
+.gu-graph3d-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+}
+
+.gu-graph3d-controls .gu-float {
+  position: relative;
+}
+
+.gu-graph3d-fly-anchor {
+  display: flex;
+}
+
+:is(.gu-graph3d-fit, .gu-graph3d-fly) {
+  height: calc(var(--gu-density-compact-control) + 2px);
+  padding: 0 12px;
+  border-radius: var(--gu-radius-control);
+  color: var(--gu-muted-foreground);
+  font: 400 12px/1 var(--gu-font-ui);
+  cursor: pointer;
+}
+
+:is(.gu-graph3d-fit, .gu-graph3d-fly):hover {
+  color: var(--gu-foreground);
+  background: var(--gu-accent);
+}
+
+/* On while flying, as the 2D view's box select */
+.gu-graph3d-fly[data-pressed] {
+  color: var(--gu-foreground);
+  background: var(--gu-selected);
+}
+
+:is(.gu-graph3d-fit, .gu-graph3d-fly):focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: var(--gu-focus-offset);
+}

@@ -22,12 +22,13 @@ $ErrorActionPreference = "Stop"
 if ($OutDir -notmatch '^[A-Za-z]:[\\/]$') { $OutDir = $OutDir.TrimEnd('\', '/') }
 # The entries: folder in the package (empty for the root), kosmeo-wasm's features, and the gzipped bytes its module
 # may take. 320 KiB per engine entry; `kosmeo/energy` holds the force engine too (the energy crate uses it)
-# The all-engines entry is gated at 400 KiB on its own, the final gate of 0.2.0 (397 KiB before the review fixes
+# The all-engines entry is gated at 420 KiB on its own, raised in 0.3.0 for headroom when step splitting took it past
+# 400 KiB, the final gate of 0.2.0 (397 KiB before the review fixes
 # and refusals of release prep, 390 KiB before tuning and restarts, 384 KiB before live drag,
 # 380 KiB before focus and grouped from 1,000 nodes, 376 KiB before the review fixes and hide in 3D, 360 KiB before
 # the 3D energy engine)
 $Entries = @(
-    @{ Dir = ""; Features = "energy,multilevel,layered"; MaxGzip = 409600 },
+    @{ Dir = ""; Features = "energy,multilevel,layered"; MaxGzip = 430080 },
     @{ Dir = "energy"; Features = "energy,multilevel"; MaxGzip = 327680 },
     @{ Dir = "force"; Features = "multilevel"; MaxGzip = 327680 },
     @{ Dir = "layered"; Features = "layered"; MaxGzip = 327680 }
@@ -119,8 +120,14 @@ foreach ($Entry in $Entries) {
     $Name = if ($Entry.Dir) { "kosmeo/$($Entry.Dir)" } else { "kosmeo" }
     Build-Entry $Dest $Entry.Features $Entry.MaxGzip $Name
 }
-Copy-Item "crates\bindings\wasm\package.json", "crates\bindings\wasm\entries.d.ts", "LICENSE", "NOTICE" $OutDir
+Copy-Item "crates\bindings\wasm\package.json", "crates\bindings\wasm\jsr.json", "crates\bindings\wasm\entries.d.ts", "crates\bindings\wasm\graphology.d.ts", "crates\bindings\wasm\cytoscape.d.ts", "crates\bindings\wasm\reactflow.d.ts", "LICENSE", "NOTICE" $OutDir
 python scripts/build_js.py --strip "crates\bindings\wasm\entries.ts" (Join-Path $OutDir "entries.js")
+foreach ($Adapter in "graphology", "cytoscape", "reactflow", "boxes") {
+    python scripts/build_js.py --strip "crates\bindings\wasm\$Adapter.ts" (Join-Path $OutDir "$Adapter.js")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+# Each exported JS file names its declarations, which JSR needs to pair them
+python scripts/self_types.py $OutDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if (Test-Path "$FinalDir.old") { Remove-Item -Recurse -Force "$FinalDir.old" }

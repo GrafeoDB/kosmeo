@@ -139,7 +139,7 @@ def mode_job(args):
     return name, lname, {'two_half': half, 'depth': md.depth(G, pos), 'space': free, 'seconds': round(time.time() - t, 1)}
 
 
-def rust_layout(G, labels, start, opts, steps):
+def rust_layout(G, labels, start, opts, steps, seed=7):
     """The same layout on the Rust engine (the kosmeo package): the lab's captions, edge types and options,
     `start` as positions (the planar start, which Rust doesn't build yet) or "spectral". Returns the positions by key
     and the engine's measures, target and floor (L^2 per node) and missed goals."""
@@ -147,11 +147,11 @@ def rust_layout(G, labels, start, opts, steps):
     keys = list(G.nodes); ix = {k: i for i, k in enumerate(keys)}
     types = sorted({t for _, _, t in G.edges(data='type') if t is not None})
     out = kosmeo.layout(
-        len(keys), [(ix[a], ix[b]) for a, b in G.edges], 'kosmeo', 7,
+        len(keys), [(ix[a], ix[b]) for a, b in G.edges], 'kosmeo', seed,
         captions=[(en.CHAR * len(labels[k]), en.CAP_H) for k in keys],
         edge_types=[types.index(t) if t in types else 0 for _, _, t in G.edges(data='type')],
         start=start if isinstance(start, str) else [tuple(map(float, p)) for p in start],
-        dials=opts.get('dials') or None, weights=opts.get('weights') or None,
+        dials=opts.get('dials') or None, term_weights=opts.get('weights') or None,
         compactness=opts.get('compactness', en.COMPACTNESS), steps_per_node=steps, project=opts.get('project', True))
     out['pos'] = {k: tuple(p) for k, p in zip(keys, out['positions'])}
     return out
@@ -161,11 +161,13 @@ def job(args):
     name, vname, opts, steps = args
     G, labels = graphs()[name]
     t = time.time()
+    # What is saved holds every option the run took, the start and engine included, so a regeneration reruns it as is
+    saved = {**opts, 'start': opts.get('start', 'planar'), 'engine': opts.get('engine', 'python')}
     opts = dict(opts); start = opts.pop('start', 'planar'); steps = int(opts.pop('steps', steps))
     if opts.pop('engine', 'python') == 'rust':
         P = 'spectral' if start.startswith('spectral') else start_of(name, G, labels, start != 'plain')
         out = rust_layout(G, labels, P, opts, steps)
-        return name, vname, opts, steps, out['pos'], round(time.time() - t, 1), [], (out['target'], out['floor']), None, None
+        return name, vname, saved, steps, out['pos'], round(time.time() - t, 1), [], (out['target'], out['floor']), None, None
     if start.startswith('spectral'):
         # Spectral positions at the target area, so the scale steps only fine-tune
         g = en.Graph(G, labels); P = en.spectral_start(g, normalised=start == 'spectral-norm')
@@ -175,7 +177,15 @@ def job(args):
     pos = en.layout(G, labels, steps_per_node=steps, start=P, **opts)
     target = en.layout.target / len(pos) / en.L ** 2 if en.layout.target else None
     if target: target = (target, en.layout.floor / len(pos) / en.L ** 2)
-    return name, vname, opts, steps, pos, round(time.time() - t, 1), en.layout.scales, target, en.layout.projection, en.layout.before
+    return name, vname, saved, steps, pos, round(time.time() - t, 1), en.layout.scales, target, en.layout.projection, en.layout.before
+
+
+def order_layouts(lab, names):
+    """The layouts of the graphs `names` in the page's order (ORDER first, the rest after, as they were); a graph the
+    run didn't touch keeps its order, so its bytes stay the same."""
+    for name in names:
+        row = lab['graphs'][name]
+        row['layouts'] = dict(sorted(row['layouts'].items(), key=lambda kv: ORDER.index(kv[0]) if kv[0] in ORDER else len(ORDER)))
 
 
 def main():
@@ -197,6 +207,11 @@ def main():
             vname, _, spec = a.partition('=')
             try: variants.append((vname, parse_variant(spec)))
             except (KeyError, ValueError) as e: sys.exit(f'variant {vname}: {e}')
+    # The Rust engine has no shape, push or normalised spectral start: refuse them rather than run without them
+    if engine == 'rust':
+        for vname, w in variants:
+            lacking = [o for o in ('shape', 'push') if w.get(o)] + (['start=spectral-norm'] if w.get('start') == 'spectral-norm' else [])
+            if lacking: sys.exit(f"variant {vname}: --engine rust doesn't take {', '.join(lacking)}")
     gs = graphs(); only = only or list(gs)
     lab = json.load(open(out)) if os.path.exists(out) else {'weights': en.WEIGHTS, 'graphs': {}}
     lab['weights'] = en.WEIGHTS
@@ -233,8 +248,7 @@ def main():
                                                      'changed': {**opts['weights'], **{f'dial.{k}': v for k, v in opts['dials'].items()},
                                                                  **{k: opts[k] for k in ('shape', 'compactness') if k in opts}}}
             print(f'{name:10} {vname:16}', {k: (float(v) if isinstance(v, np.floating) else v) for k, v in m.items()}, flush=True)
-    for row in lab['graphs'].values():
-        row['layouts'] = dict(sorted(row['layouts'].items(), key=lambda kv: ORDER.index(kv[0]) if kv[0] in ORDER else len(ORDER)))
+    order_layouts(lab, only)
     json.dump(lab, open(out, 'w'), default=float)   # the layouts are saved before the modes run
     # The 2.5D and 3D modes of every layout that has none yet
     mjobs = [(name, lname, l['pos'], l.get('options', {})) for name in only for lname, l in lab['graphs'][name]['layouts'].items() if modes and 'modes' not in l]

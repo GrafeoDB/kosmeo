@@ -1,0 +1,196 @@
+/* Label styling: the swatch as a control and the style popover. */
+
+/* ---------- Swatch ---------- */
+
+/* A 20px target around the 10px dot that takes only the dot's own space, so rows keep their layout */
+.gu-swatch-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -5px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+/* The ring sits around the dot, not the target: faint on hover and while its popover is open */
+.gu-swatch-button .gu-swatch {
+  outline: 1px solid transparent;
+  outline-offset: 2px;
+  transition: outline-color var(--gu-duration-fast) var(--gu-ease-out);
+}
+
+.gu-swatch-button:hover .gu-swatch,
+.gu-swatch-button[aria-expanded="true"] .gu-swatch {
+  outline-color: var(--gu-ring);
+}
+
+.gu-float .gu-swatch-button:focus-visible,
+.gu-swatch-button:focus-visible {
+  outline: none;
+}
+
+.gu-swatch-button:focus-visible .gu-swatch {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+}
+
+/* An edge type: a hairline as wide as the dot */
+.gu-swatch-edge {
+  flex: none;
+  width: 10px;
+  border-top: 1px solid var(--gu-muted-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gu-swatch-button .gu-swatch {
+    transition: none;
+  }
+}
+
+/* ---------- Style popover ---------- */
+
+.gu-root.gu-style-popover {
+  position: fixed;
+  z-index: 40;
+  width: 248px;
+  padding: 10px 12px;
+  border: 1px solid var(--gu-border);
+  border-radius: var(--gu-radius-box);
+  background: var(--gu-popover);
+  color: var(--gu-popover-foreground);
+  box-shadow: var(--gu-shadow-float);
+}
+
+.gu-style-popover-title {
+  margin: 0;
+  overflow: hidden;
+  font: 500 12px/1.4 var(--gu-font-mono);
+  font-variant-ligatures: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gu-style-popover .gu-eyebrow {
+  display: block;
+  margin: 12px 0 6px;
+}
+
+.gu-style-popover button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.gu-style-popover button:focus-visible,
+.gu-style-caption:focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: var(--gu-focus-offset);
+}
+
+/* Colour: the eight data colours, then Other a little apart; the current one ringed in the foreground colour */
+.gu-style-colours {
+  display: flex;
+  gap: 2px;
+}
+
+.gu-style-colour {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: none;
+}
+
+.gu-style-colour[data-other="true"] {
+  margin-left: 10px;
+}
+
+.gu-style-colour .gu-swatch {
+  width: 14px;
+  height: 14px;
+}
+
+.gu-style-colour:hover {
+  border-color: var(--gu-border-strong);
+}
+
+.gu-style-colour[aria-checked="true"] {
+  border-color: var(--gu-foreground);
+}
+
+.gu-style-popover .gu-style-colour:focus-visible {
+  outline-offset: 1px;
+}
+
+/* Caption: the editor's select, with property keys in mono */
+.gu-style-caption {
+  width: 100%;
+  height: 28px;
+  padding: 0 26px 0 8px;
+  border: 1px solid var(--gu-input);
+  border-radius: var(--gu-radius-control);
+  color: var(--gu-foreground);
+  font: 400 12px/1 var(--gu-font-mono);
+  font-variant-ligatures: none;
+  cursor: pointer;
+  appearance: none;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--gu-muted-foreground) 50%) right 11px top 12px / 4px 4px no-repeat,
+    linear-gradient(135deg, var(--gu-muted-foreground) 50%, transparent 50%) right 7px top 12px / 4px 4px no-repeat,
+    var(--gu-popover);
+}
+
+.gu-style-caption:hover {
+  border-color: var(--gu-muted-foreground);
+}
+
+/* Size: a segmented control, as the view switch */
+.gu-style-sizes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--gu-border);
+  border-radius: var(--gu-radius-control);
+}
+
+.gu-style-sizes button {
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--gu-radius-control) - 2px);
+  background: none;
+  color: var(--gu-muted-foreground);
+  font: 400 12px/1 var(--gu-font-ui);
+}
+
+.gu-style-sizes button:hover {
+  color: var(--gu-foreground);
+}
+
+.gu-style-sizes button[aria-checked="true"] {
+  background: var(--gu-selected);
+  color: var(--gu-foreground);
+}
+
+/* Shape: the same control, three choices, each a swatch in the label's colour */
+.gu-style-shapes {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.gu-style-shapes button {
+  display: grid;
+  place-items: center;
+}
+
+.gu-style-popover-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}

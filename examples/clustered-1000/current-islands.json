@@ -1,0 +1,9 @@
+{
+  "name": "current-islands",
+  "about": "grouped (islands) · 3D · Clustered 1,000 (kosmeo today)",
+  "preset": "grouped",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

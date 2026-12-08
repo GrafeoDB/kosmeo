@@ -1,0 +1,9 @@
+{
+  "name": "reactome-radial",
+  "about": "radial · 2D · Human pathways (Reactome)",
+  "preset": "radial",
+  "options": {
+    "mainNode": 2889,
+    "seed": 7
+  }
+}

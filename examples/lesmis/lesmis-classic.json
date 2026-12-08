@@ -1,0 +1,8 @@
+{
+  "name": "lesmis-classic",
+  "about": "classic · 2D · Les Misérables",
+  "preset": "classic",
+  "options": {
+    "seed": 7
+  }
+}

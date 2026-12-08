@@ -1,0 +1,8 @@
+{
+  "name": "zoo-geant-stress",
+  "about": "stress · 2D · GÉANT 2012",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

@@ -34,10 +34,12 @@ Starts a layout and hands back the engine, so the caller drives `step(n)` itself
 | Engine | A unit | `auto` | A number |
 | --- | --- | --- | --- |
 | Force (`classic`, `multilevel`, 2D and 3D) | One force evaluation: each Barnes-Hut node-body pair, plus one per node and one per edge, each iteration | `AUTO_UNITS`, 92,000,000: what 9,001 nodes at 4 edges per node spend, so a run that fits keeps the layout it had without a budget and larger graphs stop at it | Checked between iterations: a run may pass it by the one iteration that crossed it |
-| Energy (`kosmeo`, `stress`, `springs`, `focus`, `grouped`) | One annealing move | The schedule as set (`steps_per_node`) | The schedule shortened to the most moves per node that fit; below one move per node, the run stops at it |
+| Energy (`kosmeo`, `stress`, `springs`, `focus`, `grouped`) | One annealing move | The schedule as set (`steps_per_node`), shortened on dense graphs (below) | The schedule shortened to the most moves per node that fit; below one move per node, the run stops at it |
 | Layered (`tree`, `layered`, `radial`, `balloon`, `circle`) | None: placed at create | Accepted | `Unsupported` |
 
 The force engine plans the budget across its levels, coarse levels first and few iterations on the finest, again at each level's start from the units actually spent, so a cut run is the best layout for that work rather than a converged run stopped halfway. Graphs that converge sooner stop sooner. Small graphs run 4 candidates; each gets an equal share of what is left when it starts. In the 2.5D mode the budget is the whole call's: the whole graph's layout and the relayouts of the visible part share what is left the same way. `max_iterations` stays a hard cap per level; whichever limit comes first applies. For the behaviour before the budget, pass a large number.
+
+**Dense graphs on the energy presets.** In 2D, `kosmeo`, `focus`, `grouped` and `springs` count crossings, and on a dense graph each move compares its edges with most other edges, so the full schedule can take hours. Under `"auto"`, a run counts at create the crossing candidates a move gathers on average, with the start drawn at the run's target area: a count, not a time, so the decision is the same on every machine. W is that count on a random graph of 999 nodes at 4 edges per node, per preset (`kosmeo` 3,276, `focus` 8,428, `grouped` 7,041, `springs` 23,394). A run past 1.5 W keeps the larger of two totals, W per move over its own schedule or what its preset spends on its floor, 999 nodes (699 for `springs` and 849 for `grouped`, whose moves cost more per counted candidate): a dense graph with fewer nodes than its preset's floor takes at most the work of a run on the floor, and one with more at most W per move over its own schedule. `steps_per_node` is shortened as a number budget shortens it, and `chosen.budget.cut` is true with `auto` still true; `chosen.crossingWork` (Python `chosen["crossing_work"]`, Rust `Chosen::crossing_work`) gives the count the run decided on, and is absent on runs that count none. On the graphs measured, only dense ones are cut: ams (249 nodes, 4,791 edges) and flavor-bi (316 nodes, 6,382 edges) on the four presets, usair (305 nodes, 2,834 edges) on `kosmeo`, and a random graph of 5,000 nodes at 4 edges per node on `kosmeo`. `stress` and the 3D forms count no crossings and are never capped. The cap doesn't apply to a number budget, which runs the moves it gives (`cut` is true when that is below the full schedule): `budget` set to the full schedule's moves gives the uncut run.
 
 `result().chosen.budget` reports `BudgetUse { units, planned, auto, cut }`: the units spent (exact), the units planned, whether the budget was `auto`, and whether the budget, not convergence, ended the run; `None` on the layered presets. The 2.5D mode sums its runs. `Engine::budget()` gives the same at any time. The WASM result has `chosen.budget` as `{ units, planned, auto, cut } | null`, Python `chosen["budget"]` as a dict or `None`.
 
@@ -188,7 +190,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 
 ## WASM package
 
-`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"`. `run.canDrag`, `run.drag(node, x, y)` and `run.release(node, unpin?)` drag a node live (see [Live drag](#live-drag)). An `Options` takes no other keys: setting an unknown one throws a `TypeError` in strict-mode code (every ES module), and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
+`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"` (`null` before `init()` resolves; the `wasm` and `asset` entries only `"wasm"`). `run.canDrag`, `run.drag(node, x, y)` and `run.release(node, unpin?)` drag a node live (see [Live drag](#live-drag)). An `Options` takes no other keys: setting an unknown one throws a `TypeError` in strict-mode code (every ES module), and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
 
 ### Runner
 
@@ -200,7 +202,7 @@ Runs a layout without blocking the thread it is on: the main thread, a Worker or
 
 | Option | Meaning |
 | --- | --- |
-| `sliceMs` | Milliseconds of work before yielding to the event loop, through `scheduler.yield`, else a `MessageChannel` message, else `setTimeout(0)`. The clock is read only between chunks, so the longest slice is `sliceMs` plus one chunk: one iteration on `classic` and `multilevel`, one to 16 annealing moves on the energy presets (sized from the clock, one move once a chunk runs over `sliceMs`). An iteration grows with the graph, longer on `multilevel` than on `classic`; one `kosmeo` move near 1,000 nodes takes 10.6 ms in WASM |
+| `sliceMs` | Milliseconds of work before yielding to the event loop, through `scheduler.yield`, else a `MessageChannel` message, else `setTimeout(0)`. The clock is read only between chunks, so the longest slice is `sliceMs` plus one chunk: one iteration on `classic`, one iteration or at most 2,048 nodes' forces of one on `multilevel`, one to 16 annealing moves on the energy presets (sized from the clock, one move once a chunk runs over `sliceMs`). A `classic` iteration grows with the graph; one `kosmeo` move near 1,000 nodes takes 10.6 ms in WASM |
 | `onFrame` | Called with `{ positions, progress }`: `positions()` and `progress()` as the direct API gives them |
 | `frameMs` | Frames come at least this many milliseconds apart, and always at a level change of the force engine |
 | `frames` | `false`: no `onFrame` calls, the same slicing (for reduced motion) |
@@ -209,9 +211,47 @@ Runs a layout without blocking the thread it is on: the main thread, a Worker or
 | `control` | An object the runner fills before the first chunk: `canDrag`, and `drag` and `release` on the live layout, which take effect at the next chunk. Once the run is freed (done, aborted or failed) they throw `InvalidState`; to drag a finished layout, drive a `Layout` of your own |
 | `resumeFrom` | Positions, such as the last frame's, passed as `previous` with no pins (and the caller's `Options` left as it came): `classic` starts from them in the caller's coordinates, its mean move held to `moveKind`'s cap. The presets that take no `previous` refuse it with `Unsupported` |
 
-A chunk is the engine's own unit: `step(1)`, one iteration, on `classic` and `multilevel`; 16 annealing moves on the energy presets; the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.
+A chunk is the engine's own unit: `step(1)`, one iteration on `classic`, and on `multilevel` one iteration or, on a level past 2,048 nodes, one part of it (the positions are the same to the bit); 16 annealing moves on the energy presets; the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.
 
 The slicing never changes the final result: it is byte-identical to the direct run at every `sliceMs`. The frames in between differ with the chunking and the clock, as the positions between `step` calls do (see the budget above); pin hashes on the result, not on a frame.
+
+### graphology
+
+```ts
+import { fromGraphology, assignPositions } from "kosmeo/graphology";
+
+const input = fromGraphology(graph, { size: "size", weight: "weight", edgeType: "type" });
+const options = new Options();
+options.preset = "classic";
+Object.assign(options, { size: input.size, edgeWeights: input.edgeWeights, edgeType: input.edgeType, types: input.types });
+const result = await runLayout(input.nodeCount, input.edges, options);
+assignPositions(graph, input.ids, result.positions); // sets x and y on every node
+```
+
+`kosmeo/graphology` is plain JavaScript with no dependency and no engine import, so it works beside every entry; it is the counterpart of Python's `kosmeo.networkx`. `fromGraphology(graph, attributes?)` takes any graphology graph (directed, undirected, mixed or multi) and returns `{ ids, nodeCount, edges, size?, edgeWeights?, edgeType?, types? }`: node ids in graphology's order (node `i` of the layout is `ids[i]`), edges as index pairs with self-loops and parallel edges kept, and for each attribute named, the arrays under the `Options` names they go to. `size` and `weight` name number attributes; `edgeType` names an attribute whose values become edge types, numbered in order of first appearance and named in `types`. Every node or edge must have a named attribute: the first without one, or with a number that isn't finite, throws a `KosmeoError` with code `InvalidOption` naming it, as the Python adapters do. `assignPositions(graph, ids, positions, { dimensions })` writes the engine's flat positions back as the node attributes `x`, `y` and, with `dimensions: 3`, `z`; positions of another length, or `dimensions` other than 2 or 3, throw a `RangeError`. Both are duck-typed: an object with `order`, `forEachNode` and `forEachEdge` (and `setNodeAttribute` to write) will do, and one without throws a `TypeError` naming what it lacks.
+
+### Cytoscape.js
+
+```ts
+import cytoscape from "cytoscape";
+import kosmeo, { type KosmeoLayoutOptions } from "kosmeo/cytoscape";
+
+cytoscape.use(kosmeo);
+const options: KosmeoLayoutOptions = { name: "kosmeo", preset: "classic", animate: true };
+cy.layout(options).run();
+```
+
+`kosmeo/cytoscape` is a layout extension with no dependency. Cytoscape's own layout options (`fit`, `padding`, `animate`, `animationDuration`, `animationEasing`, `animateFilter`, `nodeDimensionsIncludeLabels`, `spacingFactor`, `transform`, `zoom`, `pan`, `ready`, `stop`) work as in its built-in layouts; every other option goes to the engine's `Options`, and an unknown one is refused. `engine` takes an entry module to run, such as `await import("kosmeo/layered")`; without it the extension imports `kosmeo`. Each node is laid out as the rectangle of its bounding box (its label's too with `nodeDimensionsIncludeLabels`), kept clear of the others. The layered presets (`layered`, `tree`, `radial`, `balloon`, `circle` and their 3D names), which place without caption boxes, keep a circle of half the diagonal clear instead; with mixed sizes `radial` (and, by about 1 px, `layered` and `tree` on graphs that aren't trees) can still overlap until 0.4.0. Setting `size`, `captions` or `tuning.captionGap` hands those to the engine as given. The run is asynchronous: `layoutstart`, `layoutready` and `layoutstop` fire when the positions are applied, as with Cytoscape's discrete layouts. A refusal goes to the `error(e)` option (a `KosmeoError` for the engine's own), or surfaces as an unhandled rejection without one. Compound nodes' parents are not placed, as in Cytoscape's other layouts, and an edge to or from a parent is left out of the layout; 2D only. In TypeScript, annotate the options with `KosmeoLayoutOptions` and pass the variable, as above: it checks the preset and every option key, while Cytoscape's own types refuse the keys of an object literal that its built-in layouts don't have.
+
+### React Flow
+
+```ts
+import { layoutReactFlow } from "kosmeo/reactflow";
+
+setNodes(await layoutReactFlow(nodes, edges, { preset: "layered" }));
+```
+
+`kosmeo/reactflow` fills the slot React Flow's layouting guide gives Dagre and ELK, with no dependency and no React. `layoutReactFlow(nodes, edges, options?)` returns the nodes with `position` set to each one's top-left corner, everything else kept. A node's size is its `measured.width` and `measured.height`; a node not measured yet is a square of twice the default radius (`tuning.defaultRadius`, 7). Sizes, captions and `engine` work as in the Cytoscape extension. It rejects with the engine's `KosmeoError` when the engine refuses, and with a `RangeError` for an edge naming a node not in `nodes`; 2D only.
 
 ## Python package
 

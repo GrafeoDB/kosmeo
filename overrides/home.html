@@ -1,8 +1,10 @@
 {% extends "main.html" %}
 {% block content %}
 <section class="kosmeo-hero">
-  <h1 class="kosmeo-hero__title">Fast, fully customisable graph layout in 2D, 2.5D and 3D.</h1>
-  <p class="kosmeo-hero__line">Force-directed, for the web: one call, with the same positions in Rust, WebAssembly and Python.</p>
+  <div class="kosmeo-hero__text">
+    <h1 class="kosmeo-hero__title">Fast, fully customisable graph layout in 2D, 2.5D and 3D.</h1>
+    <p class="kosmeo-hero__line">Force-directed, for the web: one call, with the same positions in Rust, WebAssembly and Python. <span class="kosmeo-nowrap">kosmeo-view</span> draws them in React.</p>
+  </div>
   <div class="kosmeo-hero__actions">
     <a class="md-button md-button--primary" href="{{ 'quickstart/' | url }}">Get started</a>
     <pre class="kosmeo-hero__install"><code>npm install kosmeo</code></pre>

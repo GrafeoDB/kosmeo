@@ -1,0 +1,9 @@
+{
+  "name": "anna-focus",
+  "about": "focus · 2D · Anna Karenina",
+  "preset": "focus",
+  "options": {
+    "mainNode": 21,
+    "seed": 7
+  }
+}

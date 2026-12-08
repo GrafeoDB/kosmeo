@@ -1,0 +1,8 @@
+{
+  "name": "grid2000-grouped",
+  "about": "grouped · 2D · Texas synthetic power grid",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

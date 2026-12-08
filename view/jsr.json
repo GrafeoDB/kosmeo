@@ -1,0 +1,14 @@
+{
+  "name": "@kosmeo/view",
+  "version": "0.3.0",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./dist/index.js",
+    "./headless": "./dist/headless.js",
+    "./styles": "./dist/styles.js"
+  },
+  "publish": {
+    "include": ["dist", "LICENSE", "README.md", "CHANGELOG.md"],
+    "exclude": ["!dist"]
+  }
+}

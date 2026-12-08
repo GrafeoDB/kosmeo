@@ -1,0 +1,9 @@
+{
+  "name": "netscience-kosmeo-spectrum",
+  "about": "kosmeo · 2D · Network science coauthors",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  },
+  "spectrum": "degree"
+}

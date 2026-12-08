@@ -1,0 +1,113 @@
+# kosmeo-view
+
+React views for [kosmeo](https://kosmeo.dev)'s graph layouts: the graph is laid out by the kosmeo engine and drawn by these views, in 2D, 2.5D and 3D, with pan, zoom, drag, a legend and keyboard use.
+
+```sh
+npm install kosmeo-view kosmeo react react-dom   # npm
+npx jsr add @kosmeo/view                         # JSR
+```
+
+```tsx
+import { GraphView } from "kosmeo-view";
+import "kosmeo-view/style.css";
+
+// Outside the component: the view lays out again whenever it gets new node or edge arrays
+const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }];
+const edges = [
+  { source: "a", target: "b" },
+  { source: "b", target: "c" },
+];
+
+export function App() {
+  // The view fills its container, which needs a height
+  return (
+    <div style={{ height: 480 }}>
+      <GraphView nodes={nodes} edges={edges} />
+    </div>
+  );
+}
+```
+
+Labels colour nodes by type and properties caption them: `{ id: "a", labels: ["Person"], properties: { name: "Ada" } }`. An edge may carry an `id`, a `type` and `properties` too. Without an `id` an edge is named by its ends and its place in the list, so give `id` when edges carry a selection or other state. `fromGraphology(graph)` builds both arrays from a graphology graph.
+
+## Colours
+
+The views draw in kosmeo's colours by default. `ThemeProvider` sets the theme (dark or light; `ThemeSwitch` keeps the reader's choice) and a `preset` for both sides: one of the kit's presets by name, or an app's own.
+
+```tsx
+import { ThemeProvider, ThemeSwitch } from "kosmeo-view";
+
+<ThemeProvider preset="high-contrast">
+  <ThemeSwitch />
+  <GraphView nodes={nodes} edges={edges} />
+</ThemeProvider>;
+```
+
+- **The presets**: `kosmeo` (the default), `neutral` (low-chroma greys with one accent, to sit inside another product), `high-contrast` (text at 7:1 and marks at 3:1 against the background, in both themes), `colour-blind` (category colours that stay apart under the common colour deficiencies) and `print` (black on white, categories told apart by shade).
+- **An app's own**: an object with `light` and `dark` sides, each any of the palette's fields (`data` for the 8 category colours, `background`, `edge`, ...) and `tokens` for the DOM. What it leaves out is kosmeo's (`resolvePreset` gives the full preset).
+- **Where it applies**: the canvases draw with the preset's palette, and its tokens are set as `--gu-*` custom properties on the kit's root, so nodes and legend swatches always agree. The page's own CSS is left alone.
+- **Next, in 0.3.1**: a `PresetPicker` an app may place, and `print`'s node shapes per category (circle, square, triangle, diamond) in 2D and 3D.
+
+## Paths between selected nodes
+
+Select nodes one by one (a click, then Shift+click or Shift+Enter) and the view lights the shortest path through them in selection order and fades the rest. Each selected node gets a badge ("start" on the first, its leg's hops on the others), the note gives the hops, and P and Shift+P walk the path. A box selection draws no path. `directed` follows relationships from source to target only; the default counts a hop either way. The path draws in 2D and 2.5D; in 3D the stage says it shows in the 2D view.
+
+The path is found in the graph the view holds. `onFindPath` lets the app ask its database for the full path instead: the note then offers "Find in the database", and the view calls it only when that is pressed.
+
+```tsx
+import { GraphView, mergeGraph, type FindPathRequest } from "kosmeo-view";
+
+const [graph, setGraph] = useState({ nodes, edges });
+const [selected, setSelected] = useState<string[]>([]);
+
+async function onFindPath({ ids, directed, signal }: FindPathRequest) {
+  // The app's own query: one leg per consecutive pair of ids, its nodes and edges, or null where the two are not connected
+  const legs = await shortestPaths(ids, { directed, signal });
+  setGraph((now) => legs.reduce((merged, leg) => (leg ? mergeGraph(merged, leg) : merged), now));
+  return { legs };
+}
+
+<GraphView {...graph} selectedIds={selected} onSelect={(id) => setSelected(id ? [id] : [])} onSelectMany={(ids) => setSelected(ids)} onFindPath={onFindPath} />;
+```
+
+The request's `signal` aborts when the selection changes, the graph drops a selected node, or the view unmounts. A rejected promise shows in the note.
+
+## A timeline over a date property
+
+`shown` on a view says which nodes and edges are in: id sets or tests, with `outside: "fade"` (the default) or `"hide"` for the rest. Nothing is laid out again, and the path between selected nodes searches only what is shown. `Timeline` is one thing that drives it: a histogram of a date property under the stage, a range with two handles over it, and Play, which steps the range a bin at a time.
+
+```tsx
+import { GraphView, Timeline, type GraphShown } from "kosmeo-view";
+
+const [shown, setShown] = useState<GraphShown | null>(null);
+
+<GraphView nodes={nodes} edges={edges} shown={shown} />
+<Timeline nodes={nodes} edges={edges} onShownChange={setShown} />
+```
+
+- **The property**: `property="auto"` (the default) takes the one property whose values are at least 90% `Date`s or ISO 8601 dates; numbers never qualify, and `onPropertyChange` says which it took. A named `property` also reads numbers as epoch milliseconds, and `timeOf(item)` reads any value the app knows.
+- **The range**: `mode="window"` (the default) keeps its width as it moves; `"cumulative"` runs from the start up to one handle. `range` with `onRangeChange` controls it, `defaultRange` only starts it. Bins are days, months or years, from the span of the dates.
+- **Undated items** stay shown; `undated="hide"` hides them. An undated edge shows when both its ends do.
+- **Keyboard**: the handles are sliders that say their dates. The arrow keys move the focused handle a bin, up to the other one, Home and End take it to its end, and Shift with an arrow moves the whole range. The count of shown nodes is a live region.
+
+## Styles
+
+The views need their stylesheet, loaded once per page.
+
+- **npm**: import the file, with a bundler that handles CSS: `import "kosmeo-view/style.css";`.
+- **JSR** serves modules only, so the stylesheet comes as one: call `injectStyles()` once, before the first view draws.
+
+```ts
+import { injectStyles } from "@kosmeo/view/styles";
+
+// First in the page's head, so the page's own styles win; pass { nonce } when a Content Security Policy asks one
+injectStyles();
+```
+
+`kosmeo-view/styles` is on npm too. Its `STYLES` holds the same CSS as a string, for a page that places it itself (a shadow root, a server-rendered head). A view whose container has no height shows a note saying so, and waits.
+
+kosmeo-view versions move in step with kosmeo: kosmeo-view 0.3 draws what kosmeo 0.3 returns.
+
+## Licence
+
+Apache-2.0, as kosmeo.

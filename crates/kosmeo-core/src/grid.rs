@@ -284,18 +284,38 @@ impl Segments {
     }
 
     fn hand_over(
-        mut ids: Vec<u32>,
+        ids: Vec<u32>,
         query: &Rect,
         rect_of: impl Fn(u32) -> Rect,
         mut found: impl FnMut(u32),
     ) {
-        ids.sort_unstable();
-        ids.dedup();
-        for id in ids {
+        in_order_once(ids, |id| {
             if meets(query, &rect_of(id)) {
                 found(id);
             }
+        });
+    }
+}
+
+/// Calls `each` once per distinct id, in id order. A long segment's strip gathers each id from many cells: when the
+/// gathered list outnumbers the words of a bitset over the ids, the bitset replaces the sort (the same calls, cheaper).
+fn in_order_once(mut ids: Vec<u32>, mut each: impl FnMut(u32)) {
+    let words = ids.iter().max().map_or(0, |&top| top as usize / 64 + 1);
+    if words <= ids.len() {
+        let mut bits = vec![0_u64; words];
+        for &id in &ids {
+            bits[id as usize / 64] |= 1 << (id % 64);
         }
+        for (word, mut set) in (0_u32..).zip(bits) {
+            while set != 0 {
+                each(word * 64 + set.trailing_zeros());
+                set &= set - 1;
+            }
+        }
+    } else {
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().for_each(each);
     }
 }
 
@@ -430,6 +450,23 @@ mod tests {
                 ]
             })
             .collect()
+    }
+
+    #[test]
+    fn ids_come_in_order_once_each_on_both_paths() {
+        let mut rng = Rng::new(9);
+        // Few ids over a wide range take the sort; many repeats over a narrow one take the bitset
+        for (count, range) in [(40, 1_000_000), (5_000, 300), (64, 64), (0, 1)] {
+            let ids: Vec<u32> = (0..count)
+                .map(|_| u32::try_from(rng.below(range)).unwrap())
+                .collect();
+            let mut expected = ids.clone();
+            expected.sort_unstable();
+            expected.dedup();
+            let mut got = Vec::new();
+            in_order_once(ids, |id| got.push(id));
+            assert_eq!(got, expected, "{count} ids below {range}");
+        }
     }
 
     #[test]

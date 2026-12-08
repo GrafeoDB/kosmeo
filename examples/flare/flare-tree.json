@@ -1,0 +1,10 @@
+{
+  "name": "flare-tree",
+  "about": "tree · 2D · Flare class hierarchy",
+  "preset": "tree",
+  "options": {
+    "subtreeRows": "auto",
+    "mainNode": 0,
+    "seed": 7
+  }
+}

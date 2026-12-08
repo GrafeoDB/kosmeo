@@ -105,6 +105,10 @@ pub struct Finish {
     pub measures: bool,
 }
 
+/// The nodes of the references W is measured on (999 nodes at 4 edges per node): a smaller graph past the cap keeps
+/// what its preset's run on them spends.
+pub const REFERENCE_NODES: u64 = 999;
+
 /// Where a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -154,6 +158,10 @@ pub struct Annealing {
     full: u64,
     /// The budget the classic start spent before this run, reported with the run's own.
     after: Option<BudgetUse>,
+    /// Under `budget: "auto"`, the most moves the cap on work per move leaves the run; `None` when it didn't bind.
+    capped: Option<u64>,
+    /// The crossing candidates a move gathers on average at the start (`chosen.crossing_work`).
+    work: Option<u64>,
     energy: f64,
     flat: Vec<f32>,
     /// A framed run's turn onto the frame's long side, fixed halfway through the main phase, so its frames and its
@@ -193,6 +201,7 @@ impl Annealing {
         seed: u64,
         finish: Finish,
         budget: Option<u64>,
+        work_cap: Option<crate::presets::WorkCap>,
     ) -> Self {
         let counted = scene.counts_crossings();
         scene.held = crossings == Crossings::Held;
@@ -236,6 +245,8 @@ impl Annealing {
             budget,
             full: 0,
             after: None,
+            capped: None,
+            work: None,
             energy: 0.0,
             flat: Vec::new(),
             turned: None,
@@ -245,23 +256,56 @@ impl Annealing {
         run.planned = run.schedule();
         run.full = run.planned;
         if let Some(budget) = budget.filter(|&b| b < run.planned) {
-            // The most moves per node that fit, found by halving: the schedule grows with them
-            let (mut low, mut high) = (1, run.steps_per_node);
-            while high - low > 1 {
-                let mid = usize::midpoint(low, high);
-                run.steps_per_node = mid;
-                if run.schedule() <= budget {
-                    low = mid;
-                } else {
-                    high = mid;
-                }
-            }
-            run.steps_per_node = low;
-            run.planned = run.schedule().min(budget);
+            run.fit(budget);
         }
         run.begin();
+        if let Some(work_cap) = work_cap {
+            run.cap(work_cap);
+        }
         run.flatten();
         run
+    }
+
+    /// Shortens the schedule to the most moves per node that fit `budget` moves, found by halving: the schedule grows
+    /// with them.
+    fn fit(&mut self, budget: u64) {
+        let (mut low, mut high) = (1, self.steps_per_node);
+        while high - low > 1 {
+            let mid = usize::midpoint(low, high);
+            self.steps_per_node = mid;
+            if self.schedule() <= budget {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        self.steps_per_node = low;
+        self.planned = self.schedule().min(budget);
+    }
+
+    /// The cap on work per move W, from the crossing candidates the start's queries gather
+    /// drawn at the main phase's target area, where the run spends its moves (a start in another frame would count
+    /// others). Past 3/2 W per move, the run keeps the larger total of W per move over its own plan and over its
+    /// preset's plan on the cap's floor: a dense graph below the floor spends at most what a run on the floor does,
+    /// one above it at most W per move over its own plan.
+    fn cap(&mut self, cap: crate::presets::WorkCap) {
+        let w = cap.per_move;
+        let n = self.scene.p.len().max(1) as u64;
+        let area = self.floor
+            * math::powf(
+                self.scene.prepared.tuning.area_range,
+                1.0 - self.compactness,
+            );
+        let work = self.scene.gathered_at(area).saturating_mul(2) / n;
+        self.work = Some(work);
+        if work.saturating_mul(2) <= w.saturating_mul(3) {
+            return;
+        }
+        if let Some(limit) = capped_plan(self.full, w, n, cap.floor_nodes, work) {
+            self.capped = Some(limit);
+            self.fit(limit);
+            self.begin();
+        }
     }
 
     /// Names the start the run began from, and why `start: Auto` picked it, for `chosen`.
@@ -314,6 +358,7 @@ impl Annealing {
             start: Some(self.started.0),
             area: Some(self.area.name()),
             start_reason: self.started.1,
+            crossing_work: self.work,
             stopped: self.stopped,
             ..kosmeo_core::Chosen::default()
         }
@@ -668,7 +713,11 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point]) {
 impl Engine for Annealing {
     fn step(&mut self, n: u32) -> Step {
         for _ in 0..n {
-            if self.budget.is_some_and(|budget| self.ran >= budget) {
+            if self
+                .budget
+                .or(self.capped)
+                .is_some_and(|budget| self.ran >= budget)
+            {
                 self.phase = Phase::Done;
             }
             if self.phase == Phase::Done {
@@ -725,7 +774,10 @@ impl Engine for Annealing {
             units: self.ran,
             planned: self.planned,
             auto: self.budget.is_none(),
-            cut: self.budget.is_some_and(|budget| budget < self.full),
+            cut: self
+                .budget
+                .or(self.capped)
+                .is_some_and(|budget| budget < self.full),
         };
         Some(self.after.map_or(own, |spent| spent.and(own)))
     }
@@ -881,6 +933,17 @@ impl Annealing {
     }
 }
 
+/// The moves a capped run keeps, full x W x max(n, floor) / (n x work), when that is below the full plan; `None` keeps
+/// the plan, as does a product past u128 (the cap's fields are any `u64`), which never wraps to a small plan.
+fn capped_plan(full: u64, w: u64, n: u64, floor: u64, work: u64) -> Option<u64> {
+    let limit = u128::from(full)
+        .checked_mul(u128::from(w))?
+        .checked_mul(u128::from(n.max(floor)))?
+        .checked_div(u128::from(n).checked_mul(u128::from(work))?)?;
+    // Below the full plan, so it fits in a u64
+    u64::try_from(limit).ok().filter(|&limit| limit < full)
+}
+
 #[cfg(test)]
 mod tests {
     use kosmeo_core::boxes::Boxes;
@@ -890,8 +953,20 @@ mod tests {
     use kosmeo_core::project::project;
     use kosmeo_core::{Graph, GraphInput, LayoutOptions, LayoutResult, Preset, Start};
 
+    use super::capped_plan;
     use crate::create;
     use crate::prepared::Prepared;
+
+    #[test]
+    fn the_capped_plan_saturates_instead_of_wrapping() {
+        // full x W x max(n, floor) / (n x work): 1,000 x 10 x 999 / (100 x 200) = 499
+        assert_eq!(capped_plan(1_000, 10, 100, 999, 200), Some(499));
+        // a plan the cap wouldn't shorten keeps its own
+        assert_eq!(capped_plan(1_000, 10, 100, 999, 1), None);
+        // products past u128 saturate to no cap, never wrap to a small one
+        assert_eq!(capped_plan(u64::MAX, u64::MAX, 1, u64::MAX, u64::MAX), None);
+        assert_eq!(capped_plan(u64::MAX, 1 << 40, 1, u64::MAX, 1), None);
+    }
 
     fn complete(n: u32) -> GraphInput {
         let edges = (0..n)

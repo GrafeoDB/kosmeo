@@ -1,0 +1,9 @@
+{
+  "name": "grid500-kosmeo-3d",
+  "about": "kosmeo · 3D · Synthetic power grid, 500 buses",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "current-focus",
+  "about": "focus · 2D · Pied Piper sample (kosmeo today)",
+  "preset": "focus",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  }
+}

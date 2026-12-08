@@ -1,0 +1,9 @@
+{
+  "name": "primates-radial",
+  "about": "radial · 2D · Primates, to genus",
+  "preset": "radial",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  }
+}

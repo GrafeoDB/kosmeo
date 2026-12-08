@@ -225,7 +225,9 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// positive int of work units, the same on every machine: force evaluations on `classic` and `multilevel` (`"auto"` is
 /// 92,000,000, about a 9,001-node run; a force run may pass a number by the one iteration that crossed it), annealing
 /// moves on the energy presets (`"auto"` keeps their schedule); the layouts placed at once refuse a number. The
-/// result's `chosen["budget"]` is `{"units", "planned", "auto", "cut"}`, or `None` for those layouts. A warm start (`classic`): `previous`
+/// result's `chosen["budget"]` is `{"units", "planned", "auto", "cut"}`, or `None` for those layouts; an energy
+/// run in 2D under `"auto"` adds `chosen["crossing_work"]`, the crossing candidates per move it counted at create.
+/// A warm start (`classic`): `previous`
 /// (each node's `(x, y)`, NaN for a new node), `pinned` (per node, `True` keeps its position), `anchor` (the node
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
 /// lengths, or `"hide"`, 1.5). `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
@@ -653,6 +655,9 @@ fn layout_graph<'py>(
         restarts.set_item("runs", runs)?;
         restarts.set_item("kept", kept)?;
         chosen.set_item("restarts", restarts)?;
+    }
+    if let Some(work) = result.chosen.crossing_work {
+        chosen.set_item("crossing_work", work)?;
     }
     out.set_item("chosen", chosen)?;
     out.set_item("drawn_reason", result.drawn_reason)?;

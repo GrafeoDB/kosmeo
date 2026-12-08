@@ -62,6 +62,19 @@ impl Scene {
         shape: Shape,
         edge_length: f64,
     ) -> Self {
+        let mut scene = Self::unbuilt(prepared, p, weights, shape, edge_length);
+        scene.rebuild();
+        scene
+    }
+
+    /// [`Scene::new`] without its grids and sums: the caller builds them once, with [`Scene::rebuild`].
+    pub(crate) fn unbuilt(
+        prepared: Prepared,
+        p: Vec<Point>,
+        weights: Weights,
+        shape: Shape,
+        edge_length: f64,
+    ) -> Self {
         let n = p.len().max(1) as f64;
         let centre = [
             p.iter().map(|q| q[0]).sum::<f64>() / n,
@@ -94,7 +107,6 @@ impl Scene {
             held: false,
         };
         scene.unit = scene.regress();
-        scene.rebuild();
         scene
     }
 
@@ -118,6 +130,43 @@ impl Scene {
     pub(crate) fn counts_crossings(&self) -> bool {
         let on = |term: Term| self.weights.get(term) != 0.0;
         self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge)
+    }
+
+    /// The crossing candidates every edge's query gathers, summed (each pair counted from both edges), with the
+    /// layout grown or shrunk about its centre to `area`: what the cap on work per move reads.
+    /// Counts only; the scene is unchanged.
+    pub(crate) fn gathered_at(&self, area: f64) -> u64 {
+        if !self.counts_crossings() {
+            return 0;
+        }
+        let n = self.p.len().max(1) as f64;
+        let centre = [
+            self.p.iter().map(|q| q[0]).sum::<f64>() / n,
+            self.p.iter().map(|q| q[1]).sum::<f64>() / n,
+        ];
+        let scale = (area / self.shape.area(&self.p).max(1e-9)).sqrt();
+        let at = |q: Point| {
+            [
+                centre[0] + (q[0] - centre[0]) * scale,
+                centre[1] + (q[1] - centre[1]) * scale,
+            ]
+        };
+        let ends: Vec<[Point; 2]> = (0..self.prepared.edges.len())
+            .map(|e| self.edge_ends(e).map(at))
+            .collect();
+        let delta = self.prepared.tuning.delta_edge_edge * self.edge_length;
+        let grid = Segments::new(&ends, self.edge_length);
+        let mut total = 0;
+        for &[a, b] in &ends {
+            grid.near_segment(
+                a,
+                b,
+                delta,
+                |f| segment_rect(ends[f as usize][0], ends[f as usize][1]),
+                |_| total += 1,
+            );
+        }
+        total
     }
 
     /// Both grids from the current positions, cells one edge length wide.
@@ -155,9 +204,9 @@ impl Scene {
         self.node_grid.remove(id, &before.0);
         self.node_grid.insert(id, &self.node_rect(v));
         for (&e, &[a, b]) in self.prepared.incident[v].iter().zip(&before.1) {
+            let now = self.edge_ends(e as usize);
             self.edge_grid.remove(e, a, b);
-            let [a, b] = self.edge_ends(e as usize);
-            self.edge_grid.insert(e, a, b);
+            self.edge_grid.insert(e, now[0], now[1]);
         }
     }
 
@@ -485,6 +534,64 @@ mod tests {
         assert_terms_match_the_reference(&scene);
         scene.rescale(scene.area * 2.0, 0.0, f64::INFINITY);
         assert_terms_match_the_reference(&scene);
+    }
+
+    /// Random moves, kept or put back as annealing does.
+    fn shuffle(scene: &mut Scene, seed: u64, moves: usize) {
+        let mut rng = kosmeo_core::rng::Rng::new(seed);
+        for _ in 0..moves {
+            let v = rng.below(scene.p.len());
+            let old = scene.p[v];
+            scene.p[v] = [
+                old[0] + 80.0 * rng.next_f64() - 40.0,
+                old[1] + 80.0 * rng.next_f64() - 40.0,
+            ];
+            if rng.next_f64() < 0.5 {
+                scene.moved(v, old);
+            } else {
+                scene.p[v] = old;
+            }
+        }
+    }
+
+    #[test]
+    fn building_each_edge_once_gives_the_sums_a_touch_per_node_gives() {
+        // Captions on, so the label slots count too; after moves
+        let mut scene = crowded(5, 80, 400, 300.0);
+        assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
+        shuffle(&mut scene, 4, 200);
+        assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
+    }
+
+    #[test]
+    fn a_build_counts_the_candidates_the_edge_queries_gather() {
+        let scene = crowded(5, 80, 400, 300.0);
+        let delta = scene.prepared.tuning.delta_edge_edge * scene.edge_length;
+        let mut want = 0_u64;
+        for e in 0..scene.prepared.edges.len() {
+            let [a, b] = scene.edge_ends(e);
+            scene.edge_grid.near_segment(
+                a,
+                b,
+                delta,
+                |f| scene.edge_rect(f as usize),
+                |_| want += 1,
+            );
+        }
+        assert!(want > 0);
+        let area = scene.shape.area(&scene.p);
+        assert_eq!(scene.gathered_at(area), want);
+        // Counted on a copy: the scene is unchanged, and shrunk to a quarter its edges gather more of each other
+        let before = scene.p.clone();
+        assert!(scene.gathered_at(area / 4.0) > want);
+        assert_eq!(scene.p, before);
+        // ... and what a layout really shrunk to that area gathers
+        let mut shrunk = scene.clone();
+        shrunk.rescale(area / 4.0, 0.0, f64::INFINITY);
+        assert_eq!(
+            scene.gathered_at(area / 4.0),
+            shrunk.gathered_at(shrunk.shape.area(&shrunk.p))
+        );
     }
 
     #[test]

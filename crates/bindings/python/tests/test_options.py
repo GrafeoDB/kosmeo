@@ -181,6 +181,13 @@ def test_errors_carry_a_code_and_their_values():
     assert (code, detail["option"]) == ("OptionOutOfRange", "main_node")
 
 
+def test_crossing_work_is_reported_by_the_counting_runs_only():
+    # The crossing candidates per move an "auto" energy run in 2D counted at create
+    counted = kosmeo.layout(4, EDGES, "kosmeo")["chosen"]
+    assert isinstance(counted["crossing_work"], int) and counted["crossing_work"] >= 0
+    assert "crossing_work" not in kosmeo.layout(4, EDGES, "classic")["chosen"]
+
+
 def test_tuning_and_restarts_are_echoed_only_when_set():
     plain = kosmeo.layout(4, EDGES, "classic")
     assert "tuning" not in plain["chosen"] and "restarts" not in plain["chosen"]

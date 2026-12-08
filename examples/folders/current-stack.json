@@ -1,0 +1,10 @@
+{
+  "name": "current-stack",
+  "about": "layered (stack) · 3D · Folder tree (kosmeo today)",
+  "preset": "layered",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 379,
+    "seed": 7
+  }
+}

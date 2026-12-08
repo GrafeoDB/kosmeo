@@ -1,0 +1,10 @@
+{
+  "name": "current-bubble",
+  "about": "balloon (bubble) · 3D · Folder tree (kosmeo today)",
+  "preset": "balloon",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 379,
+    "seed": 7
+  }
+}

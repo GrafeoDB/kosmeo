@@ -1,0 +1,9 @@
+{
+  "name": "cldr-kosmeo-hide",
+  "about": "kosmeo (hide) · 2.5D · Languages of the world's territories",
+  "preset": "kosmeo",
+  "options": {
+    "hide": "auto",
+    "seed": 7
+  }
+}

@@ -1,0 +1,87 @@
+/* The test page: a 44px header with the theme switch, the stage filling the rest of the window */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--gu-background);
+}
+
+.demo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 44px 1fr;
+  height: 100%;
+}
+
+.demo-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--gu-border);
+  background: var(--gu-surface);
+}
+
+.demo-name {
+  font-weight: 600;
+}
+
+.demo-part {
+  color: var(--gu-muted-foreground);
+  font: 400 11px/1 var(--gu-font-mono);
+  font-variant-ligatures: none;
+}
+
+.demo-spacer {
+  flex: 1;
+}
+
+.demo-canvas {
+  position: relative;
+  min-height: 0;
+}
+
+.demo-main {
+  display: flex;
+  flex-direction: column;
+}
+
+.demo-main > :first-child:not(.gu-view-switch) {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The Table view's stand-in, under the view switch */
+.demo-table {
+  margin: 0;
+  padding: 56px 16px 16px;
+  background: var(--gu-surface);
+  color: var(--gu-muted-foreground);
+}
+
+/* ?tools=1: the Find field in the graph's tools */
+.demo-find {
+  width: 160px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--gu-input);
+  border-radius: var(--gu-radius-control);
+  background: var(--gu-background);
+  color: var(--gu-foreground);
+  font: 400 13px/1 var(--gu-font-ui);
+}
+
+/* ?part=timeline: the stage over the timeline's strip */
+.timeline-demo {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.timeline-demo-stage {
+  position: relative;
+  min-height: 0;
+}

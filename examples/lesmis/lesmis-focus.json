@@ -1,0 +1,9 @@
+{
+  "name": "lesmis-focus",
+  "about": "focus · 2D · Les Misérables",
+  "preset": "focus",
+  "options": {
+    "mainNode": 10,
+    "seed": 7
+  }
+}

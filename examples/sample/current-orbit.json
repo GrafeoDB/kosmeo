@@ -1,0 +1,10 @@
+{
+  "name": "current-orbit",
+  "about": "focus (orbit) · 3D · Pied Piper sample (kosmeo today)",
+  "preset": "focus",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 0,
+    "seed": 7
+  }
+}

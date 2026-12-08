@@ -1,0 +1,8 @@
+{
+  "name": "cldr-kosmeo",
+  "about": "kosmeo · 2D · Languages of the world's territories",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

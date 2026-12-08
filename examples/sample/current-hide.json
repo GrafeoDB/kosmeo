@@ -1,0 +1,9 @@
+{
+  "name": "current-hide",
+  "about": "kosmeo (hide) · 2.5D · Pied Piper sample (kosmeo today)",
+  "preset": "kosmeo",
+  "options": {
+    "hide": "auto",
+    "seed": 7
+  }
+}

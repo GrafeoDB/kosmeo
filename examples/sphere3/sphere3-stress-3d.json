@@ -1,0 +1,9 @@
+{
+  "name": "sphere3-stress-3d",
+  "about": "stress · 3D · Sphere mesh",
+  "preset": "stress",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

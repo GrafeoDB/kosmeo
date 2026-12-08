@@ -135,6 +135,9 @@ pub struct Chosen {
     pub area: Option<&'static str>,
     /// `start: Auto`: why it picked its start and area, `"size"` or `"forest"`.
     pub start_reason: Option<&'static str>,
+    /// The energy presets in 2D under `budget: "auto"` with a cap on work per move: the crossing candidates a move
+    /// gathers on average, counted at create; the cap is decided on it.
+    pub crossing_work: Option<u64>,
     /// The iterative engines: the work the run did against its budget (`budget`); `None` for the layouts placed at
     /// create.
     pub budget: Option<BudgetUse>,

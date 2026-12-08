@@ -1,0 +1,8 @@
+{
+  "name": "current-kosmeo-folders",
+  "about": "kosmeo · 2D · Folder tree (kosmeo today)",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "current-hide-3d",
+  "about": "kosmeo (hide) · 3D · Pied Piper sample (kosmeo today)",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "hide": "auto",
+    "seed": 7
+  }
+}

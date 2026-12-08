@@ -620,8 +620,11 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> Str
     let restarts = chosen.restarts.map_or(String::new(), |[runs, kept]| {
         format!(",\"restarts\":{{\"runs\":{runs},\"kept\":{kept}}}")
     });
+    let work = chosen
+        .crossing_work
+        .map_or(String::new(), |work| format!(",\"crossingWork\":{work}"));
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{}{tuning}{restarts}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{}{tuning}{restarts}{work}}}",
         quoted(chosen.engine),
         quoted(chosen.place),
         chosen.drag
@@ -1288,7 +1291,7 @@ impl Finished {
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
     /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null,
     /// layering: "longest-path" | "breadth" | null, stopped: { early, fraction } | null, goals: { honoured, fixed,
-    /// ignored } }`.
+    /// ignored }, crossingWork? }`.
     /// Each part is set by the layouts it applies to; `budget` by the iterative ones: the units spent (exact), the
     /// units planned, whether the budget was `"auto"`, and whether the budget, not convergence, ended the run;
     /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `start` by the energy presets: the
@@ -1296,7 +1299,8 @@ impl Finished {
     /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`); `stopped` by a run ended early with `finish()`: the
     /// share of its planned work it ran; `layering` by `layered` and `stack`: how nodes were put on layers; `goals`
     /// always: the goals the options set (terms with a dial or weight, then `compactness`), by what the drawing layout
-    /// does with each.
+    /// does with each; `crossingWork` only by an energy run in 2D under `budget: "auto"`: the crossing candidates a
+    /// move gathers on average, counted at create, that decides whether the run is cut.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)
@@ -1332,5 +1336,28 @@ mod tests {
         sorted.sort_unstable();
         expected.sort_unstable();
         assert_eq!(sorted, expected);
+    }
+
+    /// entries.d.ts's `PresetName` lists every preset and 3D name, so a typed `preset` takes no other.
+    #[test]
+    fn preset_name_lists_every_name() {
+        let declared = include_str!("../entries.d.ts");
+        let union = declared
+            .split_once("export type PresetName =")
+            .and_then(|(_, rest)| rest.split_once(';'))
+            .map(|(union, _)| union)
+            .expect("entries.d.ts declares PresetName");
+        let mut typed: Vec<&str> = union
+            .split('|')
+            .map(|name| name.trim().trim_matches('"'))
+            .filter(|name| !name.is_empty())
+            .collect();
+        let mut expected: Vec<&str> = Preset::ALL
+            .iter()
+            .flat_map(|&p| [Some(p.name()), p.name_3d()].into_iter().flatten())
+            .collect();
+        typed.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(typed, expected);
     }
 }

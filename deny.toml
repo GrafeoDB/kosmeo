@@ -8,7 +8,11 @@ all-features = true
 db-path = "~/.cargo/advisory-db"
 unmaintained = "workspace"
 yanked = "warn"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0649", reason = "serde_json is dev-only (kosmeo-test-graphs, own fixtures); remove once 1.0.157 clears the 3-day cooldown on 2026-12-10" },
+    { id = "RUSTSEC-2026-0650", reason = "serde_json is dev-only (kosmeo-test-graphs, own fixtures); remove once 1.0.157 clears the 3-day cooldown on 2026-12-10" },
+    { id = "RUSTSEC-2026-0659", reason = "serde_json is dev-only (kosmeo-test-graphs, own fixtures); remove once 1.0.157 clears the 3-day cooldown on 2026-12-10" },
+]
 
 [licenses]
 version = 2

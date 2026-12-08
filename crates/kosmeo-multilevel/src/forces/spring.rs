@@ -37,6 +37,19 @@ pub struct Spring<const D: usize> {
     fixed: Vec<bool>,
     /// The force evaluations of the last iteration.
     evaluations: u64,
+    /// An iteration whose forces are part evaluated, when one is.
+    pass: Option<Pass<D>>,
+}
+
+/// An iteration between its parts: the tree, centre and pull of the positions at its start, which no part moves, and
+/// the next node whose force is due.
+#[derive(Debug, Clone)]
+struct Pass<const D: usize> {
+    tree: Tree<D>,
+    centre: [f64; D],
+    pull: f64,
+    next: usize,
+    pairs: u64,
 }
 
 impl<const D: usize> Spring<D> {
@@ -51,6 +64,7 @@ impl<const D: usize> Spring<D> {
             adaptive: true,
             fixed: Vec::new(),
             evaluations: 0,
+            pass: None,
         }
     }
 
@@ -74,23 +88,79 @@ impl<const D: usize> Spring<D> {
         Self { fixed, ..self }
     }
 
+    /// Whether an iteration is under way: some forces evaluated, the moves not yet made.
+    pub fn under_way(&self) -> bool {
+        self.pass.is_some()
+    }
+
     /// One iteration: forces from the positions at its start, then every node moved by the step along its force.
     /// Returns the total distance moved and the energy (the sum of squared forces).
     pub fn iterate(&mut self, p: &mut [[f64; D]], graph: &Graph) -> (f64, f64) {
-        let tree = Tree::new(p, &self.mass);
+        // One part over every node ends the iteration: the loop runs once, through the one copy of the code
+        loop {
+            if let (_, Some(ended)) = self.iterate_part(p, graph, usize::MAX) {
+                return ended;
+            }
+        }
+    }
+
+    /// Up to `nodes` nodes' forces of the current iteration (starting one if none is under way), and once every node
+    /// has its force, the moves that end it. Each force reads only the positions at the iteration's start, which
+    /// nothing moves until the last part, so an iteration in parts is the whole iteration to the bit. Returns how many
+    /// forces it evaluated and, when the iteration ended, the total distance moved and the energy.
+    ///
+    /// The caller must leave `p` and `graph` as they are between the parts of one iteration (from the part that starts
+    /// it until the one that ends it): nothing checks that, and a change between parts makes the result no longer the
+    /// whole iteration's.
+    pub fn iterate_part(
+        &mut self,
+        p: &mut [[f64; D]],
+        graph: &Graph,
+        nodes: usize,
+    ) -> (usize, Option<(f64, f64)>) {
+        let mut pass = self.pass.take().unwrap_or_else(|| self.begin(p));
+        let evaluated = self.evaluate(&mut pass, p, graph, nodes);
+        if pass.next < p.len() {
+            self.pass = Some(pass);
+            return (evaluated, None);
+        }
+        (evaluated, Some(self.end(p, graph, pass.pairs)))
+    }
+
+    /// The tree, centre and pull of the positions at an iteration's start.
+    fn begin(&self, p: &[[f64; D]]) -> Pass<D> {
         let count = p.len().max(1) as f64;
         let mut centre = [0.0; D];
-        for q in p.iter() {
+        for q in p {
             for axis in 0..D {
                 centre[axis] += q[axis] / count;
             }
         }
-        let pull = GRAVITY / count.sqrt();
-        let mut pairs = 0;
-        for v in 0..p.len() {
-            let push = tree.repulsion_counted(p, &self.mass, v, THETA, &mut pairs);
+        Pass {
+            tree: Tree::new(p, &self.mass),
+            centre,
+            pull: GRAVITY / count.sqrt(),
+            next: 0,
+            pairs: 0,
+        }
+    }
+
+    /// The forces of up to `nodes` nodes from `pass.next` on; returns how many.
+    fn evaluate(
+        &mut self,
+        pass: &mut Pass<D>,
+        p: &[[f64; D]],
+        graph: &Graph,
+        nodes: usize,
+    ) -> usize {
+        let from = pass.next;
+        let to = from.saturating_add(nodes).min(p.len());
+        for v in from..to {
+            let push = pass
+                .tree
+                .repulsion_counted(p, &self.mass, v, THETA, &mut pass.pairs);
             let mut force: [f64; D] = std::array::from_fn(|axis| {
-                REPULSION * push[axis] - pull * (p[v][axis] - centre[axis])
+                REPULSION * push[axis] - pass.pull * (p[v][axis] - pass.centre[axis])
             });
             for &u in graph.neighbours(v) {
                 let along = sub(&p[u as usize], &p[v]);
@@ -101,6 +171,12 @@ impl<const D: usize> Spring<D> {
             }
             self.force[v] = force;
         }
+        pass.next = to;
+        to - from
+    }
+
+    /// The moves that end an iteration once every force is in, and Hu's step for the next.
+    fn end(&mut self, p: &mut [[f64; D]], graph: &Graph, pairs: u64) -> (f64, f64) {
         let (mut moved, mut energy) = (0.0, 0.0);
         for (v, (q, force)) in p.iter_mut().zip(&self.force).enumerate() {
             // A pinned node's force counts nowhere, as in `classic`, so the adaptive step follows only the nodes that move
@@ -154,5 +230,45 @@ mod tests {
         let d = math::hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]);
         let balance = math::powi(d, 3) + GRAVITY / 2_f64.sqrt() / 2.0 * d * d - REPULSION;
         assert!(balance.abs() < 0.01, "{d}");
+    }
+
+    #[test]
+    fn a_pass_in_parts_is_the_whole_pass() {
+        let n = 60_u32;
+        let edges: Vec<[u32; 2]> = (0..n).map(|v| [v, (v * 7 + 3) % n]).collect();
+        let graph = Graph::new(&GraphInput::new(n, edges));
+        let start: Vec<[f64; 2]> = (0..n)
+            .map(|v| {
+                [
+                    f64::from(v * 37 % 101) / 10.0,
+                    f64::from(v * 53 % 97) / 10.0,
+                ]
+            })
+            .collect();
+        let n = start.len();
+        let (mut whole, mut parts) = (Spring::new(n, 0.5), Spring::new(n, 0.5));
+        let (mut p, mut q) = (start.clone(), start);
+        for _ in 0..20 {
+            let want = whole.iterate(&mut p, &graph);
+            let (mut evaluated, before) = (0, q.clone());
+            let got = loop {
+                let (count, ended) = parts.iterate_part(&mut q, &graph, 7);
+                assert!(count <= 7);
+                evaluated += count;
+                if let Some(ended) = ended {
+                    assert!(!parts.under_way(), "the pass has ended");
+                    break ended;
+                }
+                assert!(parts.under_way(), "a pass is under way between its parts");
+                assert_eq!(q, before, "no node moves before the pass ends");
+            };
+            assert_eq!(evaluated, n);
+            assert_eq!(want.0.to_bits(), got.0.to_bits());
+            assert_eq!(want.1.to_bits(), got.1.to_bits());
+            assert_eq!(whole.evaluations(), parts.evaluations());
+            for (a, b) in p.iter().zip(&q) {
+                assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits));
+            }
+        }
     }
 }

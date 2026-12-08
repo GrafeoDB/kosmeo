@@ -21,8 +21,8 @@ const expect = (what: string, ok: boolean): void => {
 const settle = (promise: Promise<unknown>): Promise<{ value?: any; error?: any }> =>
   promise.then((value) => ({ value }), (error) => ({ error }));
 
-// The main entry binds its classes in init(): before, runLayout rejects and says so
-if ("backend" in kosmeo) {
+// The main entry binds its classes in init() (its Layout is unset before): before, runLayout rejects and says so
+if (kosmeo.Layout === undefined) {
   const early = await settle(kosmeo.runLayout(2, new Uint32Array([0, 1]), undefined));
   expect("before init() the main entry's runLayout rejects, naming init()", /init\(\)/.test(String(early.error?.message)));
 }

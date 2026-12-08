@@ -1,0 +1,9 @@
+{
+  "name": "zoo-kdl-stress-spectrum",
+  "about": "stress · 2D · Kentucky Data Link backbone",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  },
+  "spectrum": "sweep"
+}

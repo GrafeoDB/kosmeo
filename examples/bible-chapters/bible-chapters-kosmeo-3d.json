@@ -1,0 +1,9 @@
+{
+  "name": "bible-chapters-kosmeo-3d",
+  "about": "kosmeo · 3D · Bible cross-references, by chapter",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

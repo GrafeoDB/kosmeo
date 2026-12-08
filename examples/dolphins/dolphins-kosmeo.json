@@ -1,0 +1,8 @@
+{
+  "name": "dolphins-kosmeo",
+  "about": "kosmeo · 2D · Dolphins of Doubtful Sound",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

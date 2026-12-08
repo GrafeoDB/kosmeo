@@ -1,0 +1,9 @@
+{
+  "name": "zoo-kdl-stress-3d",
+  "about": "stress · 3D · Kentucky Data Link backbone",
+  "preset": "stress",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

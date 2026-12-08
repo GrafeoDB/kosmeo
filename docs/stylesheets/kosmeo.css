@@ -11,8 +11,9 @@
 
 /* Home: headline, stage, facts, gallery. Hairlines, 3px boxes, 7px controls. */
 .kosmeo-hero { padding: 1.2rem 0 0.4rem; }
-.md-typeset .kosmeo-hero__title { margin: 0 0 0.4rem; font-size: 2.1rem; font-weight: 700; line-height: 1.15; color: var(--md-default-fg-color); }
-.kosmeo-hero__line { margin: 0 0 1rem; max-width: 52ch; color: var(--md-default-fg-color--light); }
+.kosmeo-hero__actions { margin-top: 1.2rem; }
+.md-typeset .kosmeo-hero__title { margin: 0 0 0.4rem; font-size: 2.1rem; font-weight: 700; line-height: 1.15; color: var(--md-default-fg-color); text-wrap: balance; }
+.kosmeo-hero__line { margin: 0; max-width: 52ch; color: var(--md-default-fg-color--light); }
 .kosmeo-hero__actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
 /* the template's primary is the header's colour, the page background; the call to action takes the link teal */
 .md-typeset .kosmeo-hero__actions .md-button { margin: 0; border-radius: 7px; }
@@ -38,18 +39,65 @@
 .kosmeo-facts > div { padding: 0.7rem 1rem 0 0; font-size: 0.75rem; color: var(--md-default-fg-color--light); }
 .kosmeo-facts strong { display: block; font-weight: 500; color: var(--md-default-fg-color); }
 
+/* the two parts: hairline columns, no boxes */
+.kosmeo-parts { display: grid; grid-template-columns: repeat(2, 1fr); border-top: 1px solid var(--md-default-bg-color--lightest); }
+/* each part a column, its links pinned to the bottom, so both rows of links share a line */
+.kosmeo-parts > section { display: flex; flex-direction: column; padding: 0.8rem 1.6rem 0 0; }
+.md-typeset .kosmeo-parts > section > p:last-child { margin-top: auto; }
+.kosmeo-parts > section + section { padding-left: 1.6rem; border-left: 1px solid var(--md-default-bg-color--lightest); }
+.md-typeset .kosmeo-parts h3 { margin: 0.1rem 0 0.4rem; font-size: 1rem; }
+.md-typeset .kosmeo-parts h3 code { padding: 0; background: none; font-size: 1em; color: var(--md-typeset-a-color); }
+.md-typeset .kosmeo-parts p { margin: 0 0 0.6rem; }
+.md-typeset .kosmeo-parts__tag { margin: 0; font: 0.65rem/1.5 var(--md-code-font-family); text-transform: uppercase; letter-spacing: 0.06em; color: var(--md-default-fg-color--light); }
+
+/* the gallery: each tile draws its own frame and caption */
 .kosmeo-gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8rem; }
-.md-typeset a.kosmeo-tile { display: block; color: var(--md-default-fg-color--light); font-size: 0.7rem; }
+.md-typeset a.kosmeo-tile { display: block; border-radius: 3px; }
+.md-typeset a.kosmeo-tile[hidden] { display: none; }
 .kosmeo-tile img { display: block; width: 100%; height: auto; border-radius: 3px; }
-.kosmeo-tile span { display: block; padding-top: 0.3rem; }
+.md-typeset a.kosmeo-tile:is(:hover, :focus-visible) img { outline: 1px solid var(--md-typeset-a-color); }
+.md-typeset a.kosmeo-tile:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: 2px; }
+.md-typeset .kosmeo-more { margin-top: 0.6rem; }
+
+.kosmeo-filter { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin: 0 0 0.8rem; }
+.kosmeo-filter button { padding: 0.15rem 0.7rem; border: 1px solid var(--md-default-bg-color--lightest); border-radius: 7px; font: 0.7rem/1.8 var(--md-code-font-family); color: var(--md-default-fg-color--light); background: none; cursor: pointer; }
+.kosmeo-filter button[aria-pressed="true"] { color: var(--md-default-fg-color); border-color: var(--md-typeset-a-color); }
+.kosmeo-filter button:hover { color: var(--md-default-fg-color); }
+.kosmeo-filter button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: 2px; }
+.kosmeo-filter__count { margin-left: auto; font: 0.65rem/1.5 var(--md-code-font-family); color: var(--md-default-fg-color--light); }
+
+/* a tile's card: a floating layer, so it alone gets a shadow */
+.kosmeo-card { width: min(60rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 1px solid var(--md-default-bg-color--lightest); border-radius: 3px; color: var(--md-default-fg-color); background: var(--md-default-bg-color); box-shadow: 0 0.6rem 2rem rgb(0 0 0 / 0.35); overflow: auto; }
+.kosmeo-card[open] { display: grid; grid-template-columns: 3fr 2fr; }
+.kosmeo-card::backdrop { background: rgb(0 0 0 / 0.55); }
+.kosmeo-card__image img { display: block; width: 100%; height: auto; }
+.kosmeo-card__text { padding: 1rem 1.2rem; font-size: 0.75rem; border-left: 1px solid var(--md-default-bg-color--lightest); }
+.kosmeo-card h2 { margin: 0 0 0.6rem; font-size: 1rem; font-weight: 700; line-height: 1.3; }
+.kosmeo-card p { margin: 0 0 0.6rem; }
+.kosmeo-card__size, .kosmeo-card__label { font-family: var(--md-code-font-family); font-variant-numeric: tabular-nums; color: var(--md-default-fg-color--light); }
+.kosmeo-card__label { margin-bottom: 0.2rem !important; font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.kosmeo-card pre { margin: 0 0 0.8rem; padding: 0.5rem 0.6rem; border-radius: 3px; background: var(--md-code-bg-color); white-space: pre-wrap; }
+.kosmeo-card code { font: 0.7rem/1.5 var(--md-code-font-family); color: var(--md-code-fg-color); }
+.kosmeo-card__licence { color: var(--md-default-fg-color--light); }
+.kosmeo-card a { color: var(--md-typeset-a-color); }
+.kosmeo-card__nav { display: flex; gap: 0.35rem; margin-top: 1rem; }
+.kosmeo-card__nav button { min-width: 2.2rem; min-height: 2.2rem; padding: 0 0.7rem; border: 1px solid var(--md-default-bg-color--lightest); border-radius: 7px; font: inherit; color: var(--md-default-fg-color); background: none; cursor: pointer; }
+.kosmeo-card__nav button:hover { border-color: var(--md-typeset-a-color); }
+.kosmeo-card__nav button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: 2px; }
+.kosmeo-card__nav [data-close] { margin-left: auto; }
 
 @media (max-width: 60em) {
   .kosmeo-facts { grid-template-columns: repeat(2, 1fr); }
   .kosmeo-gallery { grid-template-columns: repeat(2, 1fr); }
+  .kosmeo-card[open] { grid-template-columns: 1fr; }
+  .kosmeo-card__text { border-left: 0; border-top: 1px solid var(--md-default-bg-color--lightest); }
 }
 @media (max-width: 30em) {
   .md-typeset .kosmeo-hero__title { font-size: 1.6rem; }
   .kosmeo-stage__canvas { height: 18rem; }
-  .kosmeo-facts, .kosmeo-gallery { grid-template-columns: 1fr; }
+  .kosmeo-facts, .kosmeo-parts { grid-template-columns: 1fr; }
+  .kosmeo-parts > section + section { padding-left: 0; border-left: 0; border-top: 1px solid var(--md-default-bg-color--lightest); }
+  .kosmeo-gallery { grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }
   .kosmeo-stage__again { margin-left: 0; }
 }
+.kosmeo-nowrap { white-space: nowrap; }

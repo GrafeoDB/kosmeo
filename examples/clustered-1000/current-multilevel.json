@@ -1,0 +1,8 @@
+{
+  "name": "current-multilevel",
+  "about": "multilevel · 2D · Clustered 1,000 (kosmeo today)",
+  "preset": "multilevel",
+  "options": {
+    "seed": 7
+  }
+}

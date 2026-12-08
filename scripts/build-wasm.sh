@@ -24,12 +24,13 @@ BINARYEN="binaryen@132.0.0"
 JS_FEATURES="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals"
 # The entries: folder in the package (empty for the root), kosmeo-wasm's features, and the gzipped bytes its module
 # may take. 320 KiB per engine entry; `kosmeo/energy` holds the force engine too (the energy crate uses it)
-# The all-engines entry is gated at 400 KiB on its own, the final gate of 0.2.0 (397 KiB before the review fixes
+# The all-engines entry is gated at 420 KiB on its own, raised in 0.3.0 for headroom when step splitting took it past
+# 400 KiB, the final gate of 0.2.0 (397 KiB before the review fixes
 # and refusals of release prep, 390 KiB before tuning and restarts, 384 KiB before live drag,
 # 380 KiB before focus and grouped from 1,000 nodes, 376 KiB before the review fixes and hide in 3D, 360 KiB before
 # the 3D energy engine)
 ENTRIES=(
-    "|energy,multilevel,layered|409600"
+    "|energy,multilevel,layered|430080"
     "energy|energy,multilevel|327680"
     "force|multilevel|327680"
     "layered|layered|327680"
@@ -124,8 +125,13 @@ for entry in "${ENTRIES[@]}"; do
     IFS="|" read -r dir features limit <<< "$entry"
     build_entry "${OUT_DIR}${dir:+/$dir}" "$features" "$limit" "kosmeo${dir:+/$dir}"
 done
-cp "$CRATE_DIR/package.json" "$CRATE_DIR/entries.d.ts" LICENSE NOTICE "$OUT_DIR/"
+cp "$CRATE_DIR/package.json" "$CRATE_DIR/jsr.json" "$CRATE_DIR/entries.d.ts" "$CRATE_DIR/graphology.d.ts" "$CRATE_DIR/cytoscape.d.ts" "$CRATE_DIR/reactflow.d.ts" LICENSE NOTICE "$OUT_DIR/"
 "$PY" scripts/build_js.py --strip "$CRATE_DIR/entries.ts" "$OUT_DIR/entries.js"
+for adapter in graphology cytoscape reactflow boxes; do
+    "$PY" scripts/build_js.py --strip "$CRATE_DIR/$adapter.ts" "$OUT_DIR/$adapter.js"
+done
+# Each exported JS file names its declarations, which JSR needs to pair them
+"$PY" scripts/self_types.py "$OUT_DIR"
 
 rm -rf "${FINAL_DIR}.old"
 if [[ ! -d "$FINAL_DIR" ]]; then

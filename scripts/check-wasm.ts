@@ -4,7 +4,10 @@
 // (`kosmeo/energy`, `kosmeo/force`, `kosmeo/layered`) in each of its forms draws a preset of its own, refuses one of
 // another engine with EngineNotEnabled naming the entry that draws it, and lists in presetNames() what `kosmeo/entries`
 // says it draws. Run after ./scripts/build-wasm.sh: node scripts/check-wasm.ts
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import init, { Layout, Options, presetNames } from "../crates/bindings/wasm/pkg/kosmeo.js";
 import { entryOf } from "../crates/bindings/wasm/pkg/entries.js";
 
@@ -74,14 +77,20 @@ const kosmeoError = (build: () => unknown, code: string, text: string): boolean 
     return e?.name === "KosmeoError" && e.code === code && String(e.message).includes(text);
   }
 };
+// The forms that fetch the module as a file, which Node can't: they are given its bytes
+const fetches = (form: string) => form.startsWith("asset/") || form === "browser.js";
 let forms = 0;
 for (const [dir, engines, own] of ENTRIES) {
   const draws = every.filter((name) => engines.includes(entryOf(name)));
   const refused = every.filter((name) => !draws.includes(name));
-  for (const form of ["index.js", "wasm.js", "asset/index.js", "js/index.js"]) {
+  // wasm.js first: index.js loads it, which would leave its backend() already set
+  for (const form of ["wasm.js", "asset/index.js", "index.js", "browser.js", "js/index.js"]) {
     const where = `kosmeo/${dir} (${form})`;
     const entry = await import(new URL(`${dir}/${form}`, pkg).href);
-    await entry.default(form.startsWith("asset/") ? { module_or_path: readFileSync(new URL(`${dir}/asset/kosmeo_bg.wasm`, pkg)) } : undefined);
+    const wasm = form !== "js/index.js";
+    if (wasm && form !== "index.js" && entry.backend?.() !== null) failures.push(`${where}: backend() is ${entry.backend?.()} before init()`);
+    await entry.default(fetches(form) ? { module_or_path: readFileSync(new URL(`${dir}/asset/kosmeo_bg.wasm`, pkg)) } : undefined);
+    if (wasm && entry.backend?.() !== "wasm") failures.push(`${where}: backend() is ${entry.backend?.()} after init(), not "wasm"`);
     const names = entry.presetNames().map((p: { name: string }) => p.name);
     if (names.join() !== draws.join()) failures.push(`${where}: presetNames() is ${names.join()}, expected ${draws.join()}`);
     const options = new entry.Options();
@@ -103,6 +112,34 @@ for (const [dir, engines, own] of ENTRIES) {
     }
     forms++;
   }
+}
+// The root's WASM forms say which build they are, as index.js does: null before init(), "wasm" after
+for (const form of ["wasm.js", "asset/index.js", "index.js", "browser.js"]) {
+  const entry = await import(new URL(form, pkg).href);
+  if (form !== "index.js" && entry.backend?.() !== null) failures.push(`kosmeo (${form}): backend() is ${entry.backend?.()} before init()`);
+  await entry.default(fetches(form) ? { module_or_path: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) } : undefined);
+  if (entry.backend?.() !== "wasm") failures.push(`kosmeo (${form}): backend() is ${entry.backend?.()} after init(), not "wasm"`);
+}
+// ... and after initSync() as after init(): each from a fresh copy of the package, so its glue is not yet initialised
+// and instantiates the module from the bytes given
+for (const form of ["wasm.js", "asset/index.js"]) {
+  const copy = mkdtempSync(join(tmpdir(), "kosmeo-sync-"));
+  cpSync(fileURLToPath(pkg), copy, { recursive: true });
+  const entry = await import(pathToFileURL(join(copy, form)).href);
+  if (entry.backend() !== null) failures.push(`kosmeo (${form}): a fresh copy's backend() is ${entry.backend()} before initSync()`);
+  entry.initSync({ module: readFileSync(new URL("asset/kosmeo_bg.wasm", pkg)) });
+  const options = new entry.Options();
+  options.preset = "circle";
+  const drawn = new entry.Layout(4, new Uint32Array([0, 1, 1, 2, 2, 3]), options);
+  if (!drawn.positions().every(Number.isFinite)) failures.push(`kosmeo (${form}): no layout after initSync()`);
+  rmSync(copy, { recursive: true, force: true });
+  if (entry.backend() !== "wasm") failures.push(`kosmeo (${form}): backend() is ${entry.backend()} after initSync(), not "wasm"`);
+}
+// The "browser" condition's entry (browser.js, the asset form with the JS fallback) exports what index.js does
+for (const dir of ["", "energy/", "force/", "layered/"]) {
+  const names = async (form: string) => Object.keys(await import(new URL(`${dir}${form}`, pkg).href)).sort().join();
+  const [main, browser] = [await names("index.js"), await names("browser.js")];
+  if (main !== browser) failures.push(`kosmeo/${dir}browser.js exports ${browser}, index.js ${main}`);
 }
 if (failures.length) {
   console.error("FAIL:", failures.join("; "));

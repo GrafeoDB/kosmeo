@@ -1,0 +1,9 @@
+{
+  "name": "uralic-tree",
+  "about": "tree · 2D · Uralic languages",
+  "preset": "tree",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  }
+}

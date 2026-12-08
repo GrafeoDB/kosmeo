@@ -1,0 +1,10 @@
+{
+  "name": "cpython-lib-balloon-spectrum",
+  "about": "balloon · 2D · CPython's Lib folder",
+  "preset": "balloon",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  },
+  "spectrum": "hops"
+}

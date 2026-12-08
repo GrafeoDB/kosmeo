@@ -1,0 +1,9 @@
+{
+  "name": "netscience-kosmeo-3d",
+  "about": "kosmeo · 3D · Network science coauthors",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

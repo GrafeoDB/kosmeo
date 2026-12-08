@@ -1,0 +1,8 @@
+{
+  "name": "flavor-bi-classic",
+  "about": "classic · 2D · Ingredients and compounds",
+  "preset": "classic",
+  "options": {
+    "seed": 7
+  }
+}

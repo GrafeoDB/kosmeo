@@ -1,0 +1,210 @@
+import { useMemo, useState } from "react";
+import type { EdgeInput, NodeInput } from "./data.js";
+import { Menu, MenuButton, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup } from "../page/Menu.js";
+import { GraphView3D, type GraphView3DProps } from "../graph3d/GraphView3D.js";
+import { twoDName } from "../graph3d/names.js";
+import { DimensionSwitch, type Dimension } from "./DimensionSwitch.js";
+import { GraphView, type GraphViewProps, type HideChoice } from "./GraphView.js";
+import { viewNotes } from "./texts.js";
+import { isSlotContent } from "../page/slot.js";
+import type { LayoutName } from "./layouts.js";
+
+const NOTHING = "nothing worth hiding";
+
+type Hidden = { kind: "node" | "edge"; type: string } | null;
+
+export interface GraphStageProps {
+  /** The graph's nodes, for whichever view shows; null or absent: nothing to show yet. */
+  nodes?: NodeInput[] | null;
+  /** Its relationships. Give `id` when edges carry a selection, as in GraphView. */
+  edges?: EdgeInput[] | null;
+  /** "2d" (default), "2.5d" (a type on a lower layer) or "3d". */
+  dimension?: Dimension;
+  /** With it, the 2D | 2.5D | 3D switch shows in the stage's tools. */
+  onDimensionChange?(dimension: Dimension): void;
+  /** The layout's 2D name in every dimension; a 3D name ("cone") is read as its 2D one ("tree"). */
+  layout?: string;
+  /**
+   * The type on the lower layer in 2.5D, or behind in 3D; not read in 2D. Left out, each dimension keeps its own: "auto"
+   * in 2.5D, off (null) in 3D.
+   */
+  hide?: HideChoice | null;
+  onHideChange?(hide: HideChoice | null): void;
+  /** A line under a type in the hide menu, such as kosmeo's score for it. */
+  hideHint?(kind: "node" | "edge", type: string): string | undefined;
+  /**
+   * As GraphView's: the path between nodes selected one by one follows relationships from source to target only.
+   * 2D and 2.5D draw the path; 3D says it shows in the 2D view.
+   */
+  directed?: boolean;
+  /** As GraphView's: the path's "Find in the database". */
+  onFindPath?: GraphViewProps["onFindPath"];
+  /** The 2D and 2.5D view's other props. */
+  view?: Omit<GraphViewProps, "nodes" | "edges" | "layout" | "hide" | "onHideChange">;
+  /** The 3D view's other props. */
+  view3d?: Omit<GraphView3DProps, "nodes" | "edges" | "layout" | "hide">;
+}
+
+const valueOf = (hide: HideChoice | null) =>
+  hide === null ? "off" : hide === "auto" ? "auto" : hide.node !== undefined ? `node:${hide.node}` : `edge:${hide.edge}`;
+const choiceOf = (value: string): HideChoice | null =>
+  value === "auto" ? "auto" : value.startsWith("node:") ? { node: value.slice(5) } : value.startsWith("edge:") ? { edge: value.slice(5) } : null;
+
+/**
+ * The graph in 2D, 2.5D or 3D: GraphView for the first two, GraphView3D for 3D, with the dimension switch and the hide
+ * menu at the head of the view's tools. The layout keeps its pick across a switch ("tree" in 2D is "cone" in 3D).
+ */
+export function GraphStage({
+  nodes,
+  edges,
+  dimension = "2d",
+  onDimensionChange,
+  layout,
+  hide,
+  onHideChange,
+  hideHint,
+  directed,
+  onFindPath,
+  view,
+  view3d,
+}: GraphStageProps) {
+  // How the app's selection was made, as the 2D view reported it: one picked by one draws a path, a box does not
+  const [by, setBy] = useState<"box" | "click">("click");
+  const picked = new Set([...(view?.selectedIds ?? []), ...(view?.selectedId ? [view.selectedId] : [])]);
+  const pathIn3d = dimension === "3d" && by === "click" && picked.size >= 2;
+  const [own, setOwn] = useState<Record<"2.5d" | "3d", HideChoice | null>>({ "2.5d": "auto", "3d": null });
+  const hiding = dimension === "2d" ? null : hide !== undefined ? hide : own[dimension];
+  const setHide = (next: HideChoice | null) => {
+    if (dimension === "2d") return;
+    if (hide === undefined) setOwn((o) => ({ ...o, [dimension]: next }));
+    onHideChange?.(next);
+  };
+  // What the last 2.5D or 3D layout hid, for this graph, dimension and choice only
+  const [hid, setHid] = useState<{
+    nodes: NodeInput[] | null | undefined;
+    edges: EdgeInput[] | null | undefined;
+    dimension: Dimension;
+    hide: string;
+    hidden: Hidden;
+  } | null>(null);
+  const hidden =
+    hid !== null && hid.nodes === nodes && hid.edges === edges && hid.dimension === dimension && hid.hide === valueOf(hiding) ? hid.hidden : undefined;
+  const nothing = dimension !== "2d" && hiding === "auto" && hidden === null;
+  const onHideResult = (r: { hidden: Hidden }) => {
+    setHid({ nodes, edges, dimension, hide: valueOf(hiding), hidden: r.hidden });
+    (dimension === "3d" ? view3d : view)?.onHideResult?.(r);
+  };
+
+  // 2D and 3D are separate views, so the switch remounts in the other's tools: it takes focus back if it had it
+  const [refocus, setRefocus] = useState(false);
+  const pickDimension = (next: Dimension) => {
+    setRefocus(document.activeElement?.closest(".gu-dimension-switch") != null);
+    onDimensionChange?.(next);
+  };
+
+  const types = useMemo(
+    () => ({
+      node: [...new Set((nodes ?? []).flatMap((n) => (n.labels ?? []).slice(0, 1)))].sort(),
+      edge: [...new Set((edges ?? []).flatMap((e) => (e.type ? [e.type] : [])))].sort(),
+    }),
+    [nodes, edges],
+  );
+  const hideName = hiding === null ? "off" : hiding !== "auto" ? (hiding.node ?? hiding.edge) : nothing ? NOTHING : hidden ? `auto, ${hidden.type}` : "auto";
+
+  const hideMenu =
+    dimension !== "2d" ? (
+      <Menu onAction={(key) => setHide(choiceOf(String(key)))}>
+        <MenuButton size="sm">Hide: {hideName}</MenuButton>
+        <MenuPopup>
+          <MenuItem value="off">off</MenuItem>
+          <MenuItem
+            value="auto"
+            description={
+              nothing ? `Nothing worth hiding: drawn as ${dimension === "3d" ? "one layer" : "2D"}` : "kosmeo picks the type that removes the most crossings"
+            }
+          >
+            auto
+          </MenuItem>
+          {(["node", "edge"] as const).map((kind) =>
+            types[kind].length > 0 ? (
+              <MenuGroup key={kind}>
+                <MenuGroupLabel>{kind === "node" ? "Node labels" : "Relationship types"}</MenuGroupLabel>
+                {types[kind].map((t) => (
+                  <MenuItem key={t} value={`${kind}:${t}`} description={hideHint?.(kind, t)}>
+                    {t}
+                  </MenuItem>
+                ))}
+              </MenuGroup>
+            ) : null,
+          )}
+        </MenuPopup>
+      </Menu>
+    ) : null;
+
+  const appTools = dimension === "3d" ? view3d?.tools : view?.tools;
+  const tools =
+    onDimensionChange || hideMenu ? (
+      <>
+        {onDimensionChange ? (
+          <DimensionSwitch
+            value={dimension}
+            onChange={pickDimension}
+            focusOnMount={refocus}
+            hints={nothing && dimension === "2.5d" ? { "2.5d": `${NOTHING[0].toUpperCase()}${NOTHING.slice(1)}: drawn as 2D` } : undefined}
+          />
+        ) : null}
+        {hideMenu}
+        {appTools}
+      </>
+    ) : (
+      appTools
+    );
+
+  const name = layout === undefined ? undefined : twoDName(layout);
+  if (dimension === "3d") {
+    const said = viewNotes(view3d?.notes).pathIn3d;
+    const note = pathIn3d ? (
+      isSlotContent(view3d?.note) ? (
+        <>
+          {view3d?.note} {said}
+        </>
+      ) : (
+        said
+      )
+    ) : (
+      view3d?.note
+    );
+    return <GraphView3D {...view3d} nodes={nodes} edges={edges} layout={name} hide={hiding} tools={tools} onHideResult={onHideResult} note={note} />;
+  }
+  return (
+    <GraphView
+      {...view}
+      nodes={nodes}
+      edges={edges}
+      layout={name as LayoutName | undefined}
+      hide={hiding}
+      tools={tools}
+      onHideChange={setHide}
+      onHideResult={onHideResult}
+      directed={directed}
+      onFindPath={onFindPath}
+      // Wrapped only when given: an onSelect turns on picking relationships
+      onSelect={
+        view?.onSelect
+          ? (id) => {
+              setBy("click");
+              view.onSelect!(id);
+            }
+          : undefined
+      }
+      onSelectMany={
+        view?.onSelectMany
+          ? (ids, how) => {
+              setBy(how);
+              view.onSelectMany!(ids, how);
+            }
+          : undefined
+      }
+    />
+  );
+}

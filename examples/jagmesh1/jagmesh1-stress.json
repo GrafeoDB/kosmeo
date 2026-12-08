@@ -1,0 +1,8 @@
+{
+  "name": "jagmesh1-stress",
+  "about": "stress · 2D · jagmesh1 mesh",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

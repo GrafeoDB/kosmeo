@@ -1,7 +1,7 @@
 {
   "name": "kosmeo",
   "type": "module",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D, compiled to WebAssembly, with a plain-JavaScript build for pages that refuse it",
   "keywords": ["graph", "layout", "graph-drawing", "wasm", "webassembly"],
   "author": "S.T. Grond",
@@ -20,6 +20,7 @@
   "exports": {
     ".": {
       "types": "./index.d.ts",
+      "browser": "./browser.js",
       "default": "./index.js"
     },
     "./js": {
@@ -36,6 +37,7 @@
     },
     "./energy": {
       "types": "./energy/index.d.ts",
+      "browser": "./energy/browser.js",
       "default": "./energy/index.js"
     },
     "./energy/js": {
@@ -52,6 +54,7 @@
     },
     "./force": {
       "types": "./force/index.d.ts",
+      "browser": "./force/browser.js",
       "default": "./force/index.js"
     },
     "./force/js": {
@@ -68,6 +71,7 @@
     },
     "./layered": {
       "types": "./layered/index.d.ts",
+      "browser": "./layered/browser.js",
       "default": "./layered/index.js"
     },
     "./layered/js": {
@@ -85,11 +89,24 @@
     "./entries": {
       "types": "./entries.d.ts",
       "default": "./entries.js"
+    },
+    "./graphology": {
+      "types": "./graphology.d.ts",
+      "default": "./graphology.js"
+    },
+    "./cytoscape": {
+      "types": "./cytoscape.d.ts",
+      "default": "./cytoscape.js"
+    },
+    "./reactflow": {
+      "types": "./reactflow.d.ts",
+      "default": "./reactflow.js"
     }
   },
   "files": [
     "index.js",
     "index.d.ts",
+    "browser.js",
     "kosmeo.js",
     "kosmeo.d.ts",
     "wasm.js",
@@ -102,6 +119,13 @@
     "layered/",
     "entries.js",
     "entries.d.ts",
+    "graphology.js",
+    "graphology.d.ts",
+    "cytoscape.js",
+    "cytoscape.d.ts",
+    "reactflow.js",
+    "reactflow.d.ts",
+    "boxes.js",
     "LICENSE",
     "NOTICE"
   ],

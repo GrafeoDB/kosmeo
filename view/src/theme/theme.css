@@ -1,0 +1,27 @@
+/* ThemeProvider's root: it carries the preset's tokens for the kit below and draws no box of its own */
+.gu-theme {
+  display: contents;
+}
+
+.gu-theme-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--gu-border);
+  border-radius: var(--gu-radius-control);
+  background: transparent;
+  color: var(--gu-foreground);
+  cursor: pointer;
+}
+
+.gu-theme-switch:hover {
+  background: var(--gu-accent);
+}
+
+.gu-theme-switch:focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: var(--gu-focus-offset);
+}

@@ -1,0 +1,8 @@
+{
+  "name": "zoo-cogent-grouped",
+  "about": "grouped · 2D · Cogent backbone",
+  "preset": "grouped",
+  "options": {
+    "seed": 7
+  }
+}

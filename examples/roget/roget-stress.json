@@ -1,0 +1,8 @@
+{
+  "name": "roget-stress",
+  "about": "stress · 2D · Roget's Thesaurus (1879)",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "bible-chapters-kosmeo",
+  "about": "kosmeo · 2D · Bible cross-references, by chapter",
+  "preset": "kosmeo",
+  "options": {
+    "seed": 7
+  }
+}

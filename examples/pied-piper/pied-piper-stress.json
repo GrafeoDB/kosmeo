@@ -1,0 +1,8 @@
+{
+  "name": "pied-piper-stress",
+  "about": "stress · 2D · Pied Piper, the full story",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

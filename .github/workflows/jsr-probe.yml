@@ -1,0 +1,63 @@
+name: JSR probe
+
+# Publishes the engine to JSR as a prerelease (`@kosmeo/kosmeo@<version>`, for example 0.3.0-probe.1), by hand, to
+# check that jsr.io serves the inlined, `.wasm`-asset and JS builds and `runLayout` in a worker before release.yml
+# publishes there. Trusted publishing (OIDC) in the `jsr` environment, as release.yml's publish jobs do; no token is
+# stored. A JSR version can be yanked but never deleted, so the version must be a prerelease.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Prerelease version to publish, for example 0.3.0-probe.1
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Publish the probe
+    runs-on: ubuntu-latest
+    environment: jsr
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Refuse a version that isn't a prerelease
+        env:
+          VERSION: ${{ inputs.version }}
+        # SemVer's prerelease form: dot-separated identifiers, none empty, numeric ones without leading zeros
+        run: |
+          n='(0|[1-9][0-9]*)'
+          id="($n|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          [[ "$VERSION" =~ ^$n\.$n\.$n-$id(\.$id)*$ ]] || { echo "not a prerelease: $VERSION"; exit 1; }
+
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100.0"
+          targets: wasm32-unknown-unknown
+
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Build the engine
+        run: bash scripts/build-wasm.sh
+
+      - name: Publish
+        working-directory: crates/bindings/wasm/pkg
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 ../../../../scripts/check_jsr.py .
+          node -e 'const f = "jsr.json", j = JSON.parse(require("fs").readFileSync(f, "utf8")); j.version = process.env.VERSION; require("fs").writeFileSync(f, JSON.stringify(j, null, 2) + "\n")'
+          npx -y jsr@0.14.3 publish

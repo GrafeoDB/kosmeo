@@ -1,0 +1,9 @@
+{
+  "name": "pied-piper-kosmeo-hide",
+  "about": "kosmeo (hide) · 2.5D · Pied Piper, the full story",
+  "preset": "kosmeo",
+  "options": {
+    "hide": "auto",
+    "seed": 7
+  }
+}

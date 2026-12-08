@@ -1,0 +1,10 @@
+{
+  "name": "languages-layered-3d",
+  "about": "layered (stack) · 3D · Programming-language influence",
+  "preset": "layered",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 425,
+    "seed": 7
+  }
+}

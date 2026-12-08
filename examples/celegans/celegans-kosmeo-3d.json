@@ -1,0 +1,9 @@
+{
+  "name": "celegans-kosmeo-3d",
+  "about": "kosmeo · 3D · C. elegans nervous system",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

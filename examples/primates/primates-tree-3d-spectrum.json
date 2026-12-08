@@ -1,0 +1,11 @@
+{
+  "name": "primates-tree-3d-spectrum",
+  "about": "tree (cone) · 3D · Primates, to genus",
+  "preset": "tree",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 0,
+    "seed": 7
+  },
+  "spectrum": "hops"
+}

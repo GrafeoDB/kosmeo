@@ -1,0 +1,9 @@
+{
+  "name": "grid2000-multilevel-spectrum",
+  "about": "multilevel · 2D · Texas synthetic power grid",
+  "preset": "multilevel",
+  "options": {
+    "seed": 7
+  },
+  "spectrum": "radius"
+}

@@ -10,15 +10,21 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const GRAPHS = join(ROOT, "docs", "assets", "graphs");
 const OUT = join(ROOT, "docs", "assets", "gallery");
 const SEED = 7;
-const W = 480, H = 360, PAD = 16, TOP = 40;
+const W = 480, H = 360, PAD = 16, TOP = 40, CAPTION = 52;
 
 export interface Tile {
   id: string;
   preset: string;
-  graph: "sample" | "clustered-1000" | "folders";
+  /** A file of docs/assets/graphs, without .json. */
+  graph: string;
   /** Options set on the package's Options by name; `dimensions` 3 draws the tile from the oblique view. */
   options?: { dimensions?: 2 | 3; [name: string]: unknown };
   main?: string;
+  /** Colour by a value on a green-to-blue ramp instead of by type: hops from the main node, degree, distance from
+   *  the centre, or position along the layout's long axis. */
+  spectrum?: "hops" | "degree" | "radius" | "sweep";
+  /** Shown under the tile: the preset, its 3D form or hide in brackets, the dimension and the dataset. */
+  caption: string;
 }
 /** A graph of docs/assets/graphs, as lab/export_graphs.py writes it. */
 interface Graph {
@@ -47,32 +53,32 @@ type Point = { x: number; y: number; depth: number };
 type Vec3 = [number, number, number] | number[];
 
 export const TILES: Tile[] = [
-  { id: "kosmeo", preset: "kosmeo", graph: "sample" },
-  { id: "classic", preset: "classic", graph: "sample" },
-  { id: "stress", preset: "stress", graph: "sample" },
-  { id: "springs", preset: "springs", graph: "sample" },
-  { id: "circle", preset: "circle", graph: "sample" },
-  { id: "layered", preset: "layered", graph: "sample" },
-  { id: "focus", preset: "focus", graph: "sample", main: "Richard" },
-  { id: "grouped", preset: "grouped", graph: "sample" },
-  { id: "multilevel", preset: "multilevel", graph: "clustered-1000" },
-  // fitted to the tile, subtrees wrapped into rows: one row of this tree is twelve times wider than tall
-  { id: "tree", preset: "tree", graph: "folders", main: "root", options: { frameWidth: W - 2 * PAD - 12, frameHeight: H - TOP - PAD - 12, subtreeRows: "auto" } },
-  { id: "radial", preset: "radial", graph: "folders", main: "root" },
-  { id: "balloon", preset: "balloon", graph: "folders", main: "root" },
-  { id: "hide", preset: "kosmeo", graph: "sample", options: { hide: "auto" } },
-  { id: "kosmeo-folders", preset: "kosmeo", graph: "folders" },
-  // 3D: the same call with dimensions 3, drawn from one fixed oblique view (see VIEW)
-  { id: "kosmeo-3d", preset: "kosmeo", graph: "sample", options: { dimensions: 3 } },
-  { id: "classic-3d", preset: "classic", graph: "clustered-1000", options: { dimensions: 3 } },
-  { id: "ball", preset: "circle", graph: "sample", options: { dimensions: 3 } },
-  { id: "cone", preset: "tree", graph: "folders", main: "root", options: { dimensions: 3 } },
-  { id: "stack", preset: "layered", graph: "folders", main: "root", options: { dimensions: 3 } },
-  { id: "onion", preset: "radial", graph: "folders", main: "root", options: { dimensions: 3 } },
-  { id: "bubble", preset: "balloon", graph: "folders", main: "root", options: { dimensions: 3 } },
-  { id: "orbit", preset: "focus", graph: "sample", main: "Richard", options: { dimensions: 3 } },
-  { id: "islands", preset: "grouped", graph: "clustered-1000", options: { dimensions: 3 } },
-  { id: "hide-3d", preset: "kosmeo", graph: "sample", options: { dimensions: 3, hide: "auto" } },
+  // Steven's 24 in display order: each same-dataset pair starts at an index 0 or 4 mod 6, so it stays on one row
+  // in both the README's 2 columns and the site's 3
+  { id: "sample-kosmeo", preset: "kosmeo", graph: "sample", caption: "kosmeo · 2D · Pied Piper sample" },
+  { id: "dolphins-kosmeo-3d", preset: "kosmeo", graph: "dolphins", options: { dimensions: 3 }, caption: "kosmeo · 3D · Dolphins of Doubtful Sound" },
+  { id: "commanche-multilevel-3d-spectrum", preset: "multilevel", graph: "commanche", options: { dimensions: 3 }, spectrum: "sweep", caption: "multilevel · 3D · Comanche helicopter" },
+  { id: "jagmesh1-stress-3d-spectrum", preset: "stress", graph: "jagmesh1", options: { dimensions: 3 }, spectrum: "sweep", caption: "stress · 3D · jagmesh1 mesh" },
+  { id: "counties-multilevel-spectrum", preset: "multilevel", graph: "counties", spectrum: "sweep", caption: "multilevel · 2D · US county adjacency" },
+  { id: "counties-grouped", preset: "grouped", graph: "counties", caption: "grouped · 2D · US county adjacency" },
+  { id: "lesmis-circle", preset: "circle", graph: "lesmis", caption: "circle · 2D · Les Misérables" },
+  { id: "lesmis-circle-3d", preset: "circle", graph: "lesmis", options: { dimensions: 3 }, caption: "circle (ball) · 3D · Les Misérables" },
+  { id: "karate-classic", preset: "classic", graph: "karate", caption: "classic · 2D · Zachary's karate club" },
+  { id: "languages-layered", preset: "layered", graph: "languages", main: "root", caption: "layered · 2D · Programming-language influence" },
+  { id: "reactome-balloon", preset: "balloon", graph: "reactome", main: "root", caption: "balloon · 2D · Human pathways (Reactome)" },
+  { id: "reactome-radial-3d", preset: "radial", graph: "reactome", main: "root", options: { dimensions: 3 }, caption: "radial (onion) · 3D · Human pathways (Reactome)" },
+  { id: "sicilian-tree", preset: "tree", graph: "sicilian", main: "root", options: { subtreeRows: "auto" }, caption: "tree · 2D · Sicilian Defence openings" },
+  { id: "pied-piper-focus-spectrum", preset: "focus", graph: "pied-piper", main: "Richard Hendricks", spectrum: "hops", caption: "focus · 2D · Pied Piper" },
+  { id: "ams-focus-3d", preset: "focus", graph: "ams", main: "AMS", options: { dimensions: 3 }, caption: "focus (orbit) · 3D · Flights from Amsterdam" },
+  { id: "cldr-kosmeo-hide-3d", preset: "kosmeo", graph: "cldr", options: { dimensions: 3, hide: "auto" }, caption: "kosmeo (hide) · 3D · Languages of the world's territories" },
+  { id: "folders-cone", preset: "tree", graph: "folders", main: "root", options: { dimensions: 3 }, caption: "tree (cone) · 3D · Folder tree" },
+  { id: "folders-stack", preset: "layered", graph: "folders", main: "root", options: { dimensions: 3 }, caption: "layered (stack) · 3D · Folder tree" },
+  { id: "flavor-bi-kosmeo-hide", preset: "kosmeo", graph: "flavor-bi", options: { hide: "auto" }, caption: "kosmeo (hide) · 2.5D · Ingredients and compounds" },
+  { id: "grid2000-multilevel-spectrum", preset: "multilevel", graph: "grid2000", spectrum: "radius", caption: "multilevel · 2D · Texas synthetic power grid" },
+  { id: "polblogs-grouped-3d", preset: "grouped", graph: "polblogs", options: { dimensions: 3 }, caption: "grouped (islands) · 3D · Political blogs 2004" },
+  { id: "primates-radial", preset: "radial", graph: "primates", main: "root", caption: "radial · 2D · Primates, to genus" },
+  { id: "netscience-springs", preset: "springs", graph: "netscience", caption: "springs · 2D · Network science coauthors" },
+  { id: "flare-balloon-3d-spectrum", preset: "balloon", graph: "flare", main: "root", options: { dimensions: 3 }, spectrum: "hops", caption: "balloon (bubble) · 3D · Flare class hierarchy" },
 ];
 
 // Every 3D tile is seen from the same place: turned 30 degrees about the vertical (y) axis, then tilted 35 degrees to
@@ -89,6 +95,12 @@ export function oblique([x, y, z]: Vec3, [cx, cy, cz]: Vec3): [number, number, n
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 // one decimal, or whole pixels on large graphs, where a tenth of a pixel only costs bytes
 let f1 = (v: number) => (Math.round(v * 10) / 10).toString();
+/** An edge as a move and a relative line: the end is the rounded start plus the difference of the rounded ends, so it
+ *  lands on the same pixel as an absolute one, in fewer bytes. */
+const line = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+  const d = (u: number, v: number) => (Math.round((Number(f1(v)) - Number(f1(u))) * 10) / 10).toString();
+  return `M${f1(a.x)} ${f1(a.y)}l${d(a.x, b.x)} ${d(a.y, b.y)}`;
+};
 const tenth = f1, whole = (v: number) => Math.round(v).toString();
 
 // sRGB mix of two #rrggbb token colours, for the node fill (the ring's colour at 38 % on the surface).
@@ -147,7 +159,7 @@ function fit(pos: ArrayLike<number>, dims: number, n: number) {
     x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
     if (dims === 3) { z0 = Math.min(z0, pos[i * 3 + 2]); z1 = Math.max(z1, pos[i * 3 + 2]); }
   }
-  const w = W - 2 * PAD - 12, h = H - TOP - PAD - 12;
+  const w = W - 2 * PAD - 12, h = H - TOP - CAPTION - PAD - 12;
   const s = Math.min(w / (x1 - x0 || 1), h / (y1 - y0 || 1));
   const ox = PAD + 6 + (w - (x1 - x0) * s) / 2, oy = TOP + 6 + (h - (y1 - y0) * s) / 2;
   const out: Point[] = [];
@@ -159,7 +171,56 @@ function fit(pos: ArrayLike<number>, dims: number, n: number) {
 }
 
 function draw(tile: Tile, g: Graph, res: Drawn, t: Tokens): string {
-  const n = g.nodeType.length, at = fit(res.positions, res.dims, n);
+// The ramp: kosmeo's green, teal, cyan and blue tokens, in order.
+const RAMP = ["data-2", "primary", "data-4", "data-1"];
+// A sweep runs from green on the right to turquoise blue on the left (Steven), so it stops at data-4.
+const SWEEP = ["data-2", "primary", "data-4"];
+function ramp(t: Tokens, v: number, stops = RAMP): string {
+  const x = Math.min(0.9999, Math.max(0, v)) * (stops.length - 1), k = Math.floor(x);
+  return mix(t[stops[k]], t[stops[k + 1]], x - k);
+}
+
+/** One value in [0, 1] per node for tile.spectrum, quantised to 24 steps so nodes still group by colour. */
+function spectrum(tile: Tile, g: Graph, res: Drawn, pts: Point[]): Float64Array | null {
+  if (!tile.spectrum) return null;
+  const n = g.nodeType.length, v = new Float64Array(n), d = res.dims;
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  for (let e = 0; e < g.edges.length; e += 2) { adj[g.edges[e]].push(g.edges[e + 1]); adj[g.edges[e + 1]].push(g.edges[e]); }
+  if (tile.spectrum === "hops") {
+    const set = tile.options?.mainNode;
+    const start = typeof set === "number" ? set : tile.main && tile.main !== "root" ? g.labels.indexOf(tile.main) : g.root >= 0 ? g.root : 0;
+    v.fill(-1); v[start] = 0; const q = [start];
+    for (let h = 0; h < q.length; h++) for (const m of adj[q[h]]) if (v[m] < 0) { v[m] = v[q[h]] + 1; q.push(m); }
+    let max = 0; for (const x of v) max = Math.max(max, x);
+    for (let i = 0; i < n; i++) v[i] = v[i] < 0 ? 1 : v[i] / (max || 1);
+  } else if (tile.spectrum === "degree") {
+    const deg = adj.map((a) => Math.log1p(a.length)), max = Math.max(...deg), min = Math.min(...deg);
+    for (let i = 0; i < n; i++) v[i] = (deg[i] - min) / (max - min || 1);
+  } else {
+    const c = [0, 1, 2].slice(0, d).map((k) => { let s = 0; for (let i = 0; i < n; i++) s += res.positions[i * d + k]; return s / n; });
+    if (tile.spectrum === "radius") {
+      for (let i = 0; i < n; i++) { let r = 0; for (let k = 0; k < d; k++) r += (res.positions[i * d + k] - c[k]) ** 2; v[i] = Math.sqrt(r); }
+    } else { // sweep: along the long axis, found by power iteration on the covariance
+      const cov = Array.from({ length: d }, () => new Float64Array(d));
+      for (let i = 0; i < n; i++) for (let a = 0; a < d; a++) for (let b = 0; b < d; b++) cov[a][b] += (res.positions[i * d + a] - c[a]) * (res.positions[i * d + b] - c[b]);
+      let ax = Array.from({ length: d }, (_, k) => 1 / (k + 1));
+      for (let it = 0; it < 50; it++) { const nx = cov.map((row) => row.reduce((s, x, b) => s + x * ax[b], 0)); const len = Math.hypot(...nx) || 1; ax = nx.map((x) => x / len); }
+      for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < d; k++) s += (res.positions[i * d + k] - c[k]) * ax[k]; v[i] = s; }
+    }
+    let lo = Infinity, hi = -Infinity; for (const x of v) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+    for (let i = 0; i < n; i++) v[i] = (v[i] - lo) / (hi - lo || 1);
+    if (tile.spectrum === "sweep") { // orient on screen: low (green) on the right, high (blue) on the left
+      let mv = 0, mx = 0, cov = 0;
+      for (let i = 0; i < n; i++) { mv += v[i] / n; mx += pts[i].x / n; }
+      for (let i = 0; i < n; i++) cov += (v[i] - mv) * (pts[i].x - mx);
+      if (cov > 0) for (let i = 0; i < n; i++) v[i] = 1 - v[i];
+    }
+  }
+  for (let i = 0; i < n; i++) v[i] = Math.round(v[i] * 23) / 23;
+  return v;
+}
+
+  const n = g.nodeType.length, at = fit(res.positions, res.dims, n), spec = spectrum(tile, g, res, at.pts);
   f1 = n > 500 ? whole : tenth;
   const hidden = (i: number) => res.opacity[i] < 1;
   // 2.5D: the hidden type sits on a lower layer, drawn a little lower and faded
@@ -171,6 +232,13 @@ function draw(tile: Tile, g: Graph, res: Drawn, t: Tokens): string {
   const named = res.dims === 3 && res.drawnAs && res.drawnAs !== tile.preset ? res.drawnAs : `${tile.preset}${res.dims === 3 ? " · 3D" : ""}`;
   const label = `${named}${tile.options?.hide ? " · hide" : ""} · ${n.toLocaleString("en-US")} nodes`;
   parts.push(`<text x="${PAD}" y="26" fill="${t["muted-foreground"]}" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12">${label}</text>`);
+  // The caption sits in the tile, so a README can wrap the tiles as images and still name each one: two lines, the
+  // preset and dimension over the dataset, at a size that still reads with the tile shown 264 px wide
+  const xml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/'/g, "&#39;");
+  const cut = tile.caption.lastIndexOf(" · ");
+  for (const [k, line] of [tile.caption.slice(0, cut), tile.caption.slice(cut + 3)].entries()) {
+    parts.push(`<text class="caption" x="${PAD}" y="${H - PAD - 24 * (1 - k)}" fill="${t.foreground}" font-family='${t["font-ui"]}' font-size="20">${xml(line)}</text>`);
+  }
   // grouped: each group's region as a hairline box
   for (let b = 0; res.dims === 2 && b + 3 < res.groupBounds.length; b += 4) {
     const [ax, ay] = [at.ox + (res.groupBounds[b] - at.x0) * at.scale, at.oy + (at.y1 - res.groupBounds[b + res.dims + 1]) * at.scale];
@@ -180,35 +248,41 @@ function draw(tile: Tile, g: Graph, res: Drawn, t: Tokens): string {
   let near = "", far = "";
   for (let e = 0; e < g.edges.length; e += 2) {
     const a = g.edges[e], b = g.edges[e + 1], pa = p(a), pb = p(b);
-    const seg = `M${f1(pa.x)} ${f1(pa.y)}L${f1(pb.x)} ${f1(pb.y)}`;
+    const seg = line(pa, pb);
     if (hidden(a) || hidden(b) || (res.dims === 3 && Math.min(at.pts[a].depth, at.pts[b].depth) < 0.5)) far += seg; else near += seg;
   }
   const edgeOpacity = n > 500 ? 0.28 : 0.5;
   if (far) parts.push(`<path d="${far}" stroke="${t["edge-strong"]}" stroke-opacity="${(edgeOpacity / 2.5).toFixed(2)}" fill="none"/>`);
   if (near) parts.push(`<path d="${near}" stroke="${t["edge-strong"]}" stroke-opacity="${edgeOpacity}" fill="none"/>`);
   let dashed = "";
-  for (let d = 0; d + 2 < res.derived.length; d += 3) { const pa = p(res.derived[d]), pb = p(res.derived[d + 1]); dashed += `M${f1(pa.x)} ${f1(pa.y)}L${f1(pb.x)} ${f1(pb.y)}`; }
+  for (let d = 0; d + 2 < res.derived.length; d += 3) { const pa = p(res.derived[d]), pb = p(res.derived[d + 1]); dashed += line(pa, pb); }
   if (dashed) parts.push(`<path d="${dashed}" stroke="${t["edge-strong"]}" stroke-dasharray="3 3" fill="none"/>`);
   // nodes, far to near, grouped by colour and fade
   const order = [...Array(n).keys()].sort((a, b) => at.pts[a].depth - at.pts[b].depth || a - b);
+  // One class per fill, stroke and fade: a 3D tile changes style at almost every node (drawn far to near), and a
+  // class keeps that from repeating the colours on each group (the large tiles stay within a README's budget)
   let open = "", run = "";
+  const styles = new Map<string, string>();
   const flush = () => { if (run) parts.push(open + run + "</g>"); run = ""; };
   for (const i of order) {
-    const c = t[`data-${(g.nodeType[i] % 8) + 1}`];
+    const c = spec ? ramp(t, spec[i], tile.spectrum === "sweep" ? SWEEP : RAMP) : t[`data-${(g.nodeType[i] % 8) + 1}`];
     const fade = hidden(i) ? 0.35 : res.dims === 3 ? 0.35 + 0.65 * at.pts[i].depth : 1;
     const r = res.dims === 3 ? radius * (0.7 + 0.5 * at.pts[i].depth) : radius;
-    const head = `<g fill="${mix(t.surface, c, 0.38)}" stroke="${c}" stroke-width="${ring}"${fade < 1 ? ` opacity="${fade.toFixed(2)}"` : ""}>`;
+    const style = `fill:${mix(t.surface, c, 0.38)};stroke:${c};stroke-width:${ring}${fade < 1 ? `;opacity:${fade.toFixed(2)}` : ""}`;
+    if (!styles.has(style)) styles.set(style, `c${styles.size}`);
+    const head = `<g class="${styles.get(style)}">`;
     if (head !== open) { flush(); open = head; }
     const q = p(i);
     run += `<circle cx="${f1(q.x)}" cy="${f1(q.y)}" r="${f1(r)}"/>`;
   }
   flush();
   const title = `${tile.preset} on ${g.name}, laid out by kosmeo`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img"><title>${title}</title>${parts.join("")}</svg>\n`;
+  const css = styles.size ? `<style>${[...styles].map(([style, name]) => `.${name}{${style}}`).join("")}</style>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img"><title>${title}</title>${css}${parts.join("")}</svg>\n`;
 }
 
 /** Draws the tiles into outDir. */
-export async function buildGallery({ outDir = OUT, tiles = TILES }: { outDir?: string; tiles?: Tile[] } = {}): Promise<{
+export async function buildGallery({ outDir = OUT, tiles = TILES, graphsDir = GRAPHS }: { outDir?: string; tiles?: Tile[]; graphsDir?: string } = {}): Promise<{
   written: string[];
   skipped: { tile: string; reason: string }[];
 }> {
@@ -217,7 +291,7 @@ export async function buildGallery({ outDir = OUT, tiles = TILES }: { outDir?: s
   const written: string[] = [], skipped: { tile: string; reason: string }[] = [], rows: object[] = [];
   mkdirSync(outDir, { recursive: true });
   for (const tile of tiles) {
-    const g = (graphs[tile.graph] ??= readJson(join(GRAPHS, `${tile.graph}.json`)));
+    const g = (graphs[tile.graph] ??= readJson(join(graphsDir, `${tile.graph}.json`)));
     let res: Drawn;
     try { res = await layout(tile, g); } catch (e: any) {
       skipped.push({ tile: tile.id, reason: `${e?.code ?? e?.name ?? "Error"}: ${e?.message ?? e}` });
@@ -228,7 +302,7 @@ export async function buildGallery({ outDir = OUT, tiles = TILES }: { outDir?: s
       writeFileSync(join(outDir, name), draw(tile, g, res, tokens[mode]));
       written.push(name);
     }
-    rows.push({ tile: tile.id, preset: tile.preset, drawnAs: res.drawnAs, graph: g.name, nodes: g.nodeType.length, edges: g.edges.length / 2,
+    rows.push({ tile: tile.id, caption: tile.caption, preset: tile.preset, drawnAs: res.drawnAs, graph: g.name, nodes: g.nodeType.length, edges: g.edges.length / 2,
       // 3D: result().crossings is not measured (the camera view's count is not in the WASM result), so null, not 0
       crossings: res.dims === 3 ? null : res.crossings, overlaps: res.overlaps, ms: Math.round(res.ms) });
   }

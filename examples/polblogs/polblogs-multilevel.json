@@ -1,0 +1,8 @@
+{
+  "name": "polblogs-multilevel",
+  "about": "multilevel · 2D · Political blogs 2004",
+  "preset": "multilevel",
+  "options": {
+    "seed": 7
+  }
+}

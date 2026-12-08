@@ -1,0 +1,8 @@
+{
+  "name": "zoo-syringa-stress",
+  "about": "stress · 2D · Syringa Networks",
+  "preset": "stress",
+  "options": {
+    "seed": 7
+  }
+}

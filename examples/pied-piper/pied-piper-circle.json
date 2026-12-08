@@ -1,0 +1,8 @@
+{
+  "name": "pied-piper-circle",
+  "about": "circle · 2D · Pied Piper, the full story",
+  "preset": "circle",
+  "options": {
+    "seed": 7
+  }
+}

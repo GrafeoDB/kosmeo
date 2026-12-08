@@ -1,0 +1,9 @@
+{
+  "name": "sicilian-radial",
+  "about": "radial · 2D · Sicilian Defence openings",
+  "preset": "radial",
+  "options": {
+    "mainNode": 0,
+    "seed": 7
+  }
+}

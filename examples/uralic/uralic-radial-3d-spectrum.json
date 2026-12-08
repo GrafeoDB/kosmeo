@@ -1,0 +1,11 @@
+{
+  "name": "uralic-radial-3d-spectrum",
+  "about": "radial (onion) · 3D · Uralic languages",
+  "preset": "radial",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 0,
+    "seed": 7
+  },
+  "spectrum": "hops"
+}

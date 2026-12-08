@@ -1,0 +1,8 @@
+{
+  "name": "dolphins-springs",
+  "about": "springs · 2D · Dolphins of Doubtful Sound",
+  "preset": "springs",
+  "options": {
+    "seed": 7
+  }
+}

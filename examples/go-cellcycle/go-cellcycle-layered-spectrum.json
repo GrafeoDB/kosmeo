@@ -1,0 +1,10 @@
+{
+  "name": "go-cellcycle-layered-spectrum",
+  "about": "layered · 2D · Gene Ontology: cell cycle",
+  "preset": "layered",
+  "options": {
+    "mainNode": 58,
+    "seed": 7
+  },
+  "spectrum": "hops"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "grid500-kosmeo-hide",
+  "about": "kosmeo (hide) · 2.5D · Synthetic power grid, 500 buses",
+  "preset": "kosmeo",
+  "options": {
+    "hide": "auto",
+    "seed": 7
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "sicilian-tree-spectrum",
+  "about": "tree · 2D · Sicilian Defence openings",
+  "preset": "tree",
+  "options": {
+    "subtreeRows": "auto",
+    "mainNode": 0,
+    "seed": 7
+  },
+  "spectrum": "hops"
+}

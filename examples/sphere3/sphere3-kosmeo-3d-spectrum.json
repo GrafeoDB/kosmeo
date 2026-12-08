@@ -1,0 +1,10 @@
+{
+  "name": "sphere3-kosmeo-3d-spectrum",
+  "about": "kosmeo · 3D · Sphere mesh",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  },
+  "spectrum": "sweep"
+}

@@ -174,6 +174,21 @@ describe("captions on a lit path", () => {
     expect([sides.get("hub"), sides.get("step")]).toEqual(["none", "right"]);
   });
 
+  it("a path node boxed in by node discs still keeps its caption, clear of the other captions; another node there loses it", () => {
+    // A node with a disc on each side of it, close enough to cover either caption
+    const crowd = [
+      { id: "left", x: 150, y: 100, r: 6, width: 30, degree: 1 },
+      { id: "right", x: 250, y: 100, r: 6, width: 30, degree: 1 },
+    ];
+    const boxed = { id: "mid", x: 200, y: 100, r: 3, width: 60, degree: 1 };
+    const plain = placeLabels([...crowd, boxed].sort(byLabelPriority), frame);
+    expect(plain.get("mid")).toBe("none");
+    const kept = placeLabels([...crowd, { ...boxed, keep: true }].sort(litFirst(new Set(["mid"]))), frame);
+    expect(kept.get("mid")).toBe("right");
+    // The neighbours' captions don't cover it: the right one loses its right side to the kept caption's box
+    expect(kept.get("right")).not.toBe("left");
+  });
+
   it("without a path the order is the default one", () => {
     expect([small, big].sort(litFirst(null)).map((n) => n.id)).toEqual(["hub", "step"]);
   });

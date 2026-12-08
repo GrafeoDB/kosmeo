@@ -59,6 +59,8 @@ export interface LabelItem {
   width: number;
   /** The sides to try, in order: right then left when not given. */
   sides?: readonly Side[];
+  /** Keeps its caption where only node discs are in the way (a lit path's nodes): never where another caption is. */
+  keep?: boolean;
 }
 
 export interface LabelFrame {
@@ -145,15 +147,22 @@ export function placeLabels(items: LabelItem[], frame: LabelFrame): Map<string, 
 
   for (const n of items) {
     let side: LabelSide = "none";
+    // A kept caption's first side on the stage that no other caption covers, for when node discs cover them all
+    let kept: Side | null = null;
     for (const name of n.sides ?? SIDES) {
       const box = labelBox(n, name, textHeight, margin);
       if (box[0] < LABEL_EDGE || box[1] < 0 || box[2] > width - LABEL_EDGE || box[3] > height) continue;
       const padded: Box = [box[0] - gap, box[1] - gap, box[2] + gap, box[3] + gap];
-      if (nodes.blocked(padded, n.id) || labels.blocked(padded, n.id)) continue;
-      labels.add(box, n.id);
+      if (labels.blocked(padded, n.id)) continue;
+      if (nodes.blocked(padded, n.id)) {
+        if (n.keep && kept === null) kept = name;
+        continue;
+      }
       side = name;
       break;
     }
+    if (side === "none" && kept !== null) side = kept;
+    if (side !== "none") labels.add(labelBox(n, side, textHeight, margin), n.id);
     sides.set(n.id, side);
   }
   return sides;

@@ -736,7 +736,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
       if (!data || typeof attrs.label !== "string" || attrs.label === "" || sigma.getNodeState(node).isHidden) return;
       const p = sigma.graphToViewport({ x: attrs.x as number, y: attrs.y as number });
       // Labels and their boxes are horizontal: a square's side and a diamond's tip both sit at its drawn size
-      items.push({ id: node, x: p.x, y: p.y, r: sigma.scaleSize(data.size), width: textWidth(attrs.label), degree: graph.degree(node) });
+      const keep = shown.match?.nodes.has(node) ?? false;
+      items.push({ id: node, x: p.x, y: p.y, r: sigma.scaleSize(data.size), width: textWidth(attrs.label), degree: graph.degree(node), keep });
     });
     // A lit path's nodes (the match) keep their labels first, then the larger nodes, then the busier ones, then a stable
     // order (the fit uses the same, run before any path is lit)

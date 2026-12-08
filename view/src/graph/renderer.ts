@@ -15,6 +15,7 @@ import {
   LABEL_MARGIN,
   LABEL_SIZE,
   NATURAL_SCALE,
+  EDGE_AWARE_MAX,
   PLACED_LABELS_MAX,
   placeLabels,
   radialSides,
@@ -731,10 +732,17 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     if (!placing) return;
     const { width, height } = sigma.getDimensions();
     const items: (LabelItem & { degree: number })[] = [];
+    // Each node's centre on screen, read once
+    const at = new Map<string, { x: number; y: number }>();
+    const point = (node: string, attrs = graph.getNodeAttributes(node)) => {
+      let p = at.get(node);
+      if (!p) at.set(node, (p = sigma.graphToViewport({ x: attrs.x as number, y: attrs.y as number })));
+      return p;
+    };
     graph.forEachNode((node, attrs) => {
       const data = sigma.getNodeDisplayData(node);
       if (!data || typeof attrs.label !== "string" || attrs.label === "" || sigma.getNodeState(node).isHidden) return;
-      const p = sigma.graphToViewport({ x: attrs.x as number, y: attrs.y as number });
+      const p = point(node, attrs);
       // Labels and their boxes are horizontal: a square's side and a diamond's tip both sit at its drawn size
       const keep = shown.match?.nodes.has(node) ?? false;
       items.push({ id: node, x: p.x, y: p.y, r: sigma.scaleSize(data.size), width: textWidth(attrs.label), degree: graph.degree(node), keep });
@@ -742,6 +750,16 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     // A lit path's nodes (the match) keep their labels first, then the larger nodes, then the busier ones, then a stable
     // order (the fit uses the same, run before any path is lit)
     items.sort(litFirst(shown.match?.nodes));
+    // The drawn edges as straight segments: a caption takes a side no edge crosses where it has one
+    const edges: [number, number, number, number][] = [];
+    // Past EDGE_AWARE_MAX the placement doesn't look at them
+    if (items.length <= EDGE_AWARE_MAX)
+      graph.forEachEdge((edge, _attrs, source, target) => {
+        if (source === target || (sigma.getEdgeState(edge) as { isHidden?: boolean }).isHidden) return;
+        const s = point(source);
+        const t = point(target);
+        edges.push([s.x, s.y, t.x, t.y]);
+      });
     const sides = placeLabels(live.current.radial ? radialSides(items, (id) => sigma.getNodeState(id).labelSide) : items, {
       width,
       height,
@@ -749,6 +767,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
       margin: LABEL_MARGIN,
       gap: LABEL_GAP,
       obstacles: live.current.obstacles,
+      edges,
     });
     graph.forEachNode((node) => {
       const side = sides.get(node) ?? "none";

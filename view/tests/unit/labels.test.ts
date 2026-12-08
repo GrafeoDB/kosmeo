@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byLabelPriority, litFirst, placeLabels, radialSides, ringCentre, type LabelItem, type LabelSide } from "../../src/graph/labels.js";
+import { byLabelPriority, EDGE_AWARE_MAX, litFirst, placeLabels, radialSides, ringCentre, type LabelItem, type LabelSide } from "../../src/graph/labels.js";
 
 const frame = { width: 400, height: 300, textHeight: 14, margin: 6, gap: 2 };
 
@@ -7,8 +7,12 @@ type Box = [number, number, number, number];
 
 function labelBox(n: LabelItem, side: LabelSide): Box | null {
   if (side === "none") return null;
-  const x0 = side === "right" ? n.x + n.r + frame.margin : n.x - n.r - frame.margin - n.width;
-  return [x0, n.y - 7, x0 + n.width, n.y + 7];
+  if (side === "right" || side === "left") {
+    const x0 = side === "right" ? n.x + n.r + frame.margin : n.x - n.r - frame.margin - n.width;
+    return [x0, n.y - 7, x0 + n.width, n.y + 7];
+  }
+  const top = side === "above" ? n.y - n.r - frame.margin - 14 : n.y + n.r + frame.margin;
+  return [n.x - n.width / 2, top, n.x + n.width / 2, top + 14];
 }
 
 const overlaps = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -18,7 +22,7 @@ describe("placeLabels", () => {
     // Right of the node the label would end at 398 of 400 (a cut last glyph); the left is free
     const sides = placeLabels([{ id: "a", x: 326, y: 100, r: 6, width: 60 }], frame);
     expect(sides.get("a")).toBe("left");
-    // At the left edge the same, with its right side taken by a node: the left would start at 2px, so it is hidden
+    // At the left edge the same, with its right side taken by a node: the left would start at 2px, so it goes above
     const left = placeLabels(
       [
         { id: "b", x: 74, y: 100, r: 6, width: 60 },
@@ -26,7 +30,7 @@ describe("placeLabels", () => {
       ],
       frame,
     );
-    expect(left.get("b")).toBe("none");
+    expect(left.get("b")).toBe("above");
   });
 
   it("puts a free label right of its node", () => {
@@ -34,7 +38,7 @@ describe("placeLabels", () => {
     expect(sides.get("a")).toBe("right");
   });
 
-  it("moves a label left when the right side is taken by a node, and hides it when both are", () => {
+  it("moves a label left when the right side is taken by a node, and hides it when all four are", () => {
     const items: LabelItem[] = [
       { id: "big", x: 200, y: 100, r: 9, width: 40 },
       { id: "a", x: 160, y: 100, r: 6, width: 60 },
@@ -52,10 +56,12 @@ describe("placeLabels", () => {
         { id: "l", x: 20, y: 50, r: 6, width: 60 },
         { id: "m", x: 50, y: 50, r: 6, width: 60 },
         { id: "n", x: 80, y: 50, r: 6, width: 60 },
+        { id: "o", x: 50, y: 20, r: 6, width: 0 },
+        { id: "p", x: 50, y: 80, r: 6, width: 0 },
       ],
       frame,
     );
-    // m has a node on each side within reach of its label
+    // m has a node on each of its four sides within reach of its label
     expect(crowded.get("m")).toBe("none");
   });
 
@@ -93,7 +99,7 @@ describe("placeLabels", () => {
 });
 
 describe("placeLabels and the floating legend", () => {
-  it("never puts a label over an obstacle such as the legend: it takes the other side or none", () => {
+  it("never puts a label over an obstacle such as the legend: it takes another side", () => {
     const frame = { width: 400, height: 300, textHeight: 12, margin: 4, gap: 2 };
     // A node right of the legend whose right side is taken by a neighbour: its left label would cover the legend
     const legend: [number, number, number, number] = [12, 200, 162, 290];
@@ -102,7 +108,7 @@ describe("placeLabels and the floating legend", () => {
       { id: "neighbour", x: 236, y: 240, r: 6, width: 30 },
     ];
     expect(placeLabels(items, frame).get("near")).toBe("left");
-    expect(placeLabels(items, { ...frame, obstacles: [legend] }).get("near")).toBe("none");
+    expect(placeLabels(items, { ...frame, obstacles: [legend] }).get("near")).toBe("above");
   });
 });
 
@@ -175,10 +181,12 @@ describe("captions on a lit path", () => {
   });
 
   it("a path node boxed in by node discs still keeps its caption, clear of the other captions; another node there loses it", () => {
-    // A node with a disc on each side of it, close enough to cover either caption
+    // A node with a disc on each of its four sides, close enough to cover any caption
     const crowd = [
       { id: "left", x: 150, y: 100, r: 6, width: 30, degree: 1 },
       { id: "right", x: 250, y: 100, r: 6, width: 30, degree: 1 },
+      { id: "up", x: 200, y: 70, r: 6, width: 30, degree: 1 },
+      { id: "down", x: 200, y: 130, r: 6, width: 30, degree: 1 },
     ];
     const boxed = { id: "mid", x: 200, y: 100, r: 3, width: 60, degree: 1 };
     const plain = placeLabels([...crowd, boxed].sort(byLabelPriority), frame);
@@ -193,6 +201,8 @@ describe("captions on a lit path", () => {
     const crowd = [
       { id: "left", x: 150, y: 100, r: 6, width: 30, degree: 1 },
       { id: "right", x: 250, y: 100, r: 6, width: 30, degree: 1 },
+      { id: "up", x: 200, y: 70, r: 6, width: 30, degree: 1 },
+      { id: "down", x: 200, y: 130, r: 6, width: 30, degree: 1 },
     ];
     const boxed = { id: "mid", x: 200, y: 100, r: 3, width: 60, degree: 1, keep: true };
     // A path badge over the right of the node, where its caption would go
@@ -203,5 +213,84 @@ describe("captions on a lit path", () => {
 
   it("without a path the order is the default one", () => {
     expect([small, big].sort(litFirst(null)).map((n) => n.id)).toEqual(["hub", "step"]);
+  });
+});
+
+describe("captions off the edges", () => {
+  type Segment = [number, number, number, number];
+  // Does a segment cross a box? Sampled finely: these tests' segments are long and straight
+  const crosses = (b: Box, [x0, y0, x1, y1]: Segment) =>
+    Array.from({ length: 401 }, (_, i) => i / 400).some((t) => {
+      const x = x0 + (x1 - x0) * t;
+      const y = y0 + (y1 - y0) * t;
+      return x > b[0] && x < b[2] && y > b[1] && y < b[3];
+    });
+
+  it("a straight chain's captions leave the line its edges draw", () => {
+    const chain: LabelItem[] = [
+      { id: "Richard", x: 80, y: 150, r: 4, width: 42 },
+      { id: "Jared", x: 160, y: 150, r: 4, width: 35 },
+      { id: "Pied Piper", x: 240, y: 150, r: 4, width: 63 },
+      { id: "Dinesh", x: 320, y: 150, r: 4, width: 42 },
+    ];
+    const edges: Segment[] = chain.slice(1).map((n, i) => [chain[i].x, chain[i].y, n.x, n.y]);
+    const sides = placeLabels(chain, { ...frame, edges });
+    for (const n of chain) {
+      const box = labelBox(n, sides.get(n.id)!);
+      expect(box, n.id).not.toBeNull();
+      expect(
+        edges.some((e) => crosses(box!, e)),
+        `${n.id} on ${sides.get(n.id)}`,
+      ).toBe(false);
+    }
+  });
+
+  // The chain with nodes enough to fill a view of `total`: the rest sit in a corner, uncaptioned, away from it
+  const crowdTo = (chain: LabelItem[], total: number): LabelItem[] => [
+    ...chain,
+    ...Array.from({ length: total - chain.length }, (_, i) => ({ id: `far${i}`, x: 390, y: 290, r: 0, width: 0 })),
+  ];
+  const line: LabelItem[] = [
+    { id: "Richard", x: 80, y: 150, r: 4, width: 42 },
+    { id: "Jared", x: 160, y: 150, r: 4, width: 35 },
+    { id: "Pied Piper", x: 240, y: 150, r: 4, width: 63 },
+    { id: "Dinesh", x: 320, y: 150, r: 4, width: 42 },
+  ];
+  const lineEdges: Segment[] = line.slice(1).map((n, i) => [line[i].x, line[i].y, n.x, n.y]);
+
+  it(`up to ${EDGE_AWARE_MAX} nodes the chain's captions still leave the line`, () => {
+    const sides = placeLabels(crowdTo(line, EDGE_AWARE_MAX), { ...frame, edges: lineEdges });
+    expect(line.map((n) => sides.get(n.id))).toEqual(["left", "above", "above", "right"]);
+  });
+
+  it(`past ${EDGE_AWARE_MAX} nodes the placement is 0.3.1's: right or left, edges not looked at`, () => {
+    const items = crowdTo(line, EDGE_AWARE_MAX + 1);
+    const sides = placeLabels(items, { ...frame, edges: lineEdges });
+    const before = placeLabels(
+      items.map((n) => ({ ...n, sides: ["right", "left"] as const })),
+      frame,
+    );
+    expect(sides).toEqual(before);
+    expect(sides.get("Jared")).toBe("right");
+  });
+
+  it("a node whose four sides all cross edges keeps its caption on today's side", () => {
+    const hub: LabelItem = { id: "hub", x: 200, y: 150, r: 4, width: 40 };
+    const edges: Segment[] = [
+      [200, 150, 320, 150],
+      [200, 150, 80, 150],
+      [200, 150, 200, 40],
+      [200, 150, 200, 260],
+    ];
+    expect(placeLabels([hub], { ...frame, edges }).get("hub")).toBe("right");
+  });
+
+  it("a caption with no room left or right of its node goes above it", () => {
+    const n: LabelItem = { id: "n", x: 200, y: 150, r: 4, width: 40 };
+    const discs: LabelItem[] = [
+      { id: "east", x: 240, y: 150, r: 8, width: 0 },
+      { id: "west", x: 160, y: 150, r: 8, width: 0 },
+    ];
+    expect(placeLabels([n, ...discs], frame).get("n")).toBe("above");
   });
 });

@@ -104,6 +104,8 @@ const roomOn = (side: Placed["side"], width: number) =>
  * hides what does not fit, as it hides a crowded caption.
  */
 const MIN_CAPTION_SCALE = 0.85;
+/** The sides the fit makes caption room on, outside a ring. */
+const BESIDE = ["right", "left"] as const;
 
 /**
  * The side of its node each caption needs room on: the label placement itself (`placeLabels`, in its order) run at
@@ -124,7 +126,11 @@ function captionSides(view: FitView, placed: Placed[], visible: number, floats: 
   const obstacles = blocks.map((f): [number, number, number, number] => [f.left, f.top, f.right, f.bottom]);
   // A ring's captions take the same sides as the renderer gives them
   const drawn = new Map(items.map((item) => [item.id, view.nodes[item.index].side]));
-  const ordered: ((typeof items)[number] & Pick<LabelItem, "sides">)[] = view.radial ? radialSides(items, (id) => drawn.get(id)) : items;
+  // Elsewhere the fit makes room beside a node, as before above and below were sides: the renderer takes those only
+  // where neither beside has room, so the framing doesn't change with them
+  const ordered: ((typeof items)[number] & Pick<LabelItem, "sides">)[] = view.radial
+    ? radialSides(items, (id) => drawn.get(id))
+    : items.map((item) => ({ ...item, sides: BESIDE }));
   const sides = placeLabels(ordered, { width: view.width, height: view.height, textHeight: LABEL_BOX, margin: LABEL_MARGIN, gap: LABEL_GAP, obstacles });
   const inside = (b: Rect) =>
     b.left >= LABEL_EDGE &&

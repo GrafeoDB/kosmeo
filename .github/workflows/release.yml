@@ -3,7 +3,8 @@ name: Release
 # A tag publishes through trusted publishing (OIDC): every publish job runs in its environment with
 # `id-token: write`, and no registry token is stored in the repository. Which side a tag publishes
 # (scripts/check-versions.sh; any other tag, prereleases included, is refused):
-# - vX.Y.0, a minor: everything, the engine (crates.io, PyPI, npm kosmeo, JSR @kosmeo/kosmeo) and the kit (npm kosmeo-view).
+# - vX.Y.0, a minor: everything, the engine (crates.io, PyPI, npm kosmeo, JSR @kosmeo/kosmeo) and the kit
+#   (npm kosmeo-view).
 # - vX.Y.Z, an engine patch: the engine only.
 # - view-vX.Y.Z, a kit patch (Z above 0): the kit only, once npm holds the kosmeo its range needs.
 #

@@ -14,7 +14,7 @@ type Hidden = { kind: "node" | "edge"; type: string } | null;
 export interface GraphStageProps {
   /** The graph's nodes, for whichever view shows; null or absent: nothing to show yet. */
   nodes?: NodeInput[] | null;
-  /** Its relationships. */
+  /** Its relationships. Give `id` when edges carry a selection, as in GraphView. */
   edges?: EdgeInput[] | null;
   /** "2d" (default), "2.5d" (a type on a lower layer) or "3d". */
   dimension?: Dimension;

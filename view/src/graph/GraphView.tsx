@@ -165,7 +165,11 @@ export type LayoutEngineOptions = {
 export interface GraphViewProps {
   /** The graph's nodes. Null or absent: nothing to show yet (`notes.empty`); none: `notes.noGraph`. */
   nodes?: NodeInput[] | null;
-  /** Its relationships; one whose ends aren't both among the nodes is left out. */
+  /**
+   * Its relationships; one whose ends aren't both among the nodes is left out. An edge without an `id` is named by its
+   * ends and its place in the list, so a selection on it moves when the list is reordered: give `id` when edges carry
+   * a selection or other state.
+   */
   edges?: EdgeInput[] | null;
   /**
    * Shown in place of the graph while there is one, such as an app's running or error note: the view keeps its

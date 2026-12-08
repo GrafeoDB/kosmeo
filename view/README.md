@@ -28,7 +28,7 @@ export function App() {
 }
 ```
 
-Labels colour nodes by type and properties caption them: `{ id: "a", labels: ["Person"], properties: { name: "Ada" } }`. An edge may carry an `id`, a `type` and `properties` too; `fromGraphology(graph)` builds both arrays from a graphology graph.
+Labels colour nodes by type and properties caption them: `{ id: "a", labels: ["Person"], properties: { name: "Ada" } }`. An edge may carry an `id`, a `type` and `properties` too. Without an `id` an edge is named by its ends and its place in the list, so give `id` when edges carry a selection or other state. `fromGraphology(graph)` builds both arrays from a graphology graph.
 
 ## Styles
 

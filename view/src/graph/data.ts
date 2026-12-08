@@ -30,7 +30,10 @@ export interface NodeInput {
   position?: { x: number; y: number };
 }
 
-/** A relationship as an app may give it: its two ends at least. Without an id it gets one from its ends and its place in the list. */
+/**
+ * A relationship as an app may give it: its two ends at least. Without an id it gets one from its ends and its place
+ * in the list, which changes when the app reorders its edges: give `id` when edges carry a selection or other state.
+ */
 export interface EdgeInput {
   source: string;
   target: string;

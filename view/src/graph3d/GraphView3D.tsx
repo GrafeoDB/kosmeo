@@ -38,7 +38,7 @@ export interface GraphView3DApi {
 export interface GraphView3DProps {
   /** The graph's nodes. Null or absent: nothing to show yet (`notes.empty`); none: `notes.noGraph`. */
   nodes?: NodeInput[] | null;
-  /** Its relationships; one whose ends aren't both among the nodes is left out. */
+  /** Its relationships; one whose ends aren't both among the nodes is left out. Give `id` when edges carry a selection, as in GraphView. */
   edges?: EdgeInput[] | null;
   /** Shown in place of the graph while there is one, such as an app's running or error note. */
   placeholder?: ReactNode;

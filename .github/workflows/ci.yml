@@ -231,9 +231,8 @@ jobs:
 
   identical:
     # Native, WASM (inlined and as a file), the plain-JS build and each engine entry must give the same bytes (design
-    # section 11). One job per entry, in parallel: in a row they took 20 minutes, the plain-JS build 8 of them, so it
-    # runs in three parts (KOSMEO_PART), each a third of its cases
-    name: Same bytes (${{ matrix.entry }}${{ matrix.part != '1/1' && format(', {0}', matrix.part) || '' }})
+    # section 11). One job per entry, in parallel: in a row they took 20 minutes, the plain-JS build 8 of them
+    name: Same bytes (${{ matrix.entry }})
     runs-on: ubuntu-latest
     needs: [changes, wasm]
     if: needs.changes.outputs.wasm == 'true'
@@ -241,12 +240,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        entry: [kosmeo.js, asset/index.js, energy/kosmeo.js, force/kosmeo.js, layered/kosmeo.js]
-        part: ['1/1']
-        include:
-          - { entry: js/index.js, part: '1/3' }
-          - { entry: js/index.js, part: '2/3' }
-          - { entry: js/index.js, part: '3/3' }
+        entry: [kosmeo.js, js/index.js, asset/index.js, energy/kosmeo.js, force/kosmeo.js, layered/kosmeo.js]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -255,9 +249,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: wasm-package
-      - env:
-          KOSMEO_PART: ${{ matrix.part }}
-        run: node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/${{ matrix.entry }}
+      - run: node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/${{ matrix.entry }}
 
   python:
     name: Python package (${{ matrix.python }})

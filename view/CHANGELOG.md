@@ -2,7 +2,15 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
-## [0.3.0] - Unreleased
+## [0.3.1] - Unreleased
+
+Patch release: two category hooks join the public entry, so an app's own parts share the views' category colours. The engine stays at `kosmeo` 0.3.0.
+
+### Added
+
+- **An app's own parts read and feed the views' categories**: `useOptionalCategories()` reads them where a `CategoryProvider` may be missing (null without one), and `useAssignFrom(data)` feeds a result's categories in before the part paints, so its chips have their colours with no view mounted.
+
+## [0.3.0] - 2026-12-08
 
 First release: the graph views of Grafeo's UI move here as `kosmeo-view`, published on npm and on JSR (`@kosmeo/view`) next to `kosmeo` 0.3.0, which they need at `~0.3.0`. The views lay a graph out with kosmeo and draw it in 2D, 2.5D and 3D, with pan, zoom, selection, a legend and keyboard use.
 

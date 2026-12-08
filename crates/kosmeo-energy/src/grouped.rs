@@ -39,7 +39,7 @@ impl GroupSource {
 pub struct GroupSettings {
     /// Where the groups come from.
     pub source: GroupSource,
-    /// The weight of the `group` term, per node (experiment B7).
+    /// The weight of the `group` term, per node: how hard a node is held inside its group's region.
     pub weight: f64,
     /// A group's region: a disc of radius `region * sqrt(size)`, in hops in the start and node spacings in the term.
     pub region: f64,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placeLabels, radialSides, ringCentre, type LabelItem, type LabelSide } from "../../src/graph/labels.js";
+import { byLabelPriority, litFirst, placeLabels, radialSides, ringCentre, type LabelItem, type LabelSide } from "../../src/graph/labels.js";
 
 const frame = { width: 400, height: 300, textHeight: 14, margin: 6, gap: 2 };
 
@@ -156,5 +156,25 @@ describe("captions on a ring", () => {
     expect(sides.get("n2")).toBe("below");
     expect(sides.get("n0")).toBe("right");
     expect(sides.get("n4")).toBe("left");
+  });
+});
+
+describe("captions on a lit path", () => {
+  // Two nodes on the stage's left edge whose captions would cover each other: the larger keeps its own by default
+  const big = { id: "hub", x: 20, y: 100, r: 10, width: 80, degree: 9 };
+  const small = { id: "step", x: 30, y: 114, r: 2, width: 80, degree: 1 };
+
+  it("by default the larger node keeps its caption and the small one loses it", () => {
+    const sides = placeLabels([big, small].sort(byLabelPriority), frame);
+    expect([sides.get("hub"), sides.get("step")]).toEqual(["right", "none"]);
+  });
+
+  it("a node on the path places its caption first, so the crowded neighbour gives way", () => {
+    const sides = placeLabels([big, small].sort(litFirst(new Set(["step"]))), frame);
+    expect([sides.get("hub"), sides.get("step")]).toEqual(["none", "right"]);
+  });
+
+  it("without a path the order is the default one", () => {
+    expect([small, big].sort(litFirst(null)).map((n) => n.id)).toEqual(["hub", "step"]);
   });
 });

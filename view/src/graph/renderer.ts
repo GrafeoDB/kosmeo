@@ -9,7 +9,7 @@ import { EDGE_PICKING_PADDING } from "./gestures.js";
 import { neighbourhood } from "./interaction.js";
 import { raisedOf } from "./layers.js";
 import {
-  byLabelPriority,
+  litFirst,
   LABEL_BOX,
   LABEL_GAP,
   LABEL_MARGIN,
@@ -456,7 +456,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
                     then: "visible",
                     else: {
                       whenState: { labelSide: "auto" },
-                      then: "auto",
+                      // Where sigma's grid picks the labels (above PLACED_LABELS_MAX), a match's nodes keep theirs
+                      then: { whenState: "isMatched", then: "visible", else: "auto" },
                       else: { whenState: { labelSide: "none" }, then: "hidden", else: "visible" },
                     },
                   },
@@ -662,8 +663,11 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
   };
   const select = (id: string | null, emphasis: Emphasis = {}) => {
     selected = id;
+    // A new match changes which labels are placed first
+    const rematch = (shown.match?.nodes ?? null) !== (emphasis.match?.nodes ?? null);
     shown = emphasis;
     paint();
+    if (rematch) schedule();
   };
   // Hovering a node lights its neighbourhood, unless a selection or the keyboard cursor is there (then it changes
   // nothing); an id the graph does not have is ignored, as paint() ignores it
@@ -734,8 +738,9 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
       // Labels and their boxes are horizontal: a square's side and a diamond's tip both sit at its drawn size
       items.push({ id: node, x: p.x, y: p.y, r: sigma.scaleSize(data.size), width: textWidth(attrs.label), degree: graph.degree(node) });
     });
-    // The larger nodes keep their labels first, then the busier ones, then a stable order (the fit uses the same)
-    items.sort(byLabelPriority);
+    // A lit path's nodes (the match) keep their labels first, then the larger nodes, then the busier ones, then a stable
+    // order (the fit uses the same, run before any path is lit)
+    items.sort(litFirst(shown.match?.nodes));
     const sides = placeLabels(live.current.radial ? radialSides(items, (id) => sigma.getNodeState(id).labelSide) : items, {
       width,
       height,

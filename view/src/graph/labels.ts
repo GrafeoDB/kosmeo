@@ -44,6 +44,12 @@ export function byLabelPriority(a: LabelItem & { degree: number }, b: LabelItem 
   return b.r - a.r || b.degree - a.degree || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+/** The label order with these nodes first (a lit path, or an app's match), each part in the default order. */
+export function litFirst(lit: ReadonlySet<string> | null | undefined) {
+  return (a: LabelItem & { degree: number }, b: LabelItem & { degree: number }): number =>
+    (lit ? Number(lit.has(b.id)) - Number(lit.has(a.id)) : 0) || byLabelPriority(a, b);
+}
+
 /** A node on screen: its centre and radius, and the width of its label text, all in viewport pixels. */
 export interface LabelItem {
   id: string;

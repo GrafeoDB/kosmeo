@@ -64,3 +64,19 @@ export function graphData(nodes: readonly NodeInput[], edges: readonly EdgeInput
     ),
   };
 }
+
+/**
+ * `data` with what `additions` has and it lacks, by id, keeping `data`'s order and objects; `data` itself when nothing
+ * is new. For merging a path the database found, or an expansion. An edge without an id is told apart by its ends and
+ * type.
+ */
+export function mergeGraph<T extends GraphInput>(data: T, additions: GraphInput): T {
+  const edgeKey = (edge: EdgeInput) => edge.id ?? `${edge.source}->${edge.target}:${edge.type ?? ""}`;
+  // True the first time a key comes, in data or in additions
+  const firstIn = (seen: Set<string>) => (key: string) => !seen.has(key) && seen.add(key).has(key);
+  const newNode = firstIn(new Set(data.nodes.map((node) => node.id)));
+  const newEdge = firstIn(new Set(data.edges.map(edgeKey)));
+  const nodes = additions.nodes.filter((node) => newNode(node.id));
+  const edges = additions.edges.filter((edge) => newEdge(edgeKey(edge)));
+  return nodes.length === 0 && edges.length === 0 ? data : { ...data, nodes: [...data.nodes, ...nodes], edges: [...data.edges, ...edges] };
+}

@@ -3,7 +3,7 @@ import "./kosmeo-view.css";
 // The graph views: 2D and 2.5D (GraphView), 3D (GraphView3D) and both behind one switch (GraphStage), over `nodes`
 // and `edges`, with the parts they draw with
 
-export { graphData } from "./graph/data.js";
+export { graphData, mergeGraph } from "./graph/data.js";
 export type { EdgeInput, GraphData, GraphEdge, GraphInput, GraphNode, NodeInput } from "./graph/data.js";
 export { categoryOf, displayName, relationshipName } from "./graph/display.js";
 export type { CaptionOf, CategoryOf, RelationshipCaptionOf } from "./graph/display.js";
@@ -36,8 +36,8 @@ export type { LabelChipProps } from "./style/LabelChip.js";
 export { cssVariables, PRESETS, resolvePreset } from "./presets/index.js";
 export type { CustomPreset, CustomSide, Mode, PresetSide, ViewPreset } from "./presets/index.js";
 // Hop distance and the path between nodes, over the loaded graph
-export { findPath, pathStatus } from "./path/index.js";
-export type { PathEdge, PathLeg, PathNode, PathOptions, PathResult, PathStatus } from "./path/index.js";
+export { findPath, pathEdges, pathStatus, withAnswer } from "./path/index.js";
+export type { FindPathAnswer, FindPathRequest, PathEdge, PathLeg, PathNode, PathOptions, PathResult, PathStatus } from "./path/index.js";
 // A graphology graph as the views take it
 export { fromGraphology } from "./graphology.js";
 export type { FromGraphologyOptions, GraphologyGraph } from "./graphology.js";

@@ -30,6 +30,30 @@ export function App() {
 
 Labels colour nodes by type and properties caption them: `{ id: "a", labels: ["Person"], properties: { name: "Ada" } }`. An edge may carry an `id`, a `type` and `properties` too. Without an `id` an edge is named by its ends and its place in the list, so give `id` when edges carry a selection or other state. `fromGraphology(graph)` builds both arrays from a graphology graph.
 
+## Paths between selected nodes
+
+Select nodes one by one (a click, then Shift+click or Shift+Enter) and the view lights the shortest path through them in selection order and fades the rest. Each selected node gets a badge ("start" on the first, its leg's hops on the others), the note gives the hops, and P and Shift+P walk the path. A box selection draws no path. `directed` follows relationships from source to target only; the default counts a hop either way. The path draws in 2D and 2.5D; in 3D the stage says it shows in the 2D view.
+
+The path is found in the graph the view holds. `onFindPath` lets the app ask its database for the full path instead: the note then offers "Find in the database", and the view calls it only when that is pressed.
+
+```tsx
+import { GraphView, mergeGraph, type FindPathRequest } from "kosmeo-view";
+
+const [graph, setGraph] = useState({ nodes, edges });
+const [selected, setSelected] = useState<string[]>([]);
+
+async function onFindPath({ ids, directed, signal }: FindPathRequest) {
+  // The app's own query: one leg per consecutive pair of ids, its nodes and edges, or null where the two are not connected
+  const legs = await shortestPaths(ids, { directed, signal });
+  setGraph((now) => legs.reduce((merged, leg) => (leg ? mergeGraph(merged, leg) : merged), now));
+  return { legs };
+}
+
+<GraphView {...graph} selectedIds={selected} onSelect={(id) => setSelected(id ? [id] : [])} onSelectMany={(ids) => setSelected(ids)} onFindPath={onFindPath} />;
+```
+
+The request's `signal` aborts when the selection changes, the graph drops a selected node, or the view unmounts. A rejected promise shows in the note.
+
 ## Styles
 
 The views need their stylesheet, loaded once per page.

@@ -25,6 +25,30 @@ export interface ViewNotes {
   fallback3d(name: string, failure: { error: string; code?: string }): string;
   /** kosmeo refused classic in 3D too: its reason. */
   layout3dFailed(error: string): string;
+  /** A leg of the path between selected nodes, found in the loaded graph: its hops and its ends' captions. */
+  pathHops(hops: number, from: string, to: string): string;
+  /** A leg with no path in the loaded graph. */
+  pathNotLoaded(from: string, to: string): string;
+  /** A leg the database, asked through `onFindPath`, has no path for either. */
+  pathNotConnected(from: string, to: string): string;
+  /** A leg after the database answered: its hops there (the loaded graph's now), and in the loaded graph before (null: none). */
+  pathDatabase(hops: number, loaded: number | null): string;
+  /** The path's nodes, for the screen reader, by caption in order. */
+  pathNodes(captions: string[]): string;
+  /** The button that asks the database (`onFindPath`). */
+  pathFind: string;
+  /** While the database is asked. */
+  pathPending: string;
+  /** The database could not be asked: the app's error message. */
+  pathFailed(message: string): string;
+  /** The badge on the first selected node. */
+  pathStart: string;
+  /** The badge on a later selected node: its leg's hops. */
+  pathBadge(hops: number): string;
+  /** The badge on a selected node its leg does not reach. */
+  pathNone: string;
+  /** In 3D, with a path selected: where the path shows. */
+  pathIn3d: string;
 }
 
 /** The legend's and the chips' name for nodes without a category. */
@@ -32,6 +56,8 @@ export const OTHER_LABEL = "Other";
 
 const layoutFallback = (preset: string, error: string, ran: "classic" | "circular"): string =>
   `Shown ${ran === "classic" ? "with classic" : "on a circle"} instead of ${preset}: ${error.replace(/\.$/, "")}.`;
+
+const hopsText = (hops: number) => `${hops} ${hops === 1 ? "hop" : "hops"}`;
 
 /** The views' own notes, as a view without `notes` shows them. */
 export const VIEW_NOTES: ViewNotes = {
@@ -50,6 +76,19 @@ export const VIEW_NOTES: ViewNotes = {
       ? `${name} in 3D isn't built yet: showing it with classic.`
       : layoutFallback(name, failure.error, "classic"),
   layout3dFailed: (error) => `The 3D layout failed: ${error.replace(/\.$/, "")}.`,
+  pathHops: (hops, from, to) => `${hopsText(hops)} from ${from} to ${to}`,
+  pathNotLoaded: (from, to) => `${from} and ${to} are not connected in the loaded graph`,
+  pathNotConnected: (from, to) => `${from} and ${to} are not connected`,
+  pathDatabase: (hops, loaded) =>
+    loaded === hops ? `${hopsText(hops)}, also in the database` : `${hopsText(hops)} in the database, ${loaded === null ? "none" : loaded} in the loaded graph`,
+  pathNodes: (captions) => `Path: ${captions.join(", ")}.`,
+  pathFind: "Find in the database",
+  pathPending: "Asking the database…",
+  pathFailed: (message) => `The database could not be asked: ${message.replace(/\.$/, "")}.`,
+  pathStart: "start",
+  pathBadge: (hops) => hopsText(hops),
+  pathNone: "no path",
+  pathIn3d: "The path shows in the 2D view.",
 };
 
 /** `VIEW_NOTES` with an app's own texts over it: each one left out, or given as undefined, keeps its default. */

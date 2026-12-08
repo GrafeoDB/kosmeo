@@ -45,7 +45,7 @@ import { PathPart } from "./path.tsx";
 //                          at a PCA of made-up vectors; &toggles=1 adds the Edges and Labels switches
 //   ?part=details          the first relationship's card, or with &node=1 the hub's full properties; &sheet=1 as a sheet
 //   ?part=plain            GraphView on a plain graph: 12 nodes by id alone, 14 edges by their ends alone (one pair twice)
-//   ?part=path             the candidate looks for the path between selected nodes (path.tsx)
+//   ?part=path             the path between nodes selected one by one (path.tsx)
 //   &theme=dark|light      the theme when none is stored
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
 //   &sample=star           a lab and ten people in a star; &home=1 the home look (surface, sans captions, no arrows)

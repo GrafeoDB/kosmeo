@@ -44,6 +44,7 @@ vi.mock("../../src/graph/renderer.js", () => ({
       getNodeDisplayData: () => ({ x: 0.5, y: 0.5, size: 4 }),
       getNodeState: () => ({ isHidden: false }),
       framedGraphToViewport: (p: { x: number; y: number }) => p,
+      scaleSize: (size: number) => size,
       viewportToFramedGraph: (p: { x: number; y: number }) => p,
       viewportToGraph: (p: { x: number; y: number }) => ({ x: p.x * 2, y: p.y * 2 }),
       graphToViewport: (p: { x: number; y: number }) => p,
@@ -383,7 +384,7 @@ describe("GraphView relationships", () => {
     const user = userEvent.setup();
     await user.tab();
     await user.keyboard("{Home}{Shift>}{Enter}{/Shift}");
-    expect(onSelectMany).toHaveBeenLastCalledWith(["richard"]);
+    expect(onSelectMany).toHaveBeenLastCalledWith(["richard"], "click");
     expect(screen.getByRole("group", { name: "Graph canvas" })).toHaveAccessibleDescription(
       expect.stringContaining("Shift+Enter adds the node to the selection or takes it out."),
     );
@@ -927,6 +928,7 @@ describe("GraphView emphasis", () => {
     fire("upStage", { event: at(1000, 1000) });
     expect(onSelectMany).toHaveBeenCalledTimes(1);
     expect(onSelectMany.mock.calls[0][0].sort()).toEqual(["gavin", "pied-piper", "richard"]);
+    expect(onSelectMany.mock.calls[0][1]).toBe("box");
     expect([...(last().emphasis?.many ?? [])].sort()).toEqual(["gavin", "pied-piper", "richard"]);
 
     // In click mode a plain drag pans; with Shift it boxes

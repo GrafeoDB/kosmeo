@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { findPath, pathStatus, type PathLeg } from "../../src/path/index.ts";
+import { mergeGraph } from "../../src/graph/data.ts";
+import { readFileSync } from "node:fs";
+import { contrast } from "../../src/theme/contrast.ts";
+import { findPath, pathEdges, pathStatus, withAnswer, type PathLeg } from "../../src/path/index.ts";
 
 const graph = (edges: [string, string][], extra: string[] = []) => {
   const ids = new Set([...edges.flat(), ...extra]);
@@ -115,5 +118,67 @@ describe("pathStatus", () => {
     expect(pathStatus([leg("connected"), leg("connected")])).toBe("connected");
     expect(pathStatus([leg("connected"), leg("not-connected-in-loaded-graph")])).toBe("not-connected-in-loaded-graph");
     expect(pathStatus([leg("not-connected-in-loaded-graph"), leg("not-connected")])).toBe("not-connected");
+  });
+});
+
+describe("pathEdges", () => {
+  const edges = [
+    { id: "ab", source: "a", target: "b" },
+    { id: "ab2", source: "a", target: "b" },
+    { id: "cb", source: "c", target: "b" },
+    { id: "bb", source: "b", target: "b" },
+    { id: "cd", source: "c", target: "d" },
+  ];
+
+  it("lights every edge between consecutive nodes, parallel ones too, either way round", () => {
+    expect(pathEdges(edges, ["a", "b", "c"])).toEqual(["ab", "ab2", "cb"]);
+  });
+
+  it("only the way the path goes when directed, never a self-loop", () => {
+    expect(pathEdges(edges, ["a", "b", "c"], true)).toEqual(["ab", "ab2"]);
+    expect(pathEdges(edges, ["b", "b"])).toEqual([]);
+  });
+});
+
+describe("withAnswer", () => {
+  it("marks the legs the database could not connect, and the path with them", () => {
+    const result = findPath(line, ["a", "b", "e"])!;
+    expect(withAnswer(result, [false, false])).toBe(result);
+    const answered = withAnswer(result, [false, true]);
+    expect(answered.status).toBe("not-connected");
+    expect(answered.legs.map((one) => one.status)).toEqual(["connected", "not-connected"]);
+    expect(answered).toMatchObject({ hops: null, path: [] });
+  });
+});
+
+describe("mergeGraph", () => {
+  it("adds what is new by id, keeping the graph's own objects and order, and gives the graph back when nothing is", () => {
+    const a = { id: "a" };
+    const data = { nodes: [a], edges: [{ id: "e1", source: "a", target: "a" }] };
+    expect(mergeGraph(data, { nodes: [{ id: "a", labels: ["X"] }], edges: [{ id: "e1", source: "a", target: "a" }] })).toBe(data);
+    const merged = mergeGraph(data, {
+      nodes: [{ id: "b" }, { id: "b" }],
+      edges: [
+        { source: "a", target: "b" },
+        { source: "a", target: "b" },
+      ],
+    });
+    expect(merged.nodes[0]).toBe(a);
+    expect(merged.nodes.map((n) => n.id)).toEqual(["a", "b"]);
+    expect(merged.edges).toHaveLength(2);
+  });
+});
+
+describe("the path's badges", () => {
+  // A badge is the foreground on the surface (graph.css), in both themes of the kit's tokens (vitest runs in view/)
+  const blocks = readFileSync("src/styles/tokens.css", "utf8").split("}").slice(0, 2);
+  const token = (block: string, name: string) => block.match(new RegExp(`--gu-${name}: (#[0-9a-f]{6});`))![1];
+
+  it.each([
+    ["dark", 0],
+    ["light", 1],
+  ])("keep 4.5:1 between their text and their background in %s", (_theme, at) => {
+    const block = blocks[at];
+    expect(contrast(token(block, "foreground"), token(block, "surface"))).toBeGreaterThanOrEqual(4.5);
   });
 });

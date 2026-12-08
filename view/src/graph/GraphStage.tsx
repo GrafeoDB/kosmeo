@@ -5,6 +5,8 @@ import { GraphView3D, type GraphView3DProps } from "../graph3d/GraphView3D.js";
 import { twoDName } from "../graph3d/names.js";
 import { DimensionSwitch, type Dimension } from "./DimensionSwitch.js";
 import { GraphView, type GraphViewProps, type HideChoice } from "./GraphView.js";
+import { viewNotes } from "./texts.js";
+import { isSlotContent } from "../page/slot.js";
 import type { LayoutName } from "./layouts.js";
 
 const NOTHING = "nothing worth hiding";
@@ -30,6 +32,13 @@ export interface GraphStageProps {
   onHideChange?(hide: HideChoice | null): void;
   /** A line under a type in the hide menu, such as kosmeo's score for it. */
   hideHint?(kind: "node" | "edge", type: string): string | undefined;
+  /**
+   * As GraphView's: the path between nodes selected one by one follows relationships from source to target only.
+   * 2D and 2.5D draw the path; 3D says it shows in the 2D view.
+   */
+  directed?: boolean;
+  /** As GraphView's: the path's "Find in the database". */
+  onFindPath?: GraphViewProps["onFindPath"];
   /** The 2D and 2.5D view's other props. */
   view?: Omit<GraphViewProps, "nodes" | "edges" | "layout" | "hide" | "onHideChange">;
   /** The 3D view's other props. */
@@ -45,7 +54,24 @@ const choiceOf = (value: string): HideChoice | null =>
  * The graph in 2D, 2.5D or 3D: GraphView for the first two, GraphView3D for 3D, with the dimension switch and the hide
  * menu at the head of the view's tools. The layout keeps its pick across a switch ("tree" in 2D is "cone" in 3D).
  */
-export function GraphStage({ nodes, edges, dimension = "2d", onDimensionChange, layout, hide, onHideChange, hideHint, view, view3d }: GraphStageProps) {
+export function GraphStage({
+  nodes,
+  edges,
+  dimension = "2d",
+  onDimensionChange,
+  layout,
+  hide,
+  onHideChange,
+  hideHint,
+  directed,
+  onFindPath,
+  view,
+  view3d,
+}: GraphStageProps) {
+  // How the app's selection was made, as the 2D view reported it: one picked by one draws a path, a box does not
+  const [by, setBy] = useState<"box" | "click">("click");
+  const picked = new Set([...(view?.selectedIds ?? []), ...(view?.selectedId ? [view.selectedId] : [])]);
+  const pathIn3d = dimension === "3d" && by === "click" && picked.size >= 2;
   const [own, setOwn] = useState<Record<"2.5d" | "3d", HideChoice | null>>({ "2.5d": "auto", "3d": null });
   const hiding = dimension === "2d" ? null : hide !== undefined ? hide : own[dimension];
   const setHide = (next: HideChoice | null) => {
@@ -135,7 +161,21 @@ export function GraphStage({ nodes, edges, dimension = "2d", onDimensionChange, 
     );
 
   const name = layout === undefined ? undefined : twoDName(layout);
-  if (dimension === "3d") return <GraphView3D {...view3d} nodes={nodes} edges={edges} layout={name} hide={hiding} tools={tools} onHideResult={onHideResult} />;
+  if (dimension === "3d") {
+    const said = viewNotes(view3d?.notes).pathIn3d;
+    const note = pathIn3d ? (
+      isSlotContent(view3d?.note) ? (
+        <>
+          {view3d?.note} {said}
+        </>
+      ) : (
+        said
+      )
+    ) : (
+      view3d?.note
+    );
+    return <GraphView3D {...view3d} nodes={nodes} edges={edges} layout={name} hide={hiding} tools={tools} onHideResult={onHideResult} note={note} />;
+  }
   return (
     <GraphView
       {...view}
@@ -146,6 +186,25 @@ export function GraphStage({ nodes, edges, dimension = "2d", onDimensionChange, 
       tools={tools}
       onHideChange={setHide}
       onHideResult={onHideResult}
+      directed={directed}
+      onFindPath={onFindPath}
+      // Wrapped only when given: an onSelect turns on picking relationships
+      onSelect={
+        view?.onSelect
+          ? (id) => {
+              setBy("click");
+              view.onSelect!(id);
+            }
+          : undefined
+      }
+      onSelectMany={
+        view?.onSelectMany
+          ? (ids, how) => {
+              setBy(how);
+              view.onSelectMany!(ids, how);
+            }
+          : undefined
+      }
     />
   );
 }

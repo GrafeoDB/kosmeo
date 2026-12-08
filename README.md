@@ -21,14 +21,20 @@ Kosmeo is a fast, fully customisable, force-directed graph layout for the web, i
 <sub>THE LAYOUT</sub><br>
 <b><code>kosmeo</code></b>
 <p>Graph in, positions out, in 2D, 2.5D and 3D. One engine in Rust, WebAssembly and Python, with the same positions in each.</p>
-<p><code>npm install kosmeo</code></p>
-<a href="#the-layout">The layout</a>
 </td>
 <td width="50%" valign="top">
 <sub>THE VIEWER</sub><br>
 <b><code>kosmeo-view</code></b>
 <p>React components that draw kosmeo's layouts in 2D and 3D, with pan, zoom, drag, a legend and the keyboard.</p>
-<p><code>npm install kosmeo-view kosmeo react react-dom</code></p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<code>npm install kosmeo</code><br><br>
+<a href="#the-layout">The layout</a>
+</td>
+<td width="50%" valign="top">
+<code>npm install kosmeo-view kosmeo react react-dom</code><br><br>
 <a href="#the-viewer">The viewer</a>
 </td>
 </tr>

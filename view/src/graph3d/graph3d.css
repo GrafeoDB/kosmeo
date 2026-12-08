@@ -22,6 +22,16 @@
   inset: 0;
 }
 
+/* A view its container gives no height: the note hangs from its top edge and takes no room itself, as in 2D */
+.gu-graph3d[data-flat] {
+  overflow: visible;
+}
+
+.gu-graph3d[data-flat] > .gu-state-note {
+  bottom: auto;
+  height: auto;
+}
+
 .gu-graph3d-stage {
   position: absolute;
   inset: 0;

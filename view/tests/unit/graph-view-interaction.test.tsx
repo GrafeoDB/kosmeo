@@ -1028,6 +1028,24 @@ describe("GraphView emphasis", () => {
     expect(onDoubleClick).toHaveBeenCalledWith({ kind: "node", id: "gavin" });
   });
 
+  it("a click a busy page handles past Sigma's 300 ms after a box drag is still a click, not a double click with the lift", async () => {
+    const onSelect = vi.fn();
+    const onDoubleClick = vi.fn();
+    await started({ onSelectMany: () => {}, onSelect, onDoubleClick, selectionMode: "box" });
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    fire("downStage", { event: at(-1000, -1000) });
+    fire("moveBody", { event: at(1000, 1000) });
+    fire("upStage", { event: at(1000, 1000) });
+    fire("clickStage", { event: at(1000, 1000) });
+    // The main thread was busy: the next click is handled 400 ms on, before Sigma's own reset of its click count ran
+    now.mockReturnValue(10_400);
+    fire("downNode", { node: "gavin", event: at(200, 200) });
+    fire("doubleClickNode", { node: "gavin", event: at(200, 200) });
+    now.mockRestore();
+    expect(onSelect).toHaveBeenCalledWith("gavin");
+    expect(onDoubleClick).not.toHaveBeenCalled();
+  });
+
   it("a real double click after a box drag that ended over a float is still a double click: two presses came after it", async () => {
     const onSelect = vi.fn();
     const onDoubleClick = vi.fn();

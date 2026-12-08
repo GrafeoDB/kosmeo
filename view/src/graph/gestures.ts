@@ -248,9 +248,9 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
   const double = (target: GraphTarget, e: MouseCoords) => {
     // Right after a box drag or a node drop, with one press since, the first click Sigma counted was the drag's own
     // lift: this is one click. Two presses (a drag that ended over a float, a double tap after a touch drag) are a
-    // double click
-    const within = Number(sigma.getSetting("doubleClickTimeout")) || 300;
-    if (pressesSince === 1 && performance.now() - dragEnded < within) {
+    // double click. No time limit: Sigma's own reset of its count can run late on a busy page, pairing the lift with a
+    // click well past its timeout, while one press since the drag means the lift is the other half either way
+    if (pressesSince === 1 && dragEnded !== Number.NEGATIVE_INFINITY) {
       dragEnded = Number.NEGATIVE_INFINITY;
       e.preventSigmaDefault();
       if (ignored()) return;

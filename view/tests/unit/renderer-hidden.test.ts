@@ -348,6 +348,27 @@ describe("label placement and hidden nodes", () => {
     expect(["A", "B", "C"].map((n) => fake.getNodeState(n).isFaded)).toEqual([false, false, false]);
   });
 
+  it("shown fades what it leaves out beside a match, or hides an edge whose ends both show", async () => {
+    const { createRenderer } = await import("../../src/graph/renderer.js");
+    const graph = new MultiDirectedGraph();
+    for (const id of ["A", "B", "C"]) graph.addNode(id, { x: 0, y: 0, label: id });
+    graph.addEdgeWithKey("ab", "A", "B");
+    graph.addEdgeWithKey("bc", "B", "C");
+    const { sigma, select } = createRenderer(graph, document.createElement("div"), "Inter", { current: { palette: DARK } });
+    const fake = sigma as unknown as { getNodeState(n: string): Record<string, unknown>; edgeStates: Map<string, Record<string, unknown>> };
+    select(null, { faded: { nodes: new Set(["C"]), edges: new Set(["bc"]) } });
+    expect(["A", "B", "C"].map((n) => fake.getNodeState(n).isFaded)).toEqual([false, false, true]);
+    expect(["ab", "bc"].map((e) => fake.edgeStates.get(e)!.isFaded)).toEqual([false, true]);
+    // A match's own fade and shown's add up: A is outside the match, C outside shown
+    select(null, { match: { nodes: new Set(["B", "C"]), edges: new Set(["bc"]) }, faded: { nodes: new Set(["C"]), edges: new Set() } });
+    expect(["A", "B", "C"].map((n) => fake.getNodeState(n).isFaded)).toEqual([true, false, true]);
+    select(null, { hiddenEdges: new Set(["ab"]) });
+    expect(["ab", "bc"].map((e) => fake.edgeStates.get(e)!.isHidden)).toEqual([true, false]);
+    expect(["A", "B"].map((n) => fake.getNodeState(n).isHidden)).toEqual([false, false]);
+    select(null, {});
+    expect(fake.edgeStates.get("ab")!.isHidden).toBe(false);
+  });
+
   it("a hover from node to node writes only the two neighbourhoods; a leave to the stage repaints all", async () => {
     const { createRenderer } = await import("../../src/graph/renderer.js");
     const graph = new MultiDirectedGraph();

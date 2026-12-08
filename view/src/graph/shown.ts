@@ -1,0 +1,19 @@
+import type { GraphEdge, GraphNode } from "./data.js";
+
+/** Which nodes and edges GraphView's `shown` keeps in: result ids, or a test on each. Missing keeps every one. */
+export interface GraphShown {
+  nodes?: ReadonlySet<string> | ((node: GraphNode) => boolean);
+  edges?: ReadonlySet<string> | ((edge: GraphEdge) => boolean);
+  /** What becomes of the rest: "fade" (default) or "hide". */
+  outside?: "fade" | "hide";
+}
+
+const passes = <T extends { id: string }>(test: ReadonlySet<string> | ((item: T) => boolean) | undefined, item: T) =>
+  test === undefined || (typeof test === "function" ? test(item) : test.has(item.id));
+
+/** The ids `shown` leaves out, in result order: an edge is out when either end is out, or when it fails `edges`. */
+export function leftOut(nodes: readonly GraphNode[], edges: readonly GraphEdge[], shown: GraphShown): { nodes: string[]; edges: string[] } {
+  const out = nodes.filter((n) => !passes(shown.nodes, n)).map((n) => n.id);
+  const left = new Set(out);
+  return { nodes: out, edges: edges.filter((e) => left.has(e.source) || left.has(e.target) || !passes(shown.edges, e)).map((e) => e.id) };
+}

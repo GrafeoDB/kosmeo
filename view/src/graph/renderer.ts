@@ -53,6 +53,10 @@ export interface Emphasis {
   hidden?: ReadonlySet<string>;
   /** A query's match: these nodes and edges stay lit, everything else fades. Null or missing is no match. */
   match?: { nodes: ReadonlySet<string>; edges: ReadonlySet<string> } | null;
+  /** What the view's `shown` leaves out, faded as a match fades what it leaves out. Null or missing fades nothing. */
+  faded?: { nodes: ReadonlySet<string>; edges: ReadonlySet<string> } | null;
+  /** Edges hidden with both ends shown (the view's `shown` hiding what it leaves out). */
+  hiddenEdges?: ReadonlySet<string>;
 }
 
 export interface Renderer {
@@ -603,7 +607,9 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     const lit = shown.lit ?? null;
     const hidden = shown.hidden ?? new Set<string>();
     const match = shown.match ?? null;
-    const plain = focus === null && lit === null && hidden.size === 0 && match === null;
+    const faded = shown.faded ?? null;
+    const hiddenEdges = shown.hiddenEdges ?? new Set<string>();
+    const plain = focus === null && lit === null && hidden.size === 0 && match === null && faded === null && hiddenEdges.size === 0;
     if (plain && blank) return;
     blank = plain;
     // The selection raises its lower-layer neighbours (2.5D); a hover raises nothing
@@ -628,7 +634,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
         isDimmed: lit !== null ? !lit.has(node) : focus !== null && !near.nodes.has(node),
         isHidden: hidden.has(node),
         isMatched: match !== null && match.nodes.has(node),
-        isFaded: match !== null && !match.nodes.has(node),
+        isFaded: (match !== null && !match.nodes.has(node)) || (faded !== null && faded.nodes.has(node)),
       });
     });
     graph.forEachEdge((edge, _attrs, source, target) => {
@@ -639,9 +645,9 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
         // A selected node's relationship stays lit only between two highlighted nodes
         isLit: on && !dimmed,
         isDimmed: dimmed,
-        isHidden: hidden.has(source) || hidden.has(target),
+        isHidden: hidden.has(source) || hidden.has(target) || hiddenEdges.has(edge),
         isMatched: match !== null && match.edges.has(edge),
-        isFaded: match !== null && !match.edges.has(edge),
+        isFaded: (match !== null && !match.edges.has(edge)) || (faded !== null && faded.edges.has(edge)),
         isPointed: onEdges.has(edge),
       };
       sigma.setEdgeState(edge, state);

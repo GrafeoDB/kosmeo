@@ -257,8 +257,8 @@
     "preset": "radial",
     "drawnAs": "radial",
     "graph": "primates",
-    "nodes": 232,
-    "edges": 231,
+    "nodes": 229,
+    "edges": 228,
     "crossings": 0,
     "overlaps": 1,
     "ms": 3

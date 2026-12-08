@@ -39,6 +39,16 @@ export type { LabelStylePopoverProps } from "./style/LabelStylePopover.js";
 export { LabelChip } from "./style/LabelChip.js";
 export type { LabelChipProps } from "./style/LabelChip.js";
 
+// The colour presets by name, and an app's own preset resolved over kosmeo's
+export { cssVariables, PRESETS, resolvePreset } from "./presets/index.js";
+export type { CustomPreset, CustomSide, Mode, PresetSide, ViewPreset } from "./presets/index.js";
+// Hop distance and the path between nodes, over the loaded graph
+export { findPath, pathStatus } from "./path/index.js";
+export type { PathEdge, PathLeg, PathNode, PathOptions, PathResult, PathStatus } from "./path/index.js";
+// A graphology graph as the views take it
+export { fromGraphology } from "./graphology.js";
+export type { FromGraphologyOptions, GraphologyGraph } from "./graphology.js";
+
 export { buildGraph, legendEntries, nodeSize, paintGraph, seedPosition } from "./graph/model.js";
 export type { EdgeTone, GraphLook, LegendEntry } from "./graph/model.js";
 export type { DensityLook, Drawing } from "./graph/density.js";

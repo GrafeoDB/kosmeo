@@ -9,10 +9,11 @@ function resolveSide(own: CustomSide | undefined, base: PresetSide): PresetSide 
   // a copy: the caller may change what it gets, never kosmeo's own preset
   if (!own) return { ...base, data: [...base.data], tokens: { ...base.tokens } };
   const given = own.tokens ?? {};
-  // each palette field: the side's own, else drawn from a token the side gives, else kosmeo's
-  const field = (name: keyof Omit<Palette, "data">) => own[name] ?? given[PALETTE_TOKENS[name]] ?? base[name];
+  // each palette field: the side's own, else drawn from a token the side gives, else kosmeo's; `other` follows the
+  // side's `edge` first, as `edge` owns the `input` token they share
+  const field = (name: keyof Omit<Palette, "data">) => own[name] ?? (name === "other" ? own.edge : undefined) ?? given[PALETTE_TOKENS[name]] ?? base[name];
   const palette = {
-    data: Array.from({ length: DATA_SLOTS }, (_, slot) => own.data?.[slot] ?? given[dataToken(slot)] ?? base.data[slot]),
+    data: Array.from({ length: DATA_SLOTS }, (_, slot) => own.data?.[slot] ?? given[dataToken(slot)] ?? base.data[slot]) as PresetSide["data"],
     ...(Object.fromEntries(Object.keys(PALETTE_TOKENS).map((name) => [name, field(name as keyof Omit<Palette, "data">)])) as Omit<Palette, "data">),
   };
   // the DOM reads the same colours the canvases draw with: kosmeo's tokens, the side's own, then its palette fields

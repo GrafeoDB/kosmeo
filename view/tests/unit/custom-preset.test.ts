@@ -6,6 +6,13 @@ const { kosmeo } = PRESETS;
 const mine = ["#aa0000", "#00aa00", "#0000aa", "#aaaa00", "#aa00aa", "#00aaaa", "#555555", "#999999"];
 
 describe("custom presets", () => {
+  it("gives an other left out the side's edge, which owns the input token they share", () => {
+    const side = resolvePreset({ light: { edge: "#123456", tokens: { input: "#654321" } } }).light;
+    expect(side.other).toBe("#123456");
+    expect(side.tokens.input).toBe("#123456");
+    expect(resolvePreset({ light: { edge: "#123456", other: "#abcdef" } }).light.other).toBe("#abcdef");
+  });
+
   it("takes everything a preset leaves out from kosmeo", () => {
     const preset = resolvePreset({ name: "mine", light: { data: mine, background: "#fafafa" } });
     expect(preset.name).toBe("mine");

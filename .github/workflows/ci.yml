@@ -138,28 +138,45 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # The built package is cached for the kit's and the docs' jobs, keyed on what it is built from (computed before
-      # the build, so the package itself isn't hashed)
+      # the build, so the package itself isn't hashed); a package already cached under its key isn't built again
       - id: engine
         run: echo "key=engine-pkg-${{ hashFiles('crates/**', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-wasm.sh', 'scripts/build_js.py', 'scripts/inline_wasm.py', 'scripts/self_types.py', 'Cargo.toml', '.cargo/**', 'LICENSE', 'NOTICE') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: engine-cache
+        with:
+          path: crates/bindings/wasm/pkg
+          key: ${{ steps.engine.outputs.key }}
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: "1.100.0"
           targets: wasm32-unknown-unknown
+      # Cargo's downloads and build output between runs: the native example's release build, and the engine's when its
+      # package isn't cached
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: wasm-cargo-${{ hashFiles('Cargo.lock') }}
       # Node 24 runs the TypeScript check scripts natively (type stripping)
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       # wasm-bindgen-cli is kept between runs: built from source only when its version changes
-      - uses: actions/cache@v6
+      - if: steps.engine-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
         id: wasm-bindgen
         with:
           path: ~/.cargo/bin/wasm-bindgen*
           key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
-      - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+      - if: steps.engine-cache.outputs.cache-hit != 'true' && steps.wasm-bindgen.outputs.cache-hit != 'true'
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: python3 scripts/test_self_types.py
-      - run: bash scripts/build-wasm.sh
-      - uses: actions/cache/save@v6
+      - if: steps.engine-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-wasm.sh
+      - if: steps.engine-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
         with:
           path: crates/bindings/wasm/pkg
           key: ${{ steps.engine.outputs.key }}
@@ -182,8 +199,10 @@ jobs:
           node scripts/check-runner.ts crates/bindings/wasm/pkg/index.js
           node scripts/check-runner.ts crates/bindings/wasm/pkg/js/index.js
           node scripts/check-runner.ts crates/bindings/wasm/pkg/asset/index.js
-      # The native side of the same-bytes check: its cases and hashes, which the identical job compares per entry
+      # The native side of the same-bytes check: its cases and hashes, which the identical job compares per entry. The
+      # cases are written fresh, never taken from the cargo cache
       - run: |
+          rm -rf target/identical
           mkdir -p target/identical
           cargo run --release -p kosmeo-test-graphs --example identical -- target/identical
       - uses: actions/upload-artifact@v7

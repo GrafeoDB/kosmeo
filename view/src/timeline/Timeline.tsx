@@ -1,5 +1,5 @@
 import { Slider, SliderControl, SliderThumb, SliderTrack } from "@ui-sdk/react/slider";
-import { useEffect, useEffectEvent, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
 import { graphData, type EdgeInput, type GraphEdge, type GraphNode, type NodeInput } from "../graph/data.js";
 import type { GraphShown } from "../graph/shown.js";
 import { Button } from "../page/Button.js";
@@ -38,7 +38,7 @@ export interface TimelineProps {
 
 /**
  * A histogram of a date property over the loaded graph, a range over it with two handles (one in "cumulative"), and
- * play, which steps the range forward a bin at a time. It filters nothing itself: pass `onShownChange`'s value to a
+ * play, which steps the range forward a bin at a time (over the whole span, it grows from the first bin). It filters nothing itself: pass `onShownChange`'s value to a
  * view's `shown`. The handles are sliders that say their dates: the arrow keys move the focused one a bin, up to the
  * other, Home and End to its end, and Shift with an arrow moves the whole range.
  */
@@ -105,9 +105,11 @@ export function Timeline({
 
   // Play steps a bin at a time, also without reduced motion: nothing slides, so there is nothing to reduce
   const [playing, setPlaying] = useState(false);
+  // Whether play grows the range from its start (cumulative, or a window over every bin) rather than sliding it
+  const growing = useRef(false);
   const step = useEffectEvent(() => {
     if (to >= last) return setPlaying(false);
-    setBins(mode === "cumulative" ? 0 : first + 1, to + 1);
+    setBins(growing.current ? first : first + 1, to + 1);
   });
   useEffect(() => {
     if (!playing) return;
@@ -115,8 +117,11 @@ export function Timeline({
     return () => clearTimeout(timer);
   }, [playing, first, to]);
   const play = () => {
-    // From the start again when the range is at the end
-    if (!playing && to >= last) setBins(0, mode === "cumulative" ? 0 : to - first);
+    if (!playing) {
+      // A range over every bin grows from the first; any other starts again from the start when it is at the end
+      growing.current = mode === "cumulative" || (first === 0 && to >= last);
+      if (to >= last) setBins(0, growing.current ? 0 : to - first);
+    }
     setPlaying(!playing);
   };
 

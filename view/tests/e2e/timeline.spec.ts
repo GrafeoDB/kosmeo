@@ -83,3 +83,11 @@ test("play steps the range a bin at a time under reduced motion, and stops at th
   await expect(page.locator(".gu-timeline-range")).toHaveText("2022 to 2024");
   await expect(page.getByRole("button", { name: "Play" })).toHaveAttribute("aria-pressed", "false");
 });
+
+test("play from the whole span grows the range from the first year", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.locator(".gu-timeline-range")).toHaveText("2015 to 2016");
+  await page.getByRole("button", { name: "Pause" }).click();
+});

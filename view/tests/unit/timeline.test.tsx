@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GraphShown } from "../../src/graph/shown.js";
@@ -80,6 +80,28 @@ describe("the timeline", () => {
     expect(said()).toEqual(["2019", "2021"]);
     await user.keyboard("{Shift>}{ArrowLeft}{/Shift}");
     expect(said()).toEqual(["2018", "2020"]);
+  });
+
+  it("plays a range over every bin by growing it from the first, and slides a narrower one", () => {
+    vi.useFakeTimers();
+    try {
+      shownOf({});
+      const range = () => document.querySelector(".gu-timeline-range")!.textContent;
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(range()).toBe("2016");
+      act(() => void vi.advanceTimersByTime(700));
+      expect(range()).toBe("2016 to 2017");
+      for (let i = 0; i < 6; i++) act(() => void vi.advanceTimersByTime(700));
+      expect(range()).toBe("2016 to 2021");
+      expect(screen.getByRole("button", { name: "Play" })).toHaveAttribute("aria-pressed", "false");
+      cleanup();
+      shownOf({ defaultRange: [year(2017), year(2019)] });
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      act(() => void vi.advanceTimersByTime(700));
+      expect(range()).toBe("2018 to 2019");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("follows a controlled range", () => {

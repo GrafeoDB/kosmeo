@@ -162,3 +162,21 @@ export function researchGraph(): GraphData {
 
 /** The research graph, one shared copy, for tests that rerender with the same arrays on purpose. */
 export const research: GraphData = researchGraph();
+
+/**
+ * The research graph dated for the timeline: each paper, and each CITES and PUBLISHED_IN from it, has `published`, an
+ * ISO 8601 date in the paper's `year`. `year` and `since` are numbers, so "auto" has the one candidate, `published`.
+ */
+export function researchDatedGraph(): GraphData {
+  const graph = researchGraph();
+  const dates = new Map<string, string>();
+  graph.nodes.forEach((n, i) => {
+    if (typeof n.properties.year !== "number") return;
+    // A month and day from the node's place in the list, so dates within a year differ
+    const date = `${n.properties.year}-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 27) + 1).padStart(2, "0")}`;
+    dates.set(n.id, date);
+    n.properties.published = date;
+  });
+  for (const e of graph.edges) if ((e.type === "CITES" || e.type === "PUBLISHED_IN") && dates.has(e.source)) e.properties = { published: dates.get(e.source)! };
+  return graph;
+}

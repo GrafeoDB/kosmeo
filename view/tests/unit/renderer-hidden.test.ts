@@ -348,6 +348,57 @@ describe("label placement and hidden nodes", () => {
     expect(["A", "B", "C"].map((n) => fake.getNodeState(n).isFaded)).toEqual([false, false, false]);
   });
 
+  it("a match outside the selection's neighbourhood is never dimmed, nor by a hover; the search still dims it", async () => {
+    const { createRenderer } = await import("../../src/graph/renderer.js");
+    const graph = new MultiDirectedGraph();
+    // A path of 4 hops, A to E, and F off it on C
+    for (const id of ["A", "B", "C", "D", "E", "F"]) graph.addNode(id, { x: 0, y: 0, label: id });
+    for (const [s, t] of ["AB", "BC", "CD", "DE", "CF"]) graph.addEdgeWithKey(`${s}${t}`.toLowerCase(), s, t);
+    const { sigma, select } = createRenderer(graph, document.createElement("div"), "Inter", { current: { palette: DARK } });
+    const fake = sigma as unknown as {
+      getNodeState(n: string): Record<string, unknown>;
+      edgeStates: Map<string, Record<string, unknown>>;
+      handlers: Map<string, (e: { node: string }) => void>;
+    };
+    const match = { nodes: new Set(["A", "B", "C", "D", "E"]), edges: new Set(["ab", "bc", "cd", "de"]) };
+    const dimmed = () => ["A", "B", "C", "D", "E", "F"].map((n) => fake.getNodeState(n).isDimmed);
+    select("A", { many: new Set(["E"]), match });
+    expect(dimmed()).toEqual([false, false, false, false, false, true]);
+    expect(["bc", "cd", "cf"].map((e) => fake.edgeStates.get(e)!.isDimmed)).toEqual([false, false, true]);
+    expect(fake.getNodeState("C")).toMatchObject({ isMatched: true, isFaded: false });
+    // A hover moving from node to node over a match leaves it lit
+    select(null, { match });
+    fake.handlers.get("enterNode")!({ node: "A" });
+    fake.handlers.get("leaveNode")!({ node: "A" });
+    fake.handlers.get("enterNode")!({ node: "F" });
+    await Promise.resolve();
+    expect(dimmed()).toEqual([false, false, false, false, false, false]);
+    // The search dims what it does not match, matched or not, as GraphView's `match` says
+    select("A", { many: new Set(["E"]), match, lit: new Set(["A", "E"]) });
+    expect(dimmed()).toEqual([false, true, true, true, false, true]);
+  });
+
+  it("shown fades what it leaves out beside a match, or hides an edge whose ends both show", async () => {
+    const { createRenderer } = await import("../../src/graph/renderer.js");
+    const graph = new MultiDirectedGraph();
+    for (const id of ["A", "B", "C"]) graph.addNode(id, { x: 0, y: 0, label: id });
+    graph.addEdgeWithKey("ab", "A", "B");
+    graph.addEdgeWithKey("bc", "B", "C");
+    const { sigma, select } = createRenderer(graph, document.createElement("div"), "Inter", { current: { palette: DARK } });
+    const fake = sigma as unknown as { getNodeState(n: string): Record<string, unknown>; edgeStates: Map<string, Record<string, unknown>> };
+    select(null, { faded: { nodes: new Set(["C"]), edges: new Set(["bc"]) } });
+    expect(["A", "B", "C"].map((n) => fake.getNodeState(n).isFaded)).toEqual([false, false, true]);
+    expect(["ab", "bc"].map((e) => fake.edgeStates.get(e)!.isFaded)).toEqual([false, true]);
+    // A match's own fade and shown's add up: A is outside the match, C outside shown
+    select(null, { match: { nodes: new Set(["B", "C"]), edges: new Set(["bc"]) }, faded: { nodes: new Set(["C"]), edges: new Set() } });
+    expect(["A", "B", "C"].map((n) => fake.getNodeState(n).isFaded)).toEqual([true, false, true]);
+    select(null, { hiddenEdges: new Set(["ab"]) });
+    expect(["ab", "bc"].map((e) => fake.edgeStates.get(e)!.isHidden)).toEqual([true, false]);
+    expect(["A", "B"].map((n) => fake.getNodeState(n).isHidden)).toEqual([false, false]);
+    select(null, {});
+    expect(fake.edgeStates.get("ab")!.isHidden).toBe(false);
+  });
+
   it("a hover from node to node writes only the two neighbourhoods; a leave to the stage repaints all", async () => {
     const { createRenderer } = await import("../../src/graph/renderer.js");
     const graph = new MultiDirectedGraph();

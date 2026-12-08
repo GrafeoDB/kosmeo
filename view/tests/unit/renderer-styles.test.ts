@@ -271,7 +271,7 @@ describe("renderer styles", () => {
     expect(attrs.framedSize).toBe(attrs.size + 0.75);
   });
 
-  it("a matched node that the search or a hover dims has a dimmed caption too", async () => {
+  it("a matched node that the search dims has a dimmed caption too", async () => {
     const { graph, styles } = await setup();
     const node = (state: Record<string, unknown>) =>
       evaluateNodeStyle(styles.nodes as never, graph.getNodeAttributes("a"), nodeState(state) as never, {} as never, graph);

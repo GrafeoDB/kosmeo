@@ -12,7 +12,10 @@ async function open(page: Page, query = "") {
 const note = (page: Page) => page.locator(".gu-graph-path-note").first();
 const badge = (page: Page, id: string) => page.locator(`.gu-graph-badge[data-node="${id}"]`);
 const states = (page: Page, ids: string[]) =>
-  page.evaluate((ids) => ids.map((id) => (({ isMatched, isFaded }) => ({ isMatched, isFaded }))((window as any).__gu.sigma.getNodeState(id))), ids);
+  page.evaluate(
+    (ids) => ids.map((id) => (({ isMatched, isFaded, isDimmed }) => ({ isMatched, isFaded, isDimmed }))((window as any).__gu.sigma.getNodeState(id))),
+    ids,
+  );
 
 test("four hops: the path lit, the rest faded, start and the hops on the selected nodes, and the path said", async ({ page }) => {
   await open(page);
@@ -23,10 +26,12 @@ test("four hops: the path lit, the rest faded, start and the hops on the selecte
   await expect(badge(page, "p17")).toHaveText("4 hops");
   await expect(badge(page, "p01")).toBeVisible();
   await expect(badge(page, "p17")).toBeVisible();
-  expect(await states(page, ["p01", "p17", "j02"])).toEqual([
-    { isMatched: true, isFaded: false },
-    { isMatched: true, isFaded: false },
-    { isMatched: false, isFaded: true },
+  // t01 (Graph layout), the middle, is two hops from both selected nodes and drawn lit with them
+  expect(await states(page, ["p01", "t01", "p17", "j02"])).toEqual([
+    { isMatched: true, isFaded: false, isDimmed: false },
+    { isMatched: true, isFaded: false, isDimmed: false },
+    { isMatched: true, isFaded: false, isDimmed: false },
+    { isMatched: false, isFaded: true, isDimmed: true },
   ]);
 });
 

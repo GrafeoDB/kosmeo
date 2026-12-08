@@ -21,6 +21,7 @@ import { useCategories, useOptionalCategories } from "../colour/CategoryProvider
 import type { CategoryRegistry } from "../colour/slots.js";
 import type { CaptionOf } from "./display.js";
 import { graphData, type EdgeInput, type GraphData, type GraphEdge, type NodeInput } from "./data.js";
+import { leftOut, type GraphShown } from "./shown.js";
 import { ViewNote } from "../page/ViewNote.js";
 import { Button } from "../page/Button.js";
 import { findPath, pathEdges, withAnswer, type FindPathAnswer, type FindPathRequest } from "../path/index.js";
@@ -316,6 +317,13 @@ export interface GraphViewProps {
    * ids as before is the same match.
    */
   match?: GraphMatch | null;
+  /**
+   * Which nodes and edges are in, by result id or by a test on each: the rest fades as a match fades what it leaves
+   * out (`outside: "fade"`, the default) or is hidden (`"hide"`). Nothing moves and nothing is laid out again. An
+   * edge is in when both its ends are and it passes `edges`, when given. Null or missing: everything is in. The
+   * keyboard cursor skips hidden nodes; the selection and the cursor never fade.
+   */
+  shown?: GraphShown | null;
   /** The colour of a match's edges: "highlight" (the link colour, default) or "spark", the home page's. */
   litTone?: "highlight" | "spark";
   /** The colour behind the graph: "background" (default) or "surface", as a card. Node fills mix over it. */
@@ -575,6 +583,7 @@ function GraphCanvas({
   viewBox,
   fitNatural = true,
   match: matchIn = null,
+  shown: shownIn = null,
   litTone = "highlight",
   stage = "background",
   labelFont = "mono",
@@ -686,10 +695,25 @@ function GraphCanvas({
   const boxed = own.graph === graph && own.boxed;
   const picked = boxed ? NONE : [...new Set([...many, ...(selected !== null && graph.hasNode(selected) ? [selected] : [])])];
   const pickedKey = picked.length >= 2 ? JSON.stringify([picked, directed]) : null;
+  // What `shown` leaves out, kept by its content as the match is, so a new test that leaves out the same writes nothing
+  const outside = useMemo(() => {
+    return shownIn ? { ...leftOut(result.nodes, result.edges, shownIn), hide: shownIn.outside === "hide" } : null;
+  }, [result, shownIn]);
+  const outsideKey = outside && (outside.nodes.length > 0 || outside.edges.length > 0) ? JSON.stringify(outside) : null;
+  const out = useMemo(
+    () => (outsideKey === null ? null : { nodes: new Set(outside!.nodes), edges: new Set(outside!.edges), hide: outside!.hide }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- outsideKey is the content
+    [outsideKey],
+  );
+  // The graph the path searches: the shown one, when `shown` leaves something out
+  const searched = useMemo(
+    () => (out === null ? result : { nodes: result.nodes.filter((n) => !out.nodes.has(n.id)), edges: result.edges.filter((e) => !out.edges.has(e.id)) }),
+    [result, out],
+  );
   const loaded = useMemo(
-    () => (pickedKey === null ? null : findPath(result, picked, { directed })),
+    () => (pickedKey === null ? null : findPath(searched, picked, { directed })),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pickedKey is picked's content and directed
-    [result, pickedKey],
+    [searched, pickedKey],
   );
   // The database, asked through onFindPath for this selection: pending, its answer (legs not connected at all), or why not
   type Asked = { key: string; before: (number | null)[] } & ({ state: "pending" } | { state: "done"; none: boolean[] } | { state: "failed"; message: string });
@@ -722,15 +746,15 @@ function GraphCanvas({
     if (legs.length === 0) return null;
     return {
       nodes: [...new Set(legs.flatMap((one) => one.path))],
-      edges: [...new Set(legs.flatMap((one) => pathEdges(result.edges, one.path, directed)))],
+      edges: [...new Set(legs.flatMap((one) => pathEdges(searched.edges, one.path, directed)))],
     };
-  }, [path, result, directed]);
+  }, [path, searched, directed]);
   const match = matchIn ?? pathMatch;
   const lit = useMemo(
     () => (highlight ? new Set(result.nodes.filter((n) => matchesHighlight(n, highlight, caption)).map((n) => n.id)) : null),
     [result, highlight, caption],
   );
-  const hidden = useMemo(() => {
+  const hiddenByCategory = useMemo(() => {
     const categories = new Set(hiddenCategories);
     const ids = new Set<string>();
     if (categories.size > 0) {
@@ -743,6 +767,8 @@ function GraphCanvas({
     return ids;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version marks a new assignment in the registry, categoryOf new categories on the graph
   }, [graph, hiddenCategories, registry, styles, version, categoryOf]);
+  const hidden = useMemo(() => (out?.hide ? new Set([...hiddenByCategory, ...out.nodes]) : hiddenByCategory), [hiddenByCategory, out]);
+  const hiddenEdges = useMemo(() => (out?.hide ? out.edges : new Set<string>()), [out]);
   // Kept by its content, so a new object with the same ids writes no state again; a match of nothing is no match
   const matchKey = match && (match.nodes.length > 0 || match.edges.length > 0) ? JSON.stringify([match.nodes, match.edges]) : null;
   const matched = useMemo(
@@ -750,7 +776,10 @@ function GraphCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- matchKey is the match's content
     [matchKey],
   );
-  const emphasis = useMemo<Emphasis>(() => ({ many: new Set(many), lit, hidden, match: matched }), [many, lit, hidden, matched]);
+  const emphasis = useMemo<Emphasis>(
+    () => ({ many: new Set(many), lit, hidden, hiddenEdges, match: matched, faded: out && !out.hide ? out : null }),
+    [many, lit, hidden, hiddenEdges, matched, out],
+  );
   const look = useMemo<GraphLook>(
     () => ({ stage, edgeTone, arrows, litTone, edgeAlpha, edgeTint, nodeScale, edgesOnMove }),
     [stage, edgeTone, arrows, litTone, edgeAlpha, edgeTint, nodeScale, edgesOnMove],
@@ -832,10 +861,10 @@ function GraphCanvas({
       const order = (id: string) => resultEdge.get(id)?.order ?? Number.MAX_SAFE_INTEGER;
       return graph
         .edges(node)
-        .filter((id) => !hidden.has(graph.source(id)) && !hidden.has(graph.target(id)))
+        .filter((id) => !hidden.has(graph.source(id)) && !hidden.has(graph.target(id)) && !hiddenEdges.has(id))
         .sort((a, b) => order(a) - order(b));
     },
-    [graph, hidden, resultEdge],
+    [graph, hidden, hiddenEdges, resultEdge],
   );
   const relationships = useMemo(() => (cursor === null ? [] : relationshipsOf(cursor)), [cursor, relationshipsOf]);
   // R on a node with no relationships shown: the status says so until the cursor moves

@@ -53,6 +53,10 @@ export interface Emphasis {
   hidden?: ReadonlySet<string>;
   /** A query's match: these nodes and edges stay lit, everything else fades. Null or missing is no match. */
   match?: { nodes: ReadonlySet<string>; edges: ReadonlySet<string> } | null;
+  /** What the view's `shown` leaves out, faded as a match fades what it leaves out. Null or missing fades nothing. */
+  faded?: { nodes: ReadonlySet<string>; edges: ReadonlySet<string> } | null;
+  /** Edges hidden with both ends shown (the view's `shown` hiding what it leaves out). */
+  hiddenEdges?: ReadonlySet<string>;
 }
 
 export interface Renderer {
@@ -70,7 +74,8 @@ export interface Renderer {
    * Ring the selected nodes (`id` and `emphasis.many`), light their relationships and dim the rest; with nothing
    * selected, a hovered node does the same. An `id` the graph has as an edge, not a node, is a selected relationship:
    * lit and drawn 2px, its two ends kept, the rest dimmed. A highlight takes over lit and dim: it dims what it does not match, also
-   * the selection's neighbours, while the selected nodes keep their ring. Hidden nodes are not drawn.
+   * the selection's neighbours, while the selected nodes keep their ring. A match is never dimmed by the selection or
+   * a hover, only by a highlight. Hidden nodes are not drawn.
    * Unknown ids are left out. All of it is node and edge state: nothing moves and nothing is laid out again.
    */
   select(id: string | null, emphasis?: Emphasis): void;
@@ -603,7 +608,9 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     const lit = shown.lit ?? null;
     const hidden = shown.hidden ?? new Set<string>();
     const match = shown.match ?? null;
-    const plain = focus === null && lit === null && hidden.size === 0 && match === null;
+    const faded = shown.faded ?? null;
+    const hiddenEdges = shown.hiddenEdges ?? new Set<string>();
+    const plain = focus === null && lit === null && hidden.size === 0 && match === null && faded === null && hiddenEdges.size === 0;
     if (plain && blank) return;
     blank = plain;
     // The selection raises its lower-layer neighbours (2.5D); a hover raises nothing
@@ -624,24 +631,25 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
         isRaised: raised.nodes.has(node),
         isSelected: sel.has(node),
         isCursor: node === cursor,
-        // A highlight decides what is dimmed; the selection still rings its nodes (isSelected)
-        isDimmed: lit !== null ? !lit.has(node) : focus !== null && !near.nodes.has(node),
+        // A highlight decides what is dimmed; the selection still rings its nodes (isSelected). The selection or a
+        // hover never dims a match (a path's middle is far from both ends): only the search does, as GraphView's match says
+        isDimmed: lit !== null ? !lit.has(node) : focus !== null && !near.nodes.has(node) && !match?.nodes.has(node),
         isHidden: hidden.has(node),
         isMatched: match !== null && match.nodes.has(node),
-        isFaded: match !== null && !match.nodes.has(node),
+        isFaded: (match !== null && !match.nodes.has(node)) || (faded !== null && faded.nodes.has(node)),
       });
     });
     graph.forEachEdge((edge, _attrs, source, target) => {
       const on = near.edges.has(edge);
-      const dimmed = lit !== null ? !(lit.has(source) && lit.has(target)) : focus !== null && !on;
+      const dimmed = lit !== null ? !(lit.has(source) && lit.has(target)) : focus !== null && !on && !match?.edges.has(edge);
       const state: EdgeState & { isHidden: boolean } = {
         isRaised: raised.edges.has(edge),
         // A selected node's relationship stays lit only between two highlighted nodes
         isLit: on && !dimmed,
         isDimmed: dimmed,
-        isHidden: hidden.has(source) || hidden.has(target),
+        isHidden: hidden.has(source) || hidden.has(target) || hiddenEdges.has(edge),
         isMatched: match !== null && match.edges.has(edge),
-        isFaded: match !== null && !match.edges.has(edge),
+        isFaded: (match !== null && !match.edges.has(edge)) || (faded !== null && faded.edges.has(edge)),
         isPointed: onEdges.has(edge),
       };
       sigma.setEdgeState(edge, state);
@@ -674,12 +682,13 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     const old = neighbourhood(graph, from);
     const near = neighbourhood(graph, to);
     const lit = shown.lit ?? null;
+    const match = shown.match ?? null;
     for (const node of new Set([...old.nodes, ...near.nodes])) {
-      sigma.setNodeState(node, { isDimmed: lit !== null ? !lit.has(node) : !near.nodes.has(node) });
+      sigma.setNodeState(node, { isDimmed: lit !== null ? !lit.has(node) : !near.nodes.has(node) && !match?.nodes.has(node) });
     }
     for (const edge of new Set([...old.edges, ...near.edges])) {
       const on = near.edges.has(edge);
-      const dimmed = lit !== null ? !(lit.has(graph.source(edge)) && lit.has(graph.target(edge))) : !on;
+      const dimmed = lit !== null ? !(lit.has(graph.source(edge)) && lit.has(graph.target(edge))) : !on && !match?.edges.has(edge);
       sigma.setEdgeState(edge, { isLit: on && !dimmed, isDimmed: dimmed });
     }
     painted = to;

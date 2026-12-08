@@ -74,3 +74,14 @@ body {
   color: var(--gu-foreground);
   font: 400 13px/1 var(--gu-font-ui);
 }
+
+/* ?part=timeline: the stage over the timeline's strip */
+.timeline-demo {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.timeline-demo-stage {
+  position: relative;
+  min-height: 0;
+}

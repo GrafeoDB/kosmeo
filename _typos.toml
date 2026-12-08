@@ -14,6 +14,9 @@ extend-exclude = [
     # The gallery's datasets: place, pathway and people names, and jean.dat kept unchanged
     "docs/assets/graphs/*.json",
     "docs/assets/graphs/jean.dat",
+    # The examples' datasets and the original .dat files, kept unchanged
+    "examples/*/graph.json",
+    "examples/*/*.dat",
     # Generated docs assets: font licences and the Zensical template's unicode-ranges
     "docs/stylesheets/",
 ]

@@ -15,6 +15,35 @@ const res = (labels: string[]): GraphData => ({
 });
 
 describe("CategoryProvider", () => {
+  it("an app's own part feeds and reads the categories the views use, through the entry's hooks", async () => {
+    const entry = await import("../../src/index.js");
+    let views!: ReturnType<typeof useCategories>;
+    let part: ReturnType<typeof entry.useOptionalCategories> = null;
+    // As a results table does: its result's categories in, then read back
+    function Table({ result }: { result: GraphData }) {
+      entry.useAssignFrom(result);
+      part = entry.useOptionalCategories();
+      return null;
+    }
+    // As the graph views read them
+    function View() {
+      views = useCategories();
+      return null;
+    }
+    render(
+      <CategoryProvider>
+        <Table result={res(["Person", "Paper", "Paper"])} />
+        <View />
+      </CategoryProvider>,
+    );
+    expect(part).toBe(views);
+    expect([views.registry.slot("Paper"), views.registry.slot("Person")]).toEqual([0, 1]);
+    cleanup();
+    // Without a provider: null, and feeding a result is no change
+    render(<Table result={res(["Person"])} />);
+    expect(part).toBeNull();
+  });
+
   it("assignFrom keeps colours stable across reruns", () => {
     let api!: ReturnType<typeof useCategories>;
     function Probe() {

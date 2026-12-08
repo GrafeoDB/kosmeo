@@ -2,7 +2,7 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-08
 
 Kit release: kosmeo ships kosmeo-view, React views of its layouts, as a second package on npm and JSR with its own changelog ([view/CHANGELOG.md](view/CHANGELOG.md)). The Rust crates and the Python package take only fixes and options whose defaults leave positions unchanged, so a 0.2.1 layout gives the same positions on 0.3.0, except an energy run in 2D on a graph as dense as ams, flavor-bi or usair, which `budget: "auto"` now stops earlier.
 

@@ -46,7 +46,8 @@ import { ThemeProvider, ThemeSwitch } from "kosmeo-view";
 - **The presets**: `kosmeo` (the default), `neutral` (low-chroma greys with one accent, to sit inside another product), `high-contrast` (text at 7:1 and marks at 3:1 against the background, in both themes), `colour-blind` (category colours that stay apart under the common colour deficiencies) and `print` (black on white, categories told apart by shade).
 - **An app's own**: an object with `light` and `dark` sides, each any of the palette's fields (`data` for the 8 category colours, `background`, `edge`, ...) and `tokens` for the DOM. What it leaves out is kosmeo's (`resolvePreset` gives the full preset).
 - **Where it applies**: the canvases draw with the preset's palette, and its tokens are set as `--gu-*` custom properties on the kit's root, so nodes and legend swatches always agree. The page's own CSS is left alone.
-- **Next, in 0.3.1**: a `PresetPicker` an app may place, and `print`'s node shapes per category (circle, square, triangle, diamond) in 2D and 3D.
+- **Categories in an app's own parts**: under a `CategoryProvider`, the views and an app's tables or chips share one set of category colours. `useOptionalCategories()` reads it where a provider may be missing (null without one), and `useAssignFrom(data)` feeds a result's categories in before the part paints, so its chips have their colours with no view mounted.
+- **Next**: a `PresetPicker` an app may place, and `print`'s node shapes per category (circle, square, triangle, diamond) in 2D and 3D.
 
 ## Paths between selected nodes
 

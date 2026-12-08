@@ -21,7 +21,7 @@ export { ThemeSwitch } from "./theme/ThemeSwitch.js";
 export { CategoryRegistry, countBy, SLOTS } from "./colour/slots.js";
 export type { SlotChoice } from "./colour/slots.js";
 export { mixOver } from "./colour/mix.js";
-export { CategoryProvider, useCategories } from "./colour/CategoryProvider.js";
+export { CategoryProvider, useAssignFrom, useCategories, useOptionalCategories } from "./colour/CategoryProvider.js";
 export type { CategoriesValue, CategoryProviderProps } from "./colour/CategoryProvider.js";
 export { applyStyles, propertyKeysOf, SIZE_PX } from "./style/label-style.js";
 export type { LabelStyle, LabelStyles, NodeSize } from "./style/label-style.js";

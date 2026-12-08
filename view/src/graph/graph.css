@@ -49,6 +49,17 @@
   inset: 0;
 }
 
+/* A view its container gives no height: the note hangs from its top edge, as the view has no room to hold it, and
+   takes no room itself, so the view stays flat until its container has a height */
+.gu-graph[data-flat] {
+  overflow: visible;
+}
+
+.gu-graph[data-flat] > .gu-state-note {
+  bottom: auto;
+  height: auto;
+}
+
 /* Floating parts: popover surface, hairline, the one shadow */
 .gu-float {
   position: absolute;

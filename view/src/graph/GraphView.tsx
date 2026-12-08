@@ -613,6 +613,9 @@ function GraphCanvas({
   const mode = selectionMode ?? ownMode;
   // A connect that Escape or a stage click ended stays ended until connectFrom changes
   const [ended, setEnded] = useState<string | null>(null);
+  // On the page yet flat (its container gives it no height): the layout waits for a size, and a note says why
+  const [flat, setFlat] = useState(false);
+  const warnedFlat = useRef(false);
   const [connectOf, setConnectOf] = useState(connectFrom);
   if (connectOf !== connectFrom) {
     setConnectOf(connectFrom);
@@ -1171,6 +1174,7 @@ function GraphCanvas({
           if (pendingRun) {
             const go = pendingRun;
             pendingRun = null;
+            setFlat(false);
             go();
           }
           // The observer's first report is the size Sigma started at: no full refresh then (on 25,000 edges, 80 ms)
@@ -1198,8 +1202,18 @@ function GraphCanvas({
           const go = () => (run = begin(stopped, capMs.current, { detached: plan.hold }));
           // kosmeo lays the graph out for the box it is drawn in: on a stage without a size yet (its styles still on
           // the way), the run starts with the stage's first size, which the observer reports
-          if (engine && resize && (stage.clientWidth === 0 || stage.clientHeight === 0)) pendingRun = go;
-          else go();
+          if (engine && resize && (stage.clientWidth === 0 || stage.clientHeight === 0)) {
+            pendingRun = go;
+            // A collapsed tab or a hidden page waits in silence; a stage that is shown, as wide as its container and 0
+            // high is an app's container without a height
+            if (stage.checkVisibility?.() && stage.clientWidth > 0 && stage.clientHeight === 0) {
+              setFlat(true);
+              if (!warnedFlat.current) {
+                warnedFlat.current = true;
+                console.warn("kosmeo-view: the graph view has no height, so its layout waits: give its container a height");
+              }
+            }
+          } else go();
         }
       } else {
         created.placeLabels(true);
@@ -1286,6 +1300,7 @@ function GraphCanvas({
     return () => {
       cancelled = true;
       gone = true;
+      setFlat(false);
       for (const reject of waiting) reject(viewGone());
       waiting.clear();
       run?.stop();
@@ -1686,13 +1701,14 @@ function GraphCanvas({
 
   const layoutNote = plan.hold && layout !== "done" && graph.order > LAYOUT_NOTE_ABOVE;
   // The floats show only beside a drawn graph; a failure or the layout note stands in for them
-  const showFloats = !failed && !layoutNote;
+  const showFloats = !failed && !flat && !layoutNote;
   return (
     // The floating controls sit above what covers the stage's bottom (a drawer), so none is hidden under it
     <div
       className="gu-graph"
       data-layout={layout}
       data-stage={stage === "surface" ? "surface" : undefined}
+      data-flat={flat || undefined}
       ref={rootRef}
       style={{ "--gu-graph-cover": `${cover}px` } as CSSProperties}
     >
@@ -1742,6 +1758,8 @@ function GraphCanvas({
       ) : null}
       {failed ? (
         <ViewNote kind="note" message={failed.load === undefined ? texts.noWebgl : `${texts.loadFailed} (${failed.load})`} />
+      ) : flat ? (
+        <ViewNote kind="note" message={texts.noSize} />
       ) : layoutNote ? (
         <ViewNote kind="note" message={texts.layout} />
       ) : (

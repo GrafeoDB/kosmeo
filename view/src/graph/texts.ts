@@ -9,6 +9,8 @@ export interface ViewNotes {
   noGraph: string;
   /** Over a large graph while its layout runs hidden. */
   layout: string;
+  /** The view is on the page but its container gives it no height, so its layout waits. */
+  noSize: string;
   /** This browser has WebGL turned off. */
   noWebgl: string;
   /** The 2D renderer did not load; the error follows in parentheses. */
@@ -36,6 +38,7 @@ export const VIEW_NOTES: ViewNotes = {
   empty: "Nothing to show yet.",
   noGraph: "No nodes or relationships to draw.",
   layout: "Laying out the graph…",
+  noSize: "The view has no size: give its container a height.",
   noWebgl: "The graph view needs WebGL, which this browser has turned off.",
   loadFailed: "The graph view did not load. Reload the page to try again.",
   load3dFailed: "The 3D view did not load. Reload the page to try again.",

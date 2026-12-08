@@ -44,7 +44,7 @@
   "sideEffects": [
     "**/*.css"
   ],
-  "sizeBudget": 1201069,
+  "sizeBudget": 1201294,
   "scripts": {
     "build": "vite build && tsc -p tsconfig.build.json && node scripts/check-headless.ts",
     "test": "vitest run",

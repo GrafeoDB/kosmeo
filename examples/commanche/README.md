@@ -15,18 +15,18 @@ Each image below is drawn from the recipe beside it: the preset, the options (op
 
 ### multilevel · 3D · Comanche helicopter, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="commanche-multilevel-3d-hops-dark.svg"><img src="commanche-multilevel-3d-hops-light.svg" alt="multilevel · 3D · Comanche helicopter" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="commanche-multilevel-3d-hops-dark.svg"><img src="commanche-multilevel-3d-hops-light.svg" alt="multilevel · 3D · Comanche helicopter, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`commanche-multilevel-3d-hops.json`](commanche-multilevel-3d-hops.json)
 
 ### multilevel · 3D · Comanche helicopter, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="commanche-multilevel-3d-spectrum-dark.svg"><img src="commanche-multilevel-3d-spectrum-light.svg" alt="multilevel · 3D · Comanche helicopter" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="commanche-multilevel-3d-spectrum-dark.svg"><img src="commanche-multilevel-3d-spectrum-light.svg" alt="multilevel · 3D · Comanche helicopter, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`commanche-multilevel-3d-spectrum.json`](commanche-multilevel-3d-spectrum.json)
 
 ### stress · 3D · Comanche helicopter, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="commanche-stress-3d-spectrum-dark.svg"><img src="commanche-stress-3d-spectrum-light.svg" alt="stress · 3D · Comanche helicopter" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="commanche-stress-3d-spectrum-dark.svg"><img src="commanche-stress-3d-spectrum-light.svg" alt="stress · 3D · Comanche helicopter, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`commanche-stress-3d-spectrum.json`](commanche-stress-3d-spectrum.json)

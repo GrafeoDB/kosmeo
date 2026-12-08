@@ -34,6 +34,6 @@ Recipe: [`polblogs-multilevel.json`](polblogs-multilevel.json)
 
 ### multilevel · 2D · Political blogs 2004, coloured by degree
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="polblogs-multilevel-spectrum-dark.svg"><img src="polblogs-multilevel-spectrum-light.svg" alt="multilevel · 2D · Political blogs 2004" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="polblogs-multilevel-spectrum-dark.svg"><img src="polblogs-multilevel-spectrum-light.svg" alt="multilevel · 2D · Political blogs 2004, coloured by degree" width="480" height="360"></picture>
 
 Recipe: [`polblogs-multilevel-spectrum.json`](polblogs-multilevel-spectrum.json)

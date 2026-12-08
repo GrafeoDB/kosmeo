@@ -27,6 +27,6 @@ Recipe: [`reactome-radial.json`](reactome-radial.json)
 
 ### radial · 2D · Human pathways (Reactome), coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="reactome-radial-spectrum-dark.svg"><img src="reactome-radial-spectrum-light.svg" alt="radial · 2D · Human pathways (Reactome)" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="reactome-radial-spectrum-dark.svg"><img src="reactome-radial-spectrum-light.svg" alt="radial · 2D · Human pathways (Reactome), coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`reactome-radial-spectrum.json`](reactome-radial-spectrum.json)

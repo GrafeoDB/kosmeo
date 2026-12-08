@@ -46,7 +46,7 @@ Recipe: [`netscience-kosmeo-hide-3d.json`](netscience-kosmeo-hide-3d.json)
 
 ### kosmeo · 2D · Network science coauthors, coloured by degree
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="netscience-kosmeo-spectrum-dark.svg"><img src="netscience-kosmeo-spectrum-light.svg" alt="kosmeo · 2D · Network science coauthors" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="netscience-kosmeo-spectrum-dark.svg"><img src="netscience-kosmeo-spectrum-light.svg" alt="kosmeo · 2D · Network science coauthors, coloured by degree" width="480" height="360"></picture>
 
 Recipe: [`netscience-kosmeo-spectrum.json`](netscience-kosmeo-spectrum.json)
 

@@ -17,7 +17,7 @@ Recipe: [`roget-grouped.json`](roget-grouped.json)
 
 ### grouped (islands) · 3D · Roget's Thesaurus (1879), coloured by radius
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="roget-grouped-3d-spectrum-dark.svg"><img src="roget-grouped-3d-spectrum-light.svg" alt="grouped (islands) · 3D · Roget's Thesaurus (1879)" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="roget-grouped-3d-spectrum-dark.svg"><img src="roget-grouped-3d-spectrum-light.svg" alt="grouped (islands) · 3D · Roget's Thesaurus (1879), coloured by radius" width="480" height="360"></picture>
 
 Recipe: [`roget-grouped-3d-spectrum.json`](roget-grouped-3d-spectrum.json)
 

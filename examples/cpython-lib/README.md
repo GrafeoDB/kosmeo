@@ -18,7 +18,7 @@ Recipe: [`cpython-lib-balloon-3d.json`](cpython-lib-balloon-3d.json)
 
 ### balloon · 2D · CPython's Lib folder, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="cpython-lib-balloon-spectrum-dark.svg"><img src="cpython-lib-balloon-spectrum-light.svg" alt="balloon · 2D · CPython's Lib folder" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="cpython-lib-balloon-spectrum-dark.svg"><img src="cpython-lib-balloon-spectrum-light.svg" alt="balloon · 2D · CPython's Lib folder, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`cpython-lib-balloon-spectrum.json`](cpython-lib-balloon-spectrum.json)
 

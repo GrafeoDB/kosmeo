@@ -11,7 +11,7 @@ Each image below is drawn from the recipe beside it: the preset, the options (op
 
 ### focus · 2D · Queen Victoria's descendants, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="victoria-focus-spectrum-dark.svg"><img src="victoria-focus-spectrum-light.svg" alt="focus · 2D · Queen Victoria's descendants" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="victoria-focus-spectrum-dark.svg"><img src="victoria-focus-spectrum-light.svg" alt="focus · 2D · Queen Victoria's descendants, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`victoria-focus-spectrum.json`](victoria-focus-spectrum.json)
 

@@ -29,7 +29,7 @@ Recipe: [`pied-piper-focus-3d.json`](pied-piper-focus-3d.json)
 
 ### focus · 2D · Pied Piper, the full story, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pied-piper-focus-spectrum-dark.svg"><img src="pied-piper-focus-spectrum-light.svg" alt="focus · 2D · Pied Piper, the full story" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="pied-piper-focus-spectrum-dark.svg"><img src="pied-piper-focus-spectrum-light.svg" alt="focus · 2D · Pied Piper, the full story, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`pied-piper-focus-spectrum.json`](pied-piper-focus-spectrum.json)
 
@@ -59,7 +59,7 @@ Recipe: [`pied-piper-kosmeo-3d.json`](pied-piper-kosmeo-3d.json)
 
 ### kosmeo · 3D · Pied Piper, the full story, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="pied-piper-kosmeo-3d-spectrum-dark.svg"><img src="pied-piper-kosmeo-3d-spectrum-light.svg" alt="kosmeo · 3D · Pied Piper, the full story" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="pied-piper-kosmeo-3d-spectrum-dark.svg"><img src="pied-piper-kosmeo-3d-spectrum-light.svg" alt="kosmeo · 3D · Pied Piper, the full story, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`pied-piper-kosmeo-3d-spectrum.json`](pied-piper-kosmeo-3d-spectrum.json)
 

@@ -27,6 +27,6 @@ Recipe: [`zoo-kdl-stress-3d.json`](zoo-kdl-stress-3d.json)
 
 ### stress · 2D · Kentucky Data Link backbone, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="zoo-kdl-stress-spectrum-dark.svg"><img src="zoo-kdl-stress-spectrum-light.svg" alt="stress · 2D · Kentucky Data Link backbone" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="zoo-kdl-stress-spectrum-dark.svg"><img src="zoo-kdl-stress-spectrum-light.svg" alt="stress · 2D · Kentucky Data Link backbone, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`zoo-kdl-stress-spectrum.json`](zoo-kdl-stress-spectrum.json)

@@ -15,13 +15,13 @@ Each image below is drawn from the recipe beside it: the preset, the options (op
 
 ### classic · 3D · Sphere mesh, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="sphere3-classic-3d-spectrum-dark.svg"><img src="sphere3-classic-3d-spectrum-light.svg" alt="classic · 3D · Sphere mesh" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="sphere3-classic-3d-spectrum-dark.svg"><img src="sphere3-classic-3d-spectrum-light.svg" alt="classic · 3D · Sphere mesh, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`sphere3-classic-3d-spectrum.json`](sphere3-classic-3d-spectrum.json)
 
 ### kosmeo · 3D · Sphere mesh, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="sphere3-kosmeo-3d-spectrum-dark.svg"><img src="sphere3-kosmeo-3d-spectrum-light.svg" alt="kosmeo · 3D · Sphere mesh" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="sphere3-kosmeo-3d-spectrum-dark.svg"><img src="sphere3-kosmeo-3d-spectrum-light.svg" alt="kosmeo · 3D · Sphere mesh, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`sphere3-kosmeo-3d-spectrum.json`](sphere3-kosmeo-3d-spectrum.json)
 
@@ -33,6 +33,6 @@ Recipe: [`sphere3-stress-3d.json`](sphere3-stress-3d.json)
 
 ### stress · 3D · Sphere mesh, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="sphere3-stress-3d-spectrum-dark.svg"><img src="sphere3-stress-3d-spectrum-light.svg" alt="stress · 3D · Sphere mesh" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="sphere3-stress-3d-spectrum-dark.svg"><img src="sphere3-stress-3d-spectrum-light.svg" alt="stress · 3D · Sphere mesh, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`sphere3-stress-3d-spectrum.json`](sphere3-stress-3d-spectrum.json)

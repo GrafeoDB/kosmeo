@@ -11,7 +11,7 @@ Each image below is drawn from the recipe beside it: the preset, the options (op
 
 ### balloon (bubble) · 3D · Flare class hierarchy, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="flare-balloon-3d-spectrum-dark.svg"><img src="flare-balloon-3d-spectrum-light.svg" alt="balloon (bubble) · 3D · Flare class hierarchy" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="flare-balloon-3d-spectrum-dark.svg"><img src="flare-balloon-3d-spectrum-light.svg" alt="balloon (bubble) · 3D · Flare class hierarchy, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`flare-balloon-3d-spectrum.json`](flare-balloon-3d-spectrum.json)
 

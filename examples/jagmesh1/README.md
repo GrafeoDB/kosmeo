@@ -21,12 +21,12 @@ Recipe: [`jagmesh1-stress.json`](jagmesh1-stress.json)
 
 ### stress · 3D · jagmesh1 mesh, coloured by radius
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="jagmesh1-stress-3d-radius-dark.svg"><img src="jagmesh1-stress-3d-radius-light.svg" alt="stress · 3D · jagmesh1 mesh" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="jagmesh1-stress-3d-radius-dark.svg"><img src="jagmesh1-stress-3d-radius-light.svg" alt="stress · 3D · jagmesh1 mesh, coloured by radius" width="480" height="360"></picture>
 
 Recipe: [`jagmesh1-stress-3d-radius.json`](jagmesh1-stress-3d-radius.json)
 
 ### stress · 3D · jagmesh1 mesh, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="jagmesh1-stress-3d-spectrum-dark.svg"><img src="jagmesh1-stress-3d-spectrum-light.svg" alt="stress · 3D · jagmesh1 mesh" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="jagmesh1-stress-3d-spectrum-dark.svg"><img src="jagmesh1-stress-3d-spectrum-light.svg" alt="stress · 3D · jagmesh1 mesh, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`jagmesh1-stress-3d-spectrum.json`](jagmesh1-stress-3d-spectrum.json)

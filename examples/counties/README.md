@@ -23,18 +23,18 @@ Recipe: [`counties-multilevel-3d.json`](counties-multilevel-3d.json)
 
 ### multilevel · 3D · US county adjacency, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="counties-multilevel-3d-spectrum-dark.svg"><img src="counties-multilevel-3d-spectrum-light.svg" alt="multilevel · 3D · US county adjacency" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="counties-multilevel-3d-spectrum-dark.svg"><img src="counties-multilevel-3d-spectrum-light.svg" alt="multilevel · 3D · US county adjacency, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`counties-multilevel-3d-spectrum.json`](counties-multilevel-3d-spectrum.json)
 
 ### multilevel · 2D · US county adjacency, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="counties-multilevel-spectrum-dark.svg"><img src="counties-multilevel-spectrum-light.svg" alt="multilevel · 2D · US county adjacency" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="counties-multilevel-spectrum-dark.svg"><img src="counties-multilevel-spectrum-light.svg" alt="multilevel · 2D · US county adjacency, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`counties-multilevel-spectrum.json`](counties-multilevel-spectrum.json)
 
 ### stress · 3D · US county adjacency, coloured by sweep
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="counties-stress-3d-spectrum-dark.svg"><img src="counties-stress-3d-spectrum-light.svg" alt="stress · 3D · US county adjacency" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="counties-stress-3d-spectrum-dark.svg"><img src="counties-stress-3d-spectrum-light.svg" alt="stress · 3D · US county adjacency, coloured by sweep" width="480" height="360"></picture>
 
 Recipe: [`counties-stress-3d-spectrum.json`](counties-stress-3d-spectrum.json)

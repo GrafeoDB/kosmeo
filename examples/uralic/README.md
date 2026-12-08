@@ -21,7 +21,7 @@ Recipe: [`uralic-radial-3d.json`](uralic-radial-3d.json)
 
 ### radial (onion) · 3D · Uralic languages, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="uralic-radial-3d-spectrum-dark.svg"><img src="uralic-radial-3d-spectrum-light.svg" alt="radial (onion) · 3D · Uralic languages" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="uralic-radial-3d-spectrum-dark.svg"><img src="uralic-radial-3d-spectrum-light.svg" alt="radial (onion) · 3D · Uralic languages, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`uralic-radial-3d-spectrum.json`](uralic-radial-3d-spectrum.json)
 

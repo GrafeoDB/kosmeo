@@ -22,6 +22,6 @@ Recipe: [`go-cellcycle-layered.json`](go-cellcycle-layered.json)
 
 ### layered · 2D · Gene Ontology: cell cycle, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="go-cellcycle-layered-spectrum-dark.svg"><img src="go-cellcycle-layered-spectrum-light.svg" alt="layered · 2D · Gene Ontology: cell cycle" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="go-cellcycle-layered-spectrum-dark.svg"><img src="go-cellcycle-layered-spectrum-light.svg" alt="layered · 2D · Gene Ontology: cell cycle, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`go-cellcycle-layered-spectrum.json`](go-cellcycle-layered-spectrum.json)

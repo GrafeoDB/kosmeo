@@ -27,6 +27,6 @@ Recipe: [`primates-tree.json`](primates-tree.json)
 
 ### tree (cone) · 3D · Primates, to genus, coloured by hops
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="primates-tree-3d-spectrum-dark.svg"><img src="primates-tree-3d-spectrum-light.svg" alt="tree (cone) · 3D · Primates, to genus" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="primates-tree-3d-spectrum-dark.svg"><img src="primates-tree-3d-spectrum-light.svg" alt="tree (cone) · 3D · Primates, to genus, coloured by hops" width="480" height="360"></picture>
 
 Recipe: [`primates-tree-3d-spectrum.json`](primates-tree-3d-spectrum.json)

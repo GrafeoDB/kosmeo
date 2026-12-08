@@ -17,7 +17,7 @@ Recipe: [`lesmis-circle.json`](lesmis-circle.json)
 
 ### circle (ball) · 3D · Les Misérables, coloured by degree
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="lesmis-circle-3d-spectrum-dark.svg"><img src="lesmis-circle-3d-spectrum-light.svg" alt="circle (ball) · 3D · Les Misérables" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="lesmis-circle-3d-spectrum-dark.svg"><img src="lesmis-circle-3d-spectrum-light.svg" alt="circle (ball) · 3D · Les Misérables, coloured by degree" width="480" height="360"></picture>
 
 Recipe: [`lesmis-circle-3d-spectrum.json`](lesmis-circle-3d-spectrum.json)
 

@@ -27,6 +27,6 @@ Recipe: [`grid2000-multilevel.json`](grid2000-multilevel.json)
 
 ### multilevel · 2D · Texas synthetic power grid, coloured by radius
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="grid2000-multilevel-spectrum-dark.svg"><img src="grid2000-multilevel-spectrum-light.svg" alt="multilevel · 2D · Texas synthetic power grid" width="480" height="360"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="grid2000-multilevel-spectrum-dark.svg"><img src="grid2000-multilevel-spectrum-light.svg" alt="multilevel · 2D · Texas synthetic power grid, coloured by radius" width="480" height="360"></picture>
 
 Recipe: [`grid2000-multilevel-spectrum.json`](grid2000-multilevel-spectrum.json)

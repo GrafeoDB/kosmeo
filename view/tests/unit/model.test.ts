@@ -192,4 +192,14 @@ describe("legendEntries", () => {
     const g2 = buildGraph(result([node("a", ["P"])]));
     expect(legendEntries(g2, registryFor(g2)).map((e) => e.name)).toEqual(["P"]);
   });
+
+  it("under a filter, counts what is shown of each category that has nodes left out", () => {
+    const g = buildGraph(result([node("a", ["P"]), node("b", ["P"]), node("c", ["P"]), node("d", ["Q"]), node("e"), node("f")]));
+    const entries = legendEntries(g, registryFor(g), {}, new Set(["a", "e", "f"]));
+    expect(entries.map((e) => [e.name, e.count, e.shown])).toEqual([
+      ["P", 3, 2],
+      ["Q", 1, undefined],
+      ["Other", 2, 0],
+    ]);
+  });
 });

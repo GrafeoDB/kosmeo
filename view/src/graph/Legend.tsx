@@ -89,7 +89,7 @@ export function Legend({ entries, hidden = [], onToggleHidden, folded = false, o
             <span className="gu-legend-name" title={entry.name}>
               {entry.name}
             </span>
-            <span className="gu-legend-count">{entry.count}</span>
+            <span className="gu-legend-count">{entry.shown === undefined ? entry.count : `${entry.shown} of ${entry.count}`}</span>
             {isLowered ? <span className="gu-legend-lowered">lower layer</span> : null}
             {isLowered && onShowLowered ? (
               // Pressed while the type is on the lower layer, as a hide toggle is while its type is hidden

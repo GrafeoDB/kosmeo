@@ -186,6 +186,8 @@ export interface LegendEntry {
   category: string | null;
   name: string;
   count: number;
+  /** Under a filter (GraphView's `shown`), how many of the `count` nodes are shown; only where some are left out. */
+  shown?: number;
   slot: number | null;
 }
 
@@ -196,31 +198,33 @@ export function inOtherBucket(category: string | null, registry: CategoryRegistr
 
 /**
  * The assigned categories in slot order, then the categories the user moved to Other (each on its own, so its
- * swatch stays to change it back), then one "Other" entry summing the rest (omitted when empty).
+ * swatch stays to change it back), then one "Other" entry summing the rest (omitted when empty). With `out`, the nodes
+ * a filter leaves out, each entry that loses some also says how many of its nodes are `shown`.
  */
-export function legendEntries(graph: MultiDirectedGraph, registry: CategoryRegistry, styles: LabelStyles = {}): LegendEntry[] {
+export function legendEntries(graph: MultiDirectedGraph, registry: CategoryRegistry, styles: LabelStyles = {}, out?: ReadonlySet<string>): LegendEntry[] {
   const bySlot = new Map<number, LegendEntry>();
   const chosen = new Map<string, LegendEntry>();
-  let other = 0;
-  graph.forEachNode((_id, attrs) => {
+  const otherEntry: LegendEntry = { category: null, name: OTHER_LABEL, count: 0, slot: null };
+  const left = new Map<LegendEntry, number>();
+  graph.forEachNode((id, attrs) => {
     const category: string | null = attrs.category ?? null;
     const slot = category === null ? null : registry.slot(category);
+    let entry: LegendEntry;
     if (category !== null && slot === null && styles[category]?.slot === "other") {
-      const entry = chosen.get(category);
-      if (entry) entry.count++;
-      else chosen.set(category, { category, name: category, count: 1, slot: null });
-      return;
+      entry = chosen.get(category) ?? { category, name: category, count: 0, slot: null };
+      chosen.set(category, entry);
+    } else if (category === null || slot === null) {
+      entry = otherEntry;
+    } else {
+      entry = bySlot.get(slot) ?? { category, name: category, count: 0, slot };
+      bySlot.set(slot, entry);
     }
-    if (category === null || slot === null) {
-      other++;
-      return;
-    }
-    const entry = bySlot.get(slot);
-    if (entry) entry.count++;
-    else bySlot.set(slot, { category, name: category, count: 1, slot });
+    entry.count++;
+    if (out?.has(id)) left.set(entry, (left.get(entry) ?? 0) + 1);
   });
+  for (const [entry, gone] of left) entry.shown = entry.count - gone;
   const entries = [...bySlot.values()].sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
   entries.push(...[...chosen.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)));
-  if (other > 0) entries.push({ category: null, name: OTHER_LABEL, count: other, slot: null });
+  if (otherEntry.count > 0) entries.push(otherEntry);
   return entries;
 }

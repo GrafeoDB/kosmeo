@@ -926,7 +926,7 @@ function GraphCanvas({
   // The result's categories get their slots before the first paint, so nodes never flash in Other
   useLayoutEffect(() => assignFrom(result), [result, assignFrom]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- version marks a new assignment in the registry, categoryOf new categories on the graph
-  const entries = useMemo(() => legendEntries(graph, registry, styles), [graph, registry, styles, version, categoryOf]);
+  const entries = useMemo(() => legendEntries(graph, registry, styles, out?.nodes), [graph, registry, styles, version, categoryOf, out]);
 
   // The 2.5D layers: written into the graph, the derived relationships painted, the raised nodes drawn again
   useLayoutEffect(() => {

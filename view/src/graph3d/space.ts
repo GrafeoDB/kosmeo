@@ -61,7 +61,8 @@ const CAPTION_GAP = 4;
 /**
  * Where captions go on a `width` by `height` stage, given the nodes in view nearest first: right of their node, a
  * caption that would cross a nearer caption or a nearer node, or leave the stage, left out, so the near side of the cloud
- * reads cleanly. The `selected` node's caption is placed first and always drawn, moved left to end at the stage edge.
+ * reads cleanly. The `selected` node's caption is placed first and always drawn: right of its node, else left, else
+ * below it (above at the stage's foot), clear of its node and inside the stage.
  */
 export function captionPlaces(
   points: readonly CaptionPoint[],
@@ -77,10 +78,19 @@ export function captionPlaces(
   const placed: { i: number; left: number; y: number }[] = [];
   const chosen = points.find((p) => p.i === selected);
   if (chosen) {
-    const box = boxOf(chosen);
-    const left = Math.max(LABEL_EDGE, Math.min(box[0], width - LABEL_EDGE - chosen.width));
-    taken.push([left, box[1], left + chosen.width, box[3]]);
-    placed.push({ i: chosen.i, left, y: chosen.y });
+    // Right of its node, else left, else below it (above when the stage ends first), centred and held inside the stage
+    const { x, y, r, width: w } = chosen;
+    const tall = chosen.height ?? CAPTION_HEIGHT;
+    let left = x + r + CAPTION_GAP;
+    let middle = y;
+    if (left + w > width - LABEL_EDGE) left = x - r - CAPTION_GAP - w;
+    if (left < LABEL_EDGE) {
+      left = Math.max(LABEL_EDGE, Math.min(x - w / 2, width - LABEL_EDGE - w));
+      const below = y + r + CAPTION_GAP;
+      middle = below + tall <= height ? below + tall / 2 : y - r - CAPTION_GAP - tall / 2;
+    }
+    taken.push([left, middle - tall / 2, left + w, middle + tall / 2]);
+    placed.push({ i: chosen.i, left, y: middle });
   }
   points.forEach((p, k) => {
     if (p === chosen) return;

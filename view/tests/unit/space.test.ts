@@ -41,8 +41,24 @@ describe("captionPlaces", () => {
     expect(captionPlaces([at(0, 180, 50)], 200, 100, null)).toEqual([]);
   });
 
-  it("draws the selected caption inside the stage, ending at its edge", () => {
-    expect(captionPlaces([at(0, 180, 50)], 200, 100, 0)).toEqual([{ i: 0, left: 156, y: 50 }]);
+  it("draws the selected caption left of its node when the right has no room", () => {
+    expect(captionPlaces([at(0, 180, 50)], 200, 100, 0)).toEqual([{ i: 0, left: 134, y: 50 }]);
+  });
+
+  it("puts a selected caption too wide for either side below its node, clear of its disc", () => {
+    const wide = { ...at(0, 100, 40, 192), height: 28 };
+    const [placed] = captionPlaces([wide], 200, 100, 0);
+    expect(placed).toEqual({ i: 0, left: 4, y: 60 });
+    // Its box against the node's disc, 98 to 102 across and 38 to 42 down
+    expect(placed.y - 14).toBeGreaterThan(42);
+  });
+
+  it("puts it above its node when there is no room below", () => {
+    expect(captionPlaces([{ ...at(0, 100, 80, 192), height: 28 }], 200, 100, 0)).toEqual([{ i: 0, left: 4, y: 60 }]);
+  });
+
+  it("centres a caption below its node, held inside the stage", () => {
+    expect(captionPlaces([at(0, 190, 50, 190)], 200, 100, 0)).toEqual([{ i: 0, left: 6, y: 63 }]);
   });
 
   it("gives a selected caption wrapped to more lines the room of all its lines", () => {

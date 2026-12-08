@@ -1,12 +1,13 @@
 name: CI
 
 # CI by change: the `changes` job reads which paths a pull request touches and sets one flag per area;
-# each job runs on its flags, and `ci-ok`, the one required check, fails when any job that ran failed. A push to main,
-# a release branch or a tag, and a manual run, run everything. No workflow-level `paths:`: a skipped workflow reports
-# nothing, so the required check would wait forever.
+# each job runs on its flags, and `ci-ok`, the one required check, fails when any job that ran failed. A push to main
+# or a tag, and a manual run, run everything; any other branch gets CI from its pull request, or from a manual run
+# before it has one, so no commit runs twice. No workflow-level `paths:`: a skipped workflow reports nothing, so the
+# required check would wait forever.
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main]
     tags: ['v*', 'view-v*']
   pull_request:
   workflow_dispatch:

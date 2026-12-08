@@ -33,7 +33,11 @@ jobs:
       - name: Refuse a version that isn't a prerelease
         env:
           VERSION: ${{ inputs.version }}
-        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+$ ]] || { echo "not a prerelease: $VERSION"; exit 1; }'
+        # SemVer's prerelease form: dot-separated identifiers, none empty, numeric ones without leading zeros
+        run: |
+          n='(0|[1-9][0-9]*)'
+          id="($n|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          [[ "$VERSION" =~ ^$n\.$n\.$n-$id(\.$id)*$ ]] || { echo "not a prerelease: $VERSION"; exit 1; }
 
       - uses: dtolnay/rust-toolchain@v1
         with:

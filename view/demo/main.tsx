@@ -62,6 +62,7 @@ import { TimelinePart } from "./timeline.tsx";
 //   &tools=1, &note=TEXT   the app's tools float (Find and Layout) and its note float
 //   &cover=N               N pixels at the bottom of the stage covered, as by a drawer
 //   &layers=Type|auto      the 2.5D view: that node type (or kosmeo's pick) on the lower layer
+//   &flat=1                the view in a container with no height, as an app that gives it none
 // window.__gu.rerun() shows a fresh copy of the graph, run() does so after a running note, show("one" | "star" |
 // "research") swaps that graph in, expand(id, n) adds n new neighbours around a node, edit(id) adds one without a layout
 
@@ -91,6 +92,7 @@ type Answer = "one" | "star" | "research";
 
 const params = new URLSearchParams(location.search);
 const part = params.get("part") ?? "graph";
+const flat = params.get("flat") === "1";
 const theme = params.get("theme") === "light" ? "light" : "dark";
 const preset = (Object.keys(PRESETS) as (keyof typeof PRESETS)[]).find((name) => name === params.get("preset")) ?? "kosmeo";
 const cover = Number(params.get("cover")) || 0;
@@ -275,7 +277,13 @@ function Main() {
           {graph.nodes.length} nodes, {graph.edges.length} relationships
         </p>
       ) : view === "3d" ? (
-        <GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />
+        flat ? (
+          <div className="demo-flat">
+            <GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />
+          </div>
+        ) : (
+          <GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />
+        )
       ) : dimension ? (
         <GraphStage
           nodes={graph.nodes}
@@ -286,6 +294,10 @@ function Main() {
           view={shared}
           view3d={shared3d}
         />
+      ) : flat ? (
+        <div className="demo-flat">
+          <GraphView nodes={graph.nodes} edges={graph.edges} layout={layout} hide={hide} {...shared} />
+        </div>
       ) : (
         <GraphView nodes={graph.nodes} edges={graph.edges} layout={layout} hide={hide} {...shared} />
       )}

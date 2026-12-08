@@ -55,6 +55,12 @@ body {
   min-height: 0;
 }
 
+/* &flat=1: an app's container that gives the view no height */
+.demo-main > .demo-flat:first-child {
+  flex: none;
+  height: 0;
+}
+
 /* The Table view's stand-in, under the view switch */
 .demo-table {
   margin: 0;

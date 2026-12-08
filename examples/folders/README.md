@@ -1,11 +1,11 @@
 # Folder tree (kosmeo today)
 
-kosmeo's current gallery tree: a 380-folder source tree. 380 nodes, 379 edges.
+The folders of Grafeo's source tree that hold a tracked file. 380 nodes, 379 edges.
 
-- **Source:** kosmeo's own
-- **Made by:** kosmeo
-- **Licence:** [Apache-2.0](../../LICENSE)
-- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); the folders of [GrafeoDB/grafeo](https://github.com/GrafeoDB/grafeo) that hold a tracked file.
+- **Source:** [GrafeoDB/grafeo](https://github.com/GrafeoDB/grafeo), its folder layout
+- **Made by:** Grafeo
+- **Licence:** [Apache-2.0](https://github.com/GrafeoDB/grafeo/blob/main/LICENSE)
+- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); the folders that hold a tracked file, no file contents.
 
 Each image below is drawn from the recipe beside it: the preset, the options (option names are the JavaScript ones, as in [recipes/](../../recipes/README.md)) and, where the colours show a value instead of the types, the `spectrum`.
 

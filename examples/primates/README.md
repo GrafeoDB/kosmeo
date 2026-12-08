@@ -1,11 +1,11 @@
 # Primates, to genus
 
-Living primates to genus (Open Tree of Life). 232 nodes, 231 edges.
+Primates to genus, living and extinct (Open Tree of Life). 229 nodes, 228 edges.
 
 - **Source:** [Open Tree of Life](https://tree.opentreeoflife.org/)
 - **Made by:** OpenTree et al.
 - **Licence:** [CC0 1.0](https://tree.opentreeoflife.org/about/licenses)
-- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); Primates cut at genus, taxa outside a suborder left out; types are the deepest named clades.
+- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); Primates cut at genus, taxa outside a suborder left out, as are three names under Homininae that aren't primates (Marsupilami, Nessiteras, Cadborosaurus); types are the deepest named clades.
 
 Please cite:
 

@@ -5,7 +5,7 @@ An internet backbone spanning North America and Europe. 197 nodes, 243 edges.
 - **Source:** [Internet Topology Zoo, Cogentco](https://github.com/mroughan/InternetTopologyZoo)
 - **Made by:** The Internet Topology Zoo (University of Adelaide)
 - **Licence:** [CC BY 4.0](https://github.com/mroughan/InternetTopologyZoo/blob/main/LICENSE)
-- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); parallel links merged; types are regions, spread to unplaced nodes.
+- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); parallel links merged; types are regions, spread to unplaced nodes; the 11 nodes the source leaves unnamed have empty labels.
 
 Please cite:
 

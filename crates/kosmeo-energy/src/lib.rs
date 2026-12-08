@@ -789,12 +789,12 @@ mod tests {
             free.positions
         );
         // With W a twentieth of the work, the reference's total no longer covers it: the plan keeps
-        // full x W x 999 / (60 x work) moves, still `auto`, and says it was cut
+        // full x W x 999 / (n x work) moves, still `auto`, and says it was cut
         let w = work / 20;
         let cut = capped(graph, Some(w), kosmeo());
         let used = cut.chosen.budget.unwrap();
         assert!(used.auto && used.cut, "{used:?}");
-        let kept = full * w * 999 / (60 * work);
+        let kept = full * w * 999 / (u64::from(graph[0]) * work);
         assert!(
             used.planned <= kept && used.planned * 2 >= kept,
             "{used:?} against {kept}"
@@ -842,7 +842,8 @@ mod tests {
             smaller.planned <= kept && smaller.planned * 2 >= kept,
             "{smaller:?} against {kept}"
         );
-        // springs keeps seven tenths of the references' floor, measured in Node; the others keep it whole
+        // springs keeps seven tenths of the references' floor and grouped 0.85, measured in Node; the others keep it
+        // whole
         let floor = |preset| {
             presets::settings(preset)
                 .unwrap()
@@ -850,7 +851,8 @@ mod tests {
                 .map(|c| c.floor_nodes)
         };
         assert_eq!(floor(Preset::Springs), Some(699));
-        for preset in [Preset::Kosmeo, Preset::Focus, Preset::Grouped] {
+        assert_eq!(floor(Preset::Grouped), Some(849));
+        for preset in [Preset::Kosmeo, Preset::Focus] {
             assert_eq!(floor(preset), Some(999), "{preset:?}");
         }
     }

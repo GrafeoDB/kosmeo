@@ -2,10 +2,10 @@
 
 Grafeo's Silicon Valley dataset: people, companies, products, AIs and events from Pied Piper's founding to PiperNet. 64 nodes, 153 edges.
 
-- **Source:** kosmeo's own
+- **Source:** [Grafeo's Silicon Valley dataset](https://github.com/GrafeoDB/grafeo/tree/main/datasets/silicon-valley)
 - **Made by:** Grafeo
-- **Licence:** [Apache-2.0](../../LICENSE)
-- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); Grafeo's Silicon Valley dataset.
+- **Licence:** [Apache-2.0](https://github.com/GrafeoDB/grafeo/blob/main/LICENSE)
+- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges).
 
 Each image below is drawn from the recipe beside it: the preset, the options (option names are the JavaScript ones, as in [recipes/](../../recipes/README.md)) and, where the colours show a value instead of the types, the `spectrum`.
 

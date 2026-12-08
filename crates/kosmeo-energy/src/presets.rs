@@ -82,6 +82,9 @@ pub mod work_cap {
     /// (flavor-bi, 2026-12-08, in Node: 14 times gnm-999's time per move for 10.9 times its count), so its cut runs
     /// keep less to finish within the reference run's time.
     pub const SPRINGS_FLOOR: u64 = 699;
+    /// `grouped`'s floor: 0.85 of the references' 999 nodes, for the same reason (flavor-bi, 2026-12-08, in Node: 102%
+    /// of gnm-999's time on the whole floor).
+    pub const GROUPED_FLOOR: u64 = 849;
 }
 
 /// The settings of an energy preset.
@@ -150,7 +153,10 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Groups,
             focus: None,
             grouped: Some(GroupSettings::default()),
-            work_cap: Some(WorkCap::at(work_cap::GROUPED)),
+            work_cap: Some(WorkCap {
+                per_move: work_cap::GROUPED,
+                floor_nodes: work_cap::GROUPED_FLOOR,
+            }),
         },
         other => {
             return Err(LayoutError::NotImplemented {

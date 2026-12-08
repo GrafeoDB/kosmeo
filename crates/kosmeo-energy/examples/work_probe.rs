@@ -3,7 +3,8 @@
 //!
 //! cargo run --release -p kosmeo-energy --example work_probe -- docs/assets/graphs [presets] [count]
 //!
-//! With `count`, only the counts: no run is timed.
+//! `presets` is a comma-separated list (the four that count crossings when left out). With `count`, only the counts:
+//! no run is timed.
 //!
 //! Graphs: the references (999 nodes at 4 edges per node, gnm and clustered), the lab's seven, the generated graphs
 //! the pinned hashes use, a 5,000-node gnm and clustered graph, and every graph in the folder. Runs whose moves count
@@ -72,11 +73,28 @@ fn read_graph(text: &str) -> (u32, Vec<[u32; 2]>) {
     (n, nums("edges").chunks(2).map(|c| [c[0], c[1]]).collect())
 }
 
+/// Stops with the usage line and why.
+fn usage(why: &str) -> ! {
+    eprintln!(
+        "{why}
+usage: work_probe [graphs folder] [preset,preset,...] [count]"
+    );
+    std::process::exit(2)
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let presets: Vec<Preset> = args.get(2).map_or(COUNTING.to_vec(), |list| {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let count = args.iter().any(|a| a == "count");
+    let rest: Vec<&String> = args.iter().filter(|a| *a != "count").collect();
+    if rest.len() > 2 {
+        usage("too many arguments");
+    }
+    let presets: Vec<Preset> = rest.get(1).map_or(COUNTING.to_vec(), |list| {
         list.split(',')
-            .map(|name| name.parse().expect("a preset"))
+            .map(|name| {
+                name.parse()
+                    .unwrap_or_else(|_| usage(&format!("unknown preset {name}")))
+            })
             .collect()
     });
     let plain = |n: u32, edges: Vec<[u32; 2]>| GraphInput::new(n, edges);
@@ -112,9 +130,9 @@ fn main() {
         "clustered-5000".into(),
         plain(5_000, clustered(5_000, 20_000).edges),
     ));
-    if let Some(folder) = args.get(1) {
+    if let Some(folder) = rest.first() {
         let mut files: Vec<_> = std::fs::read_dir(folder)
-            .expect("the graphs folder")
+            .unwrap_or_else(|e| usage(&format!("{folder}: {e}")))
             .map(|e| e.expect("an entry").path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
             .collect();
@@ -129,12 +147,22 @@ fn main() {
             graphs.push((name, plain(n, edges)));
         }
     }
-    // The references' most work per move, per preset: the first two graphs
-    let mut reference = vec![0_u64; presets.len()];
+    // The references' most work per move, per preset: the first two graphs, measured before any row is printed
+    let reference: Vec<u64> = presets
+        .iter()
+        .map(|&preset| {
+            graphs[..2]
+                .iter()
+                .filter_map(|(_, input)| run(input, preset, true).ok())
+                .filter_map(|uncut| uncut.result().chosen.crossing_work)
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
     println!(
         "graph	preset	nodes	edges	work	over_ref	create_s	run_work	planned	cut	ms_per_move	run_s"
     );
-    for (index, (name, input)) in graphs.iter().enumerate() {
+    for (name, input) in &graphs {
         let n = input.node_count;
         for (p, &preset) in presets.iter().enumerate() {
             let built = matches!(preset, Preset::Focus | Preset::Grouped)
@@ -146,16 +174,14 @@ fn main() {
             let work = match run(input, preset, true) {
                 Ok(uncut) => uncut.result().chosen.crossing_work.unwrap_or(0),
                 Err(e) => {
-                    println!("{row}	refused: {e}");
+                    // The message in the last column
+                    println!("{row}	-	-	-	-	-	-	-	refused: {e}");
                     continue;
                 }
             };
-            if index < 2 {
-                reference[p] = reference[p].max(work);
-            }
             #[allow(clippy::cast_precision_loss, reason = "a ratio for reading")]
             let over = work as f64 / reference[p].max(1) as f64;
-            if args.get(3).is_some_and(|mode| mode == "count") {
+            if count {
                 println!("{row}	{work}	{over:.2}");
                 continue;
             }

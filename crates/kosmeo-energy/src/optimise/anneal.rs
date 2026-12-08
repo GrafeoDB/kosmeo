@@ -286,7 +286,8 @@ impl Annealing {
     /// The cap on work per move W, from the crossing candidates the start's queries gather
     /// drawn at the main phase's target area, where the run spends its moves (a start in another frame would count
     /// others). Past 3/2 W per move, the run keeps the larger total of W per move over its own plan and over its
-    /// preset's plan on the cap's floor, so a dense graph spends at most what a reference run does.
+    /// preset's plan on the cap's floor: a dense graph below the floor spends at most what a run on the floor does,
+    /// one above it at most W per move over its own plan.
     fn cap(&mut self, cap: crate::presets::WorkCap) {
         let w = cap.per_move;
         let n = self.scene.p.len().max(1) as u64;
@@ -300,12 +301,7 @@ impl Annealing {
         if work.saturating_mul(2) <= w.saturating_mul(3) {
             return;
         }
-        // full x W x max(n, floor) / (n x work), in moves
-        let limit = u128::from(self.full) * u128::from(w) * u128::from(n.max(cap.floor_nodes))
-            / (u128::from(n) * u128::from(work));
-        if limit < u128::from(self.full) {
-            #[allow(clippy::cast_possible_truncation, reason = "below the full plan")]
-            let limit = limit as u64;
+        if let Some(limit) = capped_plan(self.full, w, n, cap.floor_nodes, work) {
             self.capped = Some(limit);
             self.fit(limit);
             self.begin();
@@ -937,6 +933,17 @@ impl Annealing {
     }
 }
 
+/// The moves a capped run keeps, full x W x max(n, floor) / (n x work), when that is below the full plan; `None` keeps
+/// the plan, as does a product past u128 (the cap's fields are any `u64`), which never wraps to a small plan.
+fn capped_plan(full: u64, w: u64, n: u64, floor: u64, work: u64) -> Option<u64> {
+    let limit = u128::from(full)
+        .checked_mul(u128::from(w))?
+        .checked_mul(u128::from(n.max(floor)))?
+        .checked_div(u128::from(n).checked_mul(u128::from(work))?)?;
+    // Below the full plan, so it fits in a u64
+    u64::try_from(limit).ok().filter(|&limit| limit < full)
+}
+
 #[cfg(test)]
 mod tests {
     use kosmeo_core::boxes::Boxes;
@@ -946,8 +953,20 @@ mod tests {
     use kosmeo_core::project::project;
     use kosmeo_core::{Graph, GraphInput, LayoutOptions, LayoutResult, Preset, Start};
 
+    use super::capped_plan;
     use crate::create;
     use crate::prepared::Prepared;
+
+    #[test]
+    fn the_capped_plan_saturates_instead_of_wrapping() {
+        // full x W x max(n, floor) / (n x work): 1,000 x 10 x 999 / (100 x 200) = 499
+        assert_eq!(capped_plan(1_000, 10, 100, 999, 200), Some(499));
+        // a plan the cap wouldn't shorten keeps its own
+        assert_eq!(capped_plan(1_000, 10, 100, 999, 1), None);
+        // products past u128 saturate to no cap, never wrap to a small one
+        assert_eq!(capped_plan(u64::MAX, u64::MAX, 1, u64::MAX, u64::MAX), None);
+        assert_eq!(capped_plan(u64::MAX, 1 << 40, 1, u64::MAX, 1), None);
+    }
 
     fn complete(n: u32) -> GraphInput {
         let edges = (0..n)

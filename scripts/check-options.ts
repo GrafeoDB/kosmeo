@@ -829,6 +829,10 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   };
   const plain = finished(make("classic"));
   expect("chosen has no tuning or restarts by default", !("tuning" in plain.chosen) && !("restarts" in plain.chosen));
+  // crossingWork: the crossing candidates per move an "auto" energy run in 2D counted at create, absent elsewhere
+  const counted = finished(make("kosmeo"));
+  expect("an auto energy run reports chosen.crossingWork", Number.isInteger(counted.chosen.crossingWork) && counted.chosen.crossingWork >= 0);
+  expect("chosen has no crossingWork off the counting runs", !("crossingWork" in plain.chosen));
   const tuned = finished(make("classic", (o) => (o.tuning = { dragHops: 2, placeReach: 2 })));
   expect("chosen.tuning reports the keys set away from their default", JSON.stringify(tuned.chosen.tuning) === '{"dragHops":2}');
   expect("a drag-only key leaves the layout's bytes alone", tuned.positions.every((x: number, i: number) => Object.is(x, plain.positions[i])));

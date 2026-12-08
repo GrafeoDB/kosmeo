@@ -3,13 +3,15 @@ name: Release
 # A tag publishes through trusted publishing (OIDC): every publish job runs in its environment with
 # `id-token: write`, and no registry token is stored in the repository. Which side a tag publishes
 # (scripts/check-versions.sh; any other tag, prereleases included, is refused):
-# - vX.Y.0, a minor: everything, the engine (crates.io, PyPI, npm kosmeo) and the kit (npm kosmeo-view).
+# - vX.Y.0, a minor: everything, the engine (crates.io, PyPI, npm kosmeo, JSR @kosmeo/kosmeo) and the kit
+#   (npm kosmeo-view).
 # - vX.Y.Z, an engine patch: the engine only.
 # - view-vX.Y.Z, a kit patch (Z above 0): the kit only, once npm holds the kosmeo its range needs.
 #
 # kosmeo-view: npm sets a trusted publisher only on a package that exists, so a first publish by hand (a 0.0.1 name
-# placeholder), then its trusted publisher (GrafeoDB/kosmeo, release.yml, environment npm). JSR (@kosmeo/kosmeo,
-# @kosmeo/view, environment jsr) is not published from here yet.
+# placeholder), then its trusted publisher (GrafeoDB/kosmeo, release.yml, environment npm). JSR publishes
+# @kosmeo/kosmeo with the engine (environment jsr, the package linked to GrafeoDB/kosmeo on jsr.io); @kosmeo/view is
+# not published there yet.
 #
 # Before the first release:
 # - The tag must be above 0.0.1, which the name placeholders hold on all three registries.
@@ -17,6 +19,10 @@ name: Release
 #   publish and its own trusted publisher (GrafeoDB/kosmeo, release.yml, environment crates-io) before this workflow
 #   can publish it; until then the crates job stops at the first one that isn't set up.
 # - npm's trusted publisher may have lapsed by then; re-add it (GrafeoDB/kosmeo, release.yml, environment npm).
+#
+# A rehearsal (workflow_dispatch, given the tag to rehearse) runs every job up to publish and each publish in its
+# dry-run form, from rehearse-* jobs that share the publish jobs' steps but enter no environment and hold no id-token:
+# a publish step that missed its dry run would still find no credentials. Only a tag push publishes.
 #
 # conda-forge (placeholder, kosmeo is not on conda-forge yet): a conda-forge feedstock builds kosmeo from the PyPI
 # sdist (build-sdist below) and its bot opens the update PR per release, so no conda job belongs in this workflow.
@@ -26,6 +32,11 @@ on:
     tags:
       - 'v*'
       - 'view-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to rehearse, for example v0.3.0; nothing is published
+        required: true
 
 permissions:
   contents: read
@@ -36,6 +47,9 @@ defaults:
   run:
     shell: bash
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   check-version:
     name: Check versions and recipes
@@ -43,14 +57,19 @@ jobs:
     outputs:
       engine: ${{ steps.sides.outputs.engine }}
       view: ${{ steps.sides.outputs.view }}
+      publish: ${{ steps.mode.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
+
+      # Only a tag push publishes; anything else rehearses
+      - id: mode
+        run: echo "publish=${{ github.event_name == 'push' && github.ref_type == 'tag' }}" | tee -a "$GITHUB_OUTPUT"
 
       - run: bash scripts/test_check_versions.sh
 
       # The tag and every version agree; prints which sides the tag publishes
       - id: sides
-        run: bash scripts/check-versions.sh "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+        run: bash scripts/check-versions.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@v1
         with:
@@ -99,6 +118,7 @@ jobs:
     name: Create release
     runs-on: ubuntu-latest
     needs: check-version
+    if: needs.check-version.outputs.publish == 'true'
     permissions:
       contents: write
     steps:
@@ -115,23 +135,34 @@ jobs:
     name: Publish to crates.io
     runs-on: ubuntu-latest
     needs: check-version
-    if: needs.check-version.outputs.engine == 'true'
+    if: needs.check-version.outputs.engine == 'true' && needs.check-version.outputs.publish == 'true'
     environment: crates-io
     permissions:
       contents: read
       id-token: write
-    steps:
+    steps: &crates-steps
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: "1.100.0"
 
+      # Each crate packaged and built against the ones before it, nothing uploaded
+      - name: Rehearse the publish
+        if: needs.check-version.outputs.publish != 'true'
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
+        run: |
+          crates=$(python3 scripts/publish_order.py)
+          cargo publish --dry-run $(printf -- '-p %s ' $crates)
+
       - name: Authenticate with crates.io (trusted publishing)
+        if: needs.check-version.outputs.publish == 'true'
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
 
       - name: Publish in dependency order
+        if: needs.check-version.outputs.publish == 'true'
         # The workspace publishes its own crates seconds apart, which the dependency cooldown in .cargo/config.toml
         # would refuse; the exception holds for this step only.
         env:
@@ -157,6 +188,13 @@ jobs:
           for crate in $crates; do
             publish "$crate"
           done
+
+  rehearse-crates:
+    name: Rehearse crates.io
+    runs-on: ubuntu-latest
+    needs: check-version
+    if: needs.check-version.outputs.engine == 'true' && needs.check-version.outputs.publish != 'true'
+    steps: *crates-steps
 
   build-wheels:
     name: Wheel (${{ matrix.os }}, ${{ matrix.target }})
@@ -220,32 +258,46 @@ jobs:
   publish-pypi:
     name: Publish to PyPI
     runs-on: ubuntu-latest
-    needs: [build-wheels, build-sdist]
+    needs: [check-version, build-wheels, build-sdist]
+    if: needs.check-version.outputs.publish == 'true'
     environment: pypi
     permissions:
       contents: read
       id-token: write
-    steps:
+    steps: &pypi-steps
       - uses: actions/download-artifact@v8
         with:
           pattern: wheels-*
           path: dist
           merge-multiple: true
 
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Check the wheels and sdist
+        run: uvx twine check dist/*
+
+      - if: needs.check-version.outputs.publish == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+
+  rehearse-pypi:
+    name: Rehearse PyPI
+    runs-on: ubuntu-latest
+    needs: [check-version, build-wheels, build-sdist]
+    if: needs.check-version.outputs.publish != 'true'
+    steps: *pypi-steps
 
   publish-npm:
     name: Publish to npm
     runs-on: ubuntu-latest
     needs: check-version
-    if: needs.check-version.outputs.engine == 'true'
+    if: needs.check-version.outputs.engine == 'true' && needs.check-version.outputs.publish == 'true'
     environment: npm
     permissions:
       contents: read
       id-token: write
-    steps:
+    steps: &npm-steps
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@v1
@@ -269,9 +321,73 @@ jobs:
       - name: Update npm (trusted publishing needs 11.5.1 or later)
         run: npm install -g npm@^11.5.1
 
+      - name: Rehearse the publish
+        if: needs.check-version.outputs.publish != 'true'
+        working-directory: crates/bindings/wasm/pkg
+        run: npm publish --access public --dry-run
+
       - name: Publish
+        if: needs.check-version.outputs.publish == 'true'
         working-directory: crates/bindings/wasm/pkg
         run: npm publish --provenance --access public
+
+  rehearse-npm:
+    name: Rehearse npm
+    runs-on: ubuntu-latest
+    needs: check-version
+    if: needs.check-version.outputs.engine == 'true' && needs.check-version.outputs.publish != 'true'
+    steps: *npm-steps
+
+  # The engine on JSR: the same build as npm's, checked on the real engine, then every module published and typed
+  publish-jsr:
+    name: Publish to JSR
+    runs-on: ubuntu-latest
+    needs: check-version
+    if: needs.check-version.outputs.engine == 'true' && needs.check-version.outputs.publish == 'true'
+    environment: jsr
+    permissions:
+      contents: read
+      id-token: write
+    steps: &jsr-steps
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100.0"
+          targets: wasm32-unknown-unknown
+
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Build the package
+        run: bash scripts/build-wasm.sh
+
+      - name: Check it on the real engine
+        run: node scripts/check-wasm.ts
+
+      - name: Check the exports
+        working-directory: crates/bindings/wasm/pkg
+        run: python3 ../../../../scripts/check_jsr.py .
+
+      - name: Rehearse the publish
+        if: needs.check-version.outputs.publish != 'true'
+        working-directory: crates/bindings/wasm/pkg
+        run: npx -y jsr@0.14.3 publish --dry-run
+
+      - name: Publish
+        if: needs.check-version.outputs.publish == 'true'
+        working-directory: crates/bindings/wasm/pkg
+        run: npx -y jsr@0.14.3 publish
+
+  rehearse-jsr:
+    name: Rehearse JSR
+    runs-on: ubuntu-latest
+    needs: check-version
+    if: needs.check-version.outputs.engine == 'true' && needs.check-version.outputs.publish != 'true'
+    steps: *jsr-steps
 
   # A job of its own, so a CDN that lags or fails can't fail publish-npm and with it the kit's publish
   check-cdn:
@@ -287,7 +403,7 @@ jobs:
       - name: Loads from jsDelivr and esm.sh
         run: |
           for try in 1 2 3 4 5; do
-            deno run --allow-net scripts/check-cdn.ts "${GITHUB_REF_NAME#v}" && exit 0
+            deno run --allow-net scripts/check-cdn.ts "${TAG#v}" && exit 0
             sleep 60
           done
           exit 1
@@ -297,12 +413,15 @@ jobs:
     name: Publish kosmeo-view to npm
     runs-on: ubuntu-latest
     needs: [check-version, publish-npm]
-    if: ${{ !cancelled() && needs.check-version.result == 'success' && needs.check-version.outputs.view == 'true' && (needs.check-version.outputs.engine != 'true' || needs.publish-npm.result == 'success') }}
+    if: >-
+      ${{ !cancelled() && needs.check-version.result == 'success' && needs.check-version.outputs.publish == 'true'
+      && needs.check-version.outputs.view == 'true'
+      && (needs.check-version.outputs.engine != 'true' || needs.publish-npm.result == 'success') }}
     environment: npm
     permissions:
       contents: read
       id-token: write
-    steps:
+    steps: &view-steps
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@v1
@@ -331,6 +450,22 @@ jobs:
       - name: Update npm (trusted publishing needs 11.5.1 or later)
         run: npm install -g npm@^11.5.1
 
+      - name: Rehearse the publish
+        if: needs.check-version.outputs.publish != 'true'
+        working-directory: view
+        run: npm publish --access public --dry-run
+
       - name: Publish
+        if: needs.check-version.outputs.publish == 'true'
         working-directory: view
         run: npm publish --provenance --access public
+
+  rehearse-view:
+    name: Rehearse kosmeo-view on npm
+    runs-on: ubuntu-latest
+    needs: [check-version, rehearse-npm]
+    if: >-
+      ${{ !cancelled() && needs.check-version.result == 'success' && needs.check-version.outputs.publish != 'true'
+      && needs.check-version.outputs.view == 'true'
+      && (needs.check-version.outputs.engine != 'true' || needs.rehearse-npm.result == 'success') }}
+    steps: *view-steps

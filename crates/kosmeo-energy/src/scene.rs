@@ -585,6 +585,13 @@ mod tests {
         let before = scene.p.clone();
         assert!(scene.gathered_at(area / 4.0) > want);
         assert_eq!(scene.p, before);
+        // ... and what a layout really shrunk to that area gathers
+        let mut shrunk = scene.clone();
+        shrunk.rescale(area / 4.0, 0.0, f64::INFINITY);
+        assert_eq!(
+            scene.gathered_at(area / 4.0),
+            shrunk.gathered_at(shrunk.shape.area(&shrunk.p))
+        );
     }
 
     #[test]

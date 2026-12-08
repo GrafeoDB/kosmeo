@@ -9,7 +9,7 @@ export default defineConfig({
   retries: 0,
   workers: 1,
   reporter: [["list"]],
-  // The baselines are Linux renders (CI, or Docker through scripts/e2e.sh); the platform in the name keeps a render from elsewhere from matching them
+  // The baselines are renders in Playwright's Linux image, which scripts/e2e.sh runs the tests in everywhere, CI included; the platform in the name keeps a render from elsewhere from matching them
   snapshotPathTemplate: "tests/e2e/__screenshots__/{arg}-{platform}{ext}",
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: "disabled", caret: "hide" } },
   use: { baseURL: `http://localhost:${PORT}`, deviceScaleFactor: 1, colorScheme: "dark" },

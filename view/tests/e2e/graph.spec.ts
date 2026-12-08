@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test("the placeholder view draws the demo graph", async ({ page }) => {
+test("the demo lays its graph out and draws it", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByTestId("node")).toHaveCount(30, { timeout: 15_000 });
-  await expect(page).toHaveScreenshot("placeholder-graph.png");
+  await expect(page.locator(".gu-graph")).toHaveAttribute("data-layout", "done", { timeout: 30_000 });
+  await expect(page.locator(".gu-graph canvas").first()).toBeVisible();
 });

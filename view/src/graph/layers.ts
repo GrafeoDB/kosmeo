@@ -1,0 +1,135 @@
+// The 2.5D view: a node or relationship type hidden on a lower layer, drawn faint under the rest, with the paths
+// through its nodes kept as dashed derived relationships. kosmeo chooses the layers (its `hide` option); this module
+// writes them into the graph model, where the renderer, the gestures and the fit read them.
+import type { MultiDirectedGraph } from "graphology";
+
+/** A type kosmeo weighed for the lower layer: crossings removed per hidden relationship, and the nodes it would hide. */
+export interface HideCandidate {
+  kind: "node" | "edge";
+  type: string;
+  score: number;
+  hiddenNodes: number;
+  /** False where hiding it would leave the top layer empty: auto never picks it, an explicit pick still may. */
+  eligible?: boolean;
+}
+
+/** Which type kosmeo hid, why, and the other types it weighed. */
+export interface HiddenChoice {
+  kind: "node" | "edge";
+  type: string;
+  /** Crossings removed per hidden relationship. */
+  score: number;
+  candidates: HideCandidate[];
+}
+
+/**
+ * A layout's layers, as kosmeo returns them with `hide`, in the graph's node and edge order: `layer` 0 is the
+ * visible layer and -1, -2 … the lower ones; `opacity` per node (the same within a layer); `derived` as [a, b, via]
+ * node index triples, a dashed relationship from a to b through the hidden node via.
+ */
+export interface LayerData {
+  layer: Int8Array;
+  /** One per node and then one per edge, in the graph's order: edges of a hidden type sit on a lower layer too. */
+  edgeLayer?: Int8Array;
+  opacity: Float32Array;
+  derived: Uint32Array;
+  hidden: HiddenChoice | null;
+  /** Every hidden type (a node type and an edge type when both were asked for); empty when nothing is hidden. */
+  hiddenTypes?: HideCandidate[];
+  /** With `hide: "auto"`: every type kosmeo scored, best first, also when it hid none. */
+  hideCandidates?: HideCandidate[];
+}
+
+/** The gap between a derived relationship's dashes, in pixels; other relationships draw solid (a gap of 0). */
+export const DASH_GAP = 4;
+
+/** A derived relationship's key starts so; derivedEdgeOf tells one apart by its `derived` attribute, not by its key. */
+const DERIVED = "derived:";
+
+/** The opacity of a node on a lower layer when kosmeo gives none. */
+export const LOWER_OPACITY = 0.25;
+
+/**
+ * Writes `data` into the graph: each node and edge on a lower layer gets `background` and `layerOpacity`, and each
+ * derived relationship is added as a dashed edge with `derived` and `via` (the hidden node's id). Any layers written
+ * before are cleared first. The derived edges take their colours from the next paintGraph.
+ */
+export function applyLayers(graph: MultiDirectedGraph, data: LayerData): void {
+  clearLayers(graph);
+  const ids = graph.nodes();
+  ids.forEach((id, i) => {
+    if ((data.layer[i] ?? 0) < 0) graph.mergeNodeAttributes(id, { background: true, layerOpacity: data.opacity[i] ?? LOWER_OPACITY });
+  });
+  // An edge sits on its own layer when kosmeo gives one, else on the lower of its ends
+  graph.edges().forEach((edge, i) => {
+    const own = data.edgeLayer?.[i];
+    const low =
+      own !== undefined ? own < 0 : graph.getNodeAttribute(graph.source(edge), "background") || graph.getNodeAttribute(graph.target(edge), "background");
+    if (!low) return;
+    const ends = [graph.source(edge), graph.target(edge)].map((n) => graph.getNodeAttribute(n, "layerOpacity") ?? LOWER_OPACITY);
+    graph.mergeEdgeAttributes(edge, { background: true, layerOpacity: Math.min(...ends) });
+  });
+  const added = new Set<string>();
+  for (let k = 0; k + 2 < data.derived.length; k += 3) {
+    const [a, b, via] = [ids[data.derived[k]], ids[data.derived[k + 1]], ids[data.derived[k + 2]]];
+    const triple = `${a}>${b}~${via}`;
+    if (a === undefined || b === undefined || via === undefined || added.has(triple)) continue;
+    added.add(triple);
+    // A result's own edge may already have the key: the derived one takes the next free one
+    let key = `${DERIVED}${triple}`;
+    for (let n = 1; graph.hasEdge(key); n++) key = `${DERIVED}${triple}#${n}`;
+    graph.addDirectedEdgeWithKey(key, a, b, { derived: true, via, dashGap: DASH_GAP, size: 1, head: "none", relType: "" });
+  }
+}
+
+/** Takes every layer and derived relationship off the graph again. */
+export function clearLayers(graph: MultiDirectedGraph): void {
+  for (const edge of graph.filterEdges((_edge, attrs) => attrs.derived === true)) graph.dropEdge(edge);
+  graph.forEachNode((id, attrs) => {
+    if (attrs.background) {
+      graph.removeNodeAttribute(id, "background");
+      graph.removeNodeAttribute(id, "layerOpacity");
+    }
+  });
+  graph.forEachEdge((edge, attrs) => {
+    if (attrs.background) {
+      graph.removeEdgeAttribute(edge, "background");
+      graph.removeEdgeAttribute(edge, "layerOpacity");
+    }
+  });
+}
+
+/** A node on a lower layer. */
+export const isBackground = (graph: MultiDirectedGraph, id: string): boolean => graph.hasNode(id) && graph.getNodeAttribute(id, "background") === true;
+
+/**
+ * The nodes and edges a selection raises: the lower layer's neighbours of each selected node, with the edges that join
+ * them to it, drawn at full strength and pickable while the selection lasts. A selected node on the lower layer is
+ * raised itself.
+ */
+export function raisedOf(graph: MultiDirectedGraph, selected: Iterable<string>): { nodes: Set<string>; edges: Set<string> } {
+  const nodes = new Set<string>();
+  const edges = new Set<string>();
+  for (const id of selected) {
+    // A selected relationship on the lower layer is raised itself
+    if (!graph.hasNode(id)) {
+      if (graph.hasEdge(id) && graph.getEdgeAttribute(id, "background") === true) edges.add(id);
+      continue;
+    }
+    if (isBackground(graph, id)) nodes.add(id);
+    graph.forEachEdge(id, (edge, attrs, source, target) => {
+      const other = source === id ? target : source;
+      if (attrs.background || isBackground(graph, other)) {
+        edges.add(edge);
+        if (isBackground(graph, other)) nodes.add(other);
+      }
+    });
+  }
+  return { nodes, edges };
+}
+
+/** A derived relationship's ends and the hidden node it goes through, or null for any other id. */
+export function derivedEdgeOf(graph: MultiDirectedGraph, id: string): { source: string; target: string; via: string } | null {
+  if (!graph.hasEdge(id) || graph.getEdgeAttribute(id, "derived") !== true) return null;
+  return { source: graph.source(id), target: graph.target(id), via: graph.getEdgeAttribute(id, "via") as string };
+}

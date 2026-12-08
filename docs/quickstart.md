@@ -171,4 +171,4 @@ out = kosmeo.layout(node_count, edges, "classic", budget=20_000_000)
 out["chosen"]["budget"]  # {"units": ..., "planned": ..., "auto": False, "cut": True}
 ```
 
-A unit is one force evaluation on `classic` and `multilevel`, one annealing move on the energy presets. The layouts placed at once (`tree`, `layered`, `radial`, `balloon`, `circle`) take `"auto"` and refuse a number. See [the API](api.md#work-budget) for how the work is planned.
+A unit is one force evaluation on `classic` and `multilevel`, one annealing move on the energy presets. On a dense graph, `"auto"` also shortens the energy presets' schedule in 2D to a 999-node run's work, and `cut` says so. The layouts placed at once (`tree`, `layered`, `radial`, `balloon`, `circle`) take `"auto"` and refuse a number. See [the API](api.md#work-budget) for how the work is planned.

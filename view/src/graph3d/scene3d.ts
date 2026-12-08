@@ -776,7 +776,7 @@ function spreadOf(positions: Map<string, Point3>): number {
  */
 function kosmeoRequest(nodes: LayoutNode[], edges: [string, string][], preset: string, capMs: number, progress: boolean, hide?: Hide3D): EngineRequest {
   const unit = autoLinkDistance(nodes.length);
-  const index = new Map(nodes.map((nd, i) => [nd.id, i]));
+  const index = new Map(nodes.map((node, i) => [node.id, i]));
   // One index space for node and edge types, as the 2D view's
   const types = hide ? [...new Set([...hide.nodeTypes, ...hide.edgeTypes])] : [];
   const typeAt = new Map(types.map((t, i) => [t, i]));
@@ -793,7 +793,7 @@ function kosmeoRequest(nodes: LayoutNode[], edges: [string, string][], preset: s
     edges: Uint32Array.from(edges.flatMap(([s, t]) => [index.get(s)!, index.get(t)!])),
     preset,
     seed: 1,
-    size: Float32Array.from(nodes, (nd) => unit * SPHERE_RADIUS * ((nd.size ?? 8) / 8)),
+    size: Float32Array.from(nodes, (node) => unit * SPHERE_RADIUS * ((node.size ?? 8) / 8)),
     captions: null,
     edgeLength: unit,
     frame: null,

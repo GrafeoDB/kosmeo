@@ -26,7 +26,7 @@ export function autoLinkDistance(nodeCount: number): number {
 
 /** The positions array (3 per node, in node order) as a map from node id. */
 export function toPositions(nodes: { id: string }[], positions: ArrayLike<number>): Map<string, Point3> {
-  return new Map(nodes.map((nd, i) => [nd.id, [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]]));
+  return new Map(nodes.map((node, i) => [node.id, [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]]));
 }
 
 /**

@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "engine": "bash scripts/build-wasm.sh",
+    "engine:fresh": "bash scripts/engine-fresh.sh",
     "view:build": "npm run build -w kosmeo-view",
     "view:test": "npm run test -w kosmeo-view",
     "view:lint": "npm run lint -w kosmeo-view",

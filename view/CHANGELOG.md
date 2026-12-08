@@ -8,16 +8,16 @@ First release: the graph views of Grafeo's UI move here as `kosmeo-view`, publis
 
 ### Added
 
-- **Graph views in 2D and 3D**: `GraphView` draws with Sigma and `GraphView3D` with three.js, and `GraphStage` switches between them with a legend, zoom controls and a dimension switch. Each fills its container, which needs a height.
+- **Graph views in 2D and 3D**: `GraphView` draws with Sigma and `GraphView3D` with three.js, and `GraphStage` switches between them with a dimension switch; the 2D view has a legend and zoom controls, the 3D view fly and fit controls. Each fills its container, which needs a height.
 - **A plain graph draws**: `nodes` take `{ id }` and `edges` take `{ source, target }`; labels, an edge `type`, `properties` and an edge `id` are optional. An edge without an `id` gets `<source>-><target>#<index>`, so an app that keeps state on edges passes its own.
 - **graphology graphs draw directly**: `fromGraphology(graph, { category })` builds the `nodes` and `edges` from a graphology graph (its ids, its attributes as properties, and the `category` attribute as what the views colour by), with the engine's arrays in the same order.
 - **Colour presets**: `preset` on `ThemeProvider` takes `kosmeo` (the default), `neutral`, `high-contrast`, `colour-blind` or `print`, each with a light and a dark side, or an app's own `ViewPreset`; the canvases and the legend read the same preset.
-- **A dragged node takes the layout with it**: dragging a node while kosmeo lays the graph out keeps the run going, with the nearby nodes following; the node is pinned where it is dropped (`onPin`), and `unpin(id)` on the view's api frees it.
+- **A dragged node takes the layout with it**: dragging a node while kosmeo lays the graph out keeps the run going, with the nearby nodes following; the node is pinned where it is dropped (`onPin`), and `unpin(id)` on the view's api frees it (a pin given through `pinnedIds` is the app's to release).
 - **The path between selected nodes**: nodes selected one by one show the hop distance and a shortest path, lit with the rest faded and a badge on each end; more than two give the path through them in selection order. `directed` counts edges one way, `onFindPath` lets an app look further than the loaded graph, and a screen reader announces the result. 2D only in this release; in 3D the view says so.
-- **A timeline filters the view by date**: `Timeline` draws a histogram of a date property with a range brush and a play button, and its `onShownChange` feeds the view's `shown`, which fades the nodes and edges outside the range (or hides them, with `outside: "hide"`) without laying the graph out again. `property: "auto"` (the default) picks the property whose values are at least 90% dates; 2D and 2.5D only in this release.
+- **A timeline filters the view by date**: `Timeline` draws a histogram of a date property with a range brush and a play button, and its `onShownChange` feeds the view's `shown`, which fades the nodes and edges outside the range (or hides them, with `outside: "hide"`) without laying the graph out again. `property: "auto"` (the default) picks the property whose values are at least 90% dates (`Date` values or strict ISO 8601 strings); 2D and 2.5D only in this release.
 - **Positions without a view**: `layoutPositions({ nodes, edges }, preset)` runs kosmeo's layout and resolves to the positions, and `kosmeo-view/headless` holds what runs without a DOM.
 - **The styles on both registries**: npm has `kosmeo-view/style.css`; `kosmeo-view/styles` (and `@kosmeo/view/styles` on JSR) gives `injectStyles({ nonce })`, which adds them once per document.
-- **A view without a height says so**: a view on the page whose container gives it no height shows "The view has no size: give its container a height." and warns once in the console, instead of waiting in silence.
+- **A view without a height says so in 2D and 2.5D**: a `GraphView` whose container gives it no height shows "The view has no size: give its container a height." and warns once in the console, instead of waiting in silence.
 
 ---
 

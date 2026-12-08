@@ -186,8 +186,7 @@ async function captions(page: Page, cover: number) {
       const w = 6 + text;
       // Beside the node at mid-height, or above or below it, centred
       const side = state.labelSide;
-      const [left, right] =
-        side === "above" || side === "below" ? [p.x - text / 2, p.x + text / 2] : side === "left" ? [p.x - r - w, p.x] : [p.x, p.x + r + w];
+      const [left, right] = side === "above" || side === "below" ? [p.x - text / 2, p.x + text / 2] : side === "left" ? [p.x - r - w, p.x] : [p.x, p.x + r + w];
       const [top, bottom] = side === "above" ? [p.y - r - 6 - 14, p.y] : side === "below" ? [p.y, p.y + r + 6 + 14] : [p.y - 7, p.y + 7];
       // Clear of the stage's edges by 2px at least: a caption that ends on the edge has its last glyph cut
       const inside = left >= 2 && right <= stage.clientWidth - 2 && top >= 0 && bottom <= stage.clientHeight - cover;

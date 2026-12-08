@@ -193,8 +193,14 @@ describe("captions on a lit path", () => {
     expect(plain.get("mid")).toBe("none");
     const kept = placeLabels([...crowd, { ...boxed, keep: true }].sort(litFirst(new Set(["mid"]))), frame);
     expect(kept.get("mid")).toBe("right");
-    // The neighbours' captions don't cover it: the right one loses its right side to the kept caption's box
-    expect(kept.get("right")).not.toBe("left");
+    // The neighbours' captions don't cover it: the right one loses both its sides to the kept caption's box
+    const mid = labelBox(boxed, "right")!;
+    for (const n of crowd) {
+      const box = labelBox(n, kept.get(n.id) ?? "none");
+      if (!box) continue;
+      expect(box[0] < mid[2] && mid[0] < box[2] && box[1] < mid[3] && mid[1] < box[3], `${n.id} ${kept.get(n.id)}`).toBe(false);
+    }
+    expect(kept.get("right")).not.toMatch(/^(left|right)$/);
   });
 
   it("a path node boxed in by node discs never puts its caption under a badge", () => {

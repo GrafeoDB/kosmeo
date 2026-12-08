@@ -189,6 +189,18 @@ describe("captions on a lit path", () => {
     expect(kept.get("right")).not.toBe("left");
   });
 
+  it("a path node boxed in by node discs never puts its caption under a badge", () => {
+    const crowd = [
+      { id: "left", x: 150, y: 100, r: 6, width: 30, degree: 1 },
+      { id: "right", x: 250, y: 100, r: 6, width: 30, degree: 1 },
+    ];
+    const boxed = { id: "mid", x: 200, y: 100, r: 3, width: 60, degree: 1, keep: true };
+    // A path badge over the right of the node, where its caption would go
+    const badge: [number, number, number, number] = [210, 95, 240, 105];
+    const sides = placeLabels([...crowd, boxed].sort(litFirst(new Set(["mid"]))), { ...frame, obstacles: [badge] });
+    expect(sides.get("mid")).toBe("left");
+  });
+
   it("without a path the order is the default one", () => {
     expect([small, big].sort(litFirst(null)).map((n) => n.id)).toEqual(["hub", "step"]);
   });

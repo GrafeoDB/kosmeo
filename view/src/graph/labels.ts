@@ -140,9 +140,9 @@ export function placeLabels(items: LabelItem[], frame: LabelFrame): Map<string, 
   const { width, height, textHeight, margin, gap, obstacles = [] } = frame;
   const nodes = new Grid();
   for (const n of items) nodes.add([n.x - n.r - gap, n.y - n.r - gap, n.x + n.r + gap, n.y + n.r + gap], n.id);
-  // An obstacle has no node of its own, so no label is ever allowed to cover it
-  for (const box of obstacles) nodes.add(box, "");
+  // An obstacle has no node of its own, and blocks as a caption does: no label, kept or not, ever covers it
   const labels = new Grid();
+  for (const box of obstacles) labels.add(box, "");
   const sides = new Map<string, LabelSide>();
 
   for (const n of items) {

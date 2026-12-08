@@ -3,13 +3,14 @@ name: Release
 # A tag publishes through trusted publishing (OIDC): every publish job runs in its environment with
 # `id-token: write`, and no registry token is stored in the repository. Which side a tag publishes
 # (scripts/check-versions.sh; any other tag, prereleases included, is refused):
-# - vX.Y.0, a minor: everything, the engine (crates.io, PyPI, npm kosmeo) and the kit (npm kosmeo-view).
+# - vX.Y.0, a minor: everything, the engine (crates.io, PyPI, npm kosmeo, JSR @kosmeo/kosmeo) and the kit (npm kosmeo-view).
 # - vX.Y.Z, an engine patch: the engine only.
 # - view-vX.Y.Z, a kit patch (Z above 0): the kit only, once npm holds the kosmeo its range needs.
 #
 # kosmeo-view: npm sets a trusted publisher only on a package that exists, so a first publish by hand (a 0.0.1 name
-# placeholder), then its trusted publisher (GrafeoDB/kosmeo, release.yml, environment npm). JSR (@kosmeo/kosmeo,
-# @kosmeo/view, environment jsr) is not published from here yet.
+# placeholder), then its trusted publisher (GrafeoDB/kosmeo, release.yml, environment npm). JSR publishes
+# @kosmeo/kosmeo with the engine (environment jsr, the package linked to GrafeoDB/kosmeo on jsr.io); @kosmeo/view is
+# not published there yet.
 #
 # Before the first release:
 # - The tag must be above 0.0.1, which the name placeholders hold on all three registries.
@@ -272,6 +273,42 @@ jobs:
       - name: Publish
         working-directory: crates/bindings/wasm/pkg
         run: npm publish --provenance --access public
+
+  # The engine on JSR: the same build as npm's, checked on the real engine, then every module published and typed
+  publish-jsr:
+    name: Publish to JSR
+    runs-on: ubuntu-latest
+    needs: check-version
+    if: needs.check-version.outputs.engine == 'true'
+    environment: jsr
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100.0"
+          targets: wasm32-unknown-unknown
+
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Build the package
+        run: bash scripts/build-wasm.sh
+
+      - name: Check it on the real engine
+        run: node scripts/check-wasm.ts
+
+      - name: Publish
+        working-directory: crates/bindings/wasm/pkg
+        run: |
+          python3 ../../../../scripts/check_jsr.py .
+          npx -y jsr@0.14.3 publish
 
   # A job of its own, so a CDN that lags or fails can't fail publish-npm and with it the kit's publish
   check-cdn:

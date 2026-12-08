@@ -101,6 +101,7 @@ for (const [index, line] of cases.entries()) {
     else if (value === "true" || value === "false") options[key] = value === "true";
     else options[key] = Number.isNaN(Number(value)) ? value : Number(value);
   }
+  const started = performance.now();
   const run = new Layout(Number(nodes), new Uint32Array(edgeText.trim().split(/\s+/).map(Number)), options);
   for (const [node, x, y] of drags) run.drag(node, x, y);
   let done = false;
@@ -108,7 +109,7 @@ for (const [index, line] of cases.entries()) {
   if (!done) throw new Error(`${file} never finished`);
   const positions = run.result().positions;
   const got = fnv1a(new Uint8Array(new Float32Array(positions).buffer));
-  console.log(`${got === expected ? "same" : "DIFFERENT"}  ${file}  native ${expected}  ${entry} ${got} by step(${chunk})`);
+  console.log(`${got === expected ? "same" : "DIFFERENT"}  ${file}  native ${expected}  ${entry} ${got} by step(${chunk}) in ${Math.round(performance.now() - started)} ms`);
   if (got !== expected) failures.push(file);
 }
 if (failures.length) {

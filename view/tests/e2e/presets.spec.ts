@@ -14,7 +14,8 @@ for (const preset of PRESETS) {
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       await expect(page.locator(".gu-theme")).toHaveAttribute("data-preset", preset);
       await page.mouse.move(0, 0);
-      await expect(page).toHaveScreenshot(`preset-${preset}-${theme}-${info.project.name}.png`);
+      // A tighter colour threshold than the suite's 0.2: a preset's retune moves pixels by too little for that to see
+      await expect(page).toHaveScreenshot(`preset-${preset}-${theme}-${info.project.name}.png`, { threshold: 0.05 });
     });
   }
 }

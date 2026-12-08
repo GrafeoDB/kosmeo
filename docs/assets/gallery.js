@@ -37,6 +37,8 @@ export function mount(grid) {
   const dialog = doc.createElement("dialog");
   dialog.className = "kosmeo-card";
   dialog.setAttribute("aria-labelledby", "kosmeo-card-title");
+  // Focus sits on the card itself, so the arrow keys work however it opened (a click, a link, a step)
+  dialog.tabIndex = -1;
   dialog.innerHTML = `<div class="kosmeo-card__image"></div>
 <div class="kosmeo-card__text">
   <h2 id="kosmeo-card-title"></h2>
@@ -44,7 +46,7 @@ export function mount(grid) {
   <p class="kosmeo-card__size"></p>
   <p class="kosmeo-card__label">Options</p>
   <pre><code class="kosmeo-card__call"></code></pre>
-  <p class="kosmeo-card__licence"></p>
+  <p class="kosmeo-card__licence"><span></span> <a>Sources and credits</a></p>
   <div class="kosmeo-card__nav">
     <button type="button" data-step="-1" aria-label="Previous tile">←</button>
     <button type="button" data-step="1" aria-label="Next tile">→</button>
@@ -52,6 +54,7 @@ export function mount(grid) {
   </div>
 </div>`;
   doc.body.append(dialog);
+  /** @type {HTMLAnchorElement} */ (dialog.querySelector(".kosmeo-card__licence a")).href = new URL("../credits/", doc.baseURI).href;
   const $ = (/** @type {string} */ s) => /** @type {HTMLElement} */ (dialog.querySelector(s));
   /** @type {HTMLAnchorElement | null} */ let current = null;
 
@@ -65,14 +68,12 @@ export function mount(grid) {
     $(".kosmeo-card__what").textContent = d.what ?? "";
     $(".kosmeo-card__size").textContent = d.size ?? "";
     $(".kosmeo-card__call").textContent = d.call ?? "";
-    $(".kosmeo-card__licence").replaceChildren(`Licence: ${d.licence}. `, link("credits/", "Sources and credits"));
+    $(".kosmeo-card__licence span").textContent = `Licence: ${d.licence}.`;
     history.replaceState(null, "", `#${t.id}`);
-    if (!dialog.open) dialog.showModal();
-  }
-  function link(/** @type {string} */ href, /** @type {string} */ text) {
-    const a = doc.createElement("a");
-    a.href = new URL(`../${href}`, doc.baseURI).href; a.textContent = text;
-    return a;
+    if (!dialog.open) {
+      dialog.showModal();
+      dialog.focus();
+    }
   }
   function step(/** @type {number} */ by) {
     const seen = tiles.filter((t) => !t.hidden);
@@ -92,6 +93,10 @@ export function mount(grid) {
     const s = el.closest("[data-step]");
     if (s) step(Number(/** @type {HTMLElement} */ (s).dataset.step));
   });
+  // The theme moves focus to a hash's target after a tile link (here behind the modal card, so to nothing): take it back
+  dialog.addEventListener("focusout", (e) => {
+    if (!e.relatedTarget) setTimeout(() => dialog.open && !dialog.contains(doc.activeElement) && dialog.focus());
+  });
   dialog.addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft") step(-1);
     if (e.key === "ArrowRight") step(1);
@@ -101,10 +106,18 @@ export function mount(grid) {
     current?.focus();
   });
 
-  const linked = tiles.find((t) => `#${t.id}` === location.hash);
-  if (linked) open(linked);
+  const fromHash = () => {
+    const linked = tiles.find((t) => `#${t.id}` === location.hash);
+    if (linked) open(linked);
+  };
+  fromHash();
+  // A link to another tile on this same page changes only the hash
+  addEventListener("hashchange", fromHash);
 
-  return () => dialog.remove();
+  return () => {
+    removeEventListener("hashchange", fromHash);
+    dialog.remove();
+  };
 }
 
 let unmount = /** @type {(() => void) | null} */ (null);

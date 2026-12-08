@@ -789,12 +789,12 @@ mod tests {
             free.positions
         );
         // With W a twentieth of the work, the reference's total no longer covers it: the plan keeps
-        // full x W x 999 / (60 x work) moves, still `auto`, and says it was cut
+        // full x W x 999 / (n x work) moves, still `auto`, and says it was cut
         let w = work / 20;
         let cut = capped(graph, Some(w), kosmeo());
         let used = cut.chosen.budget.unwrap();
         assert!(used.auto && used.cut, "{used:?}");
-        let kept = full * w * 999 / (60 * work);
+        let kept = full * w * 999 / (u64::from(graph[0]) * work);
         assert!(
             used.planned <= kept && used.planned * 2 >= kept,
             "{used:?} against {kept}"

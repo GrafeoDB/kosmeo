@@ -268,6 +268,8 @@ function Main() {
     params.set("dimension", d);
     history.replaceState(null, "", `?${params}`);
   };
+  // &flat=1: every view, the dimension switch too, in a container with no height
+  const frame = (node: ReactNode) => (flat ? <div className="demo-flat">{node}</div> : node);
   const hide = params.has("layers") ? (params.get("layers") === "auto" ? ("auto" as const) : { node: params.get("layers")! }) : undefined;
 
   return (
@@ -277,29 +279,21 @@ function Main() {
           {graph.nodes.length} nodes, {graph.edges.length} relationships
         </p>
       ) : view === "3d" ? (
-        flat ? (
-          <div className="demo-flat">
-            <GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />
-          </div>
-        ) : (
-          <GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />
-        )
+        frame(<GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />)
       ) : dimension ? (
-        <GraphStage
-          nodes={graph.nodes}
-          edges={graph.edges}
-          dimension={dimension}
-          onDimensionChange={pickDimension}
-          layout={layout}
-          view={shared}
-          view3d={shared3d}
-        />
-      ) : flat ? (
-        <div className="demo-flat">
-          <GraphView nodes={graph.nodes} edges={graph.edges} layout={layout} hide={hide} {...shared} />
-        </div>
+        frame(
+          <GraphStage
+            nodes={graph.nodes}
+            edges={graph.edges}
+            dimension={dimension}
+            onDimensionChange={pickDimension}
+            layout={layout}
+            view={shared}
+            view3d={shared3d}
+          />,
+        )
       ) : (
-        <GraphView nodes={graph.nodes} edges={graph.edges} layout={layout} hide={hide} {...shared} />
+        frame(<GraphView nodes={graph.nodes} edges={graph.edges} layout={layout} hide={hide} {...shared} />)
       )}
       {/* 3D is a view of its own on ?part=graph3d only: on ?part=graph the dimension switch (&dimension=) offers it */}
       <ViewSwitch value={view} onChange={setView} views={part === "graph3d" ? ["graph", "3d", "table"] : ["graph", "table"]} />

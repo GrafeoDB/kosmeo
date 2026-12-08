@@ -1,6 +1,7 @@
 // ?part=path: the path between nodes selected one by one (U7), from p01 to a second node, lit with the rest faded and a
 // badge on each selected node
-//   &to=<id>        the second node (default p17, four hops away); &to=t08 has no path in the loaded graph
+//   &to=<id>        the second node (default p17, four hops away, or n<N/2> in a generated graph); &to=t08 has no
+//                   path in the loaded graph
 //   &via=<id>       a third node, between the two
 //   &answer=none    onFindPath's answer: not connected at all; &answer=fail rejects; else each leg is found
 //   &directed=1     follow relationships from source to target only

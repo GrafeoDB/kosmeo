@@ -2,6 +2,7 @@ import { createPopoverController, Popover, PopoverContent } from "@ui-sdk/react/
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { EDGE, pointAnchor } from "../graph/point-anchor.js";
+import { useOptionalTheme } from "../theme/ThemeProvider.js";
 import { VIEW_ROOT_ATTRIBUTE, ViewRootContext } from "./host.js";
 import { pressedGraph } from "./press.js";
 
@@ -120,6 +121,8 @@ export function AnchoredCard({
   // sits above; inline content renders where it is, so the whole popover moves there. Outside a shell's tree: the
   // first view root on the page (`data-view-root`, as an app shell sets it), else the body
   const shell = sheet && body ? (shellRoot ?? document.querySelector<HTMLElement>(`[${VIEW_ROOT_ATTRIBUTE}]`) ?? body) : null;
+  // A sheet mounted away from the kit's root takes the preset's tokens with it
+  const tokens = useOptionalTheme()?.tokens;
   if (waiting) return null;
   const close = () => void popover.close();
   // The given target; else the opener while it is on the page, else the graph nearest the anchor; null leaves it to UI SDK
@@ -136,6 +139,7 @@ export function AnchoredCard({
     <Popover controller={popover} onOpenChangeComplete={(open) => !open && onClose()}>
       <PopoverContent
         className={classes}
+        style={shell ? tokens : undefined}
         aria-labelledby={`${ids}-title`}
         aria-describedby={description === undefined ? undefined : `${ids}-description`}
         anchor={spot}

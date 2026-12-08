@@ -25,4 +25,16 @@ describe("what shown leaves out", () => {
     expect(leftOut(nodes, edges, { nodes: before2015, edges: before2015 })).toEqual({ nodes: [], edges: ["bc"] });
     expect(leftOut(nodes, edges, { nodes: (n) => n.id !== "a", edges: new Set(["bc"]) })).toEqual({ nodes: ["a"], edges: ["ab", "ca"] });
   });
+
+  it("judges a repeated id by its first row, the one the graph keeps", () => {
+    const repeated = graphData(
+      [{ id: "a", properties: { year: 2001 } }, { id: "a", properties: { year: 2020 } }, { id: "b" }],
+      [
+        { id: "ab", source: "a", target: "b", properties: { year: 2001 } },
+        { id: "ab", source: "a", target: "b", properties: { year: 2020 } },
+      ],
+    );
+    const before2015 = (item: { properties: Record<string, unknown> }) => typeof item.properties.year !== "number" || item.properties.year < 2015;
+    expect(leftOut(repeated.nodes, repeated.edges, { nodes: before2015, edges: before2015 })).toEqual({ nodes: [], edges: [] });
+  });
 });

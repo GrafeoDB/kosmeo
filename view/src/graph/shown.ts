@@ -13,7 +13,20 @@ const passes = <T extends { id: string }>(test: ReadonlySet<string> | ((item: T)
 
 /** The ids `shown` leaves out, in result order: an edge is out when either end is out, or when it fails `edges`. */
 export function leftOut(nodes: readonly GraphNode[], edges: readonly GraphEdge[], shown: GraphShown): { nodes: string[]; edges: string[] } {
-  const out = nodes.filter((n) => !passes(shown.nodes, n)).map((n) => n.id);
+  const out = first(nodes)
+    .filter((n) => !passes(shown.nodes, n))
+    .map((n) => n.id);
   const left = new Set(out);
-  return { nodes: out, edges: edges.filter((e) => left.has(e.source) || left.has(e.target) || !passes(shown.edges, e)).map((e) => e.id) };
+  return {
+    nodes: out,
+    edges: first(edges)
+      .filter((e) => left.has(e.source) || left.has(e.target) || !passes(shown.edges, e))
+      .map((e) => e.id),
+  };
+}
+
+/** Each id's first row: the one buildGraph keeps when a result repeats an id. */
+function first<T extends { id: string }>(items: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => !seen.has(item.id) && Boolean(seen.add(item.id)));
 }

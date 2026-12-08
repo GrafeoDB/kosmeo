@@ -175,11 +175,11 @@ import { GraphView } from "kosmeo-view";
 import "kosmeo-view/style.css";
 
 // Outside the component: the view lays out again whenever it gets new node or edge arrays
-const nodes = [
-  { id: "a", labels: ["Person"], properties: { name: "Ada" } },
-  { id: "b", labels: ["Person"], properties: { name: "Ben" } },
+const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }];
+const edges = [
+  { source: "a", target: "b" },
+  { source: "b", target: "c" },
 ];
-const edges = [{ id: "ab", type: "KNOWS", source: "a", target: "b", properties: {} }];
 
 export function App() {
   // The view fills its container, which needs a height
@@ -190,6 +190,8 @@ export function App() {
   );
 }
 ```
+
+Labels colour nodes by type and properties caption them: `{ id: "a", labels: ["Person"], properties: { name: "Ada" } }`.
 
 On JSR (`@kosmeo/view`) the stylesheet is a module: `injectStyles()` from `@kosmeo/view/styles` adds it to the page.
 

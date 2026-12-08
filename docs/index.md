@@ -96,11 +96,9 @@ npm install kosmeo-view kosmeo react react-dom   # the React views
     import { GraphView } from "kosmeo-view";
     import "kosmeo-view/style.css"; // on JSR: injectStyles() from "@kosmeo/view/styles"
 
-    const nodes = [
-      { id: "a", labels: ["Person"], properties: { name: "Ada" } },
-      { id: "b", labels: ["Person"], properties: { name: "Ben" } },
-    ];
-    const edges = [{ id: "ab", type: "KNOWS", source: "a", target: "b", properties: {} }];
+    const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    const edges = [{ source: "a", target: "b" }, { source: "b", target: "c" }];
+    // To colour by type and caption: { id: "a", labels: ["Person"], properties: { name: "Ada" } }
 
     export function App() {
       // The view fills its container, which needs a height

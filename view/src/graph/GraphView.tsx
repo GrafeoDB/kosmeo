@@ -20,7 +20,7 @@ import { Toggle } from "@ui-sdk/react/toggle";
 import { useCategories, useOptionalCategories } from "../colour/CategoryProvider.js";
 import type { CategoryRegistry } from "../colour/slots.js";
 import type { CaptionOf } from "./display.js";
-import type { GraphData, GraphEdge, GraphNode } from "./data.js";
+import { graphData, type EdgeInput, type GraphData, type GraphEdge, type NodeInput } from "./data.js";
 import { ViewNote } from "../page/ViewNote.js";
 import { ViewDefaults } from "./bare.js";
 import { viewNotes, type ViewNotes } from "./texts.js";
@@ -164,9 +164,9 @@ export type LayoutEngineOptions = {
 
 export interface GraphViewProps {
   /** The graph's nodes. Null or absent: nothing to show yet (`notes.empty`); none: `notes.noGraph`. */
-  nodes?: GraphNode[] | null;
+  nodes?: NodeInput[] | null;
   /** Its relationships; one whose ends aren't both among the nodes is left out. */
-  edges?: GraphEdge[] | null;
+  edges?: EdgeInput[] | null;
   /**
    * Shown in place of the graph while there is one, such as an app's running or error note: the view keeps its
    * renderer, pins and camera for the next graph. False, null or absent: the graph shows.
@@ -1820,7 +1820,7 @@ export function GraphView(props: GraphViewProps) {
 function GraphViewBody(props: GraphViewProps) {
   const { nodes, edges, placeholder, anchorId = null, relayout = "auto", layout = "classic" } = props;
   // One graph per nodes and edges given: a new array is a new graph, the same ones the same
-  const result = useMemo<GraphData | null>(() => (nodes ? { nodes, edges: edges ?? [] } : null), [nodes, edges]);
+  const result = useMemo<GraphData | null>(() => (nodes ? graphData(nodes, edges ?? []) : null), [nodes, edges]);
   const texts = useMemo(() => viewNotes(props.notes), [props.notes]);
   const categories = useOptionalCategories();
   const categoryOf = categories?.categoryOf;

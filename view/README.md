@@ -12,14 +12,10 @@ import { GraphView } from "kosmeo-view";
 import "kosmeo-view/style.css";
 
 // Outside the component: the view lays out again whenever it gets new node or edge arrays
-const nodes = [
-  { id: "a", labels: ["Person"], properties: { name: "Ada" } },
-  { id: "b", labels: ["Person"], properties: { name: "Ben" } },
-  { id: "c", labels: ["Paper"], properties: { title: "Layouts" } },
-];
+const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }];
 const edges = [
-  { id: "ab", type: "KNOWS", source: "a", target: "b", properties: {} },
-  { id: "bc", type: "AUTHORED", source: "b", target: "c", properties: {} },
+  { source: "a", target: "b" },
+  { source: "b", target: "c" },
 ];
 
 export function App() {
@@ -31,6 +27,8 @@ export function App() {
   );
 }
 ```
+
+Labels colour nodes by type and properties caption them: `{ id: "a", labels: ["Person"], properties: { name: "Ada" } }`. An edge may carry an `id`, a `type` and `properties` too; `fromGraphology(graph)` builds both arrays from a graphology graph.
 
 ## Styles
 

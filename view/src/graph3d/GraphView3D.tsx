@@ -5,7 +5,7 @@ import { useCategories } from "../colour/CategoryProvider.js";
 import { buildGraph, categorise, paintGraph } from "../graph/model.js";
 import { prefersReducedMotion } from "../graph/motion.js";
 import { styleSize } from "../graph/shapes.js";
-import type { GraphData, GraphEdge, GraphNode } from "../graph/data.js";
+import { graphData, type EdgeInput, type GraphData, type NodeInput } from "../graph/data.js";
 import { viewNotes, type ViewNotes } from "../graph/texts.js";
 import { ViewNote } from "../page/ViewNote.js";
 import { ViewDefaults } from "../graph/bare.js";
@@ -37,9 +37,9 @@ export interface GraphView3DApi {
 
 export interface GraphView3DProps {
   /** The graph's nodes. Null or absent: nothing to show yet (`notes.empty`); none: `notes.noGraph`. */
-  nodes?: GraphNode[] | null;
+  nodes?: NodeInput[] | null;
   /** Its relationships; one whose ends aren't both among the nodes is left out. */
-  edges?: GraphEdge[] | null;
+  edges?: EdgeInput[] | null;
   /** Shown in place of the graph while there is one, such as an app's running or error note. */
   placeholder?: ReactNode;
   /** The texts of the view's own notes; each one left out keeps the default (`VIEW_NOTES`). */
@@ -574,7 +574,7 @@ export function GraphView3D(props: GraphView3DProps) {
 function GraphView3DBody(props: GraphView3DProps) {
   const { nodes, edges, placeholder } = props;
   // One graph per nodes and edges given: a new array is a new graph, the same ones the same
-  const result = useMemo<GraphData | null>(() => (nodes ? { nodes, edges: edges ?? [] } : null), [nodes, edges]);
+  const result = useMemo<GraphData | null>(() => (nodes ? graphData(nodes, edges ?? []) : null), [nodes, edges]);
   const texts = useMemo(() => viewNotes(props.notes), [props.notes]);
   // In a fragment, so a placeholder of 0 counts as a note below
   const note = isSlotContent(placeholder) ? (

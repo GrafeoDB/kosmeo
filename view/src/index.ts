@@ -3,7 +3,8 @@ import "./kosmeo-view.css";
 // The graph views: 2D and 2.5D (GraphView), 3D (GraphView3D) and both behind one switch (GraphStage), over `nodes`
 // and `edges`, with the parts they draw with
 
-export type { GraphData, GraphEdge, GraphNode } from "./graph/data.js";
+export { graphData } from "./graph/data.js";
+export type { EdgeInput, GraphData, GraphEdge, GraphInput, GraphNode, NodeInput } from "./graph/data.js";
 export { categoryOf, displayName, relationshipName } from "./graph/display.js";
 export type { CaptionOf, CategoryOf, RelationshipCaptionOf } from "./graph/display.js";
 export { OTHER_LABEL, VIEW_NOTES } from "./graph/texts.js";

@@ -21,3 +21,43 @@ export interface GraphData {
   nodes: GraphNode[];
   edges: GraphEdge[];
 }
+
+/** A node as an app may give it: an id at least. Labels put it in a category (none: the default one); its properties hold its caption (`name`, `title` or `label`) and what its card lists. */
+export interface NodeInput {
+  id: string;
+  labels?: string[];
+  properties?: Record<string, unknown>;
+  position?: { x: number; y: number };
+}
+
+/** A relationship as an app may give it: its two ends at least. Without an id it gets one from its ends and its place in the list. */
+export interface EdgeInput {
+  source: string;
+  target: string;
+  id?: string;
+  type?: string;
+  properties?: Record<string, unknown>;
+}
+
+/** The nodes and edges of one graph as an app may give them. */
+export interface GraphInput {
+  nodes: NodeInput[];
+  edges: EdgeInput[];
+}
+
+/**
+ * The graph as the views take it, with each missing field filled: no labels, no properties, no type, and an edge id
+ * `<source>-><target>#<index>`. A node or edge that has every field is kept as the same object.
+ */
+export function graphData(nodes: readonly NodeInput[], edges: readonly EdgeInput[]): GraphData {
+  return {
+    nodes: nodes.map((node) =>
+      node.labels && node.properties ? (node as GraphNode) : { ...node, labels: node.labels ?? [], properties: node.properties ?? {} },
+    ),
+    edges: edges.map((edge, index) =>
+      edge.id !== undefined && edge.type !== undefined && edge.properties
+        ? (edge as GraphEdge)
+        : { ...edge, id: edge.id ?? `${edge.source}->${edge.target}#${index}`, type: edge.type ?? "", properties: edge.properties ?? {} },
+    ),
+  };
+}

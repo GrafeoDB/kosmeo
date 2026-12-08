@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { GraphEdge, GraphNode } from "./data.js";
+import type { EdgeInput, NodeInput } from "./data.js";
 import { Menu, MenuButton, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup } from "../page/Menu.js";
 import { GraphView3D, type GraphView3DProps } from "../graph3d/GraphView3D.js";
 import { twoDName } from "../graph3d/names.js";
@@ -13,9 +13,9 @@ type Hidden = { kind: "node" | "edge"; type: string } | null;
 
 export interface GraphStageProps {
   /** The graph's nodes, for whichever view shows; null or absent: nothing to show yet. */
-  nodes?: GraphNode[] | null;
+  nodes?: NodeInput[] | null;
   /** Its relationships. */
-  edges?: GraphEdge[] | null;
+  edges?: EdgeInput[] | null;
   /** "2d" (default), "2.5d" (a type on a lower layer) or "3d". */
   dimension?: Dimension;
   /** With it, the 2D | 2.5D | 3D switch shows in the stage's tools. */
@@ -55,8 +55,8 @@ export function GraphStage({ nodes, edges, dimension = "2d", onDimensionChange, 
   };
   // What the last 2.5D or 3D layout hid, for this graph, dimension and choice only
   const [hid, setHid] = useState<{
-    nodes: GraphNode[] | null | undefined;
-    edges: GraphEdge[] | null | undefined;
+    nodes: NodeInput[] | null | undefined;
+    edges: EdgeInput[] | null | undefined;
     dimension: Dimension;
     hide: string;
     hidden: Hidden;
@@ -78,8 +78,8 @@ export function GraphStage({ nodes, edges, dimension = "2d", onDimensionChange, 
 
   const types = useMemo(
     () => ({
-      node: [...new Set((nodes ?? []).flatMap((n) => n.labels.slice(0, 1)))].sort(),
-      edge: [...new Set((edges ?? []).map((e) => e.type))].sort(),
+      node: [...new Set((nodes ?? []).flatMap((n) => (n.labels ?? []).slice(0, 1)))].sort(),
+      edge: [...new Set((edges ?? []).flatMap((e) => (e.type ? [e.type] : [])))].sort(),
     }),
     [nodes, edges],
   );

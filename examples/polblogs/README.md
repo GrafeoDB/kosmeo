@@ -9,7 +9,7 @@ Links between US political blogs, liberal and conservative. 1,222 nodes, 5,198 e
 
 Please cite:
 
-- Lada A. Adamic and Natalie Glance, The political blogosphere and the 2004 US Election, Proceedings of the WWW-2005 Workshop on the Weblogging Ecosystem (2005).
+- Lada A. Adamic and Natalie Glance, The political blogosphere and the 2004 U.S. election: divided they blog, Proceedings of the WWW-2005 Workshop on the Weblogging Ecosystem (2005).
 - Timothy A. Davis and Yifan Hu. 2011. The University of Florida Sparse Matrix Collection. ACM Transactions on Mathematical Software 38, 1, Article 1. [doi:10.1145/2049662.2049663](https://doi.org/10.1145/2049662.2049663).
 
 Each image below is drawn from the recipe beside it: the preset, the options (option names are the JavaScript ones, as in [recipes/](../../recipes/README.md)) and, where the colours show a value instead of the types, the `spectrum`.

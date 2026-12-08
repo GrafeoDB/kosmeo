@@ -5,7 +5,7 @@ The dual of a surface mesh of a helicopter, 7,920 faces (SuiteSparse, Pothen). 7
 - **Source:** [SuiteSparse Pothen/commanche_dual](https://sparse.tamu.edu/Pothen/commanche_dual)
 - **Made by:** NASA; G. Kumfert and A. Pothen
 - **Licence:** [CC BY 4.0](https://sparse.tamu.edu/about)
-- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); the mesh as an undirected graph; types are Louvain communities, coarsened to at most 8.
+- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); the mesh as an undirected graph; one node type.
 
 Please cite:
 

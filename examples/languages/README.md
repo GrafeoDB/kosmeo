@@ -2,7 +2,7 @@
 
 495 languages and who influenced whom, coloured by decade. 495 nodes, 980 edges.
 
-- **Source:** [Wikidata, P737 (influenced by)](https://www.wikidata.org/)
+- **Source:** [Wikidata, P737 (influenced by)](https://www.wikidata.org/wiki/Property:P737)
 - **Made by:** Wikidata contributors
 - **Licence:** [CC0 1.0](https://www.wikidata.org/wiki/Wikidata:Licensing)
 - **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); programming languages and who influenced whom, cycles broken by year; types are decades.

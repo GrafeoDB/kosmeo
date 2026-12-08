@@ -5,7 +5,7 @@
 - **Source:** [Zenodo 10.5281/zenodo.11449658](https://zenodo.org/records/11449658)
 - **Made by:** Y.-Y. Ahn, S. E. Ahnert, J. P. Bagrow, A.-L. Barabási
 - **Licence:** [CC BY 4.0](https://zenodo.org/records/11449658)
-- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); the 250 most common backbone ingredients and the 100 compounds they share most, as a two-type graph.
+- **Changes:** converted to kosmeo's graph format (nodes, labels, types and edges); 216 backbone ingredients and the 100 compounds they share most, as a two-type graph.
 
 Please cite:
 

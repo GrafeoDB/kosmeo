@@ -1,6 +1,6 @@
 # US county adjacency
 
-3,109 counties linked when they share a border; the map from adjacency alone. 3,109 nodes, 9,231 edges.
+3,109 counties linked when they share a border; the map is drawn from adjacency alone. 3,109 nodes, 9,231 edges.
 
 - **Source:** [US Census Bureau, county adjacency file 2024](https://www.census.gov/geographies/reference-files/time-series/geo/county-adjacency.html)
 - **Made by:** US Census Bureau

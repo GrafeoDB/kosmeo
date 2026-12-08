@@ -74,3 +74,55 @@ body {
   color: var(--gu-foreground);
   font: 400 13px/1 var(--gu-font-ui);
 }
+
+/* ?part=path: the path looks side by side, split by hairlines; one look fills the stage on its own */
+.path-looks {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+
+.path-look {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--gu-border);
+}
+
+.path-look:first-child {
+  border-left: 0;
+}
+
+.path-look-name {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--gu-border);
+  color: var(--gu-muted-foreground);
+  font: 500 11px/1.4 var(--gu-font-mono);
+  font-variant-ligatures: none;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.path-look-view {
+  position: relative;
+  min-height: 0;
+}
+
+/* Look C: a tag above each selected node, a hairline on the surface */
+.path-badge {
+  position: absolute;
+  z-index: 1;
+  padding: 1px 6px;
+  border: 1px solid var(--gu-border-strong);
+  border-radius: var(--gu-radius-control);
+  background: var(--gu-surface);
+  color: var(--gu-foreground);
+  font: 500 11px/1.4 var(--gu-font-mono);
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 12px));
+}

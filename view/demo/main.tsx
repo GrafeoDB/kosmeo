@@ -35,6 +35,7 @@ import { engineStart, lastEngineTiming, type EngineTiming } from "../src/graph/l
 import { researchGraph } from "../tests/fixtures/research.ts";
 import { communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
 import "./demo.css";
+import { PathPart } from "./path.tsx";
 
 // The kit's test page. It routes by query string, so the end-to-end tests open one case at a time:
 //   ?part=graph            (default) GraphView on the research fixture (48 nodes), kosmeo classic, with a view switch
@@ -44,6 +45,7 @@ import "./demo.css";
 //                          at a PCA of made-up vectors; &toggles=1 adds the Edges and Labels switches
 //   ?part=details          the first relationship's card, or with &node=1 the hub's full properties; &sheet=1 as a sheet
 //   ?part=plain            GraphView on a plain graph: 12 nodes by id alone, 14 edges by their ends alone (one pair twice)
+//   ?part=path             the candidate looks for the path between selected nodes (path.tsx)
 //   &theme=dark|light      the theme when none is stored
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
 //   &sample=star           a lab and ten people in a star; &home=1 the home look (surface, sans captions, no arrows)
@@ -382,6 +384,8 @@ function Demo() {
         <Details />
       ) : part === "plain" ? (
         <Plain />
+      ) : part === "path" ? (
+        <PathPart />
       ) : part === "graph3d" ? (
         <StrictMode>
           <Main />

@@ -223,9 +223,9 @@
     "graph": "flavor-bi",
     "nodes": 316,
     "edges": 6382,
-    "crossings": 1957258,
-    "overlaps": 7,
-    "ms": 1334521
+    "crossings": 2130513,
+    "overlaps": 6,
+    "ms": 141824
   },
   {
     "tile": "grid2000-multilevel-spectrum",

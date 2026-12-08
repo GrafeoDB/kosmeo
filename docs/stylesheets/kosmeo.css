@@ -5,6 +5,9 @@
 /* The header logo needs more weight: the theme sets its img to display: block. */
 [data-md-color-scheme="slate"] .md-logo .kosmeo-only-light,
 [data-md-color-scheme="default"] .md-logo .kosmeo-only-dark { display: none; }
+/* And the drawer's copy more still: below 76.2344em the theme shows every logo img in the drawer's title. */
+[data-md-color-scheme="slate"] .md-nav__title[for="__drawer"] .md-logo img.kosmeo-only-light,
+[data-md-color-scheme="default"] .md-nav__title[for="__drawer"] .md-logo img.kosmeo-only-dark { display: none; }
 
 /* The wordmark: the site name in the header, set like the mark's word. */
 .md-header__topic:first-child .md-ellipsis { font-weight: 700; }

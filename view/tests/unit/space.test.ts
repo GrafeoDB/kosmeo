@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoLinkDistance, fitDistance, toPositions } from "../../src/graph3d/space.js";
+import { autoLinkDistance, captionPlaces, fitDistance, toPositions } from "../../src/graph3d/space.js";
 
 describe("fitDistance", () => {
   it("stands far enough back to see a cloud of the given radius", () => {
@@ -26,5 +26,38 @@ describe("autoLinkDistance and toPositions", () => {
       ["a", [1, 2, 3]],
       ["b", [4, 5, 6]],
     ]);
+  });
+});
+
+describe("captionPlaces", () => {
+  // A 200 by 100 stage; each point is a node seen at (x, y) with radius r, its caption `width` wide
+  const at = (i: number, x: number, y: number, width = 40) => ({ i, x, y, r: 2, width });
+
+  it("puts each caption right of its node", () => {
+    expect(captionPlaces([at(0, 20, 50)], 200, 100, null)).toEqual([{ i: 0, left: 26, y: 50 }]);
+  });
+
+  it("drops a caption that would leave the stage when its node is not selected", () => {
+    expect(captionPlaces([at(0, 180, 50)], 200, 100, null)).toEqual([]);
+  });
+
+  it("draws the selected caption inside the stage, ending at its edge", () => {
+    expect(captionPlaces([at(0, 180, 50)], 200, 100, 0)).toEqual([{ i: 0, left: 156, y: 50 }]);
+  });
+
+  it("gives a selected caption wrapped to more lines the room of all its lines", () => {
+    const chosen = { ...at(0, 20, 50, 100), height: 28 };
+    expect(captionPlaces([chosen, at(1, 60, 66)], 200, 100, 0)).toEqual([{ i: 0, left: 26, y: 50 }]);
+    expect(captionPlaces([at(0, 20, 50, 100), at(1, 60, 66)], 200, 100, 0)).toHaveLength(2);
+  });
+
+  it("places the selected caption first, so a nearer one it would cross gives way", () => {
+    const near = at(0, 20, 50);
+    const chosen = at(1, 30, 52);
+    expect(captionPlaces([near, chosen], 200, 100, 1)).toEqual([{ i: 1, left: 36, y: 52 }]);
+  });
+
+  it("leaves out a caption a nearer node stands in front of", () => {
+    expect(captionPlaces([at(0, 30, 50), at(1, 20, 50, 10)], 200, 100, null)).toEqual([{ i: 0, left: 36, y: 50 }]);
   });
 });

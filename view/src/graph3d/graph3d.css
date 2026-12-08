@@ -69,6 +69,13 @@
   white-space: nowrap;
 }
 
+/* The selected node's caption always shows: wider than the stage, it wraps inside it (4px from each side) */
+.gu-graph3d-labels span[data-selected] {
+  max-width: calc(100% - 8px);
+  white-space: normal;
+  line-height: 1.3;
+}
+
 /* Fly and Fit, side by side at the bottom right */
 .gu-graph3d-controls {
   position: absolute;

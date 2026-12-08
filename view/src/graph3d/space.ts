@@ -1,6 +1,8 @@
 // The 3D view's units: points, the link length kosmeo lays out at, the spheres' radius and the camera's fit distance.
 // Pure math (no three.js, no DOM), so the tests run it in Node.
 
+import { LABEL_EDGE } from "../graph/labels.js";
+
 /** A point in layout units. */
 export type Point3 = [number, number, number];
 
@@ -40,4 +42,55 @@ export function fitDistance(points: Iterable<Vec3>, center: Vec3, fovDeg: number
   const halfV = (fovDeg * Math.PI) / 360;
   const half = aspect < 1 ? Math.atan(Math.tan(halfV) * aspect) : halfV;
   return (radius / Math.sin(half)) * 1.08;
+}
+
+/** A node as the camera sees it: its centre and radius in canvas pixels, and its caption's size (one line unless given). */
+export interface CaptionPoint {
+  i: number;
+  x: number;
+  y: number;
+  r: number;
+  width: number;
+  height?: number;
+}
+
+/** A caption's height, and the gap between a node's right side and its caption, in pixels. */
+const CAPTION_HEIGHT = 14;
+const CAPTION_GAP = 4;
+
+/**
+ * Where captions go on a `width` by `height` stage, given the nodes in view nearest first: right of their node, a
+ * caption that would cross a nearer caption or a nearer node, or leave the stage, left out, so the near side of the cloud
+ * reads cleanly. The `selected` node's caption is placed first and always drawn, moved left to end at the stage edge.
+ */
+export function captionPlaces(
+  points: readonly CaptionPoint[],
+  width: number,
+  height: number,
+  selected: number | null,
+): { i: number; left: number; y: number }[] {
+  const boxOf = (p: CaptionPoint) => {
+    const half = (p.height ?? CAPTION_HEIGHT) / 2;
+    return [p.x + p.r + CAPTION_GAP, p.y - half, p.x + p.r + CAPTION_GAP + p.width, p.y + half];
+  };
+  const taken: number[][] = [];
+  const placed: { i: number; left: number; y: number }[] = [];
+  const chosen = points.find((p) => p.i === selected);
+  if (chosen) {
+    const box = boxOf(chosen);
+    const left = Math.max(LABEL_EDGE, Math.min(box[0], width - LABEL_EDGE - chosen.width));
+    taken.push([left, box[1], left + chosen.width, box[3]]);
+    placed.push({ i: chosen.i, left, y: chosen.y });
+  }
+  points.forEach((p, k) => {
+    if (p === chosen) return;
+    const box = boxOf(p);
+    if (box[0] < LABEL_EDGE || box[2] > width - LABEL_EDGE || box[1] < 0 || box[3] > height) return;
+    const crosses = (b: number[]) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3];
+    if (taken.some(crosses)) return;
+    if (points.slice(0, k).some((q) => crosses([q.x - q.r, q.y - q.r, q.x + q.r, q.y + q.r]))) return;
+    taken.push(box);
+    placed.push({ i: p.i, left: box[0], y: p.y });
+  });
+  return placed;
 }

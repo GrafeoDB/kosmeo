@@ -13,6 +13,7 @@ import {
   MenuPopup,
   NodeDetailsCard,
   pca3,
+  PRESETS,
   RelationshipCard,
   ThemeProvider,
   ThemeSwitch,
@@ -49,6 +50,7 @@ import { TimelinePart } from "./timeline.tsx";
 //   ?part=path             the path between nodes selected one by one (path.tsx)
 //   ?part=timeline         the timeline under the stage, over the dated research graph (timeline.tsx)
 //   &theme=dark|light      the theme when none is stored
+//   &preset=<name>         one of the kit's presets on the ThemeProvider (default kosmeo)
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
 //   &sample=star           a lab and ten people in a star; &home=1 the home look (surface, sans captions, no arrows)
 //   &layout=NAME           a kosmeo preset, circular, random or given; any other name is sent to kosmeo, which refuses it
@@ -90,6 +92,7 @@ type Answer = "one" | "star" | "research";
 const params = new URLSearchParams(location.search);
 const part = params.get("part") ?? "graph";
 const theme = params.get("theme") === "light" ? "light" : "dark";
+const preset = (Object.keys(PRESETS) as (keyof typeof PRESETS)[]).find((name) => name === params.get("preset")) ?? "kosmeo";
 const cover = Number(params.get("cover")) || 0;
 const nodes = Number(params.get("nodes") ?? 0);
 const edges = Number(params.get("edges") ?? 0);
@@ -402,7 +405,7 @@ function Demo() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <ThemeProvider defaultTheme={theme}>
+  <ThemeProvider defaultTheme={theme} preset={preset}>
     <CategoryProvider>
       <ViewCoverContext.Provider value={cover}>
         <Demo />

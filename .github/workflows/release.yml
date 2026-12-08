@@ -22,7 +22,8 @@ name: Release
 #
 # A rehearsal (workflow_dispatch, given the tag to rehearse) runs every job up to publish and each publish in its
 # dry-run form, from rehearse-* jobs that share the publish jobs' steps but enter no environment and hold no id-token:
-# a publish step that missed its dry run would still find no credentials. Only a tag push publishes.
+# a publish step that missed its dry run would still find no credentials. PyPI's action has no dry run, so
+# rehearse-pypi checks the built files with twine instead. Only a tag push publishes.
 #
 # conda-forge (placeholder, kosmeo is not on conda-forge yet): a conda-forge feedstock builds kosmeo from the PyPI
 # sdist (build-sdist below) and its bot opens the update PR per release, so no conda job belongs in this workflow.
@@ -470,15 +471,15 @@ jobs:
       && (needs.check-version.outputs.engine != 'true' || needs.rehearse-npm.result == 'success') }}
     steps: *view-steps
 
-  # The kit on JSR, after the engine on both registries on a minor (it imports kosmeo through package.json, which JSR
-  # resolves as npm:kosmeo), alone on a view-v tag
+  # The kit on JSR, once its npm publish passed the kit's checks (boundary, typecheck, tests, size), and on a minor
+  # after the engine on both registries (it imports kosmeo through package.json, which JSR resolves as npm:kosmeo)
   publish-view-jsr:
     name: Publish @kosmeo/view to JSR
     runs-on: ubuntu-latest
-    needs: [check-version, publish-npm, publish-jsr]
+    needs: [check-version, publish-npm, publish-jsr, publish-view]
     if: >-
       ${{ !cancelled() && needs.check-version.result == 'success' && needs.check-version.outputs.publish == 'true'
-      && needs.check-version.outputs.view == 'true'
+      && needs.check-version.outputs.view == 'true' && needs.publish-view.result == 'success'
       && (needs.check-version.outputs.engine != 'true'
       || (needs.publish-npm.result == 'success' && needs.publish-jsr.result == 'success')) }}
     environment: jsr
@@ -525,10 +526,10 @@ jobs:
   rehearse-view-jsr:
     name: Rehearse @kosmeo/view on JSR
     runs-on: ubuntu-latest
-    needs: [check-version, rehearse-npm, rehearse-jsr]
+    needs: [check-version, rehearse-npm, rehearse-jsr, rehearse-view]
     if: >-
       ${{ !cancelled() && needs.check-version.result == 'success' && needs.check-version.outputs.publish != 'true'
-      && needs.check-version.outputs.view == 'true'
+      && needs.check-version.outputs.view == 'true' && needs.rehearse-view.result == 'success'
       && (needs.check-version.outputs.engine != 'true'
       || (needs.rehearse-npm.result == 'success' && needs.rehearse-jsr.result == 'success')) }}
     steps: *view-jsr-steps

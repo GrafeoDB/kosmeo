@@ -4,13 +4,20 @@
 //   &via=<id>       a third node, between the two
 //   &answer=none    onFindPath's answer: not connected at all; &answer=fail rejects; else each leg is found
 //   &directed=1     follow relationships from source to target only
+//   &nodes=N&edges=M a generated clustered graph instead of the fixture, the path from &from=<id> (default n0)
 import { useState } from "react";
 import { GraphView, type FindPathAnswer, type FindPathRequest } from "../src/index.ts";
 import { researchGraph } from "../tests/fixtures/research.ts";
+import { largeGraph } from "./graphs.ts";
 
 const params = new URLSearchParams(location.search);
-const graph = researchGraph();
-const FIRST = ["p01", ...(params.has("via") ? [params.get("via")!] : []), params.get("to") ?? "p17"];
+const generated = Number(params.get("nodes") ?? 0);
+const graph = generated > 0 ? largeGraph(generated, Number(params.get("edges") ?? 0)) : researchGraph();
+const FIRST = [
+  params.get("from") ?? (generated > 0 ? "n0" : "p01"),
+  ...(params.has("via") ? [params.get("via")!] : []),
+  params.get("to") ?? (generated > 0 ? `n${Math.floor(generated / 2)}` : "p17"),
+];
 
 /** The app's database, answering after a moment so the pending state shows; it merges nothing, the graph is all of it. */
 function findPath(request: FindPathRequest): Promise<FindPathAnswer> {

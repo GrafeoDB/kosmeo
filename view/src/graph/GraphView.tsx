@@ -1260,7 +1260,13 @@ function GraphCanvas({
             const check = () => {
               if (gone) return;
               const camera = sigma.getCamera();
-              const still = layoutNow === "done" && fitOf.current === plan && !pendingFit.current && eased.current === null && !camera.isAnimating() && !created.inkPending();
+              const still =
+                layoutNow === "done" &&
+                fitOf.current === plan &&
+                !pendingFit.current &&
+                eased.current === null &&
+                !camera.isAnimating() &&
+                !created.inkPending();
               const now = camera.getState();
               if (still && last !== null && sameCamera(now, last)) {
                 waiting.delete(reject);

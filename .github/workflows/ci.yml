@@ -101,6 +101,14 @@ jobs:
         with:
           # abi3-py313 implies a 3.13 minimum; the runner's default 3.12 is too old for it
           python-version: "3.13"
+      # Cargo's downloads and build output between runs, as the check job keeps them
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --workspace
       # release.yml publishes the crates in this order: each after the workspace crates it depends on
       - if: matrix.os == 'ubuntu-latest'
@@ -125,6 +133,14 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      # Cargo's downloads and build output between runs, as the check job keeps them
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: msrv-${{ hashFiles('Cargo.lock') }}
       # `+1.99.1`, as rust-toolchain.toml would pick the pinned compiler; keep it equal to Cargo.toml's rust-version
       - run: cargo +1.99.1 test --workspace
 

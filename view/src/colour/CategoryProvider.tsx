@@ -308,14 +308,18 @@ export function useCategories(): CategoriesValue {
   return value;
 }
 
-/** The categories when a provider is above, else null: for parts that also render without one. */
+/**
+ * The categories the views colour by when a `CategoryProvider` is above, else null: for an app's own parts (a results
+ * table, a chip) that also render without a provider, where `useCategories` would throw.
+ */
 export function useOptionalCategories(): CategoriesValue | null {
   return useContext(CategoryContext);
 }
 
 /**
- * Assign the categories of the result a part shows, before it paints, so its chips have their colours even when
- * no graph view is mounted. Does nothing without a provider or a result.
+ * Feeds the categories of the result an app's own part shows (a results table, an inspector) into the provider the
+ * views read, before the part paints, so its chips have their colours even when no graph view is mounted. Does
+ * nothing without a provider or a result.
  */
 export function useAssignFrom(result: GraphData | null | undefined): void {
   const assignFrom = useContext(CategoryContext)?.assignFrom;

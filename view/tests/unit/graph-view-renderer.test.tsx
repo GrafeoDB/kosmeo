@@ -27,6 +27,8 @@ const fake = vi.hoisted(() => ({
   live: null as null | { current: { obstacles?: [number, number, number, number][] } },
   relabels: 0,
   refreshes: 0,
+  // The density pass is still due (the renderer's inkPending)
+  inking: false,
   // Worker layout runs, newest last: what they were started with, and whether they still run
   runs: [] as { detached: boolean; running: boolean; stop(): void }[],
   kills: 0,
@@ -115,6 +117,7 @@ vi.mock("../../src/graph/renderer.js", () => ({
       captionWidth: () => 0,
       drawSwapped: () => {},
       reink: () => {},
+      inkPending: () => fake.inking,
     };
   },
 }));
@@ -170,6 +173,7 @@ beforeEach(() => {
   fake.live = null;
   fake.relabels = 0;
   fake.refreshes = 0;
+  fake.inking = false;
   fake.runs = [];
   fake.kills = 0;
   fake.listeners.clear();
@@ -706,6 +710,19 @@ describe("GraphView with its renderer", () => {
       await waitFor(() => expect(fake.ease).not.toBeNull());
       expect(await pending(settled)).toBe(true);
       await act(async () => fake.ease!());
+      await expect(settled).resolves.toBeUndefined();
+    });
+
+    it("settled waits for the density pass, so drawing() and a screenshot see the final drawing", async () => {
+      sized();
+      fake.inking = true;
+      const { got, onReady } = ready();
+      render(ui({ ...pipers, onReady }));
+      await waitFor(() => expect(got.api).not.toBeNull());
+      const settled = got.api!.settled();
+      act(() => fake.runs.at(-1)!.stop());
+      expect(await pending(settled)).toBe(true);
+      fake.inking = false;
       await expect(settled).resolves.toBeUndefined();
     });
 

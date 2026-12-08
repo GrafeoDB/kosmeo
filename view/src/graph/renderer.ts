@@ -108,6 +108,7 @@ export interface Renderer {
   cursor(id: string | null, edge?: string | null): void;
   /** What the drawing chose for the graph's density (the edge tint is paintGraph's, reported as false here). */
   drawing(): Drawing;
+  inkPending(): boolean;
   /** Measure the density again now, after a change to `live.density`. */
   reink(): void;
 }
@@ -1011,6 +1012,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     },
     cursor: setCursor,
     drawing: () => ({ ...inked }),
+    inkPending: () => inkTimer !== 0,
     reink: () => {
       clearTimeout(inkTimer);
       inkTimer = 0;

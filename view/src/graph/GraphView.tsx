@@ -124,9 +124,9 @@ export interface GraphViewApi {
    */
   layoutState(): "running" | "held" | "done";
   /**
-   * Settles once the layout is done, the camera has been fitted (on a stage with a size) and nothing moves it any
-   * more. It is read each frame, so in a page out of view it waits until the page shows. When this graph's view goes
-   * (a new result or unmount) it rejects at once with an Error named "GraphViewGone".
+   * Settles once the layout is done, the camera has been fitted (on a stage with a size), nothing moves it any more
+   * and the density pass has drawn. It is read each frame, so in a page out of view it waits until the page shows.
+   * When this graph's view goes (a new result or unmount) it rejects at once with an Error named "GraphViewGone".
    */
   settled(): Promise<void>;
   /** What the drawing chose for the graph's density (the look's density fields): its edge alpha, tint, node scale and more. */
@@ -1255,12 +1255,12 @@ function GraphCanvas({
             if (gone) return reject(viewGone());
             waiting.add(reject);
             // Each frame: the layout is done, the fit has run (not waiting for a size), no ease or other camera
-            // animation runs, and the camera did not move since the frame before
+            // animation runs, the density pass has run, and the camera did not move since the frame before
             let last: CameraState | null = null;
             const check = () => {
               if (gone) return;
               const camera = sigma.getCamera();
-              const still = layoutNow === "done" && fitOf.current === plan && !pendingFit.current && eased.current === null && !camera.isAnimating();
+              const still = layoutNow === "done" && fitOf.current === plan && !pendingFit.current && eased.current === null && !camera.isAnimating() && !created.inkPending();
               const now = camera.getState();
               if (still && last !== null && sameCamera(now, last)) {
                 waiting.delete(reject);

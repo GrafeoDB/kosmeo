@@ -26,6 +26,12 @@ async function settled(page: Page, selector = ".gu-graph", ready = "sigma") {
       !!(window as any).__gu?.[key] && document.querySelector(sel)?.getAttribute("data-layout") === "done",
     [selector, ready] as const,
   );
+  if (ready === "sigma") {
+    // The camera fitted and still and the density's pass drawn: the fit after a kosmeo layout can still be easing once
+    // the layout is done, and the density redraws a moment after the last frame
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await page.evaluate(() => (window as any).__gu.settled());
+  }
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
@@ -106,8 +112,8 @@ test("on a narrow stage under a drawer, a full legend, the tools, the note, the 
         .filter(([, b]) => b !== undefined && b.width > 0),
     );
     expect(floats.map(([s]) => s)).toEqual(expect.arrayContaining([".gu-legend", ".gu-graph-tools", ".gu-graph-note > .gu-float", ".gu-zoom"]));
-    for (const [i, [a, ba]] of floats.entries()) {
-      for (const [b, bb] of floats.slice(i + 1)) expect(overlaps(ba!, bb!), `${height}: ${a} and ${b}`).toBe(false);
+    for (const [i, [a, boxA]] of floats.entries()) {
+      for (const [b, boxB] of floats.slice(i + 1)) expect(overlaps(boxA!, boxB!), `${height}: ${a} and ${b}`).toBe(false);
     }
   }
 });

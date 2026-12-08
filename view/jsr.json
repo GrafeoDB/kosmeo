@@ -4,7 +4,8 @@
   "license": "Apache-2.0",
   "exports": {
     ".": "./dist/index.js",
-    "./headless": "./dist/headless.js"
+    "./headless": "./dist/headless.js",
+    "./styles": "./dist/styles.js"
   },
   "publish": {
     "include": ["dist", "LICENSE", "README.md", "CHANGELOG.md"],

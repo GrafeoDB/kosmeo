@@ -1,12 +1,4 @@
-import "./styles/layers.css";
-import "./styles/tokens.css";
-import "./styles/base.css";
-import "./theme/theme.css";
-import "./state-note.css";
-import "./graph/graph.css";
-import "./graph3d/graph3d.css";
-import "./page/page.css";
-import "./style/style.css";
+import "./kosmeo-view.css";
 
 // The graph views: 2D and 2.5D (GraphView), 3D (GraphView3D) and both behind one switch (GraphStage), over `nodes`
 // and `edges`, with the parts they draw with

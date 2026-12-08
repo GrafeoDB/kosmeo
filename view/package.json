@@ -33,6 +33,10 @@
       "types": "./dist/types/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./styles": {
+      "types": "./dist/types/styles.d.ts",
+      "import": "./dist/styles.js"
+    },
     "./style.css": "./dist/style.css"
   },
   "files": [
@@ -44,7 +48,7 @@
   "sideEffects": [
     "**/*.css"
   ],
-  "sizeBudget": 138789,
+  "sizeBudget": 144549,
   "scripts": {
     "build": "vite build && tsc -p tsconfig.build.json && node scripts/check-headless.ts",
     "test": "vitest run",

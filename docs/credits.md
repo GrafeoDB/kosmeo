@@ -1,6 +1,6 @@
 # Credits
 
-The gallery draws kosmeo's layouts on public datasets. Each one is listed here with its source, its makers and its licence, and the notices and citations its licence or its makers ask for. The graphs are in [`docs/assets/graphs`](https://github.com/GrafeoDB/kosmeo/tree/main/docs/assets/graphs), converted to the gallery's format: nodes, labels, types and edges. kosmeo's code is under Apache-2.0; a dataset keeps its own licence.
+The gallery draws kosmeo's layouts on public datasets. Each one is listed here with its source, its makers and its licence, and the notices and citations its licence or its makers ask for. The graphs are in [`docs/assets/graphs`](https://github.com/GrafeoDB/kosmeo/tree/main/docs/assets/graphs), converted to the gallery's format: nodes, labels, types and edges. kosmeo's code is under Apache-2.0; a dataset keeps its own licence. The datasets in [`examples/`](https://github.com/GrafeoDB/kosmeo/tree/main/examples) carry their source, licence and credit in each folder's README.
 
 ## Datasets
 
@@ -124,7 +124,7 @@ The SuiteSparse graphs (dolphins, jagmesh1, karate, commanche, polblogs, netscie
 - **SuiteSparse Matrix Collection:** Timothy A. Davis and Yifan Hu. 2011. The University of Florida Sparse Matrix Collection. ACM Transactions on Mathematical Software 38, 1, Article 1 (December 2011), 25 pages. [doi:10.1145/2049662.2049663](https://doi.org/10.1145/2049662.2049663). Kolodziej et al. (2019). The SuiteSparse Matrix Collection Website Interface. Journal of Open Source Software, 4(35), 1244. [doi:10.21105/joss.01244](https://doi.org/10.21105/joss.01244).
 - **Dolphins:** D. Lusseau, K. Schneider, O. J. Boisseau, P. Haase, E. Slooten and S. M. Dawson, The bottlenose dolphin community of Doubtful Sound features a large proportion of long-lasting associations, Behavioral Ecology and Sociobiology 54, 396-405 (2003).
 - **Karate club:** W. W. Zachary, An information flow model for conflict and fission in small groups, Journal of Anthropological Research 33, 452-473 (1977).
-- **Political blogs:** Lada A. Adamic and Natalie Glance, "The political blogosphere and the 2004 US Election", in Proceedings of the WWW-2005 Workshop on the Weblogging Ecosystem (2005).
+- **Political blogs:** Lada A. Adamic and Natalie Glance, "The political blogosphere and the 2004 U.S. election: divided they blog", in Proceedings of the WWW-2005 Workshop on the Weblogging Ecosystem (2005).
 - **Network science coauthors:** M. E. J. Newman, Finding community structure in networks using the eigenvectors of matrices, Preprint physics/0605087 (2006).
 - **Texas synthetic power grid:** A. B. Birchfield, T. Xu, K. M. Gegner, K. S. Shetye and T. J. Overbye, "Grid Structural Characteristics as Validation Criteria for Synthetic Networks", IEEE Transactions on Power Systems, vol. 32, no. 4, pp. 3258-3265, July 2017. [doi:10.1109/TPWRS.2016.2616385](https://doi.org/10.1109/TPWRS.2016.2616385).
 - **Ingredients and compounds:** Ahn, Y. Y., Ahnert, S. E., Bagrow, J. P. and Barabási, A. L. (2011). Flavor network and the principles of food pairing. Scientific Reports, 1(1), 196. [doi:10.1038/srep00196](https://doi.org/10.1038/srep00196); data: [doi:10.5281/zenodo.11449658](https://doi.org/10.5281/zenodo.11449658).

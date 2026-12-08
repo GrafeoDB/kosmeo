@@ -85,8 +85,14 @@ jobs:
 
       # JSR's dry run for each side the tag publishes: every module published (publish in jsr.json) and typed (the
       # @ts-self-types first lines). The kit builds against the engine of this commit, so both build on any tag.
-      # The CLI is pinned to a version past the 3-day cooldown
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # The CLI is pinned to a version past the 3-day cooldown. wasm-bindgen-cli is under ci.yml's cache key
+      - uses: actions/cache@v6
+        id: wasm-bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
       - uses: actions/setup-node@v7
         with:
@@ -306,7 +312,14 @@ jobs:
           toolchain: "1.100.0"
           targets: wasm32-unknown-unknown
 
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # wasm-bindgen-cli under ci.yml's cache key: built from source only when its version changes
+      - uses: actions/cache@v6
+        id: wasm-bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
       - uses: actions/setup-node@v7
         with:
@@ -357,7 +370,14 @@ jobs:
           toolchain: "1.100.0"
           targets: wasm32-unknown-unknown
 
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # wasm-bindgen-cli under ci.yml's cache key: built from source only when its version changes
+      - uses: actions/cache@v6
+        id: wasm-bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
       - uses: actions/setup-node@v7
         with:
@@ -430,7 +450,14 @@ jobs:
           toolchain: "1.100.0"
           targets: wasm32-unknown-unknown
 
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # wasm-bindgen-cli under ci.yml's cache key: built from source only when its version changes
+      - uses: actions/cache@v6
+        id: wasm-bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
       - uses: actions/setup-node@v7
         with:
@@ -494,7 +521,14 @@ jobs:
           toolchain: "1.100.0"
           targets: wasm32-unknown-unknown
 
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # wasm-bindgen-cli under ci.yml's cache key: built from source only when its version changes
+      - uses: actions/cache@v6
+        id: wasm-bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
       - uses: actions/setup-node@v7
         with:

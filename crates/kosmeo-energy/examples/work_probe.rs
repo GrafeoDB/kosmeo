@@ -1,4 +1,4 @@
-//! E5's probe (0.3.0): per graph and energy preset in 2D, the crossing work a move does at the start positions and
+//! The work probe: per graph and energy preset in 2D, the crossing work a move does at the start positions and
 //! the time a run takes today, so the binding list of the cap on work per move can be read off before calibrating.
 //!
 //! cargo run --release -p kosmeo-energy --example work_probe -- docs/assets/graphs [presets] [count]

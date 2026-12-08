@@ -283,7 +283,7 @@ impl Annealing {
         self.planned = self.schedule().min(budget);
     }
 
-    /// The cap on work per move W (0.3.0 spec, E5 step 3), from the crossing candidates the start's queries gather
+    /// The cap on work per move W, from the crossing candidates the start's queries gather
     /// drawn at the main phase's target area, where the run spends its moves (a start in another frame would count
     /// others). Past 3/2 W per move, the run keeps the larger total of W per move over its own plan and over its
     /// preset's plan on the references, so a dense graph spends at most what a reference run does.

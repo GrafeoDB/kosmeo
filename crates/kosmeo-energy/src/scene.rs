@@ -133,7 +133,7 @@ impl Scene {
     }
 
     /// The crossing candidates every edge's query gathers, summed (each pair counted from both edges), with the
-    /// layout grown or shrunk about its centre to `area`: what the cap on work per move reads (0.3.0 spec, E5 step 3).
+    /// layout grown or shrunk about its centre to `area`: what the cap on work per move reads.
     /// Counts only; the scene is unchanged.
     pub(crate) fn gathered_at(&self, area: f64) -> u64 {
         if !self.counts_crossings() {

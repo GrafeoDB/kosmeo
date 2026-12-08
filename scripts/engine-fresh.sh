@@ -30,8 +30,10 @@ if [ "${1:-}" = "--check" ]; then
   fi
   echo "engine-pkg key: $copies copies in ci.yml checked"
   # ci.yml's RUST installs the toolchain and rust-toolchain.toml pins it locally: one version in both
-  ci_rust="$(sed -n 's/^  RUST: "\(.*\)"$/\1/p' .github/workflows/ci.yml)"
-  channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+  # Any indent, either quote or none, a trailing comment: a reformat doesn't read as a missing version
+  value() { sed -nE "s/^[[:space:]]*$1[[:space:]]*[:=][[:space:]]*[\"']?([^\"'[:space:]#]+).*/\1/p" "$2" | head -n 1; }
+  ci_rust="$(value RUST .github/workflows/ci.yml)"
+  channel="$(value channel rust-toolchain.toml)"
   if [ -z "$ci_rust" ] || [ "$ci_rust" != "$channel" ]; then
     echo "RUST in ci.yml (${ci_rust:-none}) is not rust-toolchain.toml's channel (${channel:-none})"
     bad=1

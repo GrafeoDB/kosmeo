@@ -1,0 +1,137 @@
+/* The timeline: a strip of hairlines, the bars in the range its one colour */
+.gu-timeline {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px 6px;
+  border-top: 1px solid var(--gu-border);
+  background: var(--gu-background);
+  color: var(--gu-foreground);
+  font: 400 12px/1.5 var(--gu-font-ui);
+}
+
+/* On a narrow strip the words wrap to a second line, so the bars keep the full width */
+.gu-timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.gu-timeline-property {
+  color: var(--gu-muted-foreground);
+  font: 400 11px/1.5 var(--gu-font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gu-timeline-range {
+  font: 500 12px/1.5 var(--gu-font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gu-timeline-count {
+  margin-left: auto;
+  color: var(--gu-muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gu-timeline-chart {
+  position: relative;
+  height: 48px;
+}
+
+.gu-timeline-bars {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.gu-timeline-bars rect {
+  fill: var(--gu-border-strong);
+}
+
+.gu-timeline-bars rect[data-in] {
+  fill: var(--gu-link);
+}
+
+/* The handles sit over the bars, on the middle of their bins: the track is half a bin short at each end */
+.gu-timeline-slider,
+.gu-timeline-control {
+  position: absolute;
+  inset: 0;
+}
+
+.gu-timeline-control {
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+/* UI SDK keeps the track position: relative (inline), so margins, not an inset, keep it half a bin in from each end */
+.gu-timeline-track {
+  height: 100%;
+  margin-inline: calc(50% / var(--gu-timeline-bins));
+}
+
+/* The bins in the range, whole */
+.gu-timeline-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  border-bottom: 1px solid var(--gu-link);
+  background: color-mix(in oklab, var(--gu-link) 8%, transparent);
+}
+
+/* 24px to touch, around a 1px line and its grip */
+.gu-timeline-thumb {
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  translate: -50% 0;
+  cursor: ew-resize;
+}
+
+/* The handle's line, and a grip on it */
+.gu-timeline-thumb::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(50% - 0.5px);
+  background: var(--gu-link);
+}
+
+.gu-timeline-thumb::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 9px;
+  height: 16px;
+  translate: -50% -50%;
+  border: 1px solid var(--gu-link);
+  border-radius: 2px;
+  background: var(--gu-background);
+  /* A ring of the background keeps the grip apart from a bar of its own colour */
+  box-shadow: 0 0 0 1px var(--gu-background);
+}
+
+.gu-timeline-thumb:has(:focus-visible) {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: var(--gu-focus-offset);
+}
+
+.gu-timeline-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--gu-muted-foreground);
+  font: 400 11px/1.5 var(--gu-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.gu-timeline-none {
+  margin: 0;
+  color: var(--gu-muted-foreground);
+}

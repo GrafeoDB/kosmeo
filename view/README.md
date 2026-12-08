@@ -54,6 +54,24 @@ async function onFindPath({ ids, directed, signal }: FindPathRequest) {
 
 The request's `signal` aborts when the selection changes, the graph drops a selected node, or the view unmounts. A rejected promise shows in the note.
 
+## A timeline over a date property
+
+`shown` on a view says which nodes and edges are in: id sets or tests, with `outside: "fade"` (the default) or `"hide"` for the rest. Nothing is laid out again, and the path between selected nodes searches only what is shown. `Timeline` is one thing that drives it: a histogram of a date property under the stage, a range with two handles over it, and Play, which steps the range a bin at a time.
+
+```tsx
+import { GraphView, Timeline, type GraphShown } from "kosmeo-view";
+
+const [shown, setShown] = useState<GraphShown | null>(null);
+
+<GraphView nodes={nodes} edges={edges} shown={shown} />
+<Timeline nodes={nodes} edges={edges} onShownChange={setShown} />
+```
+
+- **The property**: `property="auto"` (the default) takes the one property whose values are at least 90% `Date`s or ISO 8601 dates; numbers never qualify, and `onPropertyChange` says which it took. A named `property` also reads numbers as epoch milliseconds, and `timeOf(item)` reads any value the app knows.
+- **The range**: `mode="window"` (the default) keeps its width as it moves; `"cumulative"` runs from the start up to one handle. `range` with `onRangeChange` controls it, `defaultRange` only starts it. Bins are days, months or years, from the span of the dates.
+- **Undated items** stay shown; `undated="hide"` hides them. An undated edge shows when both its ends do.
+- **Keyboard**: the handles are sliders that say their dates. The arrow keys move the focused handle a bin, up to the other one, Home and End take it to its end, and Shift with an arrow moves the whole range. The count of shown nodes is a live region.
+
 ## Styles
 
 The views need their stylesheet, loaded once per page.

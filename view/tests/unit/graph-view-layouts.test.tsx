@@ -3,6 +3,7 @@ import type { MultiDirectedGraph } from "graphology";
 import type { Attributes } from "graphology-types";
 import type { LayerData } from "../../src/graph/layers.js";
 import { VIEW_NOTES } from "../../src/graph/texts.js";
+import { ViewCoverContext } from "../../src/page/host.js";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CategoryProvider, GraphView, ThemeProvider, type GraphData, type GraphViewProps } from "../../src/index.js";
@@ -30,6 +31,7 @@ vi.mock("../../src/graph/renderer.js", () => ({
       on: () => {},
       removeListener: () => {},
       getState: () => ({ ...own().camera }),
+      isAnimating: () => false,
       setState: move,
       animate: (state: Partial<Camera>) => {
         if (!eases.hold) return Promise.resolve(move(state));
@@ -742,6 +744,31 @@ describe("GraphView given positions", () => {
       expect(renderers[0].custom).toEqual({ x: [0, 620], y: [-400, 0] });
       await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
       expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a viewBox clear of the floats fits again when a drawer opens over its foot", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const r = this.classList.contains("gu-graph-stage") ? { left: 0, top: 0, right: 800, bottom: 600 } : { left: 0, top: 0, right: 0, bottom: 0 };
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    const at = (cover: number) => (
+      <ViewCoverContext.Provider value={cover}>{ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 } })}</ViewCoverContext.Provider>
+    );
+    try {
+      const view = render(at(0));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 20));
+      // Clear of every float: Sigma's own frame, not moved
+      expect(renderers[0].moves).toEqual([]);
+      view.rerender(at(200));
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0].ratio).toBeGreaterThan(1);
     } finally {
       vi.restoreAllMocks();
     }

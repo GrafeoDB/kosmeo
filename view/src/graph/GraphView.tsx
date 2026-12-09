@@ -1666,7 +1666,10 @@ function GraphCanvas({
       const box = layoutName === "given" && givenBox && stage.clientWidth > 0 && stage.clientHeight > 0;
       if (!box || !sameCamera(sigma.getCamera().getState(), DEFAULT_CAMERA)) return;
       const state = fitted();
-      if (state && !sameCamera(state, DEFAULT_CAMERA)) aimFit(state, false);
+      if (!state) return;
+      // Sigma's own frame is not moved to, only recorded: a drawer that opens or folds later fits from it
+      if (sameCamera(state, DEFAULT_CAMERA)) fitAim.current = { graph, state, easing: false };
+      else aimFit(state, false);
       return;
     }
     if (stage.clientWidth === 0 || stage.clientHeight === 0) {
@@ -1680,7 +1683,7 @@ function GraphCanvas({
     if (!state) return;
     const ease = plan.iterations === null && !plan.hold && !prefersReducedMotion();
     aimFit(state, ease);
-  }, [layout, fitted, plan, syncObstacles, aimFit, layoutName, givenBox]);
+  }, [layout, fitted, plan, syncObstacles, aimFit, layoutName, givenBox, graph]);
 
   useLayoutEffect(() => {
     shownAgain.current = () => {

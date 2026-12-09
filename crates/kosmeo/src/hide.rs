@@ -83,6 +83,8 @@ pub(crate) struct HideRun {
     /// The underlay's work and iterations once it has ended.
     under_work: Option<BudgetUse>,
     under_iterations: u32,
+    /// The work of the sheets: hidden parts that barely touch the visible one, laid out on their own behind it.
+    sheet_work: Option<BudgetUse>,
 }
 
 /// Starts a layout with `options.hide` set (2D).
@@ -437,6 +439,7 @@ fn visible(
         offset: vec![[0.0; 2]; n],
         under_work: None,
         under_iterations: 0,
+        sheet_work: None,
     };
     run.positions = run.whole(run.inner.positions());
     Ok(run)
@@ -622,8 +625,13 @@ impl HideRun {
     /// Starts the underlay from where the visible part put its nodes: `classic` with `place: "new"` on the whole graph
     /// in 2D (the front view in 3D), each hidden node without a previous position new. `None` when every hidden node
     /// is held, or when `classic` cannot run (each then stays at its neighbours' centre).
-    fn start_under(&self, input: &GraphInput, options: &LayoutOptions) -> Option<Box<dyn Engine>> {
+    fn start_under(
+        &mut self,
+        input: &GraphInput,
+        options: &LayoutOptions,
+    ) -> Option<Box<dyn Engine>> {
         let (p, _) = self.placed(self.inner.positions());
+        let sheet = self.sheets(input, options, &p);
         let mut new = false;
         #[allow(
             clippy::cast_possible_truncation,
@@ -632,20 +640,28 @@ impl HideRun {
         let previous: Vec<f32> = p
             .iter()
             .enumerate()
-            .flat_map(|(v, q)| {
-                if self.hidden_node[v] && self.held(v).is_none() {
+            .flat_map(|(v, q)| match sheet[v] {
+                Some(at) => [at[0] as f32, at[1] as f32],
+                None if self.hidden_node[v] && self.held(v).is_none() => {
                     new = true;
                     [f32::NAN; 2]
-                } else {
-                    [q[0] as f32, q[1] as f32]
                 }
+                None => [q[0] as f32, q[1] as f32],
             })
             .collect();
         if !new {
             return None;
         }
+        // A numeric budget: the sheets spent their part of it
+        let budget = match (options.budget, self.sheet_work) {
+            (WorkBudget::Units(all), Some(used)) => {
+                WorkBudget::Units(all.saturating_sub(used.units).max(1))
+            }
+            (budget, _) => budget,
+        };
         let options = LayoutOptions {
             previous: Some(previous),
+            budget,
             ..options.clone()
         };
         let under = crate::create_layout(input, &options);
@@ -655,6 +671,132 @@ impl HideRun {
             under.as_ref().err()
         );
         under.ok()
+    }
+
+    /// Lays out each hidden part that barely touches the visible one (fewer than half its nodes with a visible or kept
+    /// neighbour, as Large's Disease: 1 of 789) as its own sheet: `classic` on those parts alone, fitted into the
+    /// visible part's extent and centred on it, so the hidden layer reads as a second layer behind and not a ball on
+    /// the one node it hangs from. Returns each sheet node's position (`None` for the rest) and sets its offset from
+    /// where `p` puts it, so it follows the visible part when a drag moves it.
+    fn sheets(
+        &mut self,
+        input: &GraphInput,
+        options: &LayoutOptions,
+        p: &[Point],
+    ) -> Vec<Option<Point>> {
+        let n = p.len();
+        let new: Vec<bool> = (0..n)
+            .map(|v| self.hidden_node[v] && self.held(v).is_none())
+            .collect();
+        // The new hidden nodes' parts, joined through edges between two of them
+        let mut part: Vec<usize> = (0..n).collect();
+        fn root(part: &mut [usize], mut v: usize) -> usize {
+            while part[v] != v {
+                part[v] = part[part[v]];
+                v = part[v];
+            }
+            v
+        }
+        let mut anchored = vec![false; n];
+        for &[a, b] in &input.edges {
+            let (a, b) = (a as usize, b as usize);
+            match (new[a], new[b]) {
+                (true, true) => {
+                    let (ra, rb) = (root(&mut part, a), root(&mut part, b));
+                    part[ra] = rb;
+                }
+                (true, false) => anchored[a] = true,
+                (false, true) => anchored[b] = true,
+                (false, false) => {}
+            }
+        }
+        let mut size = vec![0_usize; n];
+        let mut held = vec![0_usize; n];
+        for v in (0..n).filter(|&v| new[v]) {
+            let r = root(&mut part, v);
+            size[r] += 1;
+            held[r] += usize::from(anchored[v]);
+        }
+        let loose: Vec<usize> = (0..n)
+            .filter(|&v| {
+                new[v] && {
+                    let r = root(&mut part, v);
+                    2 * held[r] < size[r]
+                }
+            })
+            .collect();
+        let mut out = vec![None; n];
+        if loose.is_empty() {
+            return out;
+        }
+        let mut index = vec![u32::MAX; n];
+        for (i, &v) in loose.iter().enumerate() {
+            index[v] = u32::try_from(i).expect("node counts fit in u32");
+        }
+        let edges = input
+            .edges
+            .iter()
+            .filter(|e| index[e[0] as usize] != u32::MAX && index[e[1] as usize] != u32::MAX)
+            .map(|e| [index[e[0] as usize], index[e[1] as usize]])
+            .collect();
+        let sheet_input = GraphInput::new(
+            u32::try_from(loose.len()).expect("node counts fit in u32"),
+            edges,
+        );
+        let laid = match crate::layout(
+            &sheet_input,
+            &LayoutOptions {
+                place: Place::default(),
+                ..options.clone()
+            },
+        ) {
+            Ok(laid) => laid,
+            Err(error) => {
+                debug_assert!(false, "a sheet lays out: {error:?}");
+                return out;
+            }
+        };
+        self.sheet_work = laid.chosen.budget;
+        let extent = |points: &mut dyn Iterator<Item = Point>| {
+            let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for q in points {
+                for k in 0..2 {
+                    low[k] = low[k].min(q[k]);
+                    high[k] = high[k].max(q[k]);
+                }
+            }
+            (low, high)
+        };
+        let sheet: Vec<Point> = laid
+            .positions
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|q| [f64::from(q[0]), f64::from(q[1])])
+            .collect();
+        let (front_low, front_high) = extent(&mut self.keep.iter().map(|&v| p[v]));
+        let (back_low, back_high) = extent(&mut sheet.iter().copied());
+        // The largest scale that fits the sheet inside the visible part's extent, on each axis it spans
+        let scale = (0..2)
+            .filter(|&k| back_high[k] > back_low[k] && front_high[k].is_finite())
+            .map(|k| (front_high[k] - front_low[k]) / (back_high[k] - back_low[k]))
+            .fold(f64::INFINITY, f64::min);
+        let scale = if scale.is_finite() { scale } else { 1.0 };
+        let centre = |low: [f64; 2], high: [f64; 2], k: usize| {
+            if low[k].is_finite() {
+                f64::midpoint(low[k], high[k])
+            } else {
+                0.0
+            }
+        };
+        for (q, &v) in sheet.iter().zip(&loose) {
+            let at: Point = std::array::from_fn(|k| {
+                centre(front_low, front_high, k) + (q[k] - centre(back_low, back_high, k)) * scale
+            });
+            self.offset[v] = [at[0] - p[v][0], at[1] - p[v][1]];
+            out[v] = Some(at);
+        }
+        out
     }
 
     /// Ends the underlay: each hidden node it placed keeps its offset from its neighbours' centre.
@@ -900,10 +1042,16 @@ impl Engine for HideRun {
             self.inner.budget()
         };
         let under = self.under.as_ref().and_then(|u| u.budget());
-        let sum = [self.earlier_work, own, self.under_work, under]
-            .into_iter()
-            .flatten()
-            .reduce(BudgetUse::and);
+        let sum = [
+            self.earlier_work,
+            own,
+            self.sheet_work,
+            self.under_work,
+            under,
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(BudgetUse::and);
         sum.map(|used| BudgetUse {
             auto: self.auto,
             ..used
@@ -1883,6 +2031,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_loose_hidden_part_is_laid_out_as_its_own_sheet_behind() {
+        // A visible ring of 30; hidden: a binary tree of 31 that touches the ring at one node only (Large's Disease)
+        let mut edges: Vec<[u32; 2]> = (0..30).map(|v| [v, (v + 1) % 30]).collect();
+        edges.extend((1..31).map(|i| [30 + (i - 1) / 2, 30 + i]));
+        edges.push([0, 30]);
+        let input = GraphInput {
+            node_type: Some((0..61).map(|v| u32::from(v >= 30)).collect()),
+            ..GraphInput::new(61, edges)
+        };
+        let result = crate::layout(
+            &input,
+            &classic(Hide::Types {
+                node: Some(1),
+                edge: None,
+            }),
+        )
+        .unwrap();
+        let p = points(&result.positions);
+        let spread = |q: &[Point]| {
+            let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for r in q {
+                for k in 0..2 {
+                    low[k] = low[k].min(r[k]);
+                    high[k] = high[k].max(r[k]);
+                }
+            }
+            (
+                [
+                    f64::midpoint(low[0], high[0]),
+                    f64::midpoint(low[1], high[1]),
+                ],
+                (high[0] - low[0]).max(high[1] - low[1]),
+            )
+        };
+        let (ring, ring_size) = spread(&p[..30]);
+        let (sheet, sheet_size) = spread(&p[30..]);
+        // Centred behind the ring and spread across it, not a ball hanging off node 0
+        let off = kosmeo_core::math::hypot(sheet[0] - ring[0], sheet[1] - ring[1]);
+        assert!(
+            off < 0.25 * ring_size,
+            "the sheet's centre {off} from the ring's, ring size {ring_size}"
+        );
+        assert!(
+            sheet_size > 0.5 * ring_size && sheet_size <= ring_size * 1.0001,
+            "the sheet {sheet_size} across, the ring {ring_size}"
+        );
     }
 
     #[cfg(feature = "multilevel")]

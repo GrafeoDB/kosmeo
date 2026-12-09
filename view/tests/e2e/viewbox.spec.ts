@@ -92,3 +92,35 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page).toHaveScreenshot(`viewbox-${theme}-${info.project.name}.png`);
   });
 }
+
+// The graph arriving after the view mounted (&arrive=1): its renderer starts with the graph, and a fit before Sigma's
+// first frame for it once measured the box by a fresh Sigma's framing, drawing every node on one point. A race: each
+// animation frame here comes 150 ms late, so the layout is done and fitted before Sigma's first frame, every time
+test("a viewBox whose graph arrives after the view mounted draws every node apart and on the stage", async ({ page }) => {
+  await page.addInitScript(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => frame(() => setTimeout(() => callback(performance.now()), 150));
+  });
+  for (let i = 0; i < 3; i++) {
+    await page.goto(`/?part=graph&sample=box&legend=1&tools=1&arrive=1`);
+    await settled(page);
+    const found = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { graph, sigma } = (window as any).__gu;
+      const stage = document.querySelector(".gu-graph-stage")!.getBoundingClientRect();
+      const at = graph.mapNodes((_id: string, a: { x: number; y: number }) => sigma.graphToViewport({ x: a.x, y: a.y }));
+      return { width: stage.width, height: stage.height, at: at as { x: number; y: number }[], ratio: sigma.getCamera().getState().ratio as number };
+    });
+    expect(found.at).toHaveLength(6);
+    expect(found.ratio).toBeLessThan(2);
+    for (const p of found.at) {
+      expect(p.x).toBeGreaterThanOrEqual(0);
+      expect(p.y).toBeGreaterThanOrEqual(0);
+      expect(p.x).toBeLessThanOrEqual(found.width);
+      expect(p.y).toBeLessThanOrEqual(found.height);
+    }
+    // Apart: the nearest two of the box's nodes are far more than a node's size from each other
+    const nearest = Math.min(...found.at.flatMap((a, i) => found.at.slice(i + 1).map((b) => Math.hypot(a.x - b.x, a.y - b.y))));
+    expect(nearest).toBeGreaterThan(40);
+  }
+});

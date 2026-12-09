@@ -54,6 +54,7 @@ import { TimelinePart } from "./timeline.tsx";
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
 //   &sample=star           a lab and ten people in a star; &home=1 the home look (surface, sans captions, no arrows)
 //   &sample=box            six nodes given in a 620 by 400 viewBox, filling it to its corners (layout given)
+//   &arrive=1              the running note first, then the graph arrives: the view's renderer starts with it
 //   &layout=NAME           a kosmeo preset, circular, random or given; any other name is sent to kosmeo, which refuses it
 //   &cap=MS                the layout time limit (0: none); &natural=0 stretches a small graph to the stage;
 //                          &earlystart=0 starts kosmeo after the renderer took the graph in
@@ -196,7 +197,12 @@ type Shown = { graph: GraphData; anchorId: string | null; relayout: "auto" | "no
 
 function Main() {
   const [{ graph, anchorId, relayout }, setShown] = useState<Shown>(() => ({ graph: firstGraph(), anchorId: null, relayout: "auto" }));
-  const [running, setRunning] = useState(false);
+  const [running, setRunning] = useState(params.has("arrive"));
+  useEffect(() => {
+    if (!params.has("arrive")) return;
+    const arrive = setTimeout(() => setRunning(false), 50);
+    return () => clearTimeout(arrive);
+  }, []);
   const [view, setView] = useState<MainView>(part === "graph3d" ? "3d" : "graph");
   const [mount, setMount] = useState(0);
   const interaction = useInteraction();

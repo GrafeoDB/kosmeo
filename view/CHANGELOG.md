@@ -21,7 +21,7 @@ Patch release: captions hold up in crowded and narrow views, the legend counts w
 ### Fixed
 
 - **A `viewBox` stays clear of the legend, the tools and a drawer**: with `layout="given"` and a `viewBox`, a box they would cover is moved and shrunk, its aspect kept, into the room they leave, so the whole box still shows with nothing cropped or stretched. A box already clear of them is framed as before, and fits again when a drawer opens or folds.
-- **The graph keeps clear of the zoom buttons**: the fit and the captions keep clear of them as they do of the legend, in every layout and in a `viewBox`, so a node or caption at the stage's bottom right no longer sits under them.
+- **The graph keeps clear of the zoom buttons and Box select**: the fit and the captions keep clear of them as they do of the legend, in every layout and in a `viewBox`, so a node or caption at the stage's bottom right no longer sits under them.
 
 ## [0.3.1] - 2026-12-08
 

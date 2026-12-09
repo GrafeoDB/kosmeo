@@ -319,11 +319,39 @@ export function fitCamera(view: FitView, floats: Float[]): CameraState {
   }
   const { s, target } = fit;
   if (s <= 0) return DEFAULT_CAMERA;
+  return cameraOn(view, s, target, extent(shown, s));
+}
 
-  // At ratio 1/s a point at Sigma's fit (A) shows at s * A plus a pan; the pan centres the graph's extent on the
-  // target. With A the stage's middle: centred on its framed point P, the spot it must show at displays u, so the
-  // camera moves by P - u
-  const e = extent(shown, s);
+/**
+ * The camera for a viewBox: Sigma frames the whole box on the stage (`box`, its rect there in pixels). When that puts
+ * it under a float, the whole box, its aspect kept, shrinks into the largest room the floats leave clear, as an SVG
+ * with that viewBox in a smaller frame: nothing cropped, nothing stretched. Clear of every float, it is Sigma's frame.
+ */
+export function fitBox(view: Pick<FitView, "width" | "height" | "cover" | "viewportToFramed">, box: Rect, floats: Float[]): CameraState {
+  const w = box.right - box.left;
+  const h = box.bottom - box.top;
+  if (w <= 0 || h <= 0 || view.width <= 0 || view.height <= 0) return DEFAULT_CAMERA;
+  const clears = floats.map((f) => ({ ...f, left: f.left - GAP, top: f.top - GAP, right: f.right + GAP, bottom: f.bottom + GAP }));
+  if (!clears.some((c) => overlaps(box, c))) return DEFAULT_CAMERA;
+  const visible = Math.max(0, view.height - (view.cover ?? 0));
+  // Sigma's padding around the box, as fitCamera keeps it around the nodes
+  const pad = Math.max(0, Math.min(box.left, box.top, view.width - box.right, view.height - box.bottom, visible / 10));
+  let best = { s: 0, target: null as Rect | null };
+  for (const t of fitTargets(view.width, visible, pad, clears)) {
+    // Never larger than Sigma's frame: only the room shrinks
+    const s = Math.min(1, (t.right - t.left) / w, (t.bottom - t.top) / h);
+    if (s > best.s) best = { s, target: t };
+  }
+  if (!best.target) return DEFAULT_CAMERA;
+  const { s, target } = best;
+  return cameraOn(view, s, target, { left: s * box.left, top: s * box.top, right: s * box.right, bottom: s * box.bottom });
+}
+
+/** The camera at ratio 1/s that centres `e` (an extent at Sigma's fit, scaled by s) on `target`. */
+function cameraOn(view: Pick<FitView, "width" | "height" | "viewportToFramed">, s: number, target: Rect, e: Rect): CameraState {
+  // At ratio 1/s a point at Sigma's fit (A) shows at s * A plus a pan; the pan centres the extent on the target. With
+  // A the stage's middle: centred on its framed point P, the spot it must show at displays u, so the camera moves by
+  // P - u
   const a = { x: view.width / 2, y: view.height / 2 };
   const aim = {
     x: s * a.x + (target.left + target.right) / 2 - (e.left + e.right) / 2,

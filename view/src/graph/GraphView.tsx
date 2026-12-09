@@ -32,7 +32,7 @@ import { useTheme } from "../theme/ThemeProvider.js";
 import { DARK } from "../theme/palette.js";
 import type { Palette } from "../theme/types.js";
 import { useViewCover } from "../page/host.js";
-import { fitCamera, fitFrame, panTo, revealTarget, type FitView, type Float, type Rect } from "./fit.js";
+import { DEFAULT_CAMERA, fitBox, fitCamera, fitFrame, panTo, revealTarget, type FitView, type Float, type Rect } from "./fit.js";
 import { PLACED_LABELS_MAX, STAGE_PADDING, textMeasure } from "./labels.js";
 import { picksEdges, wireGestures, type GestureView } from "./gestures.js";
 import { matchesHighlight, nearestInDirection, type Direction, type GraphTarget } from "./interaction.js";
@@ -1550,9 +1550,17 @@ function GraphCanvas({
     const sigma = rendererRef.current?.sigma;
     const stage = stageRef.current;
     if (!sigma || !stage) return null;
-    // Given positions in a box: fit frames the box, as at the start
-    if (layoutName === "given" && givenBox) return { x: 0.5, y: 0.5, ratio: 1, angle: 0 };
     const rect = stage.getBoundingClientRect();
+    // Given positions in a box: the whole box, as Sigma frames it, moved and shrunk clear of the floats if they cover it
+    if (layoutName === "given" && givenBox) {
+      const bounds = viewBoxBounds(givenBox);
+      const corner = (x: number, y: number) => sigma.graphToViewport({ x, y }, { cameraState: DEFAULT_CAMERA });
+      const a = corner(bounds.x[0], bounds.y[1]);
+      const b = corner(bounds.x[1], bounds.y[0]);
+      const box = { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y) };
+      const view = { width: rect.width, height: rect.height, cover: coverRef.current };
+      return fitBox({ ...view, viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }) }, box, floats());
+    }
     const renderer = rendererRef.current!;
     // A graph swapped in and not drawn yet has graph coordinates for display data, and a fit read from them (a
     // one-node result has no layout to wait for) aims where the graph is not
@@ -1651,7 +1659,13 @@ function GraphCanvas({
     if (!sigma || !stage) return;
     if (restored.current === plan) {
       fitOf.current = plan;
-      return syncObstacles();
+      syncObstacles();
+      // A viewBox framed at the start keeps clear of the floats too; a camera the user or an expansion moved stays
+      const box = layoutName === "given" && givenBox && stage.clientWidth > 0 && stage.clientHeight > 0;
+      if (!box || !sameCamera(sigma.getCamera().getState(), DEFAULT_CAMERA)) return;
+      const state = fitted();
+      if (state && !sameCamera(state, DEFAULT_CAMERA)) aimFit(state, false);
+      return;
     }
     if (stage.clientWidth === 0 || stage.clientHeight === 0) {
       pendingFit.current = true;
@@ -1664,7 +1678,7 @@ function GraphCanvas({
     if (!state) return;
     const ease = plan.iterations === null && !plan.hold && !prefersReducedMotion();
     aimFit(state, ease);
-  }, [layout, fitted, plan, syncObstacles, aimFit]);
+  }, [layout, fitted, plan, syncObstacles, aimFit, layoutName, givenBox]);
 
   useLayoutEffect(() => {
     shownAgain.current = () => {

@@ -55,6 +55,8 @@ vi.mock("../../src/graph/renderer.js", () => ({
       getNodeState: () => ({}),
       framedGraphToViewport: (p: { x: number; y: number }) => p,
       viewportToFramedGraph: (p: { x: number; y: number }) => p,
+      // A 620 by 400 viewBox as Sigma frames it on an 800 by 600 stage: 90 to 710 across, 100 to 500 down
+      graphToViewport: (p: { x: number; y: number }) => ({ x: p.x + 90, y: 100 - p.y }),
     };
     // Each swap records the x positions the graph had when the renderer took it in
     const swap = (graph?: MultiDirectedGraph) =>
@@ -694,6 +696,29 @@ describe("GraphView given positions", () => {
       // The camera stays on the box, not fitted to the nodes
       await new Promise((r) => setTimeout(r, 20));
       expect(renderers[0].moves).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("with a viewBox the legend covers, the camera moves the whole box clear of it", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    // The legend at the stage's bottom left, over the box's corner
+    const legend = { left: 12, top: 440, right: 172, bottom: 588 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      // The stage fills the view; every other float is empty
+      const none = { left: 0, top: 0, right: 0, bottom: 0 };
+      const r = this.classList.contains("gu-legend") ? legend : this.classList.contains("gu-graph-stage") ? { left: 0, top: 0, right: 800, bottom: 600 } : none;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    try {
+      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 } }));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      expect(renderers[0].custom).toEqual({ x: [0, 620], y: [-400, 0] });
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
     } finally {
       vi.restoreAllMocks();
     }

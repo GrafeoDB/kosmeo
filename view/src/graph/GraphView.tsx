@@ -32,7 +32,7 @@ import { useTheme } from "../theme/ThemeProvider.js";
 import { DARK } from "../theme/palette.js";
 import type { Palette } from "../theme/types.js";
 import { useViewCover } from "../page/host.js";
-import { fitCamera, fitFrame, panTo, revealTarget, type FitView, type Float, type Rect } from "./fit.js";
+import { DEFAULT_CAMERA, fitBox, fitCamera, fitFrame, panTo, revealTarget, type FitView, type Float, type Rect } from "./fit.js";
 import { PLACED_LABELS_MAX, STAGE_PADDING, textMeasure } from "./labels.js";
 import { picksEdges, wireGestures, type GestureView } from "./gestures.js";
 import { matchesHighlight, nearestInDirection, type Direction, type GraphTarget } from "./interaction.js";
@@ -926,7 +926,7 @@ function GraphCanvas({
   // The result's categories get their slots before the first paint, so nodes never flash in Other
   useLayoutEffect(() => assignFrom(result), [result, assignFrom]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- version marks a new assignment in the registry, categoryOf new categories on the graph
-  const entries = useMemo(() => legendEntries(graph, registry, styles), [graph, registry, styles, version, categoryOf]);
+  const entries = useMemo(() => legendEntries(graph, registry, styles, out?.nodes), [graph, registry, styles, version, categoryOf, out]);
 
   // The 2.5D layers: written into the graph, the derived relationships painted, the raised nodes drawn again
   useLayoutEffect(() => {
@@ -1021,18 +1021,23 @@ function GraphCanvas({
   // What a drawer covers at the stage's bottom: read by the fit and the captions, which keep clear of it
   const shellCover = useViewCover();
   /**
-   * The floats captions and the fit keep clear of: the legend, the app's tools, the note under them and the view switch
-   * the app lays over the stage (beside the view, as the cursor's reveal finds it).
+   * The floats captions and the fit keep clear of: the legend, the app's tools, the zoom buttons and Box select above
+   * them, the note under the tools and the view switch the app lays over the stage (beside the view, as the cursor's
+   * reveal finds it).
    */
   const floats = useCallback((): Float[] => {
     const legend = floatBox(".gu-legend");
     const tools = floatBox(".gu-graph-tools");
+    const zoom = floatBox(".gu-zoom");
+    const boxToggle = floatBox(".gu-box-toggle");
     const note = floatBox(".gu-graph-note");
     const ask = floatBox(".gu-graph-path-ask");
     const views = floatBox(".gu-view-switch", rootRef.current?.parentElement ?? null);
     return [
       ...(legend ? [{ ...legend, edge: "bottom" as const, side: "left" as const }] : []),
       ...(tools ? [{ ...tools, edge: "top" as const, side: "right" as const }] : []),
+      ...(zoom ? [{ ...zoom, edge: "bottom" as const, side: "right" as const }] : []),
+      ...(boxToggle ? [{ ...boxToggle, edge: "bottom" as const, side: "right" as const }] : []),
       ...(views ? [{ ...views, edge: "top" as const, side: "left" as const }] : []),
       // Centred: the fit's cut below it is what keeps the graph clear; the side only names the cut beside it
       ...(note ? [{ ...note, edge: "top" as const, side: "right" as const }] : []),
@@ -1550,9 +1555,17 @@ function GraphCanvas({
     const sigma = rendererRef.current?.sigma;
     const stage = stageRef.current;
     if (!sigma || !stage) return null;
-    // Given positions in a box: fit frames the box, as at the start
-    if (layoutName === "given" && givenBox) return { x: 0.5, y: 0.5, ratio: 1, angle: 0 };
     const rect = stage.getBoundingClientRect();
+    // Given positions in a box: the whole box, as Sigma frames it, moved and shrunk clear of the floats if they cover it
+    if (layoutName === "given" && givenBox) {
+      const bounds = viewBoxBounds(givenBox);
+      const corner = (x: number, y: number) => sigma.graphToViewport({ x, y }, { cameraState: DEFAULT_CAMERA });
+      const a = corner(bounds.x[0], bounds.y[1]);
+      const b = corner(bounds.x[1], bounds.y[0]);
+      const box = { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y) };
+      const view = { width: rect.width, height: rect.height, cover: coverRef.current };
+      return fitBox({ ...view, viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }) }, box, floats());
+    }
     const renderer = rendererRef.current!;
     // A graph swapped in and not drawn yet has graph coordinates for display data, and a fit read from them (a
     // one-node result has no layout to wait for) aims where the graph is not
@@ -1651,7 +1664,19 @@ function GraphCanvas({
     if (!sigma || !stage) return;
     if (restored.current === plan) {
       fitOf.current = plan;
-      return syncObstacles();
+      syncObstacles();
+      // A viewBox framed at the start keeps clear of the floats too; a camera the user or an expansion moved stays
+      if (layoutName !== "given" || !givenBox || !sameCamera(sigma.getCamera().getState(), DEFAULT_CAMERA)) return;
+      if (stage.clientWidth === 0 || stage.clientHeight === 0) {
+        pendingFit.current = true;
+        return;
+      }
+      const state = fitted();
+      if (!state) return;
+      // Sigma's own frame is not moved to, only recorded: a drawer that opens or folds later fits from it
+      if (sameCamera(state, DEFAULT_CAMERA)) fitAim.current = { graph, state, easing: false };
+      else aimFit(state, false);
+      return;
     }
     if (stage.clientWidth === 0 || stage.clientHeight === 0) {
       pendingFit.current = true;
@@ -1664,7 +1689,7 @@ function GraphCanvas({
     if (!state) return;
     const ease = plan.iterations === null && !plan.hold && !prefersReducedMotion();
     aimFit(state, ease);
-  }, [layout, fitted, plan, syncObstacles, aimFit]);
+  }, [layout, fitted, plan, syncObstacles, aimFit, layoutName, givenBox, graph]);
 
   useLayoutEffect(() => {
     shownAgain.current = () => {

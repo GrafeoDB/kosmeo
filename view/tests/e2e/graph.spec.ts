@@ -90,7 +90,14 @@ test("labels never cross a node or another label", async ({ page }, info) => {
       nodes.push({ id, box: [p.x - r, p.y - r, p.x + r, p.y + r] });
       if (d.labelVisibility !== "visible") return;
       const w = ctx.measureText(attrs.label).width;
-      const x0 = d.labelPosition === "left" ? p.x - r - 6 - w : p.x + r + 6;
+      // Beside the node at mid-height, or above or below it, centred
+      const side = d.labelPosition;
+      if (side === "above" || side === "below") {
+        const y0 = side === "above" ? p.y - r - 6 - 12 : p.y + r + 6;
+        labels.push({ id: attrs.label, box: [p.x - w / 2, y0, p.x + w / 2, y0 + 12] });
+        return;
+      }
+      const x0 = side === "left" ? p.x - r - 6 - w : p.x + r + 6;
       labels.push({ id: attrs.label, box: [x0, p.y - 6, x0 + w, p.y + 6] });
     });
     const problems: string[] = [];

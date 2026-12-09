@@ -28,6 +28,17 @@ for (const theme of ["dark", "light"] as const) {
   }
 }
 
+test("the legend counts what the range shows of each type it cuts into", async ({ page }) => {
+  await open(page, "&from=2017&to=2021");
+  // A phone starts with the legend folded
+  const fold = page.getByRole("button", { name: "Legend" });
+  if ((await fold.count()) > 0 && (await fold.getAttribute("aria-expanded")) === "false") await fold.click();
+  const row = (name: string) => page.locator(".gu-legend li", { has: page.locator(".gu-legend-name", { hasText: name }) }).locator(".gu-legend-count");
+  // The papers are dated, 6 of the 14 in the range; the people are undated, all shown
+  await expect(row("Paper")).toHaveText("6 of 14");
+  await expect(row("Person")).toHaveText("17");
+});
+
 test("the range fades what it leaves out, or hides it; undated nodes stay", async ({ page }) => {
   await open(page, "&from=2017&to=2021");
   // w09 was published in 2015, w01 in 2018; p01 is a person, undated

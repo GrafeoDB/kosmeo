@@ -4,6 +4,11 @@ type Side = Exclude<LabelSide, "none">;
 
 /** Up to this many nodes, labels are placed without overlaps; above it Sigma's label grid picks them. */
 export const PLACED_LABELS_MAX = 1000;
+/**
+ * Up to this many nodes, captions also go above and below and keep off the edges; past it, right or left as before.
+ * Measured on 1440x856: 0.2 to 0.3 ms per placement at 48 nodes, 0.5 to 0.8 at 300, but 1.0 to 2.2 at 1,000.
+ */
+export const EDGE_AWARE_MAX = 300;
 /** The gap between a node's edge and its label. */
 export const LABEL_MARGIN = 6;
 /** The label box height around the text, and the clear space kept around each label. */
@@ -44,6 +49,12 @@ export function byLabelPriority(a: LabelItem & { degree: number }, b: LabelItem 
   return b.r - a.r || b.degree - a.degree || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+/** The label order with these nodes first (a lit path, or an app's match), each part in the default order. */
+export function litFirst(lit: ReadonlySet<string> | null | undefined) {
+  return (a: LabelItem & { degree: number }, b: LabelItem & { degree: number }): number =>
+    (lit ? Number(lit.has(b.id)) - Number(lit.has(a.id)) : 0) || byLabelPriority(a, b);
+}
+
 /** A node on screen: its centre and radius, and the width of its label text, all in viewport pixels. */
 export interface LabelItem {
   id: string;
@@ -51,8 +62,10 @@ export interface LabelItem {
   y: number;
   r: number;
   width: number;
-  /** The sides to try, in order: right then left when not given. */
+  /** The sides to try, in order: when not given, right, left, above, then below (right then left past EDGE_AWARE_MAX). */
   sides?: readonly Side[];
+  /** Keeps its caption where only node discs are in the way (a lit path's nodes): never where another caption is. */
+  keep?: boolean;
 }
 
 export interface LabelFrame {
@@ -70,6 +83,12 @@ export interface LabelFrame {
    * pixels. A label that would takes the node's other side, or none.
    */
   obstacles?: [number, number, number, number][];
+  /**
+   * The edges as straight segments, [x1, y1, x2, y2] in viewport pixels: a soft block. A caption takes a side no edge
+   * crosses when it has one, else the side it would take without them; it is never hidden for an edge. Looked at
+   * only up to EDGE_AWARE_MAX items.
+   */
+  edges?: [number, number, number, number][];
 }
 
 type Box = [number, number, number, number];
@@ -111,7 +130,86 @@ class Grid {
   }
 }
 
-const SIDES: readonly Side[] = ["right", "left"];
+/** Segments filed by every grid cell they pass through, so a box tests only the segments near it. */
+class Segments {
+  private cells = new Map<number, number[]>();
+  private readonly segments: readonly (readonly [number, number, number, number])[];
+
+  constructor(segments: readonly (readonly [number, number, number, number])[]) {
+    this.segments = segments;
+    segments.forEach(([x0, y0, x1, y1], i) => {
+      // The cells along the line, in order (Amanatides and Woo's walk)
+      let cx = Math.floor(x0 / CELL);
+      let cy = Math.floor(y0 / CELL);
+      const ex = Math.floor(x1 / CELL);
+      const ey = Math.floor(y1 / CELL);
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const sx = Math.sign(dx);
+      const sy = Math.sign(dy);
+      const stepX = dx !== 0 ? CELL / Math.abs(dx) : Infinity;
+      const stepY = dy !== 0 ? CELL / Math.abs(dy) : Infinity;
+      let nextX = dx !== 0 ? ((sx > 0 ? cx + 1 : cx) * CELL - x0) / dx : Infinity;
+      let nextY = dy !== 0 ? ((sy > 0 ? cy + 1 : cy) * CELL - y0) / dy : Infinity;
+      for (let guard = 0; ; guard++) {
+        const key = cy * 100003 + cx;
+        const cell = this.cells.get(key);
+        if (cell) cell.push(i);
+        else this.cells.set(key, [i]);
+        if ((cx === ex && cy === ey) || guard > 4096) break;
+        if (nextX < nextY) {
+          cx += sx;
+          nextX += stepX;
+        } else {
+          cy += sy;
+          nextY += stepY;
+        }
+      }
+    });
+  }
+
+  /** True when a segment passes through the box (Liang and Barsky's clip). */
+  crosses(box: Box): boolean {
+    if (this.segments.length === 0) return false;
+    const seen = new Set<number>();
+    for (let r = Math.floor(box[1] / CELL); r <= Math.floor(box[3] / CELL); r++) {
+      for (let c = Math.floor(box[0] / CELL); c <= Math.floor(box[2] / CELL); c++) {
+        for (const i of this.cells.get(r * 100003 + c) ?? []) {
+          if (seen.has(i)) continue;
+          seen.add(i);
+          if (clips(this.segments[i], box)) return true;
+        }
+      }
+    }
+    return false;
+  }
+}
+
+function clips([x0, y0, x1, y1]: readonly [number, number, number, number], [left, top, right, bottom]: Box): boolean {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  let t0 = 0;
+  let t1 = 1;
+  for (const [p, q] of [
+    [-dx, x0 - left],
+    [dx, right - x0],
+    [-dy, y0 - top],
+    [dy, bottom - y0],
+  ]) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t);
+      else t1 = Math.min(t1, t);
+      if (t0 > t1) return false;
+    }
+  }
+  return true;
+}
+
+const SIDES: readonly Side[] = ["right", "left", "above", "below"];
+const BESIDE: readonly Side[] = ["right", "left"];
 
 /** A label's box on one side of its node, as Sigma draws it: beside it at mid-height, or above or below it, centred. */
 export function labelBox(n: LabelItem, side: Side, textHeight: number, margin: number): Box {
@@ -130,24 +228,41 @@ export function labelBox(n: LabelItem, side: Side, textHeight: number, margin: n
  */
 export function placeLabels(items: LabelItem[], frame: LabelFrame): Map<string, LabelSide> {
   const { width, height, textHeight, margin, gap, obstacles = [] } = frame;
+  const small = items.length <= EDGE_AWARE_MAX;
+  const edges = small ? (frame.edges ?? []) : [];
+  const sidesOf = (n: LabelItem) => n.sides ?? (small ? SIDES : BESIDE);
   const nodes = new Grid();
   for (const n of items) nodes.add([n.x - n.r - gap, n.y - n.r - gap, n.x + n.r + gap, n.y + n.r + gap], n.id);
-  // An obstacle has no node of its own, so no label is ever allowed to cover it
-  for (const box of obstacles) nodes.add(box, "");
+  // An obstacle has no node of its own, and blocks as a caption does: no label, kept or not, ever covers it
   const labels = new Grid();
+  for (const box of obstacles) labels.add(box, "");
+  const lines = new Segments(edges);
   const sides = new Map<string, LabelSide>();
 
   for (const n of items) {
     let side: LabelSide = "none";
-    for (const name of n.sides ?? SIDES) {
+    // A kept caption's first side on the stage that no other caption covers, for when node discs cover them all
+    let kept: Side | null = null;
+    // The first side with room that an edge crosses, for when edges cross every side with room
+    let crossed: Side | null = null;
+    for (const name of sidesOf(n)) {
       const box = labelBox(n, name, textHeight, margin);
       if (box[0] < LABEL_EDGE || box[1] < 0 || box[2] > width - LABEL_EDGE || box[3] > height) continue;
       const padded: Box = [box[0] - gap, box[1] - gap, box[2] + gap, box[3] + gap];
-      if (nodes.blocked(padded, n.id) || labels.blocked(padded, n.id)) continue;
-      labels.add(box, n.id);
+      if (labels.blocked(padded, n.id)) continue;
+      if (nodes.blocked(padded, n.id)) {
+        if (n.keep && kept === null) kept = name;
+        continue;
+      }
+      if (lines.crosses(box)) {
+        crossed ??= name;
+        continue;
+      }
       side = name;
       break;
     }
+    if (side === "none") side = crossed ?? kept ?? "none";
+    if (side !== "none") labels.add(labelBox(n, side, textHeight, margin), n.id);
     sides.set(n.id, side);
   }
   return sides;

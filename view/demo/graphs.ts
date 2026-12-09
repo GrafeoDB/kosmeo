@@ -98,3 +98,22 @@ export function starGraph(): GraphData {
 export function oneGraph(): GraphData {
   return { nodes: [{ id: "one", labels: ["Lab"], properties: { name: "Meridian Lab" } }], edges: [] };
 }
+
+/**
+ * Nodes placed in a 620 by 400 viewBox (y down, as in SVG), filling it to its corners as a drawing does, captions
+ * included: "Anton Weber" at the bottom left, under where the legend sits, and "Bea Lund" at the top right, her
+ * caption ending at the box's edge, under the app's tools, and "Dev Rao" at the bottom right, under the zoom buttons.
+ */
+export function boxGraph(): GraphData {
+  const at: [id: string, name: string, label: string, x: number, y: number][] = [
+    ["anton", "Anton Weber", "Person", 12, 388],
+    ["bea", "Bea Lund", "Person", 550, 12],
+    ["cora", "Cora Nash", "Person", 12, 12],
+    ["dev", "Dev Rao", "Person", 556, 388],
+    ["lab", "Northside Lab", "Lab", 310, 200],
+    ["mid", "Graph Club", "Lab", 160, 290],
+  ];
+  const nodes = at.map(([id, name, label, x, y]) => ({ id, labels: [label], properties: { name }, position: { x, y } }));
+  const edges = ["anton", "bea", "cora", "dev", "mid"].map((id) => ({ id: `${id}-lab`, type: "MEMBER_OF", source: id, target: "lab", properties: {} }));
+  return { nodes, edges };
+}

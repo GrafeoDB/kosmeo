@@ -34,7 +34,7 @@ import {
 import { useAssignFrom } from "../src/colour/CategoryProvider.tsx";
 import { engineStart, lastEngineTiming, type EngineTiming } from "../src/graph/layout.ts";
 import { researchGraph } from "../tests/fixtures/research.ts";
-import { communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
+import { boxGraph, communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
 import "./demo.css";
 import { PathPart } from "./path.tsx";
 import { TimelinePart } from "./timeline.tsx";
@@ -53,6 +53,7 @@ import { TimelinePart } from "./timeline.tsx";
 //   &preset=<name>         one of the kit's presets on the ThemeProvider (default kosmeo)
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
 //   &sample=star           a lab and ten people in a star; &home=1 the home look (surface, sans captions, no arrows)
+//   &sample=box            six nodes given in a 620 by 400 viewBox, filling it to its corners (layout given)
 //   &layout=NAME           a kosmeo preset, circular, random or given; any other name is sent to kosmeo, which refuses it
 //   &cap=MS                the layout time limit (0: none); &natural=0 stretches a small graph to the stage;
 //                          &earlystart=0 starts kosmeo after the renderer took the graph in
@@ -60,8 +61,9 @@ import { TimelinePart } from "./timeline.tsx";
 //                          &highlight=TEXT, &hide=Label (comma-separated, null for Other) and &connect=<node id>
 //   &legend=1              the legend's hide toggles and fold, held here; &hide= and &folded=1 their first state
 //   &tools=1, &note=TEXT   the app's tools float (Find and Layout) and its note float
-//   &cover=N               N pixels at the bottom of the stage covered, as by a drawer
+//   &cover=N               N pixels at the bottom of the stage covered, as by a drawer; window.__gu.cover(n) changes it
 //   &layers=Type|auto      the 2.5D view: that node type (or kosmeo's pick) on the lower layer
+//   &flat=1                the view in a container with no height, as an app that gives it none
 // window.__gu.rerun() shows a fresh copy of the graph, run() does so after a running note, show("one" | "star" |
 // "research") swaps that graph in, expand(id, n) adds n new neighbours around a node, edit(id) adds one without a layout
 
@@ -81,6 +83,8 @@ declare global {
       firstPositions?: [string, Point3][];
       remount?(): void;
       workers?: { created: number; live: number };
+      /** Covers n pixels at the bottom of the stage, as a drawer that opens (n > 0) or folds (0). */
+      cover?(n: number): void;
       /** Where the last kosmeo run's time went, and on which backend. */
       engineTiming?(): EngineTiming | null;
     };
@@ -91,13 +95,15 @@ type Answer = "one" | "star" | "research";
 
 const params = new URLSearchParams(location.search);
 const part = params.get("part") ?? "graph";
+const flat = params.get("flat") === "1";
 const theme = params.get("theme") === "light" ? "light" : "dark";
 const preset = (Object.keys(PRESETS) as (keyof typeof PRESETS)[]).find((name) => name === params.get("preset")) ?? "kosmeo";
 const cover = Number(params.get("cover")) || 0;
 const nodes = Number(params.get("nodes") ?? 0);
 const edges = Number(params.get("edges") ?? 0);
 const capMs = params.has("cap") ? Number(params.get("cap")) : undefined;
-const layout = (params.get("layout") ?? undefined) as LayoutName | undefined;
+const boxed = params.get("sample") === "box";
+const layout = (params.get("layout") ?? (boxed ? "given" : undefined)) as LayoutName | undefined;
 const hidden = params
   .get("hide")
   ?.split(",")
@@ -121,7 +127,9 @@ const firstGraph = (): GraphData =>
       : largeGraph(nodes, edges)
     : params.get("sample") === "star"
       ? starGraph()
-      : researchGraph();
+      : boxed
+        ? boxGraph()
+        : researchGraph();
 
 /** ?tools=1 and ?note=: the app's tools float and note. */
 const floats: { tools?: ReactNode; note?: ReactNode } = {
@@ -238,6 +246,7 @@ function Main() {
     ...legend,
     ...floats,
     ...(params.has("home") ? { stage: "surface" as const, labelFont: "sans" as const, arrows: false } : {}),
+    ...(boxed ? { viewBox: { width: 620, height: 400 } } : {}),
     onReady: (api) => {
       window.__gu = {
         ...window.__gu,
@@ -266,6 +275,8 @@ function Main() {
     params.set("dimension", d);
     history.replaceState(null, "", `?${params}`);
   };
+  // &flat=1: every view, the dimension switch too, in a container with no height
+  const frame = (node: ReactNode) => (flat ? <div className="demo-flat">{node}</div> : node);
   const hide = params.has("layers") ? (params.get("layers") === "auto" ? ("auto" as const) : { node: params.get("layers")! }) : undefined;
 
   return (
@@ -275,19 +286,21 @@ function Main() {
           {graph.nodes.length} nodes, {graph.edges.length} relationships
         </p>
       ) : view === "3d" ? (
-        <GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />
+        frame(<GraphView3D key={mount} nodes={graph.nodes} edges={graph.edges} positions={given} {...shared3d} />)
       ) : dimension ? (
-        <GraphStage
-          nodes={graph.nodes}
-          edges={graph.edges}
-          dimension={dimension}
-          onDimensionChange={pickDimension}
-          layout={layout}
-          view={shared}
-          view3d={shared3d}
-        />
+        frame(
+          <GraphStage
+            nodes={graph.nodes}
+            edges={graph.edges}
+            dimension={dimension}
+            onDimensionChange={pickDimension}
+            layout={layout}
+            view={shared}
+            view3d={shared3d}
+          />,
+        )
       ) : (
-        <GraphView nodes={graph.nodes} edges={graph.edges} layout={layout} hide={hide} {...shared} />
+        frame(<GraphView nodes={graph.nodes} edges={graph.edges} layout={layout} hide={hide} {...shared} />)
       )}
       {/* 3D is a view of its own on ?part=graph3d only: on ?part=graph the dimension switch (&dimension=) offers it */}
       <ViewSwitch value={view} onChange={setView} views={part === "graph3d" ? ["graph", "3d", "table"] : ["graph", "table"]} />
@@ -404,12 +417,18 @@ function Demo() {
   );
 }
 
+function Covered({ children }: { children: ReactNode }) {
+  const [covered, setCovered] = useState(cover);
+  useEffect(() => void (window.__gu = { ...window.__gu, cover: setCovered }), []);
+  return <ViewCoverContext.Provider value={covered}>{children}</ViewCoverContext.Provider>;
+}
+
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider defaultTheme={theme} preset={preset}>
     <CategoryProvider>
-      <ViewCoverContext.Provider value={cover}>
+      <Covered>
         <Demo />
-      </ViewCoverContext.Provider>
+      </Covered>
     </CategoryProvider>
   </ThemeProvider>,
 );

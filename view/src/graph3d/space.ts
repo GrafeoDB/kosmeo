@@ -1,6 +1,8 @@
 // The 3D view's units: points, the link length kosmeo lays out at, the spheres' radius and the camera's fit distance.
 // Pure math (no three.js, no DOM), so the tests run it in Node.
 
+import { LABEL_EDGE } from "../graph/labels.js";
+
 /** A point in layout units. */
 export type Point3 = [number, number, number];
 
@@ -40,4 +42,68 @@ export function fitDistance(points: Iterable<Vec3>, center: Vec3, fovDeg: number
   const halfV = (fovDeg * Math.PI) / 360;
   const half = aspect < 1 ? Math.atan(Math.tan(halfV) * aspect) : halfV;
   return (radius / Math.sin(half)) * 1.08;
+}
+
+/** A node as the camera sees it: its centre and radius in canvas pixels, and its caption's size (one line unless given). */
+export interface CaptionPoint {
+  i: number;
+  x: number;
+  y: number;
+  r: number;
+  width: number;
+  height?: number;
+}
+
+/** A caption's height, and the gap between a node's right side and its caption, in pixels. */
+const CAPTION_HEIGHT = 14;
+const CAPTION_GAP = 4;
+
+/**
+ * Where captions go on a `width` by `height` stage, given the nodes in view nearest first: right of their node, a
+ * caption that would cross a nearer caption or a nearer node, or leave the stage, left out, so the near side of the cloud
+ * reads cleanly. The `selected` node's caption is placed first and always drawn: right of its node, else left, else
+ * below it (above at the stage's foot), clear of its node and inside the stage.
+ */
+export function captionPlaces(
+  points: readonly CaptionPoint[],
+  width: number,
+  height: number,
+  selected: number | null,
+): { i: number; left: number; y: number }[] {
+  const boxOf = (p: CaptionPoint) => {
+    const half = (p.height ?? CAPTION_HEIGHT) / 2;
+    return [p.x + p.r + CAPTION_GAP, p.y - half, p.x + p.r + CAPTION_GAP + p.width, p.y + half];
+  };
+  const taken: number[][] = [];
+  const placed: { i: number; left: number; y: number }[] = [];
+  const chosen = points.find((p) => p.i === selected);
+  if (chosen) {
+    // Right of its node, else left, else below it (above when the stage ends first), centred and held inside the stage
+    const { x, y, r, width: w } = chosen;
+    const tall = chosen.height ?? CAPTION_HEIGHT;
+    let left = x + r + CAPTION_GAP;
+    let middle = y;
+    if (left + w > width - LABEL_EDGE) left = x - r - CAPTION_GAP - w;
+    // Neither side fits, or the node lies past the stage's right edge so its left side does not either
+    if (left < LABEL_EDGE || left + w > width - LABEL_EDGE) {
+      left = Math.max(LABEL_EDGE, Math.min(x - w / 2, width - LABEL_EDGE - w));
+      const below = y + r + CAPTION_GAP;
+      middle = below + tall <= height ? below + tall / 2 : y - r - CAPTION_GAP - tall / 2;
+    }
+    // The label layer clips: a node at the stage's top or foot keeps its caption inside
+    middle = Math.min(Math.max(middle, tall / 2), height - tall / 2);
+    taken.push([left, middle - tall / 2, left + w, middle + tall / 2]);
+    placed.push({ i: chosen.i, left, y: middle });
+  }
+  points.forEach((p, k) => {
+    if (p === chosen) return;
+    const box = boxOf(p);
+    if (box[0] < LABEL_EDGE || box[2] > width - LABEL_EDGE || box[1] < 0 || box[3] > height) return;
+    const crosses = (b: number[]) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3];
+    if (taken.some(crosses)) return;
+    if (points.slice(0, k).some((q) => crosses([q.x - q.r, q.y - q.r, q.x + q.r, q.y + q.r]))) return;
+    taken.push(box);
+    placed.push({ i: p.i, left: box[0], y: p.y });
+  });
+  return placed;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CAMERA, fitCamera, panTo, type FitView, type Float, type Rect, revealTarget } from "../../src/graph/fit.js";
+import { DEFAULT_CAMERA, fitBox, fitCamera, panTo, type FitView, type Float, type Rect, revealTarget } from "../../src/graph/fit.js";
 
 /** A stage whose framed graph [0, 1] maps linearly onto it, like Sigma's at ratio 1 (y points down on screen). */
 function stage(width: number, height: number, nodes: [number, number][], size = 6): FitView {
@@ -423,5 +423,59 @@ describe("revealTarget", () => {
     expect(revealTarget({ x: 400, y: 6 }, 5, 800, 600, [], 24)).toBeNull();
     expect(revealTarget({ x: 794, y: 300 }, 5, 800, 600, [], 24)).toBeNull();
     expect(revealTarget({ x: 400, y: 4 }, 5, 800, 600, [], 24)).toEqual({ x: 400, y: 29 });
+  });
+});
+
+describe("fitBox", () => {
+  // A 620 by 400 viewBox at Sigma's fit on an 1100 by 620 stage: the height limits it, 30px of padding on top and foot
+  const BOX: Rect = { left: 116, top: 30, right: 984, bottom: 590 };
+  const LEGEND: Rect = { left: 12, top: 500, right: 172, bottom: 608 };
+  const TOOLS: Rect = { left: 940, top: 12, right: 1088, bottom: 48 };
+  /** The box's rect on screen under a camera. */
+  const shown = (view: FitView, camera: typeof DEFAULT_CAMERA): Rect => {
+    const at = (x: number, y: number) => view.framedToViewport(view.viewportToFramed({ x, y }, DEFAULT_CAMERA), camera);
+    const a = at(BOX.left, BOX.top);
+    const b = at(BOX.right, BOX.bottom);
+    return { left: a.x, top: a.y, right: b.x, bottom: b.y };
+  };
+
+  it("frames the box as before with no floats, or with floats clear of it", () => {
+    const view = stage(1100, 620, []);
+    expect(fitBox(view, BOX, [])).toEqual(DEFAULT_CAMERA);
+    expect(fitBox(view, { ...BOX, left: 200 }, [legendAt(LEGEND)])).toEqual(DEFAULT_CAMERA);
+  });
+
+  for (const [name, floats] of [
+    ["the legend", [legendAt(LEGEND)]],
+    ["the legend and the tools", [legendAt(LEGEND), toolsAt(TOOLS)]],
+  ] as const) {
+    it(`shrinks the whole box, its aspect kept, clear of ${name} and inside the stage`, () => {
+      const view = stage(1100, 620, []);
+      const camera = fitBox(view, BOX, [...floats]);
+      const b = shown(view, camera);
+      // Moved, and never zoomed in past Sigma's frame: beside the legend alone it fits at full size
+      expect(camera).not.toEqual(DEFAULT_CAMERA);
+      expect(camera.ratio).toBeGreaterThanOrEqual(1);
+      for (const f of floats) expect(clearOf(b, f)).toBe(true);
+      expect((b.right - b.left) / (b.bottom - b.top)).toBeCloseTo((BOX.right - BOX.left) / (BOX.bottom - BOX.top), 6);
+      expect(b.left).toBeGreaterThanOrEqual(0);
+      expect(b.top).toBeGreaterThanOrEqual(0);
+      expect(b.right).toBeLessThanOrEqual(1100);
+      expect(b.bottom).toBeLessThanOrEqual(620);
+    });
+  }
+
+  it("shrinks the whole box above a drawer that covers its foot, with no float over it", () => {
+    const view = { ...stage(1100, 620, []), cover: 200 };
+    const camera = fitBox(view, BOX, []);
+    const b = shown(view, camera);
+    expect(camera.ratio).toBeGreaterThan(1);
+    expect(b.bottom).toBeLessThanOrEqual(420);
+    expect(b.top).toBeGreaterThanOrEqual(0);
+    expect((b.right - b.left) / (b.bottom - b.top)).toBeCloseTo((BOX.right - BOX.left) / (BOX.bottom - BOX.top), 6);
+  });
+
+  it("frames the box as before above a drawer clear of it", () => {
+    expect(fitBox({ ...stage(1100, 620, []), cover: 20 }, BOX, [])).toEqual(DEFAULT_CAMERA);
   });
 });

@@ -104,6 +104,8 @@ const roomOn = (side: Placed["side"], width: number) =>
  * hides what does not fit, as it hides a crowded caption.
  */
 const MIN_CAPTION_SCALE = 0.85;
+/** The sides the fit makes caption room on, outside a ring. */
+const BESIDE = ["right", "left"] as const;
 
 /**
  * The side of its node each caption needs room on: the label placement itself (`placeLabels`, in its order) run at
@@ -124,7 +126,11 @@ function captionSides(view: FitView, placed: Placed[], visible: number, floats: 
   const obstacles = blocks.map((f): [number, number, number, number] => [f.left, f.top, f.right, f.bottom]);
   // A ring's captions take the same sides as the renderer gives them
   const drawn = new Map(items.map((item) => [item.id, view.nodes[item.index].side]));
-  const ordered: ((typeof items)[number] & Pick<LabelItem, "sides">)[] = view.radial ? radialSides(items, (id) => drawn.get(id)) : items;
+  // Elsewhere the fit makes room beside a node, as before above and below were sides: the renderer takes those only
+  // where neither beside has room, so the framing doesn't change with them
+  const ordered: ((typeof items)[number] & Pick<LabelItem, "sides">)[] = view.radial
+    ? radialSides(items, (id) => drawn.get(id))
+    : items.map((item) => ({ ...item, sides: BESIDE }));
   const sides = placeLabels(ordered, { width: view.width, height: view.height, textHeight: LABEL_BOX, margin: LABEL_MARGIN, gap: LABEL_GAP, obstacles });
   const inside = (b: Rect) =>
     b.left >= LABEL_EDGE &&
@@ -313,11 +319,41 @@ export function fitCamera(view: FitView, floats: Float[]): CameraState {
   }
   const { s, target } = fit;
   if (s <= 0) return DEFAULT_CAMERA;
+  return cameraOn(view, s, target, extent(shown, s));
+}
 
-  // At ratio 1/s a point at Sigma's fit (A) shows at s * A plus a pan; the pan centres the graph's extent on the
-  // target. With A the stage's middle: centred on its framed point P, the spot it must show at displays u, so the
-  // camera moves by P - u
-  const e = extent(shown, s);
+/**
+ * The camera for a viewBox: Sigma frames the whole box on the stage (`box`, its rect there in pixels). When that puts
+ * it under a float, the whole box, its aspect kept, shrinks into the largest room the floats leave clear, as an SVG
+ * with that viewBox in a smaller frame: nothing cropped, nothing stretched. Clear of every float and of a drawer's band, it
+ * is Sigma's frame.
+ */
+export function fitBox(view: Pick<FitView, "width" | "height" | "cover" | "viewportToFramed">, box: Rect, floats: Float[]): CameraState {
+  const w = box.right - box.left;
+  const h = box.bottom - box.top;
+  if (w <= 0 || h <= 0 || view.width <= 0 || view.height <= 0) return DEFAULT_CAMERA;
+  const clears = floats.map((f) => ({ ...f, left: f.left - GAP, top: f.top - GAP, right: f.right + GAP, bottom: f.bottom + GAP }));
+  const visible = Math.max(0, view.height - (view.cover ?? 0));
+  // A drawer over the stage's foot covers the box as a float does
+  if (box.bottom <= visible && !clears.some((c) => overlaps(box, c))) return DEFAULT_CAMERA;
+  // Sigma's padding around the box, as fitCamera keeps it around the nodes
+  const pad = Math.max(0, Math.min(box.left, box.top, view.width - box.right, view.height - box.bottom, visible / 10));
+  let best = { s: 0, target: null as Rect | null };
+  for (const t of fitTargets(view.width, visible, pad, clears)) {
+    // Never larger than Sigma's frame: only the room shrinks
+    const s = Math.min(1, (t.right - t.left) / w, (t.bottom - t.top) / h);
+    if (s > best.s) best = { s, target: t };
+  }
+  if (!best.target) return DEFAULT_CAMERA;
+  const { s, target } = best;
+  return cameraOn(view, s, target, { left: s * box.left, top: s * box.top, right: s * box.right, bottom: s * box.bottom });
+}
+
+/** The camera at ratio 1/s that centres `e` (an extent at Sigma's fit, scaled by s) on `target`. */
+function cameraOn(view: Pick<FitView, "width" | "height" | "viewportToFramed">, s: number, target: Rect, e: Rect): CameraState {
+  // At ratio 1/s a point at Sigma's fit (A) shows at s * A plus a pan; the pan centres the extent on the target. With
+  // A the stage's middle: centred on its framed point P, the spot it must show at displays u, so the camera moves by
+  // P - u
   const a = { x: view.width / 2, y: view.height / 2 };
   const aim = {
     x: s * a.x + (target.left + target.right) / 2 - (e.left + e.right) / 2,

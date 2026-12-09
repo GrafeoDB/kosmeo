@@ -338,7 +338,7 @@ jobs:
       - run: bash scripts/test_check_versions.sh
       - run: bash scripts/test_check_view_boundary.sh
       - run: bash scripts/check-view-boundary.sh imports
-      # The engine-pkg key's file list, against engine:fresh's copy of it
+      # The engine-pkg key's file list, against engine:fresh's copy of it, and RUST against rust-toolchain.toml
       - run: bash scripts/engine-fresh.sh --check
 
   # The kit (view/) against the engine of the same commit: the engine package from the WASM job's cache, built here

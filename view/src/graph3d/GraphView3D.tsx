@@ -223,13 +223,32 @@ function Canvas3D({
   const [failed, setFailed] = useState<"load" | "webgl" | null>(null);
   // three.js, WebGL and the layout worker wait until the stage has a size: a view mounted in a hidden tab costs nothing
   const [sized, setSized] = useState(false);
+  // On the page yet flat (its container gives it no height): the scene waits for a size, and a note says why, as in 2D
+  const [flat, setFlat] = useState(false);
+  const warnedFlat = useRef(false);
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (sized || !stage) return;
     // Without ResizeObserver there is no telling when a hidden stage shows: start at once
     if (typeof ResizeObserver !== "function" || (stage.clientWidth > 0 && stage.clientHeight > 0)) return setSized(true);
+    // A collapsed tab or a hidden page waits in silence; a stage that is shown, as wide as its container and 0 high is
+    // an app's container without a height. Checked on mount and again when a hidden view shows. Without
+    // checkVisibility, a stage under `display: none` has no client rects
+    const checkFlat = () => {
+      const shown = stage.checkVisibility?.() ?? stage.getClientRects().length > 0;
+      if (!shown || stage.clientWidth === 0 || stage.clientHeight > 0) return;
+      setFlat(true);
+      if (!warnedFlat.current) {
+        warnedFlat.current = true;
+        console.warn("kosmeo-view: the 3D graph view has no height, so it waits: give its container a height");
+      }
+    };
+    checkFlat();
     const watch = new ResizeObserver(() => {
-      if (stage.clientWidth > 0 && stage.clientHeight > 0) setSized(true);
+      if (stage.clientWidth > 0 && stage.clientHeight > 0) {
+        setFlat(false);
+        setSized(true);
+      } else checkFlat();
     });
     watch.observe(stage);
     return () => watch.disconnect();
@@ -470,7 +489,8 @@ function Canvas3D({
     );
   }
   return (
-    <div className="gu-graph3d" data-layout={layout}>
+    <div className="gu-graph3d" data-layout={layout} data-flat={flat || undefined}>
+      {flat ? <ViewNote kind="note" message={texts.noSize} /> : null}
       {/* The app's tools first in the Tab order, before the stage, at the top as they are on screen */}
       <div className="gu-graph-top">
         {onShowEdgesChange || onShowLabelsChange || isSlotContent(tools) ? (

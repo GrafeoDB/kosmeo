@@ -140,3 +140,14 @@ describe("Legend hidden Other", () => {
     expect(screen.getByRole("button", { name: "Hide Person" })).toHaveAttribute("aria-pressed", "false");
   });
 });
+
+describe("Legend counts under a filter", () => {
+  it("a category with nodes left out reads what is shown of it; a whole one keeps its count", () => {
+    const filtered: LegendEntry[] = [
+      { category: "Person", name: "Person", count: 17, shown: 12, slot: 0 },
+      { category: "Company", name: "Company", count: 4, slot: 1 },
+    ];
+    const { container } = render(<Legend entries={filtered} />);
+    expect([...container.querySelectorAll(".gu-legend-count")].map((c) => c.textContent)).toEqual(["12 of 17", "4"]);
+  });
+});

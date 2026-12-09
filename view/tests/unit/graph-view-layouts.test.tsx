@@ -3,6 +3,7 @@ import type { MultiDirectedGraph } from "graphology";
 import type { Attributes } from "graphology-types";
 import type { LayerData } from "../../src/graph/layers.js";
 import { VIEW_NOTES } from "../../src/graph/texts.js";
+import { ViewCoverContext } from "../../src/page/host.js";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CategoryProvider, GraphView, ThemeProvider, type GraphData, type GraphViewProps } from "../../src/index.js";
@@ -30,6 +31,7 @@ vi.mock("../../src/graph/renderer.js", () => ({
       on: () => {},
       removeListener: () => {},
       getState: () => ({ ...own().camera }),
+      isAnimating: () => false,
       setState: move,
       animate: (state: Partial<Camera>) => {
         if (!eases.hold) return Promise.resolve(move(state));
@@ -55,6 +57,8 @@ vi.mock("../../src/graph/renderer.js", () => ({
       getNodeState: () => ({}),
       framedGraphToViewport: (p: { x: number; y: number }) => p,
       viewportToFramedGraph: (p: { x: number; y: number }) => p,
+      // A 620 by 400 viewBox as Sigma frames it on an 800 by 600 stage: 90 to 710 across, 100 to 500 down
+      graphToViewport: (p: { x: number; y: number }) => ({ x: p.x + 90, y: 100 - p.y }),
     };
     // Each swap records the x positions the graph had when the renderer took it in
     const swap = (graph?: MultiDirectedGraph) =>
@@ -694,6 +698,154 @@ describe("GraphView given positions", () => {
       // The camera stays on the box, not fitted to the nodes
       await new Promise((r) => setTimeout(r, 20));
       expect(renderers[0].moves).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("with a viewBox the legend covers, the camera moves the whole box clear of it", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    // The legend at the stage's bottom left, over the box's corner
+    const legend = { left: 12, top: 440, right: 172, bottom: 588 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      // The stage fills the view; every other float is empty
+      const none = { left: 0, top: 0, right: 0, bottom: 0 };
+      const r = this.classList.contains("gu-legend") ? legend : this.classList.contains("gu-graph-stage") ? { left: 0, top: 0, right: 800, bottom: 600 } : none;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    try {
+      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 } }));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      expect(renderers[0].custom).toEqual({ x: [0, 620], y: [-400, 0] });
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("with a viewBox the zoom buttons cover, the camera moves the whole box clear of them", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    // The zoom buttons at the stage's bottom right, over the box's corner
+    const zoom = { left: 690, top: 440, right: 726, bottom: 548 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      // The stage fills the view; every other float is empty
+      const none = { left: 0, top: 0, right: 0, bottom: 0 };
+      const r = this.classList.contains("gu-zoom") ? zoom : this.classList.contains("gu-graph-stage") ? { left: 0, top: 0, right: 800, bottom: 600 } : none;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    try {
+      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 } }));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      expect(renderers[0].custom).toEqual({ x: [0, 620], y: [-400, 0] });
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("with a viewBox the Box select toggle covers, the camera moves the whole box clear of it", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    // The toggle above the zoom column, over the box's right edge
+    const toggle = { left: 690, top: 400, right: 726, bottom: 436 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const none = { left: 0, top: 0, right: 0, bottom: 0 };
+      const r = this.classList.contains("gu-box-toggle")
+        ? toggle
+        : this.classList.contains("gu-graph-stage")
+          ? { left: 0, top: 0, right: 800, bottom: 600 }
+          : none;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    try {
+      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 }, onSelectMany: () => {} }));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a viewBox mounted on a hidden stage moves clear of the legend once the stage shows", async () => {
+    const size = { width: 0, height: 0 };
+    const observers: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(report: () => void) {
+          observers.push(report);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const stage = (el: Element) => el.classList.contains("gu-graph-stage");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return stage(this) ? size.width : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() {
+        return stage(this) ? size.height : 0;
+      },
+    });
+    const legend = { left: 12, top: 440, right: 172, bottom: 588 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const none = { left: 0, top: 0, right: 0, bottom: 0 };
+      const r = this.classList.contains("gu-legend") ? legend : stage(this) ? { left: 0, top: 0, right: size.width, bottom: size.height } : none;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    try {
+      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 } }));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(renderers[0].moves).toEqual([]);
+      size.width = 800;
+      size.height = 600;
+      act(() => observers.forEach((report) => report()));
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0].ratio).toBeGreaterThanOrEqual(1);
+      expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+    } finally {
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a viewBox clear of the floats fits again when a drawer opens over its foot", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const r = this.classList.contains("gu-graph-stage") ? { left: 0, top: 0, right: 800, bottom: 600 } : { left: 0, top: 0, right: 0, bottom: 0 };
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    const at = (cover: number) => (
+      <ViewCoverContext.Provider value={cover}>{ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 } })}</ViewCoverContext.Provider>
+    );
+    try {
+      const view = render(at(0));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 20));
+      // Clear of every float: Sigma's own frame, not moved
+      expect(renderers[0].moves).toEqual([]);
+      view.rerender(at(200));
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0].ratio).toBeGreaterThan(1);
     } finally {
       vi.restoreAllMocks();
     }

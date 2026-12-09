@@ -2,7 +2,28 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
-## [0.3.1] - Unreleased
+## [0.3.2] - 2026-12-09
+
+Patch release: captions hold up in crowded and narrow views, the legend counts what a filter leaves, and `high-contrast` is retuned. Apps on `high-contrast` see stronger data colours and edges; the other presets draw as in 0.3.1.
+
+### Added
+
+- **A 3D view without a height says so**: a `GraphView3D` whose container gives it no height shows the note the 2D view shows and warns once in the console, and floats no controls over the page until it has a height.
+
+### Changed
+
+- **`high-contrast` is visibly stronger than kosmeo**: its data colours reach at least 4.5:1 on the background and surface (lowest 3.02:1 before) and its edges and input borders 7:1 (lowest 4.51:1 before), in both themes. The data colours are kosmeo's stepped to 4.5:1, a few moved in hue (at most 19 degrees) to stay apart and clear of the brand.
+- **The legend counts what a filter shows**: while a timeline range or a hide leaves nodes out, each entry it cuts into reads "6 of 14".
+- **Captions keep off the edges in views of up to 300 nodes**: a caption goes right, left, above or below its node, and takes a side no edge crosses where it has one, so a chain's captions leave its line; one whose every side crosses an edge keeps the side it had. Past 300 nodes captions are placed as in 0.3.1.
+- **Path nodes keep their captions**: nodes on a lit path are captioned first, where the density rule would drop them, and never under a path badge.
+- **3D captions stay inside the stage**: a long caption that would leave it is dropped, and the caption of the node tapped or clicked always shows, beside or below its node, wrapped when wider than the stage.
+
+### Fixed
+
+- **A `viewBox` stays clear of the legend, the tools and a drawer**: with `layout="given"` and a `viewBox`, a box they would cover is moved and shrunk, its aspect kept, into the room they leave, so the whole box still shows with nothing cropped or stretched. A box already clear of them is framed as before, and fits again when a drawer opens or folds.
+- **The graph keeps clear of the zoom buttons and Box select**: the fit and the captions keep clear of them as they do of the legend, in every layout and in a `viewBox`, so a node or caption at the stage's bottom right no longer sits under them.
+
+## [0.3.1] - 2026-12-08
 
 Patch release: two category hooks join the public entry, so an app's own parts share the views' category colours. The engine stays at `kosmeo` 0.3.0.
 

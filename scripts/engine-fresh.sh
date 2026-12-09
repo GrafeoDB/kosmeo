@@ -29,6 +29,15 @@ if [ "${1:-}" = "--check" ]; then
     bad=1
   fi
   echo "engine-pkg key: $copies copies in ci.yml checked"
+  # ci.yml's RUST installs the toolchain and rust-toolchain.toml pins it locally: one version in both
+  # Any indent, either quote or none, a trailing comment: a reformat doesn't read as a missing version
+  value() { sed -nE "s/^[[:space:]]*$1[[:space:]]*[:=][[:space:]]*[\"']?([^\"'[:space:]#]+).*/\1/p" "$2" | head -n 1; }
+  ci_rust="$(value RUST .github/workflows/ci.yml)"
+  channel="$(value channel rust-toolchain.toml)"
+  if [ -z "$ci_rust" ] || [ "$ci_rust" != "$channel" ]; then
+    echo "RUST in ci.yml (${ci_rust:-none}) is not rust-toolchain.toml's channel (${channel:-none})"
+    bad=1
+  fi
   exit "$bad"
 fi
 # sha256sum, or macOS's shasum where it is missing

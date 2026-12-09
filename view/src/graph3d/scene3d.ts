@@ -46,7 +46,7 @@ import {
 } from "../graph/density.js";
 import { DIM, EDGE_TINT } from "../graph/model.js";
 import { applyInk } from "./ink.js";
-import { autoLinkDistance, fitDistance, SPHERE_RADIUS, toPositions, type LayoutNode, type Point3 } from "./space.js";
+import { autoLinkDistance, captionPlaces, fitDistance, SPHERE_RADIUS, toPositions, type LayoutNode, type Point3 } from "./space.js";
 import { startKosmeo3d } from "./kosmeo3d.js";
 import type { EngineFailure, EngineRequest, LayoutStopped } from "../graph/engine-run.js";
 import type { LayerData } from "../graph/layers.js";
@@ -440,32 +440,27 @@ export function createScene3D(
     widths = [];
     dirty = true;
   });
-  /**
-   * Captions right of their node, nearest node first; one that would cross a nearer caption or a nearer node is
-   * left out for this frame, so the near side of the cloud reads cleanly.
-   */
+  /** Captions placed by `captionPlaces`: the selected node's always, the rest where they fit inside the canvas. */
   function placeLabels(): void {
     if (labels.length === 0 || labelLayer.hidden) return;
     const toPixels = canvas.clientHeight / (2 * Math.tan((FOV * Math.PI) / 360));
-    const points = projected().map((p, i) => {
-      const distance = camera.position.distanceTo(v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
-      return { ...p, i, r: (radiusOf(i) / Math.max(distance, 1e-6)) * toPixels };
-    });
-    const inView = points.filter((p) => p.depth > -1 && p.depth < 1).sort((a, b) => a.depth - b.depth);
-    const taken: [number, number, number, number][] = [];
+    const inView = projected()
+      .map((p, i) => {
+        const distance = camera.position.distanceTo(v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+        const r = (radiusOf(i) / Math.max(distance, 1e-6)) * toPixels;
+        // The selected caption may wrap, so it is measured as drawn (its line box plus the 3px a one-line caption keeps)
+        if (i === selected) return { ...p, i, r, width: labels[i].offsetWidth, height: labels[i].offsetHeight + 3 };
+        widths[i] ||= labels[i].offsetWidth;
+        return { ...p, i, r, width: widths[i] };
+      })
+      .filter((p) => p.depth > -1 && p.depth < 1)
+      .sort((a, b) => a.depth - b.depth);
     for (const span of labels) span.style.visibility = "hidden";
-    inView.forEach((p, k) => {
-      const span = labels[p.i];
-      widths[p.i] ||= span.offsetWidth;
-      const box: [number, number, number, number] = [p.x + p.r + 4, p.y - 7, p.x + p.r + 4 + widths[p.i], p.y + 7];
-      const crosses = (b: number[]) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3];
-      if (taken.some(crosses)) return;
-      // A nearer node in front of the caption
-      if (inView.slice(0, k).some((q) => crosses([q.x - q.r, q.y - q.r, q.x + q.r, q.y + q.r]))) return;
-      taken.push(box);
+    for (const c of captionPlaces(inView, canvas.clientWidth, canvas.clientHeight, selected)) {
+      const span = labels[c.i];
       span.style.visibility = "";
-      span.style.transform = `translate(${box[0].toFixed(1)}px, ${p.y.toFixed(1)}px) translateY(-50%)`;
-    });
+      span.style.transform = `translate(${c.left.toFixed(1)}px, ${c.y.toFixed(1)}px) translateY(-50%)`;
+    }
   }
 
   let easing: { from: Vector3; fromTarget: Vector3; to: Vector3; toTarget: Vector3; start: number } | null = null;
@@ -655,6 +650,7 @@ export function createScene3D(
     },
     select(id) {
       selected = id === null ? null : (index.get(id) ?? null);
+      labels.forEach((span, i) => span.toggleAttribute("data-selected", i === selected));
       placeHalo();
       colour();
     },

@@ -318,9 +318,9 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     "a bad switch is refused",
     throws(() => {
       const options = new Options();
-      options.hideRelayout = "sometimes";
+      options.leafStacking = "sometimes";
       new Layout(4, edges, options);
-    }, /hideRelayout|hide_relayout/),
+    }, /leafStacking|leaf_stacking/),
   );
 }
 
@@ -401,8 +401,8 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     "TooLarge carries { layout, limit, nodeCount }",
     kosmeoError(large, "TooLarge") && JSON.stringify(large.detail) === '{"layout":"springs","limit":999,"nodeCount":1000}',
   );
-  const wrong = caught(make("classic", (o) => (o.hideRelayout = 3)));
-  expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "hideRelayout");
+  const wrong = caught(make("tree", (o) => (o.leafStacking = 3)));
+  expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "leafStacking");
   const bloom = caught(make("bloom"));
   // the whole list, every name in order: the core test holds it to Preset::ALL, and an entry lists every preset, drawn there or not
   const names = "classic, kosmeo, stress, multilevel, springs, focus, layered, tree, radial, balloon, grouped, circle, and in 3D orbit, stack, cone, onion, bubble, islands, ball";
@@ -562,7 +562,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   expect('place "new" without previous is OptionOutOfRange', without?.code === "OptionOutOfRange" && without.detail.option === "place");
   const tree = caught(make("tree"));
   expect('place "new" on tree is Unsupported', tree?.code === "Unsupported" && tree.detail.option === "place" && tree.detail.layout === "tree");
-  // With hide: kept nodes, visible and hidden, stay bit for bit; no relayout contest ran, so relayout is null
+  // With hide: kept nodes, visible and hidden, stay bit for bit, and chosen.hide says why
   const hidden = make("classic", (o) => {
     o.types = ["A", "B"];
     o.nodeType = new Uint32Array(34).map((_, v) => v % 3 === 0 ? 1 : 0);
@@ -575,8 +575,8 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     shown.positions.slice(0, 60).every((x: number, i: number) => Object.is(x, kept[i])),
   );
   expect(
-    'place "new" with hide reports chosen.hide.relayout null and the hidden type',
-    shown.chosen.hide?.relayout === null && shown.chosen.place === "new" && shown.hidden?.type === "B",
+    'place "new" with hide reports why in chosen.hide and the hidden type',
+    shown.chosen.hide?.reason === "hide: new nodes placed, the others kept (place: new)" && shown.chosen.place === "new" && shown.hidden?.type === "B",
   );
   const unknown = caught(make("classic", (o) => (o.place = "every")));
   expect("an unknown place is UnknownName", unknown?.code === "UnknownName" && unknown.detail.option === "place" && unknown.detail.name === "every");
@@ -741,7 +741,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     { project: false, measures: false },
     { resultBudget: 3 },
     { compactness: 1, edgeLength: 19 },
-    { types: ["A", "B"], nodeType: "nodes", edgeType: "edges", hide: "auto", hideRelayout: true },
+    { types: ["A", "B"], nodeType: "nodes", edgeType: "edges", hide: "auto" },
     { types: ["A", "B"], edgeType: "edges", hide: { edge: "B" } },
     { mainNode: 0, focusRings: "pagerank", ringWeight: 0, groupWeight: 88 },
     { dimensions: 3 },

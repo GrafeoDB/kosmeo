@@ -114,8 +114,12 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     assert ring["chosen"]["circle"] == {"start": "greedy", "lift": False}
     lifted = kosmeo.layout(4, EDGES, "circle", circle_lift=True)
     assert lifted["chosen"]["circle"]["lift"] is True
-    with pytest.raises(ValueError, match="hide_relayout"):
-        kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
+    with pytest.raises(ValueError, match="leaf_stacking"):
+        kosmeo.layout(4, EDGES, "tree", leaf_stacking="sometimes")
+    # 2.5D lays out the visible part alone: its old relayout and score options are gone
+    for gone in ("hide_relayout", "hide_score_budget"):
+        with pytest.raises(TypeError, match=gone):
+            kosmeo.layout(4, EDGES, "classic", **{gone: 1})
 
 
 def test_focus_and_grouped_report_what_they_chose_and_are_built_from_1000_nodes():
@@ -158,11 +162,11 @@ def test_errors_carry_a_code_and_their_values():
         kosmeo.layout(4, EDGES, "stress", dimensions=3, frame=(300, 200))
     assert coded(unsupported) == ("Unsupported", {"option": "frame", "layout": "stress"})
     with pytest.raises(ValueError) as unknown:
-        kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
-    assert coded(unknown) == ("UnknownName", {"option": "hide_relayout", "name": "sometimes"})
+        kosmeo.layout(4, EDGES, "tree", leaf_stacking="sometimes")
+    assert coded(unknown) == ("UnknownName", {"option": "leaf_stacking", "name": "sometimes"})
     with pytest.raises(ValueError) as invalid:
-        kosmeo.layout(4, EDGES, "classic", hide_relayout=3)
-    assert coded(invalid) == ("InvalidOption", {"option": "hide_relayout"})
+        kosmeo.layout(4, EDGES, "tree", leaf_stacking=3)
+    assert coded(invalid) == ("InvalidOption", {"option": "leaf_stacking"})
     with pytest.raises(ValueError, match="use kosmeo with compactness 1") as removed:
         kosmeo.layout(4, EDGES, "tight")
     assert coded(removed) == ("UnknownPreset", {"name": "tight"})
@@ -307,7 +311,7 @@ def test_place_new_keeps_the_placed_nodes_still_and_is_reported():
     assert coded(unknown) == ("UnknownName", {"option": "place", "name": "every"})
 
 
-def test_place_new_with_hide_keeps_the_hidden_nodes_and_reports_no_relayout():
+def test_place_new_with_hide_keeps_the_hidden_nodes():
     ring = [(v, (v + 1) % 30) for v in range(30)]
     typed = {"types": ["A", "B"], "hide": {"node": "B"}}
     first = kosmeo.layout(30, ring, "classic", node_types=[v % 3 // 2 for v in range(30)], **typed)
@@ -325,7 +329,9 @@ def test_place_new_with_hide_keeps_the_hidden_nodes_and_reports_no_relayout():
     )
     assert out["positions"][:30] == first["positions"]
     assert out["chosen"]["place"] == "new"
-    assert out["chosen"]["hide"]["relayout"] is None
+    assert out["chosen"]["hide"] == {
+        "reason": "hide: new nodes placed, the others kept (place: new)"
+    }
     assert out["hidden"]["type"] == "B"
 
 

@@ -20,10 +20,10 @@ bubble-300.txt 2d2a8e7e37d48784
 circle-lift-tree-300.txt af510418ae65a36b
 tree-stacked-146.txt 455ff5190c212964
 radial-stacked-146.txt 86a57bda5aca3c87
-classic-hide-auto-300.txt cd4115685da37b71
+classic-hide-auto-300.txt 5a211b8213655294
 classic-hide-warm-300.txt ed3878aacbd6a84d
-tree-hide-still-300.txt ed3878aacbd6a84d
-classic-hide-drag-300.txt 04d33b505a35e127
+stress-hide-still-300.txt ed3878aacbd6a84d
+classic-hide-drag-300.txt 9968025c593be85e
 kosmeo-planar-gnm-60.txt 6db79a9d9b4c9d83
 compact-planar-gnm-60.txt 8b3a599d71bc1e64
 smooth-planar-gnm-60.txt c8c38cf9825da893
@@ -45,7 +45,7 @@ grouped-1200.txt a5b2ee0b7a144a3f
 multilevel-budget-auto-1000.txt ed95e08f01ad6638
 classic-budget-cut-1000.txt d6bca6c9745ad403
 classic-place-new-320.txt 04c25d139ab0701a
-classic-place-new-hide-320.txt 7ff227be3f5d1d53
+classic-place-new-hide-320.txt 77c3540742be65c1
 classic-home-framed-34.txt 6045cfd89fe48049
 kosmeo-home-framed-34.txt 761013af94c2fc32
-classic-home-hide-auto-34.txt fd73d28cacb953d0
+classic-home-hide-auto-34.txt fed468b23f72b183

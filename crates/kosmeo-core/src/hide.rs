@@ -3,25 +3,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::budget::Budget;
-use crate::geometry::{Point, cross};
+use crate::geometry::Point;
 use crate::graph::Graph;
-use crate::grid::{Grid, Rect, segment_rect};
 use crate::input::GraphInput;
 use crate::output::HiddenType;
-use crate::rng::Rng;
 
 /// The most types `auto` scores, node and edge types together (one bit each in the scoring pass).
 pub const MAX_CANDIDATES: usize = 32;
 /// The opacity of a node on the hidden layer.
 pub const HIDDEN_OPACITY: f32 = 0.25;
-/// Candidate checks the score may spend: the grid's candidate segment pairs, as the measures count them (3M keeps
-/// scoring near 0.15 s natively from 3,000 nodes up, so `auto` costs about 1.5 times the plain layout). Past it
-/// the score is estimated from the segments done.
-pub const SCORE_BUDGET: u64 = 3_000_000;
-/// The seed of the order the score visits segments in.
-const SAMPLE_SEED: u64 = 0x2D5;
-
 /// Each drawn segment once, as the measures count it: the input's edges as unordered pairs, loops left out, with the
 /// input edges drawn on each.
 struct Segments {
@@ -84,12 +74,9 @@ pub fn candidates(input: &GraphInput) -> Vec<HiddenType> {
     candidates_within(input, 0.5, 0.5)
 }
 
-/// [`candidates`] with the shares of nodes and edges a type may hide and still be eligible (the options
-/// `most_hidden_nodes` and `most_hidden_edges`).
-pub fn candidates_within(input: &GraphInput, most_nodes: f64, most_edges: f64) -> Vec<HiddenType> {
-    let n = input.node_count as usize;
-    let m = input.edges.len();
-    // Edges each type would hide: an edge type its own, a node type every edge at one of its nodes
+/// The edges each type would hide, by type index: an edge type its own, a node type every edge at one of its nodes
+/// (node types, edge types).
+fn taken(input: &GraphInput) -> (BTreeMap<u32, usize>, BTreeMap<u32, usize>) {
     let node_types = input.node_type.as_deref();
     let edge_types = input.edge_type.as_deref();
     let mut by_node: BTreeMap<u32, usize> = BTreeMap::new();
@@ -106,6 +93,47 @@ pub fn candidates_within(input: &GraphInput, most_nodes: f64, most_edges: f64) -
             }
         }
     }
+    (by_node, by_edge)
+}
+
+/// Each of `kinds` with its cost as `score`: the nodes and edges it takes out of the layout, as a share of the
+/// graph's nodes plus edges (Steven, 2026-12-09: 2.5D hides the type that costs the layout the most). Counted from
+/// the graph, so no layout is needed. Returned best first: the highest score, then the fewest hidden nodes, then
+/// node types first, then by index.
+pub fn cost(input: &GraphInput, kinds: &[HiddenType]) -> Vec<HiddenType> {
+    let (by_node, by_edge) = taken(input);
+    let whole = (input.node_count as usize + input.edges.len()).max(1);
+    let mut costed: Vec<HiddenType> = kinds
+        .iter()
+        .map(|kind| {
+            let edges = if kind.node { &by_node } else { &by_edge };
+            let out =
+                kind.hidden_nodes as usize + edges.get(&kind.type_index).copied().unwrap_or(0);
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_precision_loss,
+                reason = "a ratio of counts, reported in f32"
+            )]
+            let score = (out as f64 / whole as f64) as f32;
+            HiddenType { score, ..*kind }
+        })
+        .collect();
+    costed.sort_by(|x, y| {
+        y.score
+            .total_cmp(&x.score)
+            .then(x.hidden_nodes.cmp(&y.hidden_nodes))
+            .then(y.node.cmp(&x.node))
+            .then(x.type_index.cmp(&y.type_index))
+    });
+    costed
+}
+
+/// [`candidates`] with the shares of nodes and edges a type may hide and still be eligible (the options
+/// `most_hidden_nodes` and `most_hidden_edges`).
+pub fn candidates_within(input: &GraphInput, most_nodes: f64, most_edges: f64) -> Vec<HiddenType> {
+    let n = input.node_count as usize;
+    let m = input.edges.len();
+    let (by_node, by_edge) = taken(input);
     #[allow(clippy::cast_precision_loss, reason = "counts compared with shares")]
     let eligible = |nodes: usize, edges: usize| {
         nodes as f64 <= most_nodes * n as f64 && edges as f64 <= most_edges * m as f64 && edges < m
@@ -161,119 +189,7 @@ pub fn candidates_within(input: &GraphInput, most_nodes: f64, most_edges: f64) -
     all
 }
 
-/// Scores each of `kinds` on the layout `p` with positions fixed: crossings removed per segment hidden,
-/// `(C(G) - C(G without the type)) / segments hidden`, within [`SCORE_BUDGET`] (see [`score_within`]). Returned best
-/// first: the highest score, then the fewest hidden nodes, then node types first, then by index.
-pub fn score(input: &GraphInput, p: &[Point], kinds: &[HiddenType]) -> Vec<HiddenType> {
-    score_within(input, p, kinds, SCORE_BUDGET)
-}
-
-/// [`score`] with a budget of `checks` candidate checks. A crossing is removed by a type when it hides either
-/// segment, so one pass over the crossings scores every type: each segment, in a fixed shuffled order, is tested
-/// against the segments the grid finds near it, as [`crate::measure::crossings`] does, and each crossing counts for
-/// the types that hide either end. Every crossing is then seen twice; when the budget stops the pass early, the
-/// counts are scaled up by the share of segments done, an estimate from a uniform sample. Segments with an end
-/// without a position (NaN) are left out.
-///
-/// # Panics
-///
-/// With more than [`MAX_CANDIDATES`] kinds.
-pub fn score_within(
-    input: &GraphInput,
-    p: &[Point],
-    kinds: &[HiddenType],
-    checks: u64,
-) -> Vec<HiddenType> {
-    assert!(
-        kinds.len() <= MAX_CANDIDATES,
-        "at most {MAX_CANDIDATES} types"
-    );
-    let segments = Segments::new(input);
-    let drawn: Vec<usize> = (0..segments.pairs.len())
-        .filter(|&i| {
-            segments.pairs[i]
-                .iter()
-                .all(|&v| p[v as usize].iter().all(|x| x.is_finite()))
-        })
-        .collect();
-    let ends: Vec<[Point; 2]> = drawn
-        .iter()
-        .map(|&i| segments.pairs[i].map(|v| p[v as usize]))
-        .collect();
-    // Per segment, the types that hide it, one bit each
-    let masks: Vec<u32> = drawn
-        .iter()
-        .map(|&i| {
-            (0..kinds.len())
-                .filter(|&k| segments.hidden_by(input, &kinds[k], i))
-                .fold(0, |mask, k| mask | (1 << k))
-        })
-        .collect();
-    let rects: Vec<Rect> = ends.iter().map(|&[a, b]| segment_rect(a, b)).collect();
-    let cell = rects
-        .iter()
-        .map(|r| (r[1] - r[0]).max(r[3] - r[2]))
-        .sum::<f64>()
-        / rects.len().max(1) as f64;
-    let grid = Grid::new(&rects, cell.max(1.0));
-    let mut order: Vec<usize> = (0..drawn.len()).collect();
-    let mut rng = Rng::new(SAMPLE_SEED);
-    for i in (1..order.len()).rev() {
-        order.swap(i, rng.below(i + 1));
-    }
-    let mut budget = Budget::new(checks);
-    let (mut removed, mut done, mut near) = (vec![0_u64; kinds.len()], 0_usize, Vec::new());
-    for &s in &order {
-        near.clear();
-        grid.visit(&rects[s], |t| rects[t as usize], |t| near.push(t as usize));
-        if !budget.spend(near.len() as u64) {
-            break;
-        }
-        let [a, b] = segments.pairs[drawn[s]];
-        for &t in &near {
-            let other = segments.pairs[drawn[t]];
-            if !other.contains(&a)
-                && !other.contains(&b)
-                && cross(ends[s][0], ends[s][1], ends[t][0], ends[t][1])
-            {
-                let mut mask = masks[s] | masks[t];
-                while mask != 0 {
-                    removed[mask.trailing_zeros() as usize] += 1;
-                    mask &= mask - 1;
-                }
-            }
-        }
-        done += 1;
-    }
-    let mut scored: Vec<(f64, HiddenType)> = kinds
-        .iter()
-        .enumerate()
-        .map(|(k, kind)| {
-            let hidden = masks.iter().filter(|&&m| m & (1 << k) != 0).count();
-            // Exact when every segment was done: the share is 1 and each crossing was counted twice
-            let value = if done == 0 || hidden == 0 {
-                0.0
-            } else {
-                removed[k] as f64 * (drawn.len() as f64 / done as f64) / 2.0 / hidden as f64
-            };
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "a ratio of counts, reported in f32"
-            )]
-            let score = value as f32;
-            (value, HiddenType { score, ..*kind })
-        })
-        .collect();
-    scored.sort_by(|(a, x), (b, y)| {
-        b.total_cmp(a)
-            .then(x.hidden_nodes.cmp(&y.hidden_nodes))
-            .then(y.node.cmp(&x.node))
-            .then(x.type_index.cmp(&y.type_index))
-    });
-    scored.into_iter().map(|(_, kind)| kind).collect()
-}
-
-/// The type `auto` hides from a list [`score`] ordered: the best eligible one with a score above 0; `None` hides
+/// The type `auto` hides from a list [`cost`] ordered: the best eligible one with a score above 0; `None` hides
 /// nothing.
 pub fn choose(scored: &[HiddenType]) -> Option<HiddenType> {
     scored
@@ -425,101 +341,73 @@ mod tests {
         }
     }
 
-    /// A square 0-1-2-3 with both diagonals (one crossing), the 0-2 diagonal of edge type 1, the rest type 0; node
-    /// types 0, 0, 0, 1.
-    fn square() -> (GraphInput, Vec<Point>) {
-        let input = GraphInput {
-            node_type: Some(vec![0, 0, 0, 1]),
-            edge_type: Some(vec![0, 0, 0, 0, 1, 0]),
-            ..GraphInput::new(4, vec![[0, 1], [1, 2], [2, 3], [3, 0], [0, 2], [1, 3]])
-        };
-        let p = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        (input, p)
-    }
-
-    #[test]
-    fn the_score_is_crossings_removed_per_hidden_edge() {
-        let (input, p) = square();
-        let scored = score(&input, &p, &candidates(&input));
-        // Edge type 1 hides the 0-2 diagonal and its one crossing: 1 per edge. Node type 1 hides node 3's three edges,
-        // the 1-3 diagonal among them: 1/3. Node type 0 is on three of four nodes and edge type 0 hides five of the
-        // six edges: both scored and listed, neither eligible
-        let got: Vec<(bool, u32, f32, u32)> = scored
-            .iter()
-            .filter(|k| k.eligible)
-            .map(|k| (k.node, k.type_index, k.score, k.hidden_nodes))
-            .collect();
-        assert_eq!(got, [(false, 1, 1.0, 0), (true, 1, 1.0 / 3.0, 1)]);
-        let mut out: Vec<(bool, u32)> = scored
-            .iter()
-            .filter(|k| !k.eligible)
-            .map(|k| (k.node, k.type_index))
-            .collect();
-        out.sort_unstable();
-        assert_eq!(out, [(false, 0), (true, 0)]);
-        assert_eq!(choose(&scored), Some(scored[0]));
-    }
-
-    /// 300 nodes at random spots, 900 random edges, 4 node types and 3 edge types.
-    fn random() -> (GraphInput, Vec<Point>) {
-        let mut rng = Rng::new(11);
-        let mut below = |n: usize| u32::try_from(rng.below(n)).expect("small");
-        let edges: Vec<[u32; 2]> = (0..900).map(|_| [below(300), below(300)]).collect();
-        let input = GraphInput {
-            node_type: Some((0..300).map(|_| below(4)).collect()),
-            edge_type: Some((0..900).map(|_| below(3)).collect()),
-            ..GraphInput::new(300, edges)
-        };
-        let p = (0..300)
-            .map(|_| [f64::from(below(1000)), f64::from(below(1000))])
-            .collect();
-        (input, p)
-    }
-
-    #[test]
-    fn one_pass_gives_the_crossing_counts_difference() {
-        let (input, p) = random();
-        let segments = Segments::new(&input);
-        let count = |kind: Option<&HiddenType>| {
-            let kept: Vec<[u32; 2]> = (0..segments.pairs.len())
-                .filter(|&i| !kind.is_some_and(|k| segments.hidden_by(&input, k, i)))
-                .map(|i| segments.pairs[i])
-                .collect();
-            (
-                crate::measure::crossings(&p, &kept, &mut Budget::unlimited()).unwrap(),
-                segments.pairs.len() - kept.len(),
+    /// 10 nodes, 12 edges: node type 1 on nodes 0, 1, 2 (touching 5 edges), type 0 on the rest; edge type 1 on four
+    /// edges away from them, type 0 on the other eight.
+    fn costed() -> GraphInput {
+        GraphInput {
+            node_type: Some(vec![1, 1, 1, 0, 0, 0, 0, 0, 0, 0]),
+            edge_type: Some(vec![1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+            ..GraphInput::new(
+                10,
+                vec![
+                    [3, 4],
+                    [4, 5],
+                    [5, 6],
+                    [6, 7],
+                    [7, 8],
+                    [8, 9],
+                    [0, 3],
+                    [1, 4],
+                    [2, 5],
+                    [0, 1],
+                    [1, 2],
+                    [3, 9],
+                ],
             )
-        };
-        let (all, _) = count(None);
-        for kind in score(&input, &p, &candidates(&input)) {
-            let (left, hidden) = count(Some(&kind));
-            let expected = f64::from(all - left) / hidden as f64;
-            #[allow(clippy::cast_possible_truncation, reason = "as the score narrows it")]
-            let expected = expected as f32;
-            assert_eq!(kind.score, expected, "{kind:?}");
         }
     }
 
+    fn at(costed: &[HiddenType], node: bool, type_index: u32) -> usize {
+        costed
+            .iter()
+            .position(|k| k.node == node && k.type_index == type_index)
+            .expect("listed")
+    }
+
     #[test]
-    fn past_the_budget_the_score_is_estimated_from_a_sample() {
-        let (input, p) = random();
-        let kinds = candidates(&input);
-        let exact = score(&input, &p, &kinds);
-        let sampled = score_within(&input, &p, &kinds, 100_000);
-        for kind in &exact {
-            let estimate = sampled
-                .iter()
-                .find(|k| (k.node, k.type_index) == (kind.node, kind.type_index))
-                .unwrap();
-            let error = (estimate.score - kind.score).abs() / kind.score;
-            assert!(error < 0.2, "{kind:?} {estimate:?}");
-        }
-        assert_ne!(exact, sampled);
-        assert!(
-            score_within(&input, &p, &kinds, 0)
-                .iter()
-                .all(|k| k.score == 0.0)
-        );
+    fn cost_counts_what_a_type_takes_out() {
+        let input = costed();
+        let costed = cost(&input, &candidates(&input));
+        let (a, e) = (at(&costed, true, 1), at(&costed, false, 1));
+        assert_eq!(costed[a].score, 8.0 / 22.0);
+        assert_eq!(costed[e].score, 4.0 / 22.0);
+        assert!(a < e, "{costed:?}");
+    }
+
+    #[test]
+    fn cost_breaks_ties_by_fewest_nodes_then_node_types() {
+        // Edge type 0 takes 8 edges, node type 1 its 3 nodes and 5 edges: equal, the edge type (no nodes) first
+        let input = costed();
+        let costed = cost(&input, &candidates(&input));
+        assert!(at(&costed, false, 0) < at(&costed, true, 1), "{costed:?}");
+        // Two node types of one node and one edge each: the lower index first
+        let input = GraphInput {
+            node_type: Some(vec![1, 2, 0, 0, 0, 0]),
+            ..GraphInput::new(6, vec![[0, 2], [1, 3], [2, 3], [3, 4], [4, 5], [2, 5]])
+        };
+        let costed = cost(&input, &candidates(&input));
+        assert!(at(&costed, true, 1) < at(&costed, true, 2), "{costed:?}");
+    }
+
+    #[test]
+    fn auto_skips_a_type_over_the_half() {
+        // Edge type 0 takes 8 of the 12 edges and node type 0 7 of the 10 nodes: neither may be chosen
+        let input = costed();
+        let costed = cost(&input, &candidates(&input));
+        assert!(!costed[at(&costed, false, 0)].eligible);
+        assert!(!costed[at(&costed, true, 0)].eligible);
+        let chosen = choose(&costed).expect("a type");
+        assert!(chosen.node && chosen.type_index == 1, "{chosen:?}");
     }
 
     #[test]
@@ -547,48 +435,15 @@ mod tests {
 
     #[test]
     fn a_graphs_only_edge_type_is_never_chosen() {
-        // A crossing pair under one edge type: hiding it would leave no edge
+        // One edge type: hiding it would leave no edge
         let input = GraphInput {
             edge_type: Some(vec![0, 0]),
             ..GraphInput::new(4, vec![[0, 1], [2, 3]])
         };
-        let p = [[0.0, 0.0], [1.0, 1.0], [0.0, 1.0], [1.0, 0.0]];
-        let scored = score(&input, &p, &candidates(&input));
-        assert_eq!(scored.len(), 1);
-        assert!(!scored[0].eligible && scored[0].score > 0.0);
-        assert_eq!(choose(&scored), None);
-    }
-
-    #[test]
-    fn ties_go_to_the_type_hiding_fewer_nodes() {
-        // Two crossing pairs: 0-1 x 2-3 and 4-5 x 6-7. Node type 1 (nodes 0 and 1) and node type 2 (node 4) each
-        // remove one crossing per hidden edge
-        let input = GraphInput {
-            node_type: Some(vec![1, 1, 0, 0, 2, 0, 0, 0, 0, 0]),
-            ..GraphInput::new(10, vec![[0, 1], [2, 3], [4, 5], [6, 7]])
-        };
-        let x = |i: f64| [[i, 0.0], [i + 1.0, 1.0], [i, 1.0], [i + 1.0, 0.0]];
-        let mut p: Vec<Point> = x(0.0).into_iter().chain(x(5.0)).collect();
-        p.extend([[20.0, 0.0], [21.0, 0.0]]);
-        let scored = score(&input, &p, &candidates(&input));
-        assert_eq!((scored[0].type_index, scored[0].score), (2, 1.0));
-        assert_eq!((scored[1].type_index, scored[1].score), (1, 1.0));
-        assert_eq!(choose(&scored).map(|k| k.type_index), Some(2));
-    }
-
-    #[test]
-    fn a_score_of_zero_hides_nothing_but_is_reported() {
-        let input = GraphInput {
-            node_type: Some(vec![0, 1, 1]),
-            edge_type: Some(vec![0, 1]),
-            ..GraphInput::new(3, vec![[0, 1], [1, 2]])
-        };
-        let p = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]];
-        let scored = score(&input, &p, &candidates(&input));
-        // Both node types (type 1 on two of three nodes, listed but not eligible) and both edge types
-        assert_eq!(scored.len(), 4);
-        assert!(scored.iter().all(|k| k.score == 0.0));
-        assert_eq!(choose(&scored), None);
+        let costed = cost(&input, &candidates(&input));
+        assert_eq!(costed.len(), 1);
+        assert!(!costed[0].eligible && costed[0].score > 0.0);
+        assert_eq!(choose(&costed), None);
     }
 
     #[test]

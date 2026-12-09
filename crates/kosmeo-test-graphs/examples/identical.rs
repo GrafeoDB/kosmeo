@@ -362,8 +362,8 @@ fn main() {
         index
     }));
     // ---- 2.5D (track C): `hide` on a 300-node graph with node types A, B, C (node v has type v % 3) and edge types
-    // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (scoring layout, then the visible part),
-    // and node type B hidden over the cold classic layout as `previous` (the warm start under the hide cap).
+    // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (the visible part alone, then the hidden
+    // layer), and node type B hidden over the cold classic layout as `previous` (the warm start under the hide cap).
     jobs.push(Box::new(move || {
         let mut index = String::new();
         let (nodes, edges) = (300_u32, gnm(300, 900));
@@ -411,8 +411,8 @@ fn main() {
             ),
             // An engine without a warm start: visible nodes stay at previous, hidden ones placed
             (
-                "tree-hide-still-300.txt",
-                "tree",
+                "stress-hide-still-300.txt",
+                "stress",
                 Some(cold),
                 kosmeo::Hide::Types {
                     node: Some(1),

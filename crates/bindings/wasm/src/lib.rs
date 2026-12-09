@@ -274,13 +274,6 @@ pub struct Options {
     /// `hide: "auto"`: the largest share of the edges a type may hide and still be chosen; 0.5 when unset.
     #[wasm_bindgen(js_name = mostHiddenEdges)]
     pub most_hidden_edges: Option<f32>,
-    /// `hide` in a fresh run: `"auto"` (the default) also tries relayouts of the visible part up to 1,000 nodes and
-    /// keeps one only when it is better; `true`/`"on"` at any size; `false`/`"off"` keeps the visible nodes still.
-    #[wasm_bindgen(js_name = hideRelayout)]
-    pub hide_relayout: JsValue,
-    /// `hide: "auto"`: the candidate checks the score may spend; 3,000,000 when unset.
-    #[wasm_bindgen(js_name = hideScoreBudget)]
-    pub hide_score_budget: Option<f64>,
     /// `layered`: the most nodes network simplex assigns layers for; 1,000 when unset.
     #[wasm_bindgen(js_name = simplexUpTo)]
     pub simplex_up_to: Option<u32>,
@@ -539,9 +532,9 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
     Ok(Switch::parse(option, &text)?)
 }
 
-/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { relayout, reason } | null,
+/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { reason } | null,
 /// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
-/// gravity: { value, auto } | null, start: { name, area, reason } | null, stopped: { early, fraction } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
+/// gravity: { value, auto } | null, start: { name, area, reason } | null, stopped: { early, fraction } | null }`. `hide` is `null` without hidden types.
 fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> String {
     let leaf = chosen
         .block_width
@@ -552,10 +545,10 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> Str
             quoted(chosen.band_reason.unwrap_or("auto"))
         )
     });
-    let hide = match chosen.hide_relayout {
-        _ if !hidden => "null".to_owned(),
-        Some(relayout) => format!("{{\"relayout\":{relayout},\"reason\":{}}}", quoted(reason)),
-        None => format!("{{\"relayout\":null,\"reason\":{}}}", quoted(reason)),
+    let hide = if hidden {
+        format!("{{\"reason\":{}}}", quoted(reason))
+    } else {
+        "null".to_owned()
     };
     let circle = chosen.circle_start.map_or("null".to_owned(), |start| {
         format!(
@@ -995,25 +988,6 @@ impl Layout {
             most_hidden_edges: given
                 .most_hidden_edges
                 .unwrap_or(defaults.most_hidden_edges),
-            hide_relayout: switch_of(&given.hide_relayout, "hideRelayout")?,
-            hide_score_budget: match given.hide_score_budget {
-                Some(checks) if checks >= 0.0 && checks.fract() == 0.0 && checks <= 9.0e15 => {
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "a whole number below 2^53, checked just above"
-                    )]
-                    let checks = checks as u64;
-                    checks
-                }
-                Some(_) => {
-                    return Err(KosmeoError::invalid(
-                        "hideScoreBudget",
-                        "hideScoreBudget is a whole number",
-                    ));
-                }
-                None => defaults.hide_score_budget,
-            },
             simplex_up_to: given.simplex_up_to.unwrap_or(defaults.simplex_up_to),
             equal_swaps_up_to: given
                 .equal_swaps_up_to
@@ -1287,7 +1261,7 @@ impl Finished {
 
     /// What the automatic settings chose, to read or to pin for a reproducible run: `{ engine: "energy" |
     /// "force" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth, reason: "wide" | "auto" | "on" } |
-    /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
+    /// null, hide: { reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
     /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null,
     /// layering: "longest-path" | "breadth" | null, stopped: { early, fraction } | null, goals: { honoured, fixed,

@@ -78,6 +78,25 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             range: "a node index below the node count",
         });
     }
+    // 2.5D lays its hidden layer with forces under the visible part: the presets that place by structure refuse it
+    // (Steven, 2026-12-09)
+    if options.hide != Hide::None
+        && matches!(
+            options.preset,
+            Preset::Grouped
+                | Preset::Radial
+                | Preset::Focus
+                | Preset::Tree
+                | Preset::Balloon
+                | Preset::Layered
+                | Preset::Circle
+        )
+    {
+        return Err(LayoutError::Unsupported {
+            option: "hide",
+            layout: options.preset.name_in(options.dimensions),
+        });
+    }
     let (drawn, _) = route(options, input.node_count as usize);
     // Only `classic`'s warm start keeps nodes still and places the rest (with `hide`, on the visible part)
     if options.place == Place::New && drawn != Preset::Classic {
@@ -144,7 +163,7 @@ pub fn drags(options: &LayoutOptions, n: u32) -> bool {
     route(options, n as usize).0 == Preset::Classic && options.dimensions == Dimensions::Two
 }
 
-/// The runs of the 2.5D mode at most: the whole graph's layout, the visible part kept still, and two relayouts.
+/// The steps a trivial graph's 2.5D run takes at most to say done at create.
 const HIDE_STAGES: usize = 4;
 
 /// Why an energy preset was drawn as `classic`. The threshold is `LayoutOptions::exact_below`, not a fixed
@@ -1078,7 +1097,7 @@ mod tests {
         }
         let hidden = LayoutOptions {
             hide: Hide::Auto,
-            ..new(Preset::Tree)
+            ..new(Preset::Kosmeo)
         };
         assert!(matches!(
             create_layout(&ring, &hidden).err(),

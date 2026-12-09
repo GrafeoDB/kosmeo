@@ -748,11 +748,6 @@ pub struct LayoutOptions {
     pub most_hidden_nodes: f32,
     /// `hide: Auto`: the largest share of the edges a type may hide and still be chosen.
     pub most_hidden_edges: f32,
-    /// `hide` in a fresh run: `Auto` (the default) also tries a relayout of the visible part up to 1,000 nodes and
-    /// keeps it only when it is better; `On` tries it at any size; `Off` keeps the visible nodes still.
-    pub hide_relayout: Switch,
-    /// `hide: Auto`: the candidate checks the score may spend; past them it is estimated.
-    pub hide_score_budget: u64,
     /// `layered`: the most nodes network simplex assigns layers for; longest path above.
     pub simplex_up_to: u32,
     /// `layered`: the most nodes the ordering swaps neighbours with equal crossings for.
@@ -861,8 +856,6 @@ impl Default for LayoutOptions {
             exact_below: 1_000,
             most_hidden_nodes: 0.5,
             most_hidden_edges: 0.5,
-            hide_relayout: Switch::Auto,
-            hide_score_budget: 3_000_000,
             simplex_up_to: 1_000,
             equal_swaps_up_to: 1_000,
             x_simplex_up_to: 4_000,

@@ -127,7 +127,7 @@ export function isKosmeoError(e: unknown): e is KosmeoError;
 """
 
 # Each Options setter's declared type, read from the declarations so it follows the Rust fields; the `any` ones
-# (budget, gravity, hide, hideRelayout, leafStacking, subtreeRows) are checked in Rust
+# (budget, gravity, hide, leafStacking, subtreeRows) are checked in Rust
 declared = re.search(
     r"export class Options \{(.*?)\n\}",
     (pkg / "kosmeo.d.ts").read_text(encoding="utf-8"),

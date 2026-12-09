@@ -2,7 +2,7 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
-## [0.3.2] - Unreleased
+## [0.3.2] - 2026-12-09
 
 Patch release: captions hold up in crowded and narrow views, the legend counts what a filter leaves, and `high-contrast` is retuned. Apps on `high-contrast` see stronger data colours and edges; the other presets draw as in 0.3.1.
 

@@ -37,7 +37,7 @@ test("the lower layer: faint cities, dashed derived relationships, raised by a n
         cities,
         background: cities.every((c) => graph.getNodeAttribute(c, "background") === true),
         derived: derived.length,
-        dashed: derived.every((e) => graph.getEdgeAttribute(e, "dashGap") > 0),
+        thin: derived.every((e) => graph.getEdgeAttribute(e, "size") < 1 && graph.getEdgeAttribute(e, "dashGap") === undefined),
       };
     },
     null,
@@ -45,7 +45,7 @@ test("the lower layer: faint cities, dashed derived relationships, raised by a n
   expect(facts.cities.length).toBeGreaterThan(0);
   expect(facts.background).toBe(true);
   expect(facts.derived).toBeGreaterThan(0);
-  expect(facts.dashed).toBe(true);
+  expect(facts.thin).toBe(true);
 
   // The legend marks the lowered type
   await expect(page.locator('.gu-legend li[data-lowered="true"]')).toContainText("Lab");

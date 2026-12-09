@@ -49,7 +49,7 @@ export type DerivedRelationshipCardProps = DetailsCardPlace & {
 };
 
 /**
- * A derived relationship's card (2.5D, `derivedEdgeOf`): drawn dashed where a path ran through a node on the lower
+ * A derived relationship's card (2.5D, `derivedEdgeOf`): drawn thin and light where a path ran through a node on the lower
  * layer, it has no properties of its own, so the card names its ends and the node it goes through. Read only.
  */
 export function DerivedRelationshipCard({ from, to, via, ...place }: DerivedRelationshipCardProps) {

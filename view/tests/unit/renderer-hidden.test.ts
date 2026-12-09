@@ -6,7 +6,6 @@ import { DARK } from "../../src/theme/palette.js";
 vi.mock("@sigma/node-border", () => ({ layerBorder: () => ({}) }));
 vi.mock("sigma/rendering", () => ({
   extremityArrow: () => ({}),
-  layerDashed: () => ({}),
   layerPlain: () => ({}),
   pathCurved: () => ({}),
   pathLine: () => ({}),

@@ -1,5 +1,5 @@
 // The 2.5D view: a node or relationship type hidden on a lower layer, drawn faint under the rest, with the paths
-// through its nodes kept as dashed derived relationships. kosmeo chooses the layers (its `hide` option); this module
+// through its nodes kept as thin, light derived relationships. kosmeo chooses the layers (its `hide` option); this module
 // writes them into the graph model, where the renderer, the gestures and the fit read them.
 import type { MultiDirectedGraph } from "graphology";
 
@@ -25,7 +25,7 @@ export interface HiddenChoice {
 /**
  * A layout's layers, as kosmeo returns them with `hide`, in the graph's node and edge order: `layer` 0 is the
  * visible layer and -1, -2 … the lower ones; `opacity` per node (the same within a layer); `derived` as [a, b, via]
- * node index triples, a dashed relationship from a to b through the hidden node via.
+ * node index triples, a derived relationship from a to b through the hidden node via.
  */
 export interface LayerData {
   layer: Int8Array;
@@ -40,8 +40,11 @@ export interface LayerData {
   hideCandidates?: HideCandidate[];
 }
 
-/** The gap between a derived relationship's dashes, in pixels; other relationships draw solid (a gap of 0). */
-export const DASH_GAP = 4;
+/** A derived relationship's width: half a plain relationship's (1), so it reads as running behind. */
+export const DERIVED_SIZE = 0.5;
+
+/** A relationship's alpha at the density's `edgeAlpha`: a derived one takes half, lighter than the edges beside it. */
+export const inkAlphaOf = (attrs: { derived?: unknown }, edgeAlpha: number): number => (attrs.derived === true ? edgeAlpha / 2 : edgeAlpha);
 
 /** A derived relationship's key starts so; derivedEdgeOf tells one apart by its `derived` attribute, not by its key. */
 const DERIVED = "derived:";
@@ -51,7 +54,7 @@ export const LOWER_OPACITY = 0.25;
 
 /**
  * Writes `data` into the graph: each node and edge on a lower layer gets `background` and `layerOpacity`, and each
- * derived relationship is added as a dashed edge with `derived` and `via` (the hidden node's id). Any layers written
+ * derived relationship is added as a thin, solid edge with `derived` and `via` (the hidden node's id). Any layers written
  * before are cleared first. The derived edges take their colours from the next paintGraph.
  */
 export function applyLayers(graph: MultiDirectedGraph, data: LayerData): void {
@@ -78,7 +81,7 @@ export function applyLayers(graph: MultiDirectedGraph, data: LayerData): void {
     // A result's own edge may already have the key: the derived one takes the next free one
     let key = `${DERIVED}${triple}`;
     for (let n = 1; graph.hasEdge(key); n++) key = `${DERIVED}${triple}#${n}`;
-    graph.addDirectedEdgeWithKey(key, a, b, { derived: true, via, dashGap: DASH_GAP, size: 1, head: "none", relType: "" });
+    graph.addDirectedEdgeWithKey(key, a, b, { derived: true, via, size: DERIVED_SIZE, head: "none", relType: "" });
   }
 }
 

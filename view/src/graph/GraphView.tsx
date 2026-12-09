@@ -60,12 +60,13 @@ import { isEditableTarget } from "../page/editable.js";
 import { watchPresses } from "../page/press.js";
 import type { Emphasis, Live, Renderer } from "./renderer.js";
 import { ZoomControls } from "./ZoomControls.js";
+import { hideFor } from "../graph3d/names.js";
 import { applyLayers, clearLayers, type HiddenChoice, type LayerData } from "./layers.js";
 
 /** The canvas's description of the lower layer, for screen readers. */
 export function loweredDescription(hidden: HiddenChoice): string {
   return hidden.kind === "node"
-    ? `${hidden.type} nodes are on a lower layer, drawn faint; dashed relationships go through them. Selecting a node brings its ${hidden.type} neighbours up.`
+    ? `${hidden.type} nodes are on a lower layer, drawn faint; thin, light relationships go through them. Selecting a node brings its ${hidden.type} neighbours up.`
     : `${hidden.type} relationships are on a lower layer, drawn faint. Selecting a node brings its ${hidden.type} relationships up.`;
 }
 
@@ -367,8 +368,9 @@ export interface GraphViewProps {
   relayout?: "auto" | "none" | "warm";
   /**
    * The 2.5D view: a node or relationship type on a lower layer, drawn faint under the rest, with the paths through
-   * its nodes as dashed relationships. "auto" lets kosmeo pick the type that removes the most crossings; null (default)
-   * draws one layer. Selecting a node raises its neighbours on the lower layer, which only then take the pointer and
+   * its nodes as thin, light relationships. kosmeo lays out the rest without that type, then lays it underneath.
+   * "auto" lets kosmeo pick the type that takes out the most nodes and relationships; null (default) draws one layer.
+   * Only kosmeo's force presets take it (HIDE_PRESETS); any other layout lays out without it. Selecting a node raises its neighbours on the lower layer, which only then take the pointer and
    * the keyboard cursor; the camera fits the upper layer and what is raised.
    */
   hide?: HideChoice | null;
@@ -2089,7 +2091,9 @@ function GraphViewBody(props: GraphViewProps) {
   const engineLayout = !BUILT_IN_LAYOUTS.has(layout);
   useEffect(() => (engineLayout ? holdEngine() : undefined), [engineLayout]);
   // Built once per result; the graph outlives a written state, so the next result can keep its positions
-  const hideKey = props.hide ? JSON.stringify(props.hide) : null;
+  // A preset that refuses hide (tree, radial and the others that place by structure) lays out in 2D, without layers
+  const hide = hideFor(layout, props.hide ?? null);
+  const hideKey = hide ? JSON.stringify(hide) : null;
   const [shown, setShown] = useState<Shown>({
     result: null,
     graph: null,
@@ -2151,6 +2155,7 @@ function GraphViewBody(props: GraphViewProps) {
   return (
     <GraphCanvas
       {...props}
+      hide={hide}
       result={result}
       texts={texts}
       pins={pins}

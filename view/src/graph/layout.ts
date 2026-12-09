@@ -341,7 +341,7 @@ export function startEngineLayout(
       return types.get(key)!;
     };
     const nodeType = layers ? new Uint32Array(graph.order) : null;
-    // The graph's own edges: the derived (dashed) ones of a lower layer are drawn only, never laid out
+    // The graph's own edges: the derived ones of a lower layer are drawn only, never laid out
     const own = graph.filterEdges((_edge, attrs) => attrs.derived !== true);
     const edgeType = layers ? new Uint32Array(own.length) : null;
     graph.forEachNode((id, attrs) => {

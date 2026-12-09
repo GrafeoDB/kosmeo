@@ -1,7 +1,7 @@
 import { MultiDirectedGraph } from "graphology";
 import { describe, expect, it } from "vitest";
 import { derivedEdgeOf } from "../../src/index.js";
-import { applyLayers, clearLayers, DASH_GAP, raisedOf, type LayerData } from "../../src/graph/layers.js";
+import { applyLayers, clearLayers, DERIVED_SIZE, inkAlphaOf, raisedOf, type LayerData } from "../../src/graph/layers.js";
 
 // a - x - b, with c joined to a: x is a City, put on the lower layer, and a-x-b becomes a derived a-b through x
 function graph(): MultiDirectedGraph {
@@ -39,13 +39,16 @@ describe("the 2.5D layers in the graph model", () => {
     expect(g.filterNodes((_id, a) => a.background === true)).toEqual([]);
   });
 
-  it("adds each derived relationship once, dashed, with no arrowhead, naming the node it goes through", () => {
+  it("adds each derived relationship once, solid and thin, with no arrowhead, naming the node it goes through", () => {
     const g = graph();
     applyLayers(g, lowerX({ derived: Uint32Array.from([0, 2, 1, 0, 2, 1]) }));
     const derived = g.filterEdges((_e, a) => a.derived === true);
     expect(derived).toHaveLength(1);
     expect(g.extremities(derived[0])).toEqual(["a", "b"]);
-    expect(g.getEdgeAttributes(derived[0])).toMatchObject({ via: "x", dashGap: DASH_GAP, head: "none" });
+    expect(g.getEdgeAttributes(derived[0])).toMatchObject({ via: "x", size: DERIVED_SIZE, head: "none" });
+    expect(g.getEdgeAttribute(derived[0], "dashGap")).toBeUndefined();
+    // a plain relationship is size 1 (model.ts)
+    expect(DERIVED_SIZE).toBeLessThan(1);
     expect(derivedEdgeOf(g, derived[0])).toEqual({ source: "a", target: "b", via: "x" });
     expect(derivedEdgeOf(g, "ax")).toBeNull();
     expect(derivedEdgeOf(g, "nope")).toBeNull();
@@ -82,5 +85,12 @@ describe("the 2.5D layers in the graph model", () => {
     // A selected relationship: one on the lower layer is raised, one on top is not
     expect(raisedOf(g, ["xb"])).toEqual({ nodes: new Set(), edges: new Set(["xb"]) });
     expect(raisedOf(g, ["ac"])).toEqual({ nodes: new Set(), edges: new Set() });
+  });
+});
+
+describe("a derived relationship's alpha", () => {
+  it("is half the density's, so it reads lighter than the edges it runs beside", () => {
+    expect(inkAlphaOf({ derived: true }, 0.6)).toBeCloseTo(0.3);
+    expect(inkAlphaOf({}, 0.6)).toBe(0.6);
   });
 });

@@ -78,7 +78,7 @@ export { GraphStage } from "./graph/GraphStage.js";
 export type { GraphStageProps } from "./graph/GraphStage.js";
 export { DimensionSwitch, DIMENSIONS } from "./graph/DimensionSwitch.js";
 export type { Dimension, DimensionSwitchProps } from "./graph/DimensionSwitch.js";
-export { threeDName, twoDName } from "./graph3d/names.js";
+export { HIDE_PRESETS, threeDName, twoDName } from "./graph3d/names.js";
 export { GraphView3D } from "./graph3d/GraphView3D.js";
 export type { GraphView3DApi, GraphView3DProps } from "./graph3d/GraphView3D.js";
 export type { Point3 } from "./graph3d/space.js";

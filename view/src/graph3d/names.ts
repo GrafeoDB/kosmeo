@@ -38,3 +38,12 @@ export function twoDName(layout: string): string {
 
 /** The 3D names with their 2D ones, for a test or a list. */
 export const THREE_D_NAMES: Readonly<Record<string, string>> = THREE_D;
+
+/** The presets that take `hide`: kosmeo's force presets. The others place by structure and refuse it; an app greys its own 2.5D control with this. */
+export const HIDE_PRESETS: ReadonlySet<string> = new Set<PresetName>(["kosmeo", "classic", "multilevel", "stress", "springs"]);
+
+/** `hide` as the views send it: null for a kosmeo preset that refuses it (by its 2D or 3D name), else kept. */
+export function hideFor<T>(layout: string, hide: T | null): T | null {
+  const name = twoDName(layout);
+  return PRESET_NAMES.some((p) => p.name === name) && !HIDE_PRESETS.has(name) ? null : hide;
+}

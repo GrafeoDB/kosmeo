@@ -76,14 +76,24 @@ One call takes the graph as flat arrays, a named preset and any options that ove
 ### Install
 
 ```bash
+uv add kosmeo             # Python
 cargo add kosmeo          # Rust
 npm install kosmeo        # browser and Node, WebAssembly
-uv add kosmeo             # Python
 ```
 
 On JSR (`@kosmeo/kosmeo`) the engine comes without its plain-JavaScript fallback; a page whose Content Security Policy refuses WebAssembly uses `npm:kosmeo`.
 
 ### Example
+
+Python:
+
+```python
+import kosmeo
+
+result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
+```
+
+Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up, as in maths; on a canvas or in SVG, where y points down, draw node `i` at `(x, -y)`.
 
 Rust:
 
@@ -121,16 +131,6 @@ const result = await runLayout(nodeCount, edges, options);
 assignPositions(graph, ids, result.positions); // x and y on every node
 result.free();
 ```
-
-Python:
-
-```python
-import kosmeo
-
-result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
-```
-
-Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up, as in maths; on a canvas or in SVG, where y points down, draw node `i` at `(x, -y)`.
 
 ### Features
 

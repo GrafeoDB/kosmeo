@@ -85,6 +85,9 @@ pub(crate) struct HideRun {
     under_iterations: u32,
     /// The work of the sheets: hidden parts that barely touch the visible one, laid out on their own behind it.
     sheet_work: Option<BudgetUse>,
+    /// Per node, a sheet node's position in the sheets' own layout (`None` for the rest; empty without sheets),
+    /// fitted into the visible part each frame by [`HideRun::fit_sheets`].
+    sheet: Vec<Option<Point>>,
 }
 
 /// Starts a layout with `options.hide` set (2D).
@@ -202,7 +205,7 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             }
             (budget, _) => budget,
         };
-        let under = LayoutOptions {
+        let mut under = LayoutOptions {
             preset: Preset::Classic,
             dimensions: Dimensions::Two,
             hide: Hide::None,
@@ -222,11 +225,16 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             budget,
             ..options.clone()
         };
+        // The sheets are laid out now, so they show from the first frame; they spend from the underlay's share
+        run.lay_sheets(input, &under);
+        if let (WorkBudget::Units(all), Some(used)) = (under.budget, run.sheet_work) {
+            under.budget = WorkBudget::Units(all.saturating_sub(used.units).max(1));
+        }
         run.pending = Some(Box::new((input.clone(), under)));
         run.span = shown;
     }
-    // The first frame too holds the hidden nodes that have a previous position
-    if run.held.is_some() {
+    // The first frame too holds the hidden nodes that have a previous position, and shows the sheets
+    if run.held.is_some() || !run.sheet.is_empty() {
         run.positions = run.whole(run.inner.positions());
     }
     Ok(Box::new(run))
@@ -440,6 +448,7 @@ fn visible(
         under_work: None,
         under_iterations: 0,
         sheet_work: None,
+        sheet: Vec::new(),
     };
     run.positions = run.whole(run.inner.positions());
     Ok(run)
@@ -580,6 +589,7 @@ impl HideRun {
         for v in (0..p.len()).filter(|&v| self.hidden_node[v] && self.held(v).is_none()) {
             p[v] = [p[v][0] + self.offset[v][0], p[v][1] + self.offset[v][1]];
         }
+        self.fit_sheets(&mut p);
         // The back of the visible part; at 0 when no visible node has a depth (an open view of new nodes only)
         let far = self
             .keep
@@ -630,8 +640,8 @@ impl HideRun {
         input: &GraphInput,
         options: &LayoutOptions,
     ) -> Option<Box<dyn Engine>> {
-        let (p, _) = self.placed(self.inner.positions());
-        let sheet = self.sheets(input, options, &p);
+        let (mut p, _) = self.placed(self.inner.positions());
+        self.fit_sheets(&mut p);
         let mut new = false;
         #[allow(
             clippy::cast_possible_truncation,
@@ -640,28 +650,20 @@ impl HideRun {
         let previous: Vec<f32> = p
             .iter()
             .enumerate()
-            .flat_map(|(v, q)| match sheet[v] {
-                Some(at) => [at[0] as f32, at[1] as f32],
-                None if self.hidden_node[v] && self.held(v).is_none() => {
+            .flat_map(|(v, q)| {
+                if self.hidden_node[v] && self.held(v).is_none() && !self.in_sheet(v) {
                     new = true;
                     [f32::NAN; 2]
+                } else {
+                    [q[0] as f32, q[1] as f32]
                 }
-                None => [q[0] as f32, q[1] as f32],
             })
             .collect();
         if !new {
             return None;
         }
-        // A numeric budget: the sheets spent their part of it
-        let budget = match (options.budget, self.sheet_work) {
-            (WorkBudget::Units(all), Some(used)) => {
-                WorkBudget::Units(all.saturating_sub(used.units).max(1))
-            }
-            (budget, _) => budget,
-        };
         let options = LayoutOptions {
             previous: Some(previous),
-            budget,
             ..options.clone()
         };
         let under = crate::create_layout(input, &options);
@@ -674,17 +676,11 @@ impl HideRun {
     }
 
     /// Lays out each hidden part that barely touches the visible one (fewer than half its nodes with a visible or kept
-    /// neighbour, as Large's Disease: 1 of 789) as its own sheet: `classic` on those parts alone, fitted into the
-    /// visible part's extent and centred on it, so the hidden layer reads as a second layer behind and not a ball on
-    /// the one node it hangs from. Returns each sheet node's position (`None` for the rest) and sets its offset from
-    /// where `p` puts it, so it follows the visible part when a drag moves it.
-    fn sheets(
-        &mut self,
-        input: &GraphInput,
-        options: &LayoutOptions,
-        p: &[Point],
-    ) -> Vec<Option<Point>> {
-        let n = p.len();
+    /// neighbour, as Large's Disease: 1 of 789) as its own sheet: `classic` on those parts alone, into
+    /// [`HideRun::sheet`], which [`HideRun::fit_sheets`] centres behind the visible part each frame, so the hidden
+    /// layer reads as a second layer behind and not a ball on the one node it hangs from.
+    fn lay_sheets(&mut self, input: &GraphInput, options: &LayoutOptions) {
+        let n = self.hidden_node.len();
         let new: Vec<bool> = (0..n)
             .map(|v| self.hidden_node[v] && self.held(v).is_none())
             .collect();
@@ -725,9 +721,8 @@ impl HideRun {
                 }
             })
             .collect();
-        let mut out = vec![None; n];
         if loose.is_empty() {
-            return out;
+            return;
         }
         let mut index = vec![u32::MAX; n];
         for (i, &v) in loose.iter().enumerate() {
@@ -753,13 +748,31 @@ impl HideRun {
             Ok(laid) => laid,
             Err(error) => {
                 debug_assert!(false, "a sheet lays out: {error:?}");
-                return out;
+                return;
             }
         };
         self.sheet_work = laid.chosen.budget;
-        let extent = |points: &mut dyn Iterator<Item = Point>| {
+        self.sheet = vec![None; n];
+        for (q, &v) in laid.positions.as_chunks::<2>().0.iter().zip(&loose) {
+            self.sheet[v] = Some([f64::from(q[0]), f64::from(q[1])]);
+        }
+    }
+
+    /// Whether node `v` is on a sheet.
+    fn in_sheet(&self, v: usize) -> bool {
+        self.sheet.get(v).is_some_and(Option::is_some)
+    }
+
+    /// Puts each sheet node into `p`: the sheets centred on the visible nodes' box and shrunk to fit inside it on each
+    /// axis both span, never grown (a small loose part keeps its own size; a visible part of one node or one line
+    /// leaves the sheets as laid out), so they stay centred behind when a drag moves the visible part.
+    fn fit_sheets(&self, p: &mut [Point]) {
+        if self.sheet.is_empty() {
+            return;
+        }
+        let box_of = |points: &mut dyn Iterator<Item = Point>| {
             let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-            for q in points {
+            for q in points.filter(|q| q.iter().all(|x| x.is_finite())) {
                 for k in 0..2 {
                     low[k] = low[k].min(q[k]);
                     high[k] = high[k].max(q[k]);
@@ -767,36 +780,27 @@ impl HideRun {
             }
             (low, high)
         };
-        let sheet: Vec<Point> = laid
-            .positions
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|q| [f64::from(q[0]), f64::from(q[1])])
-            .collect();
-        let (front_low, front_high) = extent(&mut self.keep.iter().map(|&v| p[v]));
-        let (back_low, back_high) = extent(&mut sheet.iter().copied());
-        // The largest scale that fits the sheet inside the visible part's extent, on each axis it spans
+        let (front_low, front_high) = box_of(&mut self.keep.iter().map(|&v| p[v]));
+        let (back_low, back_high) = box_of(&mut self.sheet.iter().flatten().copied());
         let scale = (0..2)
-            .filter(|&k| back_high[k] > back_low[k] && front_high[k].is_finite())
+            .filter(|&k| back_high[k] > back_low[k] && front_high[k] > front_low[k])
             .map(|k| (front_high[k] - front_low[k]) / (back_high[k] - back_low[k]))
-            .fold(f64::INFINITY, f64::min);
-        let scale = if scale.is_finite() { scale } else { 1.0 };
+            .fold(1.0, f64::min);
         let centre = |low: [f64; 2], high: [f64; 2], k: usize| {
-            if low[k].is_finite() {
+            if low[k] <= high[k] {
                 f64::midpoint(low[k], high[k])
             } else {
                 0.0
             }
         };
-        for (q, &v) in sheet.iter().zip(&loose) {
-            let at: Point = std::array::from_fn(|k| {
-                centre(front_low, front_high, k) + (q[k] - centre(back_low, back_high, k)) * scale
-            });
-            self.offset[v] = [at[0] - p[v][0], at[1] - p[v][1]];
-            out[v] = Some(at);
+        for (v, q) in self.sheet.iter().enumerate() {
+            if let Some(q) = q {
+                p[v] = std::array::from_fn(|k| {
+                    centre(front_low, front_high, k)
+                        + (q[k] - centre(back_low, back_high, k)) * scale
+                });
+            }
         }
-        out
     }
 
     /// Ends the underlay: each hidden node it placed keeps its offset from its neighbours' centre.
@@ -807,7 +811,7 @@ impl HideRun {
         let (p, _) = self.placed(self.inner.positions());
         let laid = under.positions();
         let moved: Vec<usize> = (0..p.len())
-            .filter(|&v| self.hidden_node[v] && self.held(v).is_none())
+            .filter(|&v| self.hidden_node[v] && self.held(v).is_none() && !self.in_sheet(v))
             .collect();
         for v in moved {
             self.offset[v] = [
@@ -2033,6 +2037,106 @@ mod tests {
         }
     }
 
+    /// The centre of `q`'s box and its larger side.
+    fn spread(q: &[Point]) -> (Point, f64) {
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for r in q {
+            for k in 0..2 {
+                low[k] = low[k].min(r[k]);
+                high[k] = high[k].max(r[k]);
+            }
+        }
+        (
+            [
+                f64::midpoint(low[0], high[0]),
+                f64::midpoint(low[1], high[1]),
+            ],
+            (high[0] - low[0]).max(high[1] - low[1]),
+        )
+    }
+
+    /// A visible ring of `ring` nodes (type 0; one node without edges) and a hidden ring of `loose` (type 1; a pair
+    /// when 2), joined to visible node 0 by one edge when `joined`.
+    fn ring_and_loose(ring: u32, loose: u32, joined: bool) -> GraphInput {
+        let mut edges: Vec<[u32; 2]> = if ring > 1 {
+            (0..ring).map(|v| [v, (v + 1) % ring]).collect()
+        } else {
+            Vec::new()
+        };
+        let back = if loose == 2 { 1 } else { loose };
+        edges.extend((0..back).map(|i| [ring + i, ring + (i + 1) % loose]));
+        if joined {
+            edges.push([0, ring]);
+        }
+        GraphInput {
+            node_type: Some((0..ring + loose).map(|v| u32::from(v >= ring)).collect()),
+            ..GraphInput::new(ring + loose, edges)
+        }
+    }
+
+    fn hide_one() -> LayoutOptions {
+        classic(Hide::Types {
+            node: Some(1),
+            edge: None,
+        })
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_sheet_stays_centred_when_its_anchor_is_dragged() {
+        let input = ring_and_loose(20, 8, true);
+        let mut run = create(&input, &hide_one()).unwrap();
+        settle(run.as_mut());
+        let before = run.result().positions;
+        run.drag(0, before[0] + 300.0, before[1]).unwrap();
+        settle(run.as_mut());
+        let p = points(&run.result().positions);
+        let (ring, size) = spread(&p[..20]);
+        let (sheet, _) = spread(&p[20..]);
+        let off = kosmeo_core::math::hypot(sheet[0] - ring[0], sheet[1] - ring[1]);
+        assert!(
+            off < 0.25 * size,
+            "the sheet {off} off the ring's centre, ring size {size}"
+        );
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_small_loose_part_keeps_its_own_size() {
+        // A hidden pair joined only to each other, beside a visible ring of 60
+        let input = ring_and_loose(60, 2, false);
+        let p = points(&crate::layout(&input, &hide_one()).unwrap().positions);
+        let gap = kosmeo_core::math::hypot(p[60][0] - p[61][0], p[60][1] - p[61][1]);
+        assert!(
+            gap < 3.0 * f64::from(hide_one().edge_length),
+            "the pair {gap} apart"
+        );
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_sheet_behind_a_single_visible_node_keeps_its_size() {
+        let input = ring_and_loose(1, 8, true);
+        let p = points(&crate::layout(&input, &hide_one()).unwrap().positions);
+        let (_, size) = spread(&p[1..]);
+        assert!(
+            size > f64::from(hide_one().edge_length),
+            "the hidden ring {size} across"
+        );
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_sheet_shows_from_the_first_frame() {
+        // Not piled on the node it hangs from while the visible part runs
+        let run = create(&ring_and_loose(20, 8, true), &hide_one()).unwrap();
+        let (_, size) = spread(&points(run.positions())[20..]);
+        assert!(
+            size > f64::from(hide_one().edge_length),
+            "the hidden ring {size} across in the first frame"
+        );
+    }
+
     #[cfg(feature = "multilevel")]
     #[test]
     fn a_loose_hidden_part_is_laid_out_as_its_own_sheet_behind() {
@@ -2053,22 +2157,6 @@ mod tests {
         )
         .unwrap();
         let p = points(&result.positions);
-        let spread = |q: &[Point]| {
-            let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-            for r in q {
-                for k in 0..2 {
-                    low[k] = low[k].min(r[k]);
-                    high[k] = high[k].max(r[k]);
-                }
-            }
-            (
-                [
-                    f64::midpoint(low[0], high[0]),
-                    f64::midpoint(low[1], high[1]),
-                ],
-                (high[0] - low[0]).max(high[1] - low[1]),
-            )
-        };
         let (ring, ring_size) = spread(&p[..30]);
         let (sheet, sheet_size) = spread(&p[30..]);
         // Centred behind the ring and spread across it, not a ball hanging off node 0
@@ -2078,7 +2166,8 @@ mod tests {
             "the sheet's centre {off} from the ring's, ring size {ring_size}"
         );
         assert!(
-            sheet_size > 0.5 * ring_size && sheet_size <= ring_size * 1.0001,
+            sheet_size > 2.0 * f64::from(classic(Hide::None).edge_length)
+                && sheet_size <= ring_size * 1.0001,
             "the sheet {sheet_size} across, the ring {ring_size}"
         );
     }

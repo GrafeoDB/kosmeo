@@ -749,6 +749,31 @@ describe("GraphView given positions", () => {
     }
   });
 
+  it("with a viewBox the Box select toggle covers, the camera moves the whole box clear of it", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    // The toggle above the zoom column, over the box's right edge
+    const toggle = { left: 690, top: 400, right: 726, bottom: 436 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const none = { left: 0, top: 0, right: 0, bottom: 0 };
+      const r = this.classList.contains("gu-box-toggle")
+        ? toggle
+        : this.classList.contains("gu-graph-stage")
+          ? { left: 0, top: 0, right: 800, bottom: 600 }
+          : none;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    try {
+      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 }, onSelectMany: () => {} }));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("a viewBox mounted on a hidden stage moves clear of the legend once the stage shows", async () => {
     const size = { width: 0, height: 0 };
     const observers: (() => void)[] = [];

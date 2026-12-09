@@ -214,6 +214,9 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             move_kind: LayoutOptions::default().move_kind,
             restarts: 1,
             measures: Some(false),
+            // The hidden layer is drawn faint behind: overlaps there don't clutter the front, and moving its new nodes
+            // apart cost more than the visible part's whole layout (Large, 789 hidden of 2,890: 265 ms of 488)
+            project: false,
             budget,
             ..options.clone()
         };

@@ -1663,8 +1663,11 @@ function GraphCanvas({
       fitOf.current = plan;
       syncObstacles();
       // A viewBox framed at the start keeps clear of the floats too; a camera the user or an expansion moved stays
-      const box = layoutName === "given" && givenBox && stage.clientWidth > 0 && stage.clientHeight > 0;
-      if (!box || !sameCamera(sigma.getCamera().getState(), DEFAULT_CAMERA)) return;
+      if (layoutName !== "given" || !givenBox || !sameCamera(sigma.getCamera().getState(), DEFAULT_CAMERA)) return;
+      if (stage.clientWidth === 0 || stage.clientHeight === 0) {
+        pendingFit.current = true;
+        return;
+      }
       const state = fitted();
       if (!state) return;
       // Sigma's own frame is not moved to, only recorded: a drawer that opens or folds later fits from it

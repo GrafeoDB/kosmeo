@@ -61,7 +61,7 @@ import { TimelinePart } from "./timeline.tsx";
 //                          &highlight=TEXT, &hide=Label (comma-separated, null for Other) and &connect=<node id>
 //   &legend=1              the legend's hide toggles and fold, held here; &hide= and &folded=1 their first state
 //   &tools=1, &note=TEXT   the app's tools float (Find and Layout) and its note float
-//   &cover=N               N pixels at the bottom of the stage covered, as by a drawer
+//   &cover=N               N pixels at the bottom of the stage covered, as by a drawer; window.__gu.cover(n) changes it
 //   &layers=Type|auto      the 2.5D view: that node type (or kosmeo's pick) on the lower layer
 //   &flat=1                the view in a container with no height, as an app that gives it none
 // window.__gu.rerun() shows a fresh copy of the graph, run() does so after a running note, show("one" | "star" |
@@ -83,6 +83,8 @@ declare global {
       firstPositions?: [string, Point3][];
       remount?(): void;
       workers?: { created: number; live: number };
+      /** Covers n pixels at the bottom of the stage, as a drawer that opens (n > 0) or folds (0). */
+      cover?(n: number): void;
       /** Where the last kosmeo run's time went, and on which backend. */
       engineTiming?(): EngineTiming | null;
     };
@@ -415,12 +417,18 @@ function Demo() {
   );
 }
 
+function Covered({ children }: { children: ReactNode }) {
+  const [covered, setCovered] = useState(cover);
+  useEffect(() => void (window.__gu = { ...window.__gu, cover: setCovered }), []);
+  return <ViewCoverContext.Provider value={covered}>{children}</ViewCoverContext.Provider>;
+}
+
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider defaultTheme={theme} preset={preset}>
     <CategoryProvider>
-      <ViewCoverContext.Provider value={cover}>
+      <Covered>
         <Demo />
-      </ViewCoverContext.Provider>
+      </Covered>
     </CategoryProvider>
   </ThemeProvider>,
 );

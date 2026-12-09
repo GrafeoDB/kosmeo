@@ -723,6 +723,29 @@ describe("GraphView given positions", () => {
       vi.restoreAllMocks();
     }
   });
+
+  it("with a viewBox the zoom buttons cover, the camera moves the whole box clear of them", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    // The zoom buttons at the stage's bottom right, over the box's corner
+    const zoom = { left: 690, top: 440, right: 726, bottom: 548 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      // The stage fills the view; every other float is empty
+      const none = { left: 0, top: 0, right: 0, bottom: 0 };
+      const r = this.classList.contains("gu-zoom") ? zoom : this.classList.contains("gu-graph-stage") ? { left: 0, top: 0, right: 800, bottom: 600 } : none;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    try {
+      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 } }));
+      await done();
+      await waitFor(() => expect(renderers).toHaveLength(1));
+      expect(renderers[0].custom).toEqual({ x: [0, 620], y: [-400, 0] });
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe("GraphView anchored placement", () => {

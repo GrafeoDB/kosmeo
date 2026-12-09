@@ -1021,18 +1021,20 @@ function GraphCanvas({
   // What a drawer covers at the stage's bottom: read by the fit and the captions, which keep clear of it
   const shellCover = useViewCover();
   /**
-   * The floats captions and the fit keep clear of: the legend, the app's tools, the note under them and the view switch
-   * the app lays over the stage (beside the view, as the cursor's reveal finds it).
+   * The floats captions and the fit keep clear of: the legend, the app's tools, the zoom buttons, the note under the
+   * tools and the view switch the app lays over the stage (beside the view, as the cursor's reveal finds it).
    */
   const floats = useCallback((): Float[] => {
     const legend = floatBox(".gu-legend");
     const tools = floatBox(".gu-graph-tools");
+    const zoom = floatBox(".gu-zoom");
     const note = floatBox(".gu-graph-note");
     const ask = floatBox(".gu-graph-path-ask");
     const views = floatBox(".gu-view-switch", rootRef.current?.parentElement ?? null);
     return [
       ...(legend ? [{ ...legend, edge: "bottom" as const, side: "left" as const }] : []),
       ...(tools ? [{ ...tools, edge: "top" as const, side: "right" as const }] : []),
+      ...(zoom ? [{ ...zoom, edge: "bottom" as const, side: "right" as const }] : []),
       ...(views ? [{ ...views, edge: "top" as const, side: "left" as const }] : []),
       // Centred: the fit's cut below it is what keeps the graph clear; the side only names the cut beside it
       ...(note ? [{ ...note, edge: "top" as const, side: "right" as const }] : []),

@@ -34,7 +34,7 @@ import {
 import { useAssignFrom } from "../src/colour/CategoryProvider.tsx";
 import { engineStart, lastEngineTiming, type EngineTiming } from "../src/graph/layout.ts";
 import { researchGraph } from "../tests/fixtures/research.ts";
-import { communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
+import { boxGraph, communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
 import "./demo.css";
 import { PathPart } from "./path.tsx";
 import { TimelinePart } from "./timeline.tsx";
@@ -53,6 +53,7 @@ import { TimelinePart } from "./timeline.tsx";
 //   &preset=<name>         one of the kit's presets on the ThemeProvider (default kosmeo)
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
 //   &sample=star           a lab and ten people in a star; &home=1 the home look (surface, sans captions, no arrows)
+//   &sample=box            six nodes given in a 620 by 400 viewBox, filling it to its corners (layout given)
 //   &layout=NAME           a kosmeo preset, circular, random or given; any other name is sent to kosmeo, which refuses it
 //   &cap=MS                the layout time limit (0: none); &natural=0 stretches a small graph to the stage;
 //                          &earlystart=0 starts kosmeo after the renderer took the graph in
@@ -99,7 +100,8 @@ const cover = Number(params.get("cover")) || 0;
 const nodes = Number(params.get("nodes") ?? 0);
 const edges = Number(params.get("edges") ?? 0);
 const capMs = params.has("cap") ? Number(params.get("cap")) : undefined;
-const layout = (params.get("layout") ?? undefined) as LayoutName | undefined;
+const boxed = params.get("sample") === "box";
+const layout = (params.get("layout") ?? (boxed ? "given" : undefined)) as LayoutName | undefined;
 const hidden = params
   .get("hide")
   ?.split(",")
@@ -123,7 +125,9 @@ const firstGraph = (): GraphData =>
       : largeGraph(nodes, edges)
     : params.get("sample") === "star"
       ? starGraph()
-      : researchGraph();
+      : boxed
+        ? boxGraph()
+        : researchGraph();
 
 /** ?tools=1 and ?note=: the app's tools float and note. */
 const floats: { tools?: ReactNode; note?: ReactNode } = {
@@ -240,6 +244,7 @@ function Main() {
     ...legend,
     ...floats,
     ...(params.has("home") ? { stage: "surface" as const, labelFont: "sans" as const, arrows: false } : {}),
+    ...(boxed ? { viewBox: { width: 620, height: 400 } } : {}),
     onReady: (api) => {
       window.__gu = {
         ...window.__gu,

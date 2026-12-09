@@ -17,9 +17,11 @@ export function leftOut(nodes: readonly GraphNode[], edges: readonly GraphEdge[]
     .filter((n) => !passes(shown.nodes, n))
     .map((n) => n.id);
   const left = new Set(out);
+  // buildGraph skips an edge with an end it doesn't have, so a repeated id keeps its first row with both ends
+  const ids = new Set(nodes.map((n) => n.id));
   return {
     nodes: out,
-    edges: first(edges)
+    edges: first(edges.filter((e) => ids.has(e.source) && ids.has(e.target)))
       .filter((e) => left.has(e.source) || left.has(e.target) || !passes(shown.edges, e))
       .map((e) => e.id),
   };

@@ -37,4 +37,16 @@ describe("what shown leaves out", () => {
     const before2015 = (item: { properties: Record<string, unknown> }) => typeof item.properties.year !== "number" || item.properties.year < 2015;
     expect(leftOut(repeated.nodes, repeated.edges, { nodes: before2015, edges: before2015 })).toEqual({ nodes: [], edges: [] });
   });
+
+  it("skips a repeated edge row with a missing end, as the graph does, and judges the row it keeps", () => {
+    const dangling = graphData(
+      [{ id: "a" }, { id: "b" }],
+      [
+        { id: "ab", source: "a", target: "gone", properties: { year: 2001 } },
+        { id: "ab", source: "a", target: "b", properties: { year: 2020 } },
+      ],
+    );
+    const before2015 = (item: { properties: Record<string, unknown> }) => typeof item.properties.year !== "number" || item.properties.year < 2015;
+    expect(leftOut(dangling.nodes, dangling.edges, { edges: before2015 })).toEqual({ nodes: [], edges: ["ab"] });
+  });
 });

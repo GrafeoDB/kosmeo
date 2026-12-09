@@ -2,6 +2,26 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.4.0] - Unreleased
+
+Speed and scale release: 2.5D lays out the graph without the hidden type and places that type underneath, so it runs faster than before instead of slower. Every layout with `hide` changes position, `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
+
+### Added
+
+- **A loosely attached hidden type lies behind as its own layer**: a hidden part where fewer than half its nodes link to the rest is laid out on its own, fitted into the graph's extent and centred behind it, instead of hanging off one node as a cluster.
+
+### Changed
+
+- **2.5D lays out the rest of the graph without the hidden type**: `classic` then places the hidden nodes underneath, keeping every visible node still. On a 2,890-node graph `kosmeo` takes 11.9 s in 2.5D against 22.9 s in 2D (30.9 s in 0.3.x); `classic` and `multilevel` stay under half a second.
+- **`hide: "auto"` picks the type that removes the most**: the node or edge type that takes out the most nodes plus edges, at most half of either (`mostHiddenNodes`, `mostHiddenEdges`), counted before any layout.
+- **Hidden nodes follow a drag**: each keeps its place relative to its visible neighbours, so the hidden layer moves with them.
+- **A numeric `budget` is split under `hide`**: the visible part gets its share of the nodes plus edges, the pass underneath the rest.
+
+### Removed
+
+- **`hide` on the presets that place by structure**: `grouped`, `radial`, `focus`, `tree`, `balloon`, `layered` and `circle` (and their 3D forms) refuse it with `Unsupported`; `kosmeo`, `classic`, `multilevel`, `stress` and `springs` take it.
+- **`hideRelayout` and `hideScoreBudget`**: no relayout competes any more, and `chosen.hide` reports only `{ reason }` (Python: `hide_relayout`, `hide_score_budget`, `chosen["hide"]["relayout"]`).
+
 ## [0.3.0] - 2026-12-08
 
 Kit release: kosmeo ships kosmeo-view, React views of its layouts, as a second package on npm and JSR with its own changelog ([view/CHANGELOG.md](view/CHANGELOG.md)). The Rust crates and the Python package take only fixes and options whose defaults leave positions unchanged, so a 0.2.1 layout gives the same positions on 0.3.0, except an energy run in 2D on a graph as dense as ams, flavor-bi or usair, which `budget: "auto"` now stops earlier.

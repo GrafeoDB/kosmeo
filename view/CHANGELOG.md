@@ -18,6 +18,10 @@ Patch release: captions hold up in crowded and narrow views, the legend counts w
 - **Path nodes keep their captions**: nodes on a lit path are captioned first, where the density rule would drop them, and never under a path badge.
 - **3D captions stay inside the stage**: a long caption that would leave it is dropped, and the caption of the node tapped or clicked always shows, beside or below its node, wrapped when wider than the stage.
 
+### Fixed
+
+- **A `viewBox` stays clear of the legend and the tools**: with `layout="given"` and a `viewBox`, a box they would cover is moved and shrunk, its aspect kept, into the room they leave, so the whole box still shows with nothing cropped or stretched. A box already clear of them is framed as before.
+
 ## [0.3.1] - 2026-12-08
 
 Patch release: two category hooks join the public entry, so an app's own parts share the views' category colours. The engine stays at `kosmeo` 0.3.0.

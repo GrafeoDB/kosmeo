@@ -325,15 +325,17 @@ export function fitCamera(view: FitView, floats: Float[]): CameraState {
 /**
  * The camera for a viewBox: Sigma frames the whole box on the stage (`box`, its rect there in pixels). When that puts
  * it under a float, the whole box, its aspect kept, shrinks into the largest room the floats leave clear, as an SVG
- * with that viewBox in a smaller frame: nothing cropped, nothing stretched. Clear of every float, it is Sigma's frame.
+ * with that viewBox in a smaller frame: nothing cropped, nothing stretched. Clear of every float and of a drawer's band, it
+ * is Sigma's frame.
  */
 export function fitBox(view: Pick<FitView, "width" | "height" | "cover" | "viewportToFramed">, box: Rect, floats: Float[]): CameraState {
   const w = box.right - box.left;
   const h = box.bottom - box.top;
   if (w <= 0 || h <= 0 || view.width <= 0 || view.height <= 0) return DEFAULT_CAMERA;
   const clears = floats.map((f) => ({ ...f, left: f.left - GAP, top: f.top - GAP, right: f.right + GAP, bottom: f.bottom + GAP }));
-  if (!clears.some((c) => overlaps(box, c))) return DEFAULT_CAMERA;
   const visible = Math.max(0, view.height - (view.cover ?? 0));
+  // A drawer over the stage's foot covers the box as a float does
+  if (box.bottom <= visible && !clears.some((c) => overlaps(box, c))) return DEFAULT_CAMERA;
   // Sigma's padding around the box, as fitCamera keeps it around the nodes
   const pad = Math.max(0, Math.min(box.left, box.top, view.width - box.right, view.height - box.bottom, visible / 10));
   let best = { s: 0, target: null as Rect | null };

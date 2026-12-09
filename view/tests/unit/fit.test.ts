@@ -464,4 +464,18 @@ describe("fitBox", () => {
       expect(b.bottom).toBeLessThanOrEqual(620);
     });
   }
+
+  it("shrinks the whole box above a drawer that covers its foot, with no float over it", () => {
+    const view = { ...stage(1100, 620, []), cover: 200 };
+    const camera = fitBox(view, BOX, []);
+    const b = shown(view, camera);
+    expect(camera.ratio).toBeGreaterThan(1);
+    expect(b.bottom).toBeLessThanOrEqual(420);
+    expect(b.top).toBeGreaterThanOrEqual(0);
+    expect((b.right - b.left) / (b.bottom - b.top)).toBeCloseTo((BOX.right - BOX.left) / (BOX.bottom - BOX.top), 6);
+  });
+
+  it("frames the box as before above a drawer clear of it", () => {
+    expect(fitBox({ ...stage(1100, 620, []), cover: 20 }, BOX, [])).toEqual(DEFAULT_CAMERA);
+  });
 });

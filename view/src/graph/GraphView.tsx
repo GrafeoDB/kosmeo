@@ -1555,6 +1555,9 @@ function GraphCanvas({
     const sigma = rendererRef.current?.sigma;
     const stage = stageRef.current;
     if (!sigma || !stage) return null;
+    // A graph swapped in and not drawn yet has graph coordinates for display data and Sigma's last framing, and a fit
+    // read from them (a one-node result has no layout to wait for, a given one none either) aims where the graph is not
+    rendererRef.current!.drawSwapped();
     const rect = stage.getBoundingClientRect();
     // Given positions in a box: the whole box, as Sigma frames it, moved and shrunk clear of the floats if they cover it
     if (layoutName === "given" && givenBox) {
@@ -1567,9 +1570,6 @@ function GraphCanvas({
       return fitBox({ ...view, viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }) }, box, floats());
     }
     const renderer = rendererRef.current!;
-    // A graph swapped in and not drawn yet has graph coordinates for display data, and a fit read from them (a
-    // one-node result has no layout to wait for) aims where the graph is not
-    renderer.drawSwapped();
     const nodes: FitView["nodes"] = [];
     // The renderer places captions up to PLACED_LABELS_MAX nodes; above, Sigma's grid shows a few, and the fit keeps
     // no room for them. Hidden nodes draw no caption

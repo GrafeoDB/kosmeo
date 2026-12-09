@@ -2,6 +2,14 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
+## [0.3.3] - 2026-12-09
+
+Patch release: a `viewBox` graph that arrives after the view mounted draws in full again. Apps on 0.3.2 with `layout="given"` and a `viewBox` should upgrade.
+
+### Fixed
+
+- **A `viewBox` graph handed to a mounted view draws in full**: with `layout="given"` and a `viewBox`, a result given to a view that mounted without one no longer draws every node on one point. In 0.3.2 the fit could measure the box before the graph was first drawn, and zoomed out hundreds of times.
+
 ## [0.3.2] - 2026-12-09
 
 Patch release: captions hold up in crowded and narrow views, the legend counts what a filter leaves, and `high-contrast` is retuned. Apps on `high-contrast` see stronger data colours and edges; the other presets draw as in 0.3.1.

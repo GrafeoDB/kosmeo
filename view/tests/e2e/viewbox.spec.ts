@@ -2,8 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 // ?sample=box: nodes given in a 620 by 400 viewBox, filling it to its corners (demo/graphs.ts, boxGraph)
 const BOX = { width: 620, height: 400 };
-// The corners the legend (bottom left) and the tools (top right) would cover
-const CORNERS = ["anton", "bea"];
+// The corners the legend (bottom left), the tools (top right) and the zoom buttons (bottom right) would cover
+const CORNERS = ["anton", "bea", "dev"];
 
 /** Wait until the renderer is up, the layout done and the camera fitted and still. */
 async function settled(page: Page) {
@@ -17,7 +17,9 @@ async function settled(page: Page) {
 }
 
 for (const theme of ["dark", "light"] as const) {
-  test(`a viewBox shows whole, its corner nodes and captions clear of the legend and the tools ${theme} screenshot`, async ({ page }, info) => {
+  test(`a viewBox shows whole, its corner nodes and captions clear of the legend, the tools and the zoom buttons ${theme} screenshot`, async ({
+    page,
+  }, info) => {
     await page.goto(`/?part=graph&sample=box&legend=1&tools=1&theme=${theme}`);
     await settled(page);
     const found = await page.evaluate(
@@ -58,6 +60,7 @@ for (const theme of ["dark", "light"] as const) {
           height: stage.height,
           legend: rel(".gu-legend"),
           tools: rel(".gu-graph-tools"),
+          zoom: rel(".gu-zoom"),
           shown: rect(),
           framed: rect({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }),
           shapes,
@@ -79,6 +82,7 @@ for (const theme of ["dark", "light"] as const) {
       for (const [name, float] of [
         ["legend", found.legend],
         ["tools", found.tools],
+        ["zoom buttons", found.zoom],
       ] as const) {
         expect(clear(node, float), `${id}'s node under the ${name}`).toBe(true);
         expect(clear(caption, float), `${id}'s caption under the ${name}`).toBe(true);

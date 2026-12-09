@@ -538,7 +538,8 @@ pub enum Hide {
     /// Nothing hidden.
     #[default]
     None,
-    /// The node or edge type that removes the most crossings per hidden edge.
+    /// The node or edge type that takes out the most nodes plus edges, within `most_hidden_nodes` and
+    /// `most_hidden_edges`.
     Auto,
     /// These types, by index into the caller's type names: a node type, an edge type, or both.
     Types {

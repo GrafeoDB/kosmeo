@@ -345,9 +345,10 @@ pub struct Options {
     /// `classic`: the Barnes-Hut accuracy, tested per leaf, at least 0 (0 sums every pair); 0.9 when unset.
     pub theta: Option<f64>,
     /// The type to put on a lower layer (2.5D): `null` or unset for none, `"auto"`, or `{ node?, edge? }` with type
-    /// names from `types`.
+    /// names from `types`. The graph is laid out without it, then `classic` places it underneath; `kosmeo`,
+    /// `classic`, `multilevel`, `stress` and `springs` take it, the other presets refuse it.
     pub hide: JsValue,
-    /// With `hide`: the most derived (dashed) edges per hidden node; 10 when unset.
+    /// With `hide`: the most derived edges per hidden node; 10 when unset.
     #[wasm_bindgen(js_name = derivedCap)]
     pub derived_cap: Option<u32>,
     /// `focus` only: `"hops"` (the default), `"degree"` or `"pagerank"` sets each node's ring.

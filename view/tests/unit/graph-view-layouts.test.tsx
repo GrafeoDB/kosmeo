@@ -20,6 +20,9 @@ const renderers = vi.hoisted(() => [] as Fake[]);
 // (every node and edge indexed again); `nodesOnly`: drawing what Sigma has pending after a positions-only write
 const refreshes = vi.hoisted(() => ({ count: 0, nodesOnly: 0 }));
 const eases = vi.hoisted(() => ({ hold: false, targets: [] as Partial<{ x: number; y: number; ratio: number; angle: number }>[] }));
+// While set, a graph just swapped in is framed as Sigma frames it before its first frame (its normalization still a
+// fresh one's, the graph 0 to 1 across the stage, so 700 times too large here) until drawSwapped draws it
+const stale = vi.hoisted(() => ({ on: false, undrawn: false }));
 vi.mock("../../src/graph/renderer.js", () => ({
   createRenderer: () => {
     const own = () => renderers[renderers.length - 1];
@@ -58,18 +61,21 @@ vi.mock("../../src/graph/renderer.js", () => ({
       framedGraphToViewport: (p: { x: number; y: number }) => p,
       viewportToFramedGraph: (p: { x: number; y: number }) => p,
       // A 620 by 400 viewBox as Sigma frames it on an 800 by 600 stage: 90 to 710 across, 100 to 500 down
-      graphToViewport: (p: { x: number; y: number }) => ({ x: p.x + 90, y: 100 - p.y }),
+      graphToViewport: (p: { x: number; y: number }) => (stale.undrawn ? { x: 90 + p.x * 700, y: 100 - p.y * 700 } : { x: p.x + 90, y: 100 - p.y }),
     };
     // Each swap records the x positions the graph had when the renderer took it in
     const swap = (graph?: MultiDirectedGraph) =>
-      void renderers.push({
-        camera: { x: 0.5, y: 0.5, ratio: 1, angle: 0 },
-        moves: [],
-        bbox: { x: [0, renderers.length + 1], y: [0, 1] },
-        custom: null,
-        frame: () => {},
-        xs: graph ? graph.mapNodes((_id, a) => a.x as number) : [],
-      });
+      void (
+        (stale.undrawn = stale.on),
+        renderers.push({
+          camera: { x: 0.5, y: 0.5, ratio: 1, angle: 0 },
+          moves: [],
+          bbox: { x: [0, renderers.length + 1], y: [0, 1] },
+          custom: null,
+          frame: () => {},
+          xs: graph ? graph.mapNodes((_id, a) => a.x as number) : [],
+        })
+      );
     return {
       sigma,
       swap,
@@ -80,7 +86,7 @@ vi.mock("../../src/graph/renderer.js", () => ({
       frame: () => {},
       natural: () => {},
       captionWidth: () => 0,
-      drawSwapped: () => {},
+      drawSwapped: () => void (stale.undrawn = false),
       reink: () => {},
     };
   },
@@ -770,6 +776,31 @@ describe("GraphView given positions", () => {
       await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
       expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
     } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a viewBox fitted before Sigma's first frame for the graph is measured as it will draw, not by its old framing", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    // The legend over the box's corner, so the fit measures the box
+    const legend = { left: 12, top: 440, right: 172, bottom: 588 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const none = { left: 0, top: 0, right: 0, bottom: 0 };
+      const r = this.classList.contains("gu-legend") ? legend : this.classList.contains("gu-graph-stage") ? { left: 0, top: 0, right: 800, bottom: 600 } : none;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+    stale.on = true;
+    try {
+      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 } }));
+      await done();
+      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+      // Shrunk by the legend at most a little: framed by the old normalization, the box measured hundreds of times its size
+      expect(renderers[0].moves[0].ratio).toBeGreaterThanOrEqual(1);
+      expect(renderers[0].moves[0].ratio).toBeLessThan(2);
+    } finally {
+      stale.on = false;
+      stale.undrawn = false;
       vi.restoreAllMocks();
     }
   });

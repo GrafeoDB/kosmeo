@@ -129,10 +129,10 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
-# The WASM package: speed at a small size, as grafeo measured ("s" beat "z" on speed for a
-# little more size). To be measured again for the layout loops in the spike (build step 5).
+# The WASM package: opt-level 3, measured for 0.4.0 on the layout loops (docs/performance.md): `kosmeo` 30 % and
+# `classic` 8 % faster than "s", for 12 % more gzipped bytes. Per-crate levels gain nothing under fat LTO.
 [profile.wasm]
 inherits = "minimal-size"
-opt-level = "s"
+opt-level = 3
 # Debug info only: a full strip drops the target_features section wasm-bindgen reads to see simd128
 strip = "debuginfo"

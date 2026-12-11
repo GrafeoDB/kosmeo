@@ -60,19 +60,6 @@ pub fn small_enough(graph: &Graph, target: usize) -> bool {
     graph.node_count() <= target && graph.edge_count() <= EDGES_PER_TARGET * target
 }
 
-/// The members of `graph` per node of the coarsest of `levels` (each node of `graph` when there are none).
-pub fn weights(graph: &Graph, levels: &[Level]) -> Vec<u32> {
-    let mut weight = vec![1_u32; graph.node_count()];
-    for level in levels {
-        let mut heavier = vec![0_u32; level.graph.node_count()];
-        for (&up, &w) in level.parent.iter().zip(&weight) {
-            heavier[up as usize] += w;
-        }
-        weight = heavier;
-    }
-    weight
-}
-
 /// Buffers reused across levels.
 #[derive(Default)]
 struct Scratch {
@@ -321,14 +308,5 @@ mod tests {
     fn the_same_seed_gives_the_same_levels() {
         let g = graph(3_000, kosmeo_test_graphs::gnm(3_000, 9_000));
         assert_eq!(levels_of(&g), levels_of(&g));
-    }
-
-    #[test]
-    fn weights_count_every_node() {
-        let g = graph(3_000, kosmeo_test_graphs::gnm(3_000, 9_000));
-        let levels = levels_of(&g);
-        let members = weights(&g, &levels);
-        assert_eq!(members.len(), last(&g, &levels));
-        assert_eq!(members.iter().sum::<u32>(), 3_000);
     }
 }

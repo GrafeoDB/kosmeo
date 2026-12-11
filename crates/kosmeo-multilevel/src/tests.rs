@@ -1682,7 +1682,7 @@ fn multilevel_splits_a_large_iteration_across_steps_and_keeps_its_bytes() {
     assert_eq!(whole.positions, parts.positions);
 }
 
-/// A 2,000-node gnm, its cluster levels down to 200 nodes, and the coarsest placed on a circle.
+/// A 2,000-node grid, its cluster levels down to 200 nodes, and the coarsest placed on a circle.
 fn coarse_case() -> (GraphInput, Vec<crate::coarsen::Level>, Vec<[f64; 2]>) {
     // A 40 by 50 grid: sparse and structured, so it coarsens to a sparse coarse graph as real graphs do (a random
     // graph coarsens to a near-complete one)
@@ -1717,15 +1717,19 @@ fn a_coarse_start_refines_down_to_every_node() {
     let result = engine.result();
     assert_eq!(result.positions.len(), 2 * 2_000);
     assert!(result.positions.iter().all(|x| x.is_finite()));
-    // Read up to scale: edges at a cold `classic` run's length (its overlaps are classic's too, so they are not the
-    // check here)
+    // Read up to scale: edges at a cold `classic` run's length
+    let classic = run(&input, &LayoutOptions::preset(Preset::Classic)).measures;
     let mean = result.measures.length_mean;
-    let cold = run(&input, &LayoutOptions::preset(Preset::Classic))
-        .measures
-        .length_mean;
+    let cold = classic.length_mean;
     assert!(
         (mean / cold - 1.0).abs() < 0.1,
         "mean edge {mean} against {cold}"
+    );
+    // And the release bar's overlaps: within 10 % of a cold `classic` run's
+    let (overlaps, cold) = (result.measures.node_overlaps, classic.node_overlaps);
+    assert!(
+        overlaps as f64 <= 1.1 * cold as f64,
+        "{overlaps} overlaps against {cold}"
     );
 }
 

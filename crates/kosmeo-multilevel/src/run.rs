@@ -476,7 +476,7 @@ impl<const D: usize> Run<D> {
 
     /// Starts a candidate: the levels, the start on the coarsest, and its forces.
     fn begin(&mut self) {
-        let start = match &self.plan.begin {
+        let start = match &mut self.plan.begin {
             Begin::Given(p) => {
                 // Read up to scale: their mean edge length becomes the plan's unit
                 self.levels = Vec::new();
@@ -486,7 +486,12 @@ impl<const D: usize> Run<D> {
             }
             Begin::Coarse { levels, p } => {
                 // Centred, and read up to scale: the coarsest level's mean edge length becomes the plan's unit
-                self.levels = levels.clone();
+                // Moved out on the last start (the coarse path has one); a restart needs them again
+                self.levels = if self.left == 0 {
+                    std::mem::take(levels)
+                } else {
+                    levels.clone()
+                };
                 let coarsest = self.levels.last().map_or(&self.graph, |level| &level.graph);
                 let shrink = mean_edge(coarsest, p).map_or(1.0, |unit| self.plan.unit / unit);
                 let count = p.len().max(1) as f64;

@@ -85,8 +85,10 @@ pub(crate) struct HideRun {
     /// The underlay's work and iterations once it has ended.
     under_work: Option<BudgetUse>,
     under_iterations: u32,
-    /// The work of the sheets: hidden parts that barely touch the visible one, laid out on their own behind it.
+    /// The work and iterations of the sheets: hidden parts that barely touch the visible one, laid out on their own
+    /// behind it.
     sheet_work: Option<BudgetUse>,
+    sheet_iterations: u32,
     /// Per node, a sheet node's position in the sheets' own layout (`None` for the rest; empty without sheets),
     /// fitted into the visible part each frame by [`HideRun::fit_sheets`].
     sheet: Vec<Option<Point>>,
@@ -289,6 +291,10 @@ fn visible_share(
     let node = hidden.iter().find(|k| k.node).map(|k| k.type_index);
     let edge = hidden.iter().find(|k| !k.node).map(|k| k.type_index);
     let (hidden_node, hidden_edge) = hide::hides(input, node, edge);
+    // An edge type alone leaves no node to lay under: the visible part's run is the whole call
+    if !hidden_node.contains(&true) {
+        return (1.0, None);
+    }
     let shown = hidden_node
         .iter()
         .chain(&hidden_edge)
@@ -339,6 +345,28 @@ fn pick<T: Copy>(values: &[T], keep: &[usize]) -> Vec<T> {
     keep.iter().map(|&v| values[v]).collect()
 }
 
+/// The subgraph of `input` on the nodes `keep` and the edges `edges` (both ends kept), renumbered in `keep`'s order,
+/// with everything they carry: types, sizes, captions, groups and weights.
+fn subgraph(input: &GraphInput, keep: &[usize], edges: &[usize]) -> GraphInput {
+    let mut index = vec![u32::MAX; input.node_count as usize];
+    for (i, &v) in keep.iter().enumerate() {
+        index[v] = u32::try_from(i).expect("node counts fit in u32");
+    }
+    GraphInput {
+        node_count: u32::try_from(keep.len()).expect("node counts fit in u32"),
+        edges: edges
+            .iter()
+            .map(|&e| input.edges[e].map(|v| index[v as usize]))
+            .collect(),
+        node_type: input.node_type.as_deref().map(|t| pick(t, keep)),
+        edge_type: input.edge_type.as_deref().map(|t| pick(t, edges)),
+        size: input.size.as_deref().map(|s| pick(s, keep)),
+        caption: input.caption.as_deref().map(|c| pick(c, keep)),
+        group: input.group.as_deref().map(|g| pick(g, keep)),
+        edge_weights: input.edge_weights.as_deref().map(|w| pick(w, edges)),
+    }
+}
+
 /// The layout of what `hidden` leaves visible: the subgraph with its nodes renumbered in index order and its edges'
 /// types carried over, laid out by `options`' engine, or with `still` kept at `options.previous` (an open view).
 fn visible(
@@ -361,19 +389,7 @@ fn visible(
     let edges: Vec<usize> = (0..input.edges.len())
         .filter(|&e| !hidden_edge[e])
         .collect();
-    let part = GraphInput {
-        node_count: u32::try_from(keep.len()).expect("node counts fit in u32"),
-        edges: edges
-            .iter()
-            .map(|&e| input.edges[e].map(|v| index[v as usize].expect("a visible end")))
-            .collect(),
-        node_type: input.node_type.as_deref().map(|t| pick(t, &keep)),
-        edge_type: input.edge_type.as_deref().map(|t| pick(t, &edges)),
-        size: input.size.as_deref().map(|s| pick(s, &keep)),
-        caption: input.caption.as_deref().map(|c| pick(c, &keep)),
-        group: input.group.as_deref().map(|g| pick(g, &keep)),
-        edge_weights: input.edge_weights.as_deref().map(|w| pick(w, &edges)),
-    };
+    let part = subgraph(input, &keep, &edges);
     let dims = options.dimensions.count();
     let flat = |q: &[f32]| -> Vec<f32> {
         keep.iter()
@@ -461,6 +477,7 @@ fn visible(
         under_work: None,
         under_iterations: 0,
         sheet_work: None,
+        sheet_iterations: 0,
         sheet: Vec::new(),
     };
     run.positions = run.whole(run.inner.positions());
@@ -737,33 +754,31 @@ impl HideRun {
         if loose.is_empty() {
             return;
         }
-        let mut index = vec![u32::MAX; n];
-        for (i, &v) in loose.iter().enumerate() {
-            index[v] = u32::try_from(i).expect("node counts fit in u32");
+        let mut on = vec![false; n];
+        for &v in &loose {
+            on[v] = true;
         }
-        let edges = input
-            .edges
-            .iter()
-            .filter(|e| index[e[0] as usize] != u32::MAX && index[e[1] as usize] != u32::MAX)
-            .map(|e| [index[e[0] as usize], index[e[1] as usize]])
+        let edges: Vec<usize> = (0..input.edges.len())
+            .filter(|&e| input.edges[e].iter().all(|&v| on[v as usize]))
             .collect();
-        let sheet_input = GraphInput::new(
-            u32::try_from(loose.len()).expect("node counts fit in u32"),
-            edges,
-        );
-        let laid = match crate::layout(
+        // Sizes, captions and weights too: the sheet keeps its nodes apart as the front does
+        let sheet_input = subgraph(input, &loose, &edges);
+        let mut run = match crate::create_layout(
             &sheet_input,
             &LayoutOptions {
                 place: Place::default(),
                 ..options.clone()
             },
         ) {
-            Ok(laid) => laid,
+            Ok(run) => run,
             Err(error) => {
                 debug_assert!(false, "a sheet lays out: {error:?}");
                 return;
             }
         };
+        while !run.step(1_000).done {}
+        self.sheet_iterations = run.progress().iterations;
+        let laid = run.result();
         self.sheet_work = laid.chosen.budget;
         self.sheet = vec![None; n];
         for (q, &v) in laid.positions.as_chunks::<2>().0.iter().zip(&loose) {
@@ -960,6 +975,7 @@ impl Engine for HideRun {
                 self.earlier.saturating_add(inner.iterations)
             }
             .saturating_add(self.under_iterations)
+            .saturating_add(self.sheet_iterations)
             .saturating_add(self.under.as_ref().map_or(0, |u| u.progress().iterations)),
             expected_iterations: None,
             ..inner
@@ -1024,8 +1040,9 @@ impl Engine for HideRun {
             return Ok(());
         }
         let dragged = self.pointer.get_mut(v).and_then(Option::take).is_some();
-        // A hidden node placed with `place: "new"` is no longer held there
-        if let Some(q) = self.held.as_mut() {
+        // Released after a drag, a held hidden node goes back to its spot from `previous`; unpinned without one (a
+        // node placed with `place: "new"`), it is no longer held there
+        if !dragged && let Some(q) = self.held.as_mut() {
             q[v] = [f64::NAN; 2];
         }
         // Pinned by the caller, or placed with `place: "new"`, which pins every node with a previous position
@@ -1111,6 +1128,90 @@ mod tests {
 
     /// A ring of 60 with a chord every third node; every fifth node of type 1, the rest type 0; chords of edge type 1,
     /// ring edges type 0.
+    #[test]
+    fn a_subgraph_keeps_what_its_nodes_and_edges_carry() {
+        let input = GraphInput {
+            size: Some(vec![1.0, 2.0, 3.0, 4.0]),
+            caption: Some(vec![[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [4.0, 4.0]]),
+            group: Some(vec![0, 1, 2, 3]),
+            edge_weights: Some(vec![0.5, 1.5, 2.5]),
+            ..GraphInput::new(4, vec![[0, 1], [1, 2], [2, 3]])
+        };
+        // Nodes 1, 2 and 3 with the edges between them, renumbered from 0
+        let part = subgraph(&input, &[1, 2, 3], &[1, 2]);
+        assert_eq!(part.node_count, 3);
+        assert_eq!(part.edges, vec![[0, 1], [1, 2]]);
+        assert_eq!(part.size, Some(vec![2.0, 3.0, 4.0]));
+        assert_eq!(part.caption, Some(vec![[2.0, 2.0], [3.0, 3.0], [4.0, 4.0]]));
+        assert_eq!(part.group, Some(vec![1, 2, 3]));
+        assert_eq!(part.edge_weights, Some(vec![1.5, 2.5]));
+    }
+
+    #[test]
+    fn a_hidden_edge_type_leaves_the_whole_budget_to_the_visible_part() {
+        // No underlay to lay out: nothing of the budget is set aside for one
+        let options = LayoutOptions {
+            hide: Hide::Types {
+                node: None,
+                edge: Some(1),
+            },
+            budget: WorkBudget::Units(500),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let input = typed();
+        let result = crate::layout(&input, &options).expect("lays out");
+        let planned =
+            |result: &LayoutResult| result.chosen.budget.expect("a numeric budget").planned;
+        // As the visible part laid out alone on the same budget
+        let ring: Vec<usize> = (0..input.edges.len()).filter(|&e| e < 60).collect();
+        let keep: Vec<usize> = (0..60).collect();
+        let alone = LayoutOptions {
+            hide: Hide::None,
+            ..options
+        };
+        let alone = crate::layout(&subgraph(&input, &keep, &ring), &alone).expect("lays out");
+        assert_eq!(planned(&result), planned(&alone));
+    }
+
+    /// A ring of 60 (type 0) and a ring of 40 (type 1) hanging from it by one edge: a loose hidden part, a sheet.
+    fn loose() -> GraphInput {
+        let mut edges: Vec<[u32; 2]> = (0..60).map(|v| [v, (v + 1) % 60]).collect();
+        edges.extend((0..40).map(|v| [60 + v, 60 + (v + 1) % 40]));
+        edges.push([0, 60]);
+        GraphInput {
+            node_type: Some((0..100).map(|v| u32::from(v >= 60)).collect()),
+            ..GraphInput::new(100, edges)
+        }
+    }
+
+    /// The iterations a whole run of `options` on `input` reports.
+    fn iterations(input: &GraphInput, options: &LayoutOptions) -> u32 {
+        let mut run = crate::create_layout(input, options).expect("creates");
+        while !run.step(1_000).done {}
+        run.progress().iterations
+    }
+
+    #[test]
+    fn progress_counts_the_sheets_iterations() {
+        let input = loose();
+        let hidden = LayoutOptions {
+            hide: Hide::Types {
+                node: Some(1),
+                edge: None,
+            },
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        // At least the visible ring's and the hidden ring's own runs, the sheet's
+        let ring = |n: u32| GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
+        let classic = LayoutOptions::preset(Preset::Classic);
+        let parts = iterations(&ring(60), &classic) + iterations(&ring(40), &classic);
+        let total = iterations(&input, &hidden);
+        assert!(
+            total >= parts,
+            "{total} iterations, the parts alone {parts}"
+        );
+    }
+
     fn typed() -> GraphInput {
         let n = 60;
         let mut edges: Vec<[u32; 2]> = (0..n).map(|v| [v, (v + 1) % n]).collect();
@@ -1315,6 +1416,32 @@ mod tests {
                 range: "a node index below the node count",
             })
         );
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_released_held_hidden_node_goes_back_to_its_old_spot() {
+        // An open view: node 5 (hidden) has a spot of its own, off its neighbours' centre
+        let input = typed();
+        let mut previous = crate::layout(&input, &classic(Hide::None))
+            .unwrap()
+            .positions;
+        previous[10] += 40.0;
+        let options = LayoutOptions {
+            previous: Some(previous.clone()),
+            ..classic(Hide::Types {
+                node: Some(1),
+                edge: None,
+            })
+        };
+        let mut run = create(&input, &options).unwrap().0;
+        settle(run.as_mut());
+        assert_eq!(run.result().positions[10..12], previous[10..12]);
+        run.drag(5, 0.0, 0.0).unwrap();
+        settle(run.as_mut());
+        run.release(5, true).unwrap();
+        settle(run.as_mut());
+        assert_eq!(run.result().positions[10..12], previous[10..12]);
     }
 
     #[cfg(feature = "multilevel")]

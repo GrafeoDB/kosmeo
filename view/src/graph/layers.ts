@@ -72,6 +72,10 @@ export function applyLayers(graph: MultiDirectedGraph, data: LayerData): void {
     const ends = [graph.source(edge), graph.target(edge)].map((n) => graph.getNodeAttribute(n, "layerOpacity") ?? LOWER_OPACITY);
     graph.mergeEdgeAttributes(edge, { background: true, layerOpacity: Math.min(...ends) });
   });
+  // The alpha the density pass gave the plain edges: a new derived edge takes its share now, not 1 until the next pass
+  const plain = graph.findEdge((_edge, attrs) => attrs.derived !== true && attrs.inkAlpha !== undefined);
+  const edgeAlpha = plain === undefined ? undefined : (graph.getEdgeAttribute(plain, "inkAlpha") as number);
+  const ink = edgeAlpha === undefined ? {} : { inkAlpha: inkAlphaOf({ derived: true }, edgeAlpha) };
   const added = new Set<string>();
   for (let k = 0; k + 2 < data.derived.length; k += 3) {
     const [a, b, via] = [ids[data.derived[k]], ids[data.derived[k + 1]], ids[data.derived[k + 2]]];
@@ -81,7 +85,7 @@ export function applyLayers(graph: MultiDirectedGraph, data: LayerData): void {
     // A result's own edge may already have the key: the derived one takes the next free one
     let key = `${DERIVED}${triple}`;
     for (let n = 1; graph.hasEdge(key); n++) key = `${DERIVED}${triple}#${n}`;
-    graph.addDirectedEdgeWithKey(key, a, b, { derived: true, via, size: DERIVED_SIZE, head: "none", relType: "" });
+    graph.addDirectedEdgeWithKey(key, a, b, { derived: true, via, size: DERIVED_SIZE, head: "none", relType: "", ...ink });
   }
 }
 

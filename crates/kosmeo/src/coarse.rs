@@ -10,8 +10,9 @@ use kosmeo_core::{
 };
 use kosmeo_multilevel::coarsen::Level;
 
-/// The share of a run's progress the energy phase reports, the rest the force phase's: the energy phase took 0.8 of 0.85 s
-/// on Human pathways (2,890 nodes, measured 2026-12-10).
+/// The share of a run's progress the energy phase reports at the target size, the rest the force phase's: the energy
+/// phase took 0.8 of 0.85 s on Human pathways (2,890 nodes, measured 2026-12-10). A smaller coarse graph gets a share in
+/// proportion, so a star folded into its hub doesn't jump to 90 %.
 const ENERGY_SHARE: f32 = 0.9;
 
 /// A coarse graph with more edges per node than this has no sparse structure to lay out: random graphs coarsen into
@@ -70,6 +71,8 @@ struct Coarse<const D: usize> {
     force: Option<Box<dyn Engine>>,
     /// During the energy phase: every input node at its coarse node's place.
     frame: Vec<f32>,
+    /// The share of progress the energy phase reports.
+    share: f32,
 }
 
 impl<const D: usize> Coarse<D> {
@@ -88,11 +91,15 @@ impl<const D: usize> Coarse<D> {
         }
         let top = &levels.last().expect("the caller checked a level").graph;
         let count = top.node_count();
+        let target = options.exact_below.min(options.tuning.coarse_target).max(1);
         let coarse = coarse_input(input, top, &up, options.tuning.default_radius);
         // A numeric budget is split by the share of nodes each phase lays out
         let (energy_budget, force_budget) = match options.budget {
             WorkBudget::Units(units) => {
-                let energy = (units * count as u64 / n as u64).max(1);
+                // In u128: a budget near u64::MAX times the coarse node count overflows u64
+                let energy = u64::try_from(u128::from(units) * count as u128 / n as u128)
+                    .expect("count <= n keeps the share within units")
+                    .max(1);
                 (
                     WorkBudget::Units(energy),
                     WorkBudget::Units(units.saturating_sub(energy).max(1)),
@@ -122,6 +129,7 @@ impl<const D: usize> Coarse<D> {
             energy,
             force: None,
             frame: vec![0.0; D * n],
+            share: ENERGY_SHARE * (count as f32 / target as f32).min(1.0),
         };
         run.draw_coarse();
         Ok(run)
@@ -190,7 +198,7 @@ impl<const D: usize> Engine for Coarse<D> {
         if let Some(force) = &mut self.force {
             let step = force.step(n);
             return Step {
-                fraction: ENERGY_SHARE + (1.0 - ENERGY_SHARE) * step.fraction,
+                fraction: self.share + (1.0 - self.share) * step.fraction,
                 ..step
             };
         }
@@ -201,7 +209,7 @@ impl<const D: usize> Engine for Coarse<D> {
         }
         Step {
             done: false,
-            fraction: ENERGY_SHARE * step.fraction,
+            fraction: self.share * step.fraction,
             ..step
         }
     }
@@ -228,14 +236,14 @@ impl<const D: usize> Engine for Coarse<D> {
             Some(force) => {
                 let progress = force.progress();
                 Progress {
-                    fraction: ENERGY_SHARE + (1.0 - ENERGY_SHARE) * progress.fraction,
+                    fraction: self.share + (1.0 - self.share) * progress.fraction,
                     ..progress
                 }
             }
             None => {
                 let progress = self.energy.progress();
                 Progress {
-                    fraction: ENERGY_SHARE * progress.fraction,
+                    fraction: self.share * progress.fraction,
                     ..progress
                 }
             }
@@ -243,9 +251,12 @@ impl<const D: usize> Engine for Coarse<D> {
     }
 
     fn budget(&self) -> Option<BudgetUse> {
-        self.force
-            .as_ref()
-            .map_or_else(|| self.energy.budget(), |force| force.budget())
+        // Both phases' use together once the refinement runs
+        let energy = self.energy.budget();
+        match (energy, self.force.as_ref().and_then(|force| force.budget())) {
+            (Some(energy), Some(force)) => Some(energy.and(force)),
+            (energy, force) => energy.or(force),
+        }
     }
 
     fn finish(&mut self) {
@@ -300,6 +311,15 @@ mod tests {
             layout(&GraphInput::new(2_000, gnm(2_000, 8_000)), &small_target()).expect("lays out");
         assert_eq!(result.drawn_as, "classic");
         assert_eq!(result.drawn_reason, DENSE);
+    }
+
+    #[test]
+    fn a_fallback_to_classic_drags() {
+        // Plain classic in 2D drags, as classic does
+        let input = GraphInput::new(2_000, gnm(2_000, 8_000));
+        let mut run = crate::create_layout(&input, &small_target()).expect("creates");
+        assert!(run.drag(0, 10.0, 10.0).is_ok(), "the fallback drags");
+        assert!(run.result().chosen.drag, "and says so");
     }
 
     #[test]
@@ -427,6 +447,41 @@ mod tests {
             far = far.max((p[2 * v] - p[2 * hub]).hypot(p[2 * v + 1] - p[2 * hub + 1]));
         }
         ((cx - p[2 * hub]).hypot(cy - p[2 * hub + 1]), far)
+    }
+
+    #[test]
+    fn the_largest_budget_splits_without_overflow() {
+        let options = LayoutOptions {
+            budget: WorkBudget::Units(u64::MAX),
+            ..small_target()
+        };
+        assert!(create_layout(&grid(2_000), &options).is_ok());
+    }
+
+    #[test]
+    fn budget_use_counts_both_phases() {
+        // The units spent never go down, the energy phase's kept when the refinement starts
+        let mut run = create_layout(&grid(2_000), &small_target()).expect("creates");
+        let mut spent = 0;
+        loop {
+            let step = run.step(20_000);
+            let units = run.budget().expect("a coarse run reports its budget").units;
+            assert!(units >= spent, "spent {units} after {spent}");
+            spent = units;
+            if step.done {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn a_trivial_energy_phase_reports_little_progress() {
+        // A star folds into its hub: the energy phase has one node to place, so most of the work is still ahead
+        let n = 20_001_u32;
+        let star = GraphInput::new(n, (1..n).map(|v| [0, v]).collect());
+        let mut run = create_layout(&star, &small_target()).expect("creates");
+        let first = run.step(1).fraction;
+        assert!(first < 0.5, "progress {first} after the energy phase");
     }
 
     #[test]

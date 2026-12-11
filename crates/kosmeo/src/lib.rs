@@ -181,7 +181,9 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         }),
         reason,
         goals: goals_of(options, forces, input),
-        drag: drags(options, input.node_count),
+        // The coarse path's fallback is plain classic, which drags in 2D
+        drag: drags(options, input.node_count)
+            || (coarse && drawn == Preset::Classic && options.dimensions == Dimensions::Two),
     };
     // With `hide`, what drew the visible part (the coarse path, or `classic` past its gates) is what drew the layout
     if let Some(shown) = visible {

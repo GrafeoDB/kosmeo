@@ -54,6 +54,19 @@ describe("the 2.5D layers in the graph model", () => {
     expect(derivedEdgeOf(g, "nope")).toBeNull();
   });
 
+  it("inks a new derived relationship at once, at half the alpha the edges are drawn at", () => {
+    // The density pass already gave the plain edges their alpha: a derived one doesn't flash at 1 until the next pass
+    const g = graph();
+    g.updateEachEdgeAttributes((_e, a) => ({ ...a, inkAlpha: 0.6 }));
+    applyLayers(g, lowerX());
+    const [derived] = g.filterEdges((_e, a) => a.derived === true);
+    expect(g.getEdgeAttribute(derived, "inkAlpha")).toBeCloseTo(0.3);
+    // Before any density pass it waits for that pass, as every edge does
+    const fresh = graph();
+    applyLayers(fresh, lowerX());
+    expect(fresh.getEdgeAttribute(fresh.filterEdges((_e, a) => a.derived === true)[0], "inkAlpha")).toBeUndefined();
+  });
+
   it("adds a derived relationship whose key a result's own edge already has", () => {
     const g = graph();
     g.addEdgeWithKey("derived:a>b~x", "a", "c");

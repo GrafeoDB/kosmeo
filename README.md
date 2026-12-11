@@ -156,7 +156,7 @@ result.free();
 <details>
 <summary>Loading</summary>
 
-`kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 318, 203 and 246 KB gzipped, against 410 KB for every engine.
+`kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 365, 217 and 255 KB gzipped, against 465 KB for every engine.
 
 </details>
 

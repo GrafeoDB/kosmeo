@@ -344,6 +344,12 @@ mod tests {
         };
         let result = layout(&grid(600), &options).expect("lays out");
         assert_eq!(result.drawn_as, "classic");
+        // Its threshold is the coarse path's size, not exact_below
+        assert_eq!(
+            result.drawn_reason,
+            crate::FAST_COARSE,
+            "the reason names the coarse size"
+        );
     }
 
     #[test]

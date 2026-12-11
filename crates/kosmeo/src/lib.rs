@@ -136,6 +136,11 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         // The coarse path's size reached with an option it has no place for keeps the exact engine, and says so
         let kept = coarse_size(options, n) && !coarse;
         (drawn, if kept { KEPT_EXACT } else { "" })
+    } else if options.preset == Preset::Kosmeo
+        && options.detail == Detail::Fast
+        && n > options.tuning.coarse_target as usize
+    {
+        (drawn, FAST_COARSE)
     } else {
         (drawn, ROUTED)
     };
@@ -270,6 +275,8 @@ fn coarse_engine(
 /// number; interpolating the value would change `LayoutResult::drawn_reason` from `&'static str` to `String`.
 const ROUTED: &str =
     "the energy presets lay out with classic's forces from exact_below nodes (1,000 unless set)";
+/// Why `detail: "fast"` drew `kosmeo` as `classic`: from the coarse path's size, so `fast` is never slower than `auto`.
+pub(crate) const FAST_COARSE: &str = "detail: fast lays out kosmeo with classic's forces from tuning.coarse_target nodes (300 unless set)";
 
 /// A layout that names in its result the preset that drew it.
 struct Drawn {

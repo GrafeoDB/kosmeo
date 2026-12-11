@@ -4,14 +4,20 @@ All notable changes to kosmeo, graph layout for node-link views.
 
 ## [0.4.0] - Unreleased
 
-Speed and scale release: 2.5D lays out the graph without the hidden type and places that type underneath, so it runs faster than before instead of slower. Every layout with `hide` changes position, `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
+Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and refines them with `classic`'s forces, and 2.5D lays out the graph without the hidden type and places that type underneath. Under the default `detail: "auto"`, `kosmeo` above 300 nodes and every layout with `hide` change position; `detail: "full"` keeps the exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
 
 ### Added
 
+- **`kosmeo` takes a coarse path on large graphs**: under `detail: "auto"`, above `tuning.coarseTarget` nodes (300 by default) the graph is coarsened to about that many nodes, the energy engine lays out the coarse graph and `classic`'s forces refine it down to every node. On a 2,890-node graph it takes 1.09 s in the browser instead of 22.9 s, with 186 crossings and no overlaps against `classic`'s 6,358 and 1,001.
+- **`tuning.coarseTarget`**: the size where the coarse path starts, from 50 to 20,000 (Python `coarse_target`).
 - **A loosely attached hidden type lies behind as its own layer**: a hidden part where fewer than half its nodes link to the rest is laid out on its own, fitted into the graph's extent and centred behind it, instead of hanging off one node as a cluster.
 
 ### Changed
 
+- **Dense graphs draw as `classic` under `kosmeo`'s coarse path**: a graph whose coarse graph keeps more than 3 edges per node, or that won't coarsen to `tuning.coarseTarget` nodes, is drawn by `classic`, and `drawnReason` says so.
+- **`detail: "fast"` draws `kosmeo` as `classic` from `tuning.coarseTarget` nodes**, not from 1,000, so `fast` is never slower than the default.
+- **Size switches happen only under `detail: "auto"`**: with `detail: "full"`, `focus` and `grouped` stay annealed above 1,000 nodes instead of being built, which takes hours on large graphs.
+- **The WebAssembly build is compiled for speed**: `kosmeo` runs 30 % and `classic` 8 % faster in the browser, and the module grows from 414 KB to 465 KB gzipped.
 - **2.5D lays out the rest of the graph without the hidden type**: `classic` then places the hidden nodes underneath, keeping every visible node still. On a 2,890-node graph `kosmeo` takes 11.9 s in 2.5D against 22.9 s in 2D (30.9 s in 0.3.x); `classic` and `multilevel` stay under half a second.
 - **`hide: "auto"` picks the type that removes the most**: the node or edge type that takes out the most nodes plus edges, at most half of either (`mostHiddenNodes`, `mostHiddenEdges`), counted before any layout.
 - **Hidden nodes follow a drag**: each keeps its place relative to its visible neighbours, so the hidden layer moves with them.

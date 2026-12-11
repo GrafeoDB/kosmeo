@@ -30,6 +30,8 @@ use kosmeo_core::{
 pub(crate) struct HideRun {
     /// The engine on the visible part.
     inner: Box<dyn Engine>,
+    /// What drew the visible part, when a layout drew it (not when its nodes are kept still).
+    drawn_by: Option<crate::Shown>,
     graph: Graph,
     /// Per node of `inner`, its index in the whole graph.
     keep: Vec<usize>,
@@ -91,7 +93,11 @@ pub(crate) struct HideRun {
 }
 
 /// Starts a layout with `options.hide` set (2D).
-pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
+/// Also returns what drew the visible part, when a layout drew it (not when the visible nodes are kept still).
+pub(crate) fn create(
+    input: &GraphInput,
+    options: &LayoutOptions,
+) -> Result<(Box<dyn Engine>, Option<crate::Shown>)> {
     let n = input.node_count as usize;
     let space = options.dimensions == Dimensions::Three;
     // In 3D an open view is checked, scored and placed on its front view (a z that isn't finite: NaN for a new node,
@@ -237,7 +243,8 @@ pub(crate) fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
     if run.held.is_some() || !run.sheet.is_empty() {
         run.positions = run.whole(run.inner.positions());
     }
-    Ok(Box::new(run))
+    let drawn_by = run.drawn_by.take();
+    Ok((Box::new(run), drawn_by))
 }
 
 /// The types the caller named, the node type first, each with the nodes it hides; a type that hides nothing (no
@@ -396,8 +403,9 @@ fn visible(
             layout: "kept still",
         })
     } else {
-        crate::create_layout(&part, &part_options)
+        crate::create_drawn(&part, &part_options)
     };
+    let mut drawn_by = None;
     let inner = match laid {
         // An engine without a warm start: the visible nodes stay where they were
         Err(LayoutError::Unsupported {
@@ -406,7 +414,11 @@ fn visible(
             let still = part_options.previous.clone().unwrap_or_default();
             Box::new(Still::new(still, &part, &part_options)) as Box<dyn Engine>
         }
-        other => other?,
+        other => {
+            let run = other?;
+            drawn_by = Some(run.shown());
+            Box::new(run) as Box<dyn Engine>
+        }
     };
     let graph = Graph::new(input);
     let derived = hide::derived(
@@ -418,6 +430,7 @@ fn visible(
     );
     let mut run = HideRun {
         inner,
+        drawn_by,
         graph,
         keep,
         hidden_node,
@@ -1170,7 +1183,7 @@ mod tests {
             edge: None,
         });
         let steps = |release: bool| {
-            let mut run = create(&typed(), &options).unwrap();
+            let mut run = create(&typed(), &options).unwrap().0;
             if release {
                 // Node 7 is visible, never dragged and not pinned
                 run.release(7, true).unwrap();
@@ -1193,7 +1206,7 @@ mod tests {
             ..options.clone()
         };
         let finished = |release: bool| {
-            let mut run = create(&input, &placed).unwrap();
+            let mut run = create(&input, &placed).unwrap().0;
             if release {
                 run.release(7, true).unwrap();
             }
@@ -1202,7 +1215,7 @@ mod tests {
         };
         assert_ne!(finished(true)[14..16], finished(false)[14..16]);
         // A hidden placed node is held at its previous position until released, then placed as any hidden node is
-        let mut run = create(&input, &placed).unwrap();
+        let mut run = create(&input, &placed).unwrap().0;
         run.release(5, true).unwrap();
         while !run.step(7).done {}
         let free = run.result().positions;
@@ -1221,7 +1234,7 @@ mod tests {
         let plain = crate::layout(&input, &options).unwrap().positions;
         let at = [plain[14] + 40.0, plain[15] - 25.0];
         // Before done the node is drawn at the pointer in every frame, and the forces don't see it
-        let mut queued = create(&input, &options).unwrap();
+        let mut queued = create(&input, &options).unwrap().0;
         queued.drag(7, at[0], at[1]).unwrap();
         assert_eq!(queued.positions()[14..16], at);
         let mut frames = 0;
@@ -1231,7 +1244,7 @@ mod tests {
         }
         assert!(frames > 1);
         // After done the drag reopens the relax: not done, at fraction 1, until it settles
-        let mut after = create(&input, &options).unwrap();
+        let mut after = create(&input, &options).unwrap().0;
         settle(after.as_mut());
         after.drag(7, at[0], at[1]).unwrap();
         assert_eq!(after.progress().fraction, 1.0);
@@ -1282,7 +1295,7 @@ mod tests {
         });
         let plain = crate::layout(&input, &options).unwrap().positions;
         let at = [plain[10] - 30.0, plain[11] + 20.0];
-        let mut run = create(&input, &options).unwrap();
+        let mut run = create(&input, &options).unwrap().0;
         run.drag(5, at[0], at[1]).unwrap();
         settle(run.as_mut());
         let held = run.result().positions;
@@ -1318,7 +1331,7 @@ mod tests {
                 edge: None,
             })
         };
-        let mut run = create(&input, &options).unwrap();
+        let mut run = create(&input, &options).unwrap().0;
         run.finish();
         assert_eq!(run.result().chosen.stopped, None);
     }
@@ -1978,7 +1991,7 @@ mod tests {
             node: Some(1),
             edge: None,
         });
-        let mut run = create(&input, &options).unwrap();
+        let mut run = create(&input, &options).unwrap().0;
         settle(run.as_mut());
         let before = run.result().positions;
         // Node 4's neighbour 5 is hidden: drag 4 far off and let the relax settle
@@ -2085,7 +2098,7 @@ mod tests {
     #[test]
     fn a_sheet_stays_centred_when_its_anchor_is_dragged() {
         let input = ring_and_loose(20, 8, true);
-        let mut run = create(&input, &hide_one()).unwrap();
+        let mut run = create(&input, &hide_one()).unwrap().0;
         settle(run.as_mut());
         let before = run.result().positions;
         run.drag(0, before[0] + 300.0, before[1]).unwrap();
@@ -2129,7 +2142,7 @@ mod tests {
     #[test]
     fn a_sheet_shows_from_the_first_frame() {
         // Not piled on the node it hangs from while the visible part runs
-        let run = create(&ring_and_loose(20, 8, true), &hide_one()).unwrap();
+        let run = create(&ring_and_loose(20, 8, true), &hide_one()).unwrap().0;
         let (_, size) = spread(&points(run.positions())[20..]);
         assert!(
             size > f64::from(hide_one().edge_length),
@@ -2179,7 +2192,7 @@ mod tests {
             node: Some(1),
             edge: None,
         });
-        let mut run = create(&typed(), &options).unwrap();
+        let mut run = create(&typed(), &options).unwrap().0;
         let mut last = run.positions().to_vec();
         while !run.step(1).done {
             last = run.positions().to_vec();

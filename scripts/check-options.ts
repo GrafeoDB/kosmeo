@@ -177,11 +177,19 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const small = new Options();
   small.preset = "kosmeo";
   small.exactBelow = 3;
+  const coarse = new Layout(4, edges, small);
+  while (!coarse.step(1000)) {}
+  const c4 = coarse.result();
+  expect(
+    'kosmeo past exactBelow takes the coarse path under detail "auto": drawn as kosmeo on the force engine',
+    c4.drawnAs === "kosmeo" && c4.chosen.engine === "force" && c4.drawnReason.includes("coarse graph"),
+  );
+  small.detail = "full";
   const own = new Layout(4, edges, small);
   while (!own.step(1000)) {}
   const stayed = own.result();
   expect(
-    "kosmeo stays on the energy engine past exactBelow, and chosen.start reports the auto start",
+    'kosmeo stays on the energy engine past exactBelow under detail "full", and chosen.start reports the auto start',
     stayed.drawnAs === "kosmeo" && stayed.chosen.engine === "energy" && JSON.stringify(stayed.chosen.start) === '{"name":"planar","area":"one","reason":"size"}',
   );
   small.detail = "fast";

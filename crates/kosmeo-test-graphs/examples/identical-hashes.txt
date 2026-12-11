@@ -18,6 +18,8 @@ stack-dag-300.txt 2f7367eb32c9f839
 onion-300.txt fd22dc7499dcf303
 bubble-300.txt 2d2a8e7e37d48784
 circle-lift-tree-300.txt af510418ae65a36b
+kosmeo-coarse-grid-1000.txt 1a6f5e8a23f9cabc
+kosmeo-3d-coarse-grid-1000.txt b2ebde86eded3bed
 tree-stacked-146.txt 455ff5190c212964
 radial-stacked-146.txt 86a57bda5aca3c87
 classic-hide-auto-300.txt 5a211b8213655294
@@ -32,7 +34,7 @@ classic-3d-clustered-1000.txt 0ca1db59561246eb
 multilevel-3d-clustered-1000.txt f5dff4549ad4cfa0
 kosmeo-3d-gnm-40.txt 2195ed64c8fda9ae
 kosmeo-3d-gnm-200.txt 06f113511b4e7522
-kosmeo-3d-gnm-1000.txt 31047745340c8b02
+kosmeo-3d-gnm-1000.txt db4a26d9b5e107a2
 stress-3d-gnm-100.txt 54b1fd30d0a1807a
 springs-3d-gnm-100.txt f415b2736c7c6bce
 tree-right-240.txt 49dcb23c4e881502

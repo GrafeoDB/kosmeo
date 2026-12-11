@@ -41,6 +41,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(all(feature = "energy", feature = "multilevel"))]
+mod coarse;
 mod hide;
 
 pub use kosmeo_core::options::AUTO_UNITS;
@@ -69,6 +71,11 @@ pub use kosmeo_core::{
 /// A graph of 0 or 1 node, and on the energy and force engines a graph without edges, is placed here: the run is done
 /// before its first step.
 pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
+    create_drawn(input, options).map(|run| Box::new(run) as Box<dyn Engine>)
+}
+
+/// [`create_layout`] before boxing, so `hide` can read what drew its visible part.
+fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     input.check()?;
     options.check()?;
     if let Some(node) = options.main_node.filter(|&v| v >= input.node_count) {
@@ -123,10 +130,20 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             layout: options.preset.name_in(options.dimensions),
         });
     }
-    let reason = if drawn == options.preset { "" } else { ROUTED };
+    let n = input.node_count as usize;
+    let coarse = coarse_fits(options, n);
+    let (mut drawn, mut reason) = if drawn == options.preset {
+        // The coarse path's size reached with an option it has no place for keeps the exact engine, and says so
+        let kept = coarse_size(options, n) && !coarse;
+        (drawn, if kept { KEPT_EXACT } else { "" })
+    } else {
+        (drawn, ROUTED)
+    };
     // The hidden-type mode wraps every engine, in 2D (2.5D) and in 3D (cold runs)
+    let mut visible = None;
     let inner = if options.hide != Hide::None {
-        let mut run = hide::create(input, options)?;
+        let (mut run, shown) = hide::create(input, options)?;
+        visible = shown;
         // On a trivial graph every run of the 2.5D mode is placed at create, so its choices can be made here too:
         // the whole graph's layout, the choice of type and the visible part's runs, a handful of `step(0)`s
         if input.node_count < 2 || input.edges.is_empty() {
@@ -137,24 +154,48 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
             }
         }
         run
+    } else if coarse {
+        let (run, classic) = coarse_engine(input, options)?;
+        (drawn, reason) = classic.map_or((drawn, COARSE), |why| (Preset::Classic, why));
+        run
     } else {
         engine(input, options)?
     };
-    Ok(Box::new(Drawn {
+    // What draws the coarse path's result is `classic`'s forces: its gravity and its goals are classic's
+    let forces = if coarse { Preset::Classic } else { drawn };
+    let mut run = Drawn {
         inner,
         name: drawn.name_in(options.dimensions),
         engine: engine_of(options, input.node_count),
         place: options.place.name(),
-        gravity: (drawn == Preset::Classic).then(|| GravityUse {
+        gravity: (forces == Preset::Classic).then(|| GravityUse {
             value: options
                 .gravity
                 .unwrap_or(kosmeo_core::options::auto_gravity(options.dimensions)),
             auto: options.gravity.is_none(),
         }),
         reason,
-        goals: goals_of(options, drawn, input),
+        goals: goals_of(options, forces, input),
         drag: drags(options, input.node_count),
-    }))
+    };
+    // With `hide`, what drew the visible part (the coarse path, or `classic` past its gates) is what drew the layout
+    if let Some(shown) = visible {
+        run.name = shown.name;
+        run.engine = shown.engine;
+        run.gravity = shown.gravity;
+        run.reason = shown.reason;
+        run.goals = shown.goals;
+    }
+    Ok(run)
+}
+
+/// What a [`Drawn`] run reports about the layout that drew it.
+pub(crate) struct Shown {
+    name: &'static str,
+    engine: &'static str,
+    gravity: Option<GravityUse>,
+    reason: &'static str,
+    goals: Goals,
 }
 
 /// Whether a run of `options` on `n` nodes takes [`Engine::drag`]: `classic` in 2D, an energy preset drawn by it
@@ -165,6 +206,65 @@ pub fn drags(options: &LayoutOptions, n: u32) -> bool {
 
 /// The steps a trivial graph's 2.5D run takes at most to say done at create.
 const HIDE_STAGES: usize = 4;
+
+/// `kosmeo` laid out on a coarse graph and refined by `classic`'s forces.
+pub(crate) const COARSE: &str = "laid out on a coarse graph by the energy engine, then refined by classic's forces (detail: auto, above tuning.coarseTarget nodes)";
+/// The coarse path's graph would not coarsen to its target.
+pub(crate) const STALLED: &str =
+    "drawn as classic: the graph would not coarsen to tuning.coarseTarget nodes";
+/// The coarse path's graph coarsened into a dense one (a random graph), with no structure to lay out.
+pub(crate) const DENSE: &str = "drawn as classic: coarsened, the graph is dense (more than 3 edges per node), with no structure for the energy engine";
+/// The coarse path's size, with an option it has no place for.
+pub(crate) const KEPT_EXACT: &str = "the exact energy engine: a given start, previous positions, pins, restarts, a frame or a numeric budget in 3D has no place in the coarse path";
+
+/// Whether `kosmeo` on `n` nodes is past the coarse path's size: under `detail: "auto"` only (Steven, 2026-12-10: no
+/// hidden engine switches), above `tuning.coarse_target` or `exact_below`, whichever is lower.
+fn coarse_size(options: &LayoutOptions, n: usize) -> bool {
+    cfg!(all(feature = "energy", feature = "multilevel"))
+        && options.preset == Preset::Kosmeo
+        && options.detail == Detail::Auto
+        && n > options.exact_below.min(options.tuning.coarse_target) as usize
+}
+
+/// Whether a run of `options` on `n` nodes takes the coarse path: its size, and no option it has no place for (those
+/// keep the exact engine, Steven 2026-12-10).
+fn coarse_fits(options: &LayoutOptions, n: usize) -> bool {
+    coarse_size(options, n)
+        && options.start == Start::Preset
+        && options.previous.is_none()
+        && options.pinned.is_none()
+        && options.restarts <= 1
+        && options.frame.is_none()
+        && !(options.dimensions == Dimensions::Three
+            && matches!(options.budget, WorkBudget::Units(_)))
+        && classic_takes(options)
+}
+
+#[cfg(all(feature = "energy", feature = "multilevel"))]
+fn classic_takes(options: &LayoutOptions) -> bool {
+    kosmeo_multilevel::coarse_refusal(options).is_none()
+}
+
+#[cfg(not(all(feature = "energy", feature = "multilevel")))]
+fn classic_takes(_: &LayoutOptions) -> bool {
+    false
+}
+
+#[cfg(all(feature = "energy", feature = "multilevel"))]
+fn coarse_engine(
+    input: &GraphInput,
+    options: &LayoutOptions,
+) -> Result<(Box<dyn Engine>, Option<&'static str>)> {
+    coarse::create(input, options)
+}
+
+#[cfg(not(all(feature = "energy", feature = "multilevel")))]
+fn coarse_engine(
+    _: &GraphInput,
+    _: &LayoutOptions,
+) -> Result<(Box<dyn Engine>, Option<&'static str>)> {
+    unreachable!("the coarse path needs the energy and multilevel engines")
+}
 
 /// Why an energy preset was drawn as `classic`. The threshold is `LayoutOptions::exact_below`, not a fixed
 /// number; interpolating the value would change `LayoutResult::drawn_reason` from `&'static str` to `String`.
@@ -189,6 +289,16 @@ struct Drawn {
 }
 
 impl Drawn {
+    fn shown(&self) -> Shown {
+        Shown {
+            name: self.name,
+            engine: self.engine,
+            gravity: self.gravity,
+            reason: self.reason,
+            goals: self.goals.clone(),
+        }
+    }
+
     /// A drag's refusal, naming the layout, where it doesn't drag.
     fn refused(&self) -> Result<()> {
         if self.drag {
@@ -268,6 +378,10 @@ pub(crate) fn engine(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
     match routed.1 {
         #[cfg(feature = "energy")]
         EngineKind::Energy => kosmeo_energy::create(input, options),
+        // The coarse path, as the hidden-type mode's parts reach it
+        EngineKind::Multilevel if routed.0 == Preset::Kosmeo => {
+            coarse_engine(input, options).map(|(run, _)| run)
+        }
         #[cfg(feature = "multilevel")]
         EngineKind::Multilevel => kosmeo_multilevel::create(
             input,
@@ -316,6 +430,15 @@ pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
     match preset.engine() {
         EngineKind::Energy if matches!(preset, Preset::Focus | Preset::Grouped) => {
             (preset, EngineKind::Energy)
+        }
+        EngineKind::Energy if coarse_fits(options, n) => (preset, EngineKind::Multilevel),
+        // `fast` is never slower than `auto`: `kosmeo` draws as `classic` from the coarse path's size too
+        EngineKind::Energy
+            if preset == Preset::Kosmeo
+                && options.detail == Detail::Fast
+                && n > options.tuning.coarse_target as usize =>
+        {
+            (Preset::Classic, EngineKind::Multilevel)
         }
         EngineKind::Energy
             if large
@@ -430,7 +553,9 @@ fn goal_use(
 /// Whether `focus` or `grouped` is built rather than annealed: in 3D, and in 2D from 1,000 nodes, where the energy
 /// engine would take hours.
 fn built(options: &LayoutOptions, n: usize) -> bool {
-    options.dimensions == Dimensions::Three || n > kosmeo_core::pairs::PLANNED_LIMIT as usize
+    // The size switch only under `auto`: `full` anneals at any size (Steven, 2026-12-10: no hidden engine switches)
+    options.dimensions == Dimensions::Three
+        || (options.detail == Detail::Auto && n > kosmeo_core::pairs::PLANNED_LIMIT as usize)
 }
 
 fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals {
@@ -570,6 +695,48 @@ fn feature_of(kind: EngineKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_keeps_focus_and_grouped_annealed_above_the_limit() {
+        for preset in [Preset::Focus, Preset::Grouped] {
+            let full = LayoutOptions {
+                detail: Detail::Full,
+                ..LayoutOptions::preset(preset)
+            };
+            let auto = LayoutOptions {
+                detail: Detail::Auto,
+                ..full.clone()
+            };
+            assert!(!built(&full, 1_200), "{preset:?}");
+            assert!(built(&auto, 1_200), "{preset:?}");
+            // 3D has one form only, so it is not a size switch
+            let space = LayoutOptions {
+                dimensions: Dimensions::Three,
+                ..full.clone()
+            };
+            assert!(built(&space, 200), "{preset:?}");
+        }
+    }
+
+    #[cfg(feature = "energy")]
+    #[test]
+    fn full_anneals_a_large_focus_and_grouped() {
+        let n = 1_200_u32;
+        let edges: Vec<[u32; 2]> = (0..n).map(|v| [v, (v * 7 + 1) % n]).collect();
+        let input = GraphInput::new(n, edges);
+        for preset in [Preset::Focus, Preset::Grouped] {
+            let options = LayoutOptions {
+                detail: Detail::Full,
+                budget: WorkBudget::Units(2_000),
+                ..LayoutOptions::preset(preset)
+            };
+            let mut run = create_layout(&input, &options).expect("full anneals at any size");
+            while !run.step(1_000).done {}
+            let result = run.result();
+            assert_eq!(result.chosen.engine, "energy", "{preset:?}");
+            assert!(result.positions.iter().all(|x| x.is_finite()), "{preset:?}");
+        }
+    }
 
     #[test]
     #[cfg(not(feature = "layered"))]
@@ -884,6 +1051,7 @@ mod tests {
                 LayoutOptions::preset(Preset::Classic),
             ),
             ("captionGap", 60.0, LayoutOptions::preset(Preset::Classic)),
+            ("coarseTarget", 50.0, quick(Preset::Kosmeo)),
         ];
         assert!(
             cases
@@ -945,22 +1113,32 @@ mod tests {
     }
 
     #[test]
-    fn energy_presets_keep_their_engine_at_any_size_unless_springs_or_detail_fast() {
+    fn energy_presets_route_by_size_detail_and_preset() {
         let fast = |preset| LayoutOptions {
             detail: Detail::Fast,
             ..LayoutOptions::preset(preset)
         };
+        // `kosmeo` takes the coarse path above `tuning.coarse_target` (300) under `auto`, on the force engine
         assert_eq!(
             route(&LayoutOptions::preset(Preset::Kosmeo), 9_001),
+            (Preset::Kosmeo, EngineKind::Multilevel)
+        );
+        assert_eq!(
+            route(&LayoutOptions::preset(Preset::Kosmeo), 300),
             (Preset::Kosmeo, EngineKind::Energy)
         );
         assert_eq!(
             route(&LayoutOptions::preset(Preset::Stress), 9_001),
             (Preset::Stress, EngineKind::Energy)
         );
+        // `fast` draws `kosmeo` as `classic` from the coarse path's size, never slower than `auto`
         assert_eq!(
-            route(&fast(Preset::Kosmeo), 999),
+            route(&fast(Preset::Kosmeo), 300),
             (Preset::Kosmeo, EngineKind::Energy)
+        );
+        assert_eq!(
+            route(&fast(Preset::Kosmeo), 301),
+            (Preset::Classic, EngineKind::Multilevel)
         );
         assert_eq!(
             route(&fast(Preset::Kosmeo), 1_000),
@@ -1050,7 +1228,7 @@ mod tests {
         let ring = |n: u32| GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect());
         for (preset, n, engine) in [
             (Preset::Kosmeo, 30, "energy"),
-            (Preset::Kosmeo, 1_000, "energy"),
+            (Preset::Kosmeo, 1_000, "force"),
             (Preset::Springs, 30, "energy"),
             (Preset::Springs, 1_000, "force"),
             (Preset::Classic, 30, "force"),

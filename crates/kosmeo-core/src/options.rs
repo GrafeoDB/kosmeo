@@ -968,6 +968,9 @@ pub struct Tuning {
     pub default_radius: f64,
     /// How far right of a node's centre its caption starts, in drawn units.
     pub caption_gap: f64,
+    /// `kosmeo` under `detail: "auto"`: above this many nodes (or `exact_below`, whichever is lower) the graph is
+    /// coarsened to at most this many, the energy engine lays that out and `classic`'s forces refine it.
+    pub coarse_target: u32,
 }
 
 impl Tuning {
@@ -1005,6 +1008,7 @@ impl Tuning {
         edge_edge_gap: crate::measure::EDGE_EDGE_GAP,
         default_radius: crate::boxes::DEFAULT_RADIUS,
         caption_gap: crate::boxes::CAPTION_GAP,
+        coarse_target: 300,
     };
 }
 
@@ -1015,7 +1019,7 @@ impl Default for Tuning {
 }
 
 /// The tuning keys, in [`Tuning`]'s order: name, lowest and highest value. The counts take whole numbers only.
-pub const TUNING: [(&str, f64, f64); 32] = [
+pub const TUNING: [(&str, f64, f64); 33] = [
     ("placeReach", 0.0, 100.0),
     ("dragHops", 1.0, 10.0),
     ("dragRegion", 1.0, 1e6),
@@ -1048,11 +1052,12 @@ pub const TUNING: [(&str, f64, f64); 32] = [
     ("edgeEdgeGap", 0.0, 100.0),
     ("defaultRadius", 0.1, 1000.0),
     ("captionGap", 0.0, 1000.0),
+    ("coarseTarget", 50.0, 20000.0),
 ];
 
 /// Each [`TUNING`] key's range as a refusal names it, static so a refused value allocates nothing; a test holds it to
 /// the table.
-const RANGES: [&str; 32] = [
+const RANGES: [&str; 33] = [
     "a number from 0 to 100",
     "a whole number from 1 to 10",
     "a whole number from 1 to 1000000",
@@ -1085,6 +1090,7 @@ const RANGES: [&str; 32] = [
     "a number from 0 to 100",
     "a number from 0.1 to 1000",
     "a number from 0 to 1000",
+    "a whole number from 50 to 20000",
 ];
 
 /// A key's field, a number or a count.
@@ -1127,7 +1133,8 @@ impl Tuning {
             28 => Slot::Number(&mut self.edge_clearance),
             29 => Slot::Number(&mut self.edge_edge_gap),
             30 => Slot::Number(&mut self.default_radius),
-            _ => Slot::Number(&mut self.caption_gap),
+            31 => Slot::Number(&mut self.caption_gap),
+            _ => Slot::Whole(&mut self.coarse_target),
         }
     }
 

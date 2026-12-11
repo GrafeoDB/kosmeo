@@ -54,6 +54,8 @@ use crate::weights::Weights;
 /// # Errors
 ///
 /// As [`create_with`], and [`LayoutError::NotImplemented`] for presets of other engines.
+// Called from several places (the facade, the coarse path): one copy in the WASM module, not one per caller
+#[inline(never)]
 pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
     let settings = presets::settings(options.preset)?;
     if options.restarts > 1 {
@@ -83,15 +85,18 @@ pub fn create_with(
 ) -> Result<Box<dyn Engine>> {
     let layout = options.preset.name_in(options.dimensions);
     let space = options.dimensions == kosmeo_core::Dimensions::Three;
-    // focus and grouped count every crossing exactly, so from 1,000 nodes they are built as their 3D forms are
+    // focus and grouped count every crossing exactly, so from 1,000 nodes they are built as their 3D forms are, under
+    // `auto` only: `full` anneals them at any size (Steven, 2026-12-10: no hidden engine switches)
+    let full = options.detail == kosmeo_core::options::Detail::Full;
     let built = matches!(options.preset, Preset::Focus | Preset::Grouped)
+        && !full
         && input.node_count > PLANNED_LIMIT;
     if let Some(option) = unsupported(options, space || built) {
         return Err(LayoutError::Unsupported { option, layout });
     }
     // Focus or group settings on another preset have no built form: a run would take minutes to hours
     let planned = settings.focus.is_some() || settings.grouped.is_some();
-    if planned && !space && !built && input.node_count > PLANNED_LIMIT {
+    if planned && !space && !built && !full && input.node_count > PLANNED_LIMIT {
         return Err(LayoutError::TooLarge {
             layout,
             node_count: input.node_count,

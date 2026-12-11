@@ -70,8 +70,9 @@ pub fn crossings(p: &[Point], edges: &[[u32; 2]], budget: &mut Budget) -> Option
     edge_pairs(p, edges, 0.0, budget, |one, other| {
         let (first, second) = (edges[one], edges[other]);
         if !first.iter().any(|end| second.contains(end)) {
-            let [pa, pb] = first.map(|end| p[end as usize]);
-            let [pc, pd] = second.map(|end| p[end as usize]);
+            // Indexed, not `.map(..)`: under opt-level s the map stays a call in the hot pair loop
+            let [pa, pb] = [p[first[0] as usize], p[first[1] as usize]];
+            let [pc, pd] = [p[second[0] as usize], p[second[1] as usize]];
             count += u32::from(cross(pa, pb, pc, pd));
         }
     });
@@ -331,8 +332,8 @@ fn measure_crossings(
         if first.iter().any(|end| second.contains(end)) {
             return;
         }
-        let [pa, pb] = first.map(|end| p[end as usize]);
-        let [pc, pd] = second.map(|end| p[end as usize]);
+        let [pa, pb] = [p[first[0] as usize], p[first[1] as usize]];
+        let [pc, pd] = [p[second[0] as usize], p[second[1] as usize]];
         if cross(pa, pb, pc, pd) {
             let shallow = cos2(pa, pb, pc, pd).clamp(0.0, 1.0);
             m.crossings += 1;

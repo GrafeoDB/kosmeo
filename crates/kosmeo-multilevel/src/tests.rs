@@ -1681,3 +1681,79 @@ fn multilevel_splits_a_large_iteration_across_steps_and_keeps_its_bytes() {
     let parts = engine.result();
     assert_eq!(whole.positions, parts.positions);
 }
+
+/// A 2,000-node gnm, its cluster levels down to 200 nodes, and the coarsest placed on a circle.
+fn coarse_case() -> (GraphInput, Vec<crate::coarsen::Level>, Vec<[f64; 2]>) {
+    // A 40 by 50 grid: sparse and structured, so it coarsens to a sparse coarse graph as real graphs do (a random
+    // graph coarsens to a near-complete one)
+    let mut edges = Vec::new();
+    for v in 0..2_000_u32 {
+        if v % 40 != 39 {
+            edges.push([v, v + 1]);
+        }
+        if v + 40 < 2_000 {
+            edges.push([v, v + 40]);
+        }
+    }
+    let input = GraphInput::new(2_000, edges);
+    let graph = Graph::new(&input);
+    let levels = crate::cluster::cluster(&graph, 200, 0.75, &mut kosmeo_core::rng::Rng::new(3));
+    let count = levels.last().expect("it coarsens").graph.node_count();
+    let p = (0..count)
+        .map(|v| {
+            let a = std::f64::consts::TAU * v as f64 / count as f64;
+            [50.0 * math::cos(a), 50.0 * math::sin(a)]
+        })
+        .collect();
+    (input, levels, p)
+}
+
+#[test]
+fn a_coarse_start_refines_down_to_every_node() {
+    let (input, levels, p) = coarse_case();
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+        .expect("a coarse start");
+    while !engine.step(1_000).done {}
+    let result = engine.result();
+    assert_eq!(result.positions.len(), 2 * 2_000);
+    assert!(result.positions.iter().all(|x| x.is_finite()));
+    // Read up to scale: edges at a cold `classic` run's length (its overlaps are classic's too, so they are not the
+    // check here)
+    let mean = result.measures.length_mean;
+    let cold = run(&input, &LayoutOptions::preset(Preset::Classic))
+        .measures
+        .length_mean;
+    assert!(
+        (mean / cold - 1.0).abs() < 0.1,
+        "mean edge {mean} against {cold}"
+    );
+}
+
+#[test]
+fn a_coarse_start_keeps_its_shape() {
+    let (input, levels, _) = coarse_case();
+    let count = levels.last().expect("it coarsens").graph.node_count();
+    // The coarsest nodes split in two halves, placed far apart on x: their members stay on their side
+    let half = count / 2;
+    let p: Vec<[f64; 2]> = (0..count)
+        .map(|v| [if v < half { -100.0 } else { 100.0 }, (v % half) as f64])
+        .collect();
+    let mut up: Vec<u32> = (0..2_000).collect();
+    for level in &levels {
+        for v in &mut up {
+            *v = level.parent[*v as usize];
+        }
+    }
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+        .expect("a coarse start");
+    while !engine.step(1_000).done {}
+    let x = engine.result().positions;
+    let mean = |left: bool| {
+        let xs: Vec<f64> = (0..2_000)
+            .filter(|&v| ((up[v] as usize) < half) == left)
+            .map(|v| f64::from(x[2 * v]))
+            .collect();
+        xs.iter().sum::<f64>() / xs.len() as f64
+    };
+    assert!(mean(true) < mean(false), "{} {}", mean(true), mean(false));
+}

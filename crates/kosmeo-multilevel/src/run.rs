@@ -63,6 +63,14 @@ pub enum Begin<const D: usize> {
     /// A start from previous positions in space, on the input graph without coarsening: placed nodes start there,
     /// pinned ones stay there, the others start in the ball; the output stays in the caller's coordinates.
     Held(Held<D>),
+    /// A given hierarchy, finest first, and positions of its coarsest level's nodes in any unit: the run refines
+    /// down from there without coarsening (multilevel `kosmeo`, whose coarsest level the energy engine lays out).
+    Coarse {
+        /// The levels above the input graph.
+        levels: Vec<Level>,
+        /// Per node of the last level, its position.
+        p: Vec<[f64; D]>,
+    },
 }
 
 /// Previous positions in space, for [`Begin::Held`].
@@ -353,6 +361,31 @@ fn mean_edge<const D: usize>(graph: &Graph, p: &[[f64; D]]) -> Option<f64> {
 }
 
 /// The radius of a ball start of `count` nodes, `unit` the edge length: `ball` L cbrt(n), grafeo-ui's at 1.
+/// The most children of one parent that start on its spot: `classic`'s pairs, whose bytes this keeps; more are spread out.
+const SPREAD_FROM: u32 = 2;
+
+/// The `i`th of `count` spots spread evenly over a disc (or a ball in space) whose area (or volume) grows with
+/// `count`, half an edge `unit` between neighbours: Vogel's sunflower, and its Fibonacci-sphere form in space.
+fn sunflower<const D: usize>(i: u32, count: u32, unit: f64) -> [f64; D] {
+    const GOLDEN: f64 = 2.399_963_229_728_653;
+    let at = f64::from(i) + 0.5;
+    let turn = GOLDEN * f64::from(i);
+    let mut spot = [0.0; D];
+    if D == 2 {
+        let r = 0.5 * unit * at.sqrt();
+        spot[0] = r * math::cos(turn);
+        spot[1] = r * math::sin(turn);
+    } else {
+        let r = 0.5 * unit * math::powf(at, 1.0 / 3.0);
+        let z = 1.0 - 2.0 * at / f64::from(count);
+        let ring = (1.0 - z * z).sqrt();
+        spot[0] = r * ring * math::cos(turn);
+        spot[1] = r * ring * math::sin(turn);
+        spot[2] = r * z;
+    }
+    spot
+}
+
 fn ball_radius(unit: f64, ball: f64, count: usize) -> f64 {
     ball * unit * math::powf(count as f64, 1.0 / 3.0)
 }
@@ -450,6 +483,18 @@ impl<const D: usize> Run<D> {
                 let unit = mean_edge(&self.graph, p).unwrap_or(self.edge_length);
                 let shrink = self.plan.unit / unit;
                 p.iter().map(|q| q.map(|x| x * shrink)).collect()
+            }
+            Begin::Coarse { levels, p } => {
+                // Centred, and read up to scale: the coarsest level's mean edge length becomes the plan's unit
+                self.levels = levels.clone();
+                let coarsest = self.levels.last().map_or(&self.graph, |level| &level.graph);
+                let shrink = mean_edge(coarsest, p).map_or(1.0, |unit| self.plan.unit / unit);
+                let count = p.len().max(1) as f64;
+                let centre: [f64; D] =
+                    std::array::from_fn(|axis| p.iter().map(|q| q[axis]).sum::<f64>() / count);
+                p.iter()
+                    .map(|q| std::array::from_fn(|axis| (q[axis] - centre[axis]) * shrink))
+                    .collect()
             }
             Begin::Warm(warm) => {
                 self.levels = Vec::new();
@@ -666,7 +711,7 @@ impl<const D: usize> Run<D> {
     /// for every node in space.
     fn settled(&self) -> bool {
         match &self.plan.begin {
-            Begin::Given(_) | Begin::Warm(_) => true,
+            Begin::Given(_) | Begin::Warm(_) | Begin::Coarse { .. } => true,
             Begin::Held(held) => (0..held.previous.len()).all(|v| held.placed(v)),
             _ => false,
         }
@@ -1050,13 +1095,26 @@ impl<const D: usize> Run<D> {
         } else {
             math::powf(ratio, 1.0 / D as f64)
         };
+        // A coarse path folds many nodes into one parent (a hub's leaves; classic's pairing gives at most two): more
+        // than SPREAD_FROM start on a sunflower around the parent, not on one spot the forces would blow apart
+        let mut count = vec![0_u32; self.p.len()];
+        for &up in &level.parent {
+            count[up as usize] += 1;
+        }
+        let mut rank = vec![0_u32; self.p.len()];
         let mut p = Vec::with_capacity(level.parent.len());
         for &up in &level.parent {
-            let at = self.p[up as usize];
+            let up = up as usize;
+            let at = self.p[up];
             let jitter: [f64; D] = std::array::from_fn(|_| self.rng.next_f64() - 0.5);
-            p.push(std::array::from_fn(|axis| {
-                at[axis] * grow + 0.1 * jitter[axis]
-            }));
+            let placed: [f64; D] = std::array::from_fn(|axis| at[axis] * grow + 0.1 * jitter[axis]);
+            if count[up] > SPREAD_FROM {
+                let spot = sunflower::<D>(rank[up], count[up], self.plan.unit);
+                rank[up] += 1;
+                p.push(std::array::from_fn(|axis| placed[axis] + spot[axis]));
+            } else {
+                p.push(placed);
+            }
         }
         self.p = p;
         self.level -= 1;

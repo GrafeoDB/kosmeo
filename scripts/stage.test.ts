@@ -86,7 +86,8 @@ test("main node: the root, else the highest degree", () => {
 
 test("grey-out reasons", () => {
   const s = { dataset: "large", preset: "kosmeo", dim: "2D" };
-  assert.match(offReason("dim", "3D", s), /too long/);
+  // kosmeo's coarse path draws Large in 3D in about 3 s, so nothing is too slow for the stage any more
+  assert.equal(offReason("dim", "3D", s), null);
   assert.equal(offReason("dim", "2.5D", s), null);
   assert.equal(offReason("dim", "3D", { ...s, dataset: "small" }), null);
 });
@@ -99,7 +100,7 @@ test("2.5D is offered only on kosmeo, classic and multilevel", () => {
 test("a pick that leaves the dimension unavailable falls back to 2D", () => {
   assert.equal(dimAfter({ dataset: "small", preset: "radial", dim: "2.5D" }), "2D");
   assert.equal(dimAfter({ dataset: "small", preset: "classic", dim: "2.5D" }), "2.5D");
-  assert.equal(dimAfter({ dataset: "large", preset: "kosmeo", dim: "3D" }), "2D");
+  assert.equal(dimAfter({ dataset: "large", preset: "kosmeo", dim: "3D" }), "3D");
   assert.equal(dimAfter({ dataset: "small", preset: "radial", dim: "3D" }), "3D");
 });
 
@@ -151,13 +152,14 @@ test("grouped is capped below 1,000 nodes in 2D and 2.5D only", () => {
   assert.equal(optionsFor({}, large, "grouped", "2.5D", 1).budget, undefined);
 });
 
-test("kosmeo's cap grows with the graph, and 3D on Large is greyed", () => {
+test("kosmeo is capped on Small only; Large takes the coarse path uncapped", () => {
   const small = graphOf("sample"), large = graphOf("reactome");
   assert.equal(optionsFor({}, small, "kosmeo", "2D", 1).budget, 8800);
-  // below its start's 216,246 units a cap changes nothing on Large; 400,000 draws it with 248 overlaps
-  assert.equal(optionsFor({}, large, "kosmeo", "2.5D", 1).budget, 400000);
+  // a cap on the coarse path starves classic's refinement: 400,000 left 8,816 overlaps where none is 0
+  assert.equal(optionsFor({}, large, "kosmeo", "2D", 1).budget, undefined);
+  assert.equal(optionsFor({}, large, "kosmeo", "2.5D", 1).budget, undefined);
   assert.equal(optionsFor({}, large, "kosmeo", "3D", 1).budget, undefined);
-  assert.match(offReason("dim", "3D", { dataset: "large", preset: "kosmeo", dim: "2D", nothingToHide: new Set() }), /too long/);
+  assert.equal(offReason("dim", "3D", { dataset: "large", preset: "kosmeo", dim: "2D", nothingToHide: new Set() }), null);
   assert.equal(offReason("dim", "3D", { dataset: "large", preset: "classic", dim: "2D", nothingToHide: new Set() }), null);
 });
 

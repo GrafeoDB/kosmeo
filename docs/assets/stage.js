@@ -29,8 +29,8 @@ export const formName = (/** @type {string} */ preset, /** @type {Dim} */ dim) =
 /** Presets whose frames are shown while they run; the others are placed in one step and glide in. */
 export const FORCE = new Set(["kosmeo", "classic", "multilevel"]);
 /** Combinations too slow for a browser tab, as `dataset/preset/dim`; measured by scripts/stage-timing.ts. */
-// kosmeo in 3D takes 43 s on Large and refuses a numeric budget there (0.4.0: bounded energy runs)
-export const SLOW = new Set(["large/kosmeo/3D"]);
+// none since kosmeo's coarse path draws Large in 3D in about 3 s
+export const SLOW = new Set();
 /** Whether a new seed changes the layout, so "Again" is worth offering; pinned by the stage's test. */
 // focus is built, not annealed, in 3D and from 1,000 nodes; classic starts from a fixed layout from 1,000 nodes in 2D,
 // but 2.5D's underlay places the hidden nodes from the seed; radial is placed
@@ -130,9 +130,6 @@ export function lerp(a, b, t, out) {
 const KOSMEO_BUDGET = 8800;
 // grouped plans 161,200 units (4.6 s) in 2.5D on the 64-node Pied Piper; 60,000 draws it in 2.1 s, with fewer crossings
 const GROUPED_BUDGET = 60000;
-// on the 2,890-node pathways a cap below the start's 216,246 units changes nothing (a million crossings); 400,000 draws it
-// with 248 overlaps in 24 s natively, shown in frames as it settles. Making this fast is 0.4.0's speed work.
-const KOSMEO_LARGE_BUDGET = 400000;
 
 /**
  * Sets what the stage asks of kosmeo for one run.
@@ -150,7 +147,8 @@ export function optionsFor(o, g, preset, dim, seed) {
   // shortcut: the engine hides one node type, so Medium shows City alone; pass every type once 0.4.0 takes several
   if (dim === "2.5D") o.hide = { node: DATASETS.find((d) => d.file === g.name)?.hide[0] };
   // a numeric budget is refused in 3D
-  if (preset === "kosmeo" && dim !== "3D") o.budget = g.nodeType.length < 1000 ? KOSMEO_BUDGET : KOSMEO_LARGE_BUDGET;
+  // from 300 nodes kosmeo takes its coarse path, about 1 s on Large; a cap there starves classic's refinement
+  if (preset === "kosmeo" && dim !== "3D" && g.nodeType.length <= 300) o.budget = KOSMEO_BUDGET;
   if (preset === "grouped" && dim !== "3D" && g.nodeType.length < 1000) o.budget = GROUPED_BUDGET;
   return o;
 }

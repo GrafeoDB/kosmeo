@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod barnes_hut;
+pub mod cluster;
 pub mod coarsen;
 pub mod forces;
 pub mod run;
@@ -103,6 +104,8 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// [`LayoutError::Unsupported`] for an option this engine doesn't honour yet (and for a spectral or planar start),
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length, and
 /// [`LayoutError::NotImplemented`] for a preset of another engine.
+// Called from several places (the facade, the coarse path): one copy in the WASM module, not one per caller
+#[inline(never)]
 pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
     let layout = options.preset.name();
     if let Some(option) = unsupported(options) {
@@ -140,6 +143,40 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
             start::<3>(input, options, begin.unwrap_or(Begin::Ball))
         }
     }
+}
+
+/// `classic`'s run from a given hierarchy (`levels`, finest first, as [`cluster::cluster`] builds it) and positions of
+/// its coarsest level's nodes (`p`, any unit): refined down level by level without coarsening, for multilevel
+/// `kosmeo`.
+///
+/// # Errors
+///
+/// As [`create`] for `classic`.
+pub fn create_coarse<const D: usize>(
+    input: &GraphInput,
+    options: &LayoutOptions,
+    levels: Vec<coarsen::Level>,
+    p: Vec<[f64; D]>,
+) -> Result<Box<dyn Engine>> {
+    let options = LayoutOptions {
+        preset: Preset::Classic,
+        ..options.clone()
+    };
+    if let Some(option) = unsupported(&options) {
+        return Err(LayoutError::Unsupported {
+            option,
+            layout: options.preset.name(),
+        });
+    }
+    start::<D>(input, &options, Begin::Coarse { levels, p })
+}
+
+/// The option `classic` refuses in `options`, which [`create_coarse`] would refuse; `None` when it takes them all.
+pub fn coarse_refusal(options: &LayoutOptions) -> Option<&'static str> {
+    unsupported(&LayoutOptions {
+        preset: Preset::Classic,
+        ..options.clone()
+    })
 }
 
 /// Given start positions, `D` floats per node; refused beside a `warm` start and for the starts this engine lacks.
@@ -244,6 +281,8 @@ fn held(options: &LayoutOptions, n: usize) -> Result<Option<Held<3>>> {
 }
 
 /// The run of `options`' preset in `D` dimensions from `begin`.
+// Called from several places (the facade, the coarse path): one copy in the WASM module, not one per caller
+#[inline(never)]
 fn start<const D: usize>(
     input: &GraphInput,
     options: &LayoutOptions,

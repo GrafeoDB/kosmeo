@@ -149,7 +149,7 @@ result.free();
 <details>
 <summary>Sizes</summary>
 
-Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`: the energy engine lays out a coarse graph of about 300 nodes and `classic`'s forces refine it to every node (a dense graph draws as `classic`); `detail: "full"` keeps the exact energy engine, which from 50 nodes starts from `classic`'s result and removes crossings from it. `stress` stays on the energy engine at every size, up to 20,000 nodes (exact mode below 1,000, edge and pivot pairs from there). `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `stress` there too, and `kosmeo` above 300 nodes. From a few thousand nodes the energy runs take long (`stress` longest): set a numeric `budget` (2D only), pass `stop` to `runLayout`, or use `detail: "fast"`.
+Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`: the energy engine lays out a coarse graph of about 300 nodes and `classic`'s forces refine it to every node (a dense graph draws as `classic`); `detail: "full"` keeps the exact energy engine, which from 50 nodes starts from `classic`'s result and removes crossings from it. `stress` stays on the energy engine at every size, up to 20,000 nodes (exact mode below 1,000, edge and pivot pairs from there). `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `stress` there too; it draws `kosmeo` as `classic` above 300 nodes. From a few thousand nodes the energy runs take long (`stress` longest): set a numeric `budget` (2D only), pass `stop` to `runLayout`, or use `detail: "fast"`.
 
 </details>
 

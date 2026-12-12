@@ -106,7 +106,9 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     assert flat["chosen"]["leaf_stacking"] is None
     routed = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3, detail="fast")
     assert routed["drawn_as"] == "classic" and routed["chosen"]["engine"] == "force"
-    kept = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3)
+    coarse = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3)
+    assert coarse["drawn_as"] == "kosmeo" and coarse["chosen"]["engine"] == "force"
+    kept = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3, detail="full")
     assert kept["drawn_as"] == "kosmeo" and kept["chosen"]["engine"] == "energy"
     springs = kosmeo.layout(4, EDGES, "springs", exact_below=3)
     assert springs["drawn_as"] == "classic" and springs["chosen"]["engine"] == "force"

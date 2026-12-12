@@ -75,7 +75,7 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
 /// isn't a finite number of 0 or more;
 /// [`LayoutError::TooLarge`] for any other preset with `settings.focus` or `settings.grouped` in 2D from
-/// [`PLANNED_LIMIT`] up (`focus` and `grouped` are built there), for `springs` from the lower of `exact_below` and
+/// [`PLANNED_LIMIT`] up (`focus` and `grouped` are built there), except under `detail: "full"`, which anneals them, for `springs` from the lower of `exact_below` and
 /// `tuning.exact_cap` ([`EXACT_CAP`] unless set, at most 20,000) up (its repel term compares every pair), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
 /// source the input lacks.
 pub fn create_with(

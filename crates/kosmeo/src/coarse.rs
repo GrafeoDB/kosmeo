@@ -73,6 +73,8 @@ struct Coarse<const D: usize> {
     frame: Vec<f32>,
     /// The share of progress the energy phase reports.
     share: f32,
+    /// A stop's share of the whole run, both phases together.
+    stopped: Option<f32>,
 }
 
 impl<const D: usize> Coarse<D> {
@@ -130,6 +132,7 @@ impl<const D: usize> Coarse<D> {
             force: None,
             frame: vec![0.0; D * n],
             share: ENERGY_SHARE * (count as f32 / target as f32).min(1.0),
+            stopped: None,
         };
         run.draw_coarse();
         Ok(run)
@@ -221,14 +224,18 @@ impl<const D: usize> Engine for Coarse<D> {
     }
 
     fn result(&self) -> LayoutResult {
-        match &self.force {
+        let mut result = match &self.force {
             Some(force) => force.result(),
             // Before the force phase: the coarse layout on every node, with the coarse graph's measures
             None => LayoutResult {
                 positions: self.frame.clone(),
                 ..self.energy.result()
             },
+        };
+        if self.stopped.is_some() {
+            result.chosen.stopped = self.stopped;
         }
+        result
     }
 
     fn progress(&self) -> Progress {
@@ -260,6 +267,14 @@ impl<const D: usize> Engine for Coarse<D> {
     }
 
     fn finish(&mut self) {
+        // Done only once the force phase is: classic reports 1 then
+        let done = self
+            .force
+            .as_ref()
+            .is_some_and(|force| force.progress().fraction >= 1.0);
+        if !done && self.stopped.is_none() {
+            self.stopped = Some(self.progress().fraction);
+        }
         if self.force.is_none() {
             // A stop in the energy phase: its layout carried down in one step, with no refinement
             self.energy.finish();
@@ -319,6 +334,23 @@ mod tests {
         let input = GraphInput::new(2_000, gnm(2_000, 8_000));
         let mut run = crate::create_layout(&input, &small_target()).expect("creates");
         assert!(run.drag(0, 10.0, 10.0).is_ok(), "the fallback drags");
+        assert!(run.result().chosen.drag, "and says so");
+    }
+
+    #[test]
+    fn a_fallback_to_classic_under_hide_drags() {
+        // The visible part falls back to plain classic, which drags in 2D, so the 2.5D run does too
+        let mut input = GraphInput::new(2_000, gnm(2_000, 8_000));
+        input.node_type = Some((0..2_000).map(|v| u32::from(v % 10 == 0)).collect());
+        let options = LayoutOptions {
+            hide: kosmeo_core::options::Hide::Types {
+                node: Some(1),
+                edge: None,
+            },
+            ..small_target()
+        };
+        let mut run = crate::create_layout(&input, &options).expect("creates");
+        assert!(run.drag(1, 10.0, 10.0).is_ok(), "the fallback drags");
         assert!(run.result().chosen.drag, "and says so");
     }
 
@@ -435,6 +467,23 @@ mod tests {
         let result = run.result();
         assert_eq!(result.positions.len(), 2 * 2_000);
         assert!(result.positions.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn a_stop_reports_the_whole_run_s_share() {
+        let input = grid(2_000);
+        // In the energy phase: the share it reached of the whole run, not of the force phase
+        let mut run = create_layout(&input, &small_target()).expect("creates");
+        run.step(20);
+        let reached = run.progress().fraction;
+        assert!(reached > 0.0 && reached < 1.0, "{reached}");
+        run.finish();
+        assert_eq!(run.result().chosen.stopped, Some(reached));
+        // Run to its end: no stop to report
+        let mut done = create_layout(&input, &small_target()).expect("creates");
+        while !done.step(1_000).done {}
+        done.finish();
+        assert_eq!(done.result().chosen.stopped, None);
     }
 
     /// The hub's distance to its leaves' centre, and the farthest leaf's distance to the hub.

@@ -55,10 +55,8 @@ pub(crate) struct HideRun {
     finished: bool,
     /// Whether the call's budget was `auto`.
     auto: bool,
-    /// The work of the runs before this one (a drag's relax replaces the run), and whether this run's own is in it
-    /// already.
+    /// The work of the runs before this one (a drag's relax replaces the run).
     earlier_work: Option<BudgetUse>,
-    counted: bool,
     /// A run ended by [`Engine::finish`]: the share of its work it ran.
     stopped: Option<f32>,
     /// Floats per node, and the edge length (in 3D the hidden layer is 2 L behind the visible part).
@@ -100,6 +98,12 @@ pub(crate) fn create(
     input: &GraphInput,
     options: &LayoutOptions,
 ) -> Result<(Box<dyn Engine>, Option<crate::Shown>)> {
+    let (run, drawn_by) = build(input, options)?;
+    Ok((Box::new(run), drawn_by))
+}
+
+/// [`create`]'s run, unboxed.
+fn build(input: &GraphInput, options: &LayoutOptions) -> Result<(HideRun, Option<crate::Shown>)> {
     let n = input.node_count as usize;
     let space = options.dimensions == Dimensions::Three;
     // In 3D an open view is checked, scored and placed on its front view (a z that isn't finite: NaN for a new node,
@@ -246,7 +250,7 @@ pub(crate) fn create(
         run.positions = run.whole(run.inner.positions());
     }
     let drawn_by = run.drawn_by.take();
-    Ok((Box::new(run), drawn_by))
+    Ok((run, drawn_by))
 }
 
 /// The types the caller named, the node type first, each with the nodes it hides; a type that hides nothing (no
@@ -463,7 +467,6 @@ fn visible(
         finished: false,
         auto: true,
         earlier_work: None,
-        counted: false,
         stopped: None,
         dims,
         length: f64::from(options.edge_length),
@@ -618,6 +621,12 @@ impl HideRun {
         let (mut p, depth) = self.placed(part);
         for v in (0..p.len()).filter(|&v| self.hidden_node[v] && self.held(v).is_none()) {
             p[v] = [p[v][0] + self.offset[v][0], p[v][1] + self.offset[v][1]];
+        }
+        // A dragged node counts at its pointer, so the sheets centre on the box as drawn
+        for (v, at) in self.pointer.iter().enumerate() {
+            if let Some([x, y]) = at {
+                p[v] = [f64::from(*x), f64::from(*y)];
+            }
         }
         self.fit_sheets(&mut p);
         // The back of the visible part; at 0 when no visible node has a depth (an open view of new nodes only)
@@ -892,9 +901,14 @@ impl HideRun {
                 };
                 let mut relax = crate::create_layout(&self.part, &options)?;
                 while !relax.step(u32::MAX).done {}
-                self.earlier = self.progress().iterations;
-                self.earlier_work = self.budget();
-                self.counted = false;
+                // The run it replaces, its own work only: the underlay and sheets are counted on their own
+                self.earlier = self
+                    .earlier
+                    .saturating_add(self.inner.progress().iterations);
+                self.earlier_work = [self.earlier_work, self.inner.budget()]
+                    .into_iter()
+                    .flatten()
+                    .reduce(BudgetUse::and);
                 self.inner = relax;
                 call(self.inner.as_mut())
             }
@@ -969,14 +983,12 @@ impl Engine for HideRun {
             } else {
                 (self.base + self.span * inner.fraction).min(0.999_999)
             },
-            iterations: if self.counted {
-                self.earlier
-            } else {
-                self.earlier.saturating_add(inner.iterations)
-            }
-            .saturating_add(self.under_iterations)
-            .saturating_add(self.sheet_iterations)
-            .saturating_add(self.under.as_ref().map_or(0, |u| u.progress().iterations)),
+            iterations: self
+                .earlier
+                .saturating_add(inner.iterations)
+                .saturating_add(self.under_iterations)
+                .saturating_add(self.sheet_iterations)
+                .saturating_add(self.under.as_ref().map_or(0, |u| u.progress().iterations)),
             expected_iterations: None,
             ..inner
         }
@@ -1070,11 +1082,7 @@ impl Engine for HideRun {
 
     /// The work of every run summed: the visible part, the underlay and a drag's relax after done.
     fn budget(&self) -> Option<BudgetUse> {
-        let own = if self.counted {
-            None
-        } else {
-            self.inner.budget()
-        };
+        let own = self.inner.budget();
         let under = self.under.as_ref().and_then(|u| u.budget());
         let sum = [
             self.earlier_work,
@@ -1147,6 +1155,7 @@ mod tests {
         assert_eq!(part.edge_weights, Some(vec![1.5, 2.5]));
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn a_hidden_edge_type_leaves_the_whole_budget_to_the_visible_part() {
         // No underlay to lay out: nothing of the budget is set aside for one
@@ -1173,6 +1182,7 @@ mod tests {
         assert_eq!(planned(&result), planned(&alone));
     }
 
+    #[cfg(feature = "multilevel")]
     /// A ring of 60 (type 0) and a ring of 40 (type 1) hanging from it by one edge: a loose hidden part, a sheet.
     fn loose() -> GraphInput {
         let mut edges: Vec<[u32; 2]> = (0..60).map(|v| [v, (v + 1) % 60]).collect();
@@ -1184,6 +1194,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "multilevel")]
     /// The iterations a whole run of `options` on `input` reports.
     fn iterations(input: &GraphInput, options: &LayoutOptions) -> u32 {
         let mut run = crate::create_layout(input, options).expect("creates");
@@ -1191,6 +1202,7 @@ mod tests {
         run.progress().iterations
     }
 
+    #[cfg(feature = "multilevel")]
     #[test]
     fn progress_counts_the_sheets_iterations() {
         let input = loose();
@@ -1274,6 +1286,43 @@ mod tests {
     #[cfg(feature = "multilevel")]
     fn settle(run: &mut dyn Engine) {
         while !run.step(1000).done {}
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_relax_after_done_counts_the_underlay_once() {
+        // An open view keeps its visible part still, which doesn't drag: a drag after done relaxes it into a new run;
+        // its hidden nodes are new, so the underlay lays them out
+        let input = typed();
+        let hide = Hide::Types {
+            node: Some(1),
+            edge: None,
+        };
+        let plain = crate::layout(&input, &classic(hide)).unwrap().positions;
+        let previous = (0..60)
+            .flat_map(|v| {
+                if v % 5 == 0 {
+                    [f32::NAN; 2]
+                } else {
+                    [plain[2 * v], plain[2 * v + 1]]
+                }
+            })
+            .collect();
+        let options = LayoutOptions {
+            previous: Some(previous),
+            ..classic(hide)
+        };
+        let (mut run, _) = build(&input, &options).unwrap();
+        settle(&mut run);
+        assert!(run.under_iterations > 0);
+        let before = run.progress().iterations;
+        let work = run.budget().map(|b| b.units);
+        run.drag(7, 0.0, 0.0).unwrap();
+        let relax = run.inner.progress().iterations;
+        assert!(relax > 0);
+        assert_eq!(run.progress().iterations, before + relax);
+        let relax_work = run.inner.budget().map_or(0, |b| b.units);
+        assert_eq!(run.budget().map(|b| b.units), work.map(|w| w + relax_work));
     }
 
     #[cfg(feature = "multilevel")]
@@ -2177,6 +2226,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "multilevel")]
     /// The centre of `q`'s box and its larger side.
     fn spread(q: &[Point]) -> (Point, f64) {
         let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
@@ -2195,6 +2245,7 @@ mod tests {
         )
     }
 
+    #[cfg(feature = "multilevel")]
     /// A visible ring of `ring` nodes (type 0; one node without edges) and a hidden ring of `loose` (type 1; a pair
     /// when 2), joined to visible node 0 by one edge when `joined`.
     fn ring_and_loose(ring: u32, loose: u32, joined: bool) -> GraphInput {
@@ -2214,6 +2265,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "multilevel")]
     fn hide_one() -> LayoutOptions {
         classic(Hide::Types {
             node: Some(1),
@@ -2238,6 +2290,22 @@ mod tests {
             off < 0.25 * size,
             "the sheet {off} off the ring's centre, ring size {size}"
         );
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn a_sheet_follows_a_drag_made_before_done() {
+        let input = ring_and_loose(20, 8, true);
+        let mut run = create(&input, &hide_one()).unwrap().0;
+        run.step(1);
+        let before = run.positions().to_vec();
+        run.drag(0, before[0] + 300.0, before[1]).unwrap();
+        // The frame drawn now: the sheet centred on the ring as drawn, its dragged node at the pointer
+        let p = points(run.positions());
+        let (ring, _) = spread(&p[..20]);
+        let (sheet, _) = spread(&p[20..]);
+        let off = kosmeo_core::math::hypot(sheet[0] - ring[0], sheet[1] - ring[1]);
+        assert!(off < 1e-3, "the sheet {off} off the ring's centre");
     }
 
     #[cfg(feature = "multilevel")]

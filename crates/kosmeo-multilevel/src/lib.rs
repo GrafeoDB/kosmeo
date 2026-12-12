@@ -9,6 +9,7 @@
 //!
 //! ## Modules
 //!
+//! - [`cluster`]: the levels for `kosmeo`'s coarse path: leaves folded, nodes without edges bundled, label propagation
 //! - [`coarsen`]: the levels, by matching
 //! - [`barnes_hut`]: the quadtree, and the octree for 3D
 //! - [`forces`]: `classic`'s and the spring-electrical forces
@@ -162,7 +163,7 @@ pub fn create_coarse<const D: usize>(
         preset: Preset::Classic,
         ..options.clone()
     };
-    if let Some(option) = unsupported(&options) {
+    if let Some(option) = coarse_refusal(&options) {
         return Err(LayoutError::Unsupported {
             option,
             layout: options.preset.name(),
@@ -171,8 +172,18 @@ pub fn create_coarse<const D: usize>(
     start::<D>(input, &options, Begin::Coarse { levels, p })
 }
 
-/// The option `classic` refuses in `options`, which [`create_coarse`] would refuse; `None` when it takes them all.
+/// The option [`create_coarse`] refuses in `options`: what `classic` refuses, and the starts it would ignore (the
+/// coarse layout is the start); `None` when it takes them all.
 pub fn coarse_refusal(options: &LayoutOptions) -> Option<&'static str> {
+    if options.previous.is_some() {
+        return Some("previous");
+    }
+    if options.pinned.is_some() {
+        return Some("pinned");
+    }
+    if options.start != Start::Preset {
+        return Some("start");
+    }
     unsupported(&LayoutOptions {
         preset: Preset::Classic,
         ..options.clone()

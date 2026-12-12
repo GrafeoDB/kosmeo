@@ -1734,6 +1734,42 @@ fn a_coarse_start_refines_down_to_every_node() {
 }
 
 #[test]
+fn a_coarse_start_refuses_what_it_would_ignore() {
+    let (input, levels, p) = coarse_case();
+    let ignored = [
+        (
+            "previous",
+            LayoutOptions {
+                previous: Some(vec![0.0; 2 * 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+        (
+            "pinned",
+            LayoutOptions {
+                pinned: Some(vec![false; 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+        (
+            "start",
+            LayoutOptions {
+                start: kosmeo_core::Start::Given(vec![0.0; 2 * 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+    ];
+    for (option, options) in ignored {
+        assert_eq!(crate::coarse_refusal(&options), Some(option));
+        let refused = crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone());
+        assert!(
+            matches!(refused, Err(LayoutError::Unsupported { option: o, .. }) if o == option),
+            "{option}"
+        );
+    }
+}
+
+#[test]
 fn a_coarse_start_keeps_its_shape() {
     let (input, levels, _) = coarse_case();
     let count = levels.last().expect("it coarsens").graph.node_count();

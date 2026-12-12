@@ -532,7 +532,8 @@ impl FixedClassic {
             let ratio = speed * 256 / damp;
             #[allow(clippy::cast_possible_truncation, reason = "at most 2^16")]
             let convergence = (f.saturating_mul(u64::from(isqrt(ratio))) >> 16).min(ONE) as u32;
-            self.convergence[v] = convergence;
+            // Never 0: the next speed is a multiple of it, so a node that settled would not move again
+            self.convergence[v] = convergence.max(1);
             let step = (((speed * self.slow) >> 16) * self.share_of(v)) >> 16;
             let (moved, f2) = self.step(v, f, step);
             out.moved_q16 = out.moved_q16.saturating_add(moved);
@@ -781,6 +782,33 @@ mod tests {
             }
         }
         assert!(off.is_empty(), "{off:#?}");
+    }
+
+    #[test]
+    fn a_settled_smooth_run_moves_again_when_a_node_is_pulled_away() {
+        let graph = Graph::new(&GraphInput::new(
+            300,
+            kosmeo_test_graphs::clustered(300, 1_200).edges,
+        ));
+        let settings = Settings {
+            motion: Motion::Smooth,
+            ..Settings::inferred(300)
+        };
+        let mut forces = FixedClassic::new(&graph, None, settings);
+        let mut p = crate::spiral(300);
+        for _ in 0..1_500 {
+            forces.iterate(&mut p);
+        }
+        let mut fixed = vec![false; 300];
+        fixed[0] = true;
+        forces.set_fixed(fixed);
+        p[0][0] += 200.0;
+        let before = p.clone();
+        for _ in 0..100 {
+            forces.iterate(&mut p);
+        }
+        let still = (1..300).filter(|&v| p[v] == before[v]).count();
+        assert_eq!(still, 0, "nodes that never moved");
     }
 
     #[test]

@@ -1829,7 +1829,7 @@ fn fixed_tree_tracks_f64_barnes_hut() {
     let mut want = vec![[0.0; 2]; p.len()];
     crate::barnes_hut::Tree::new(&p, &weight).repulsions(&p, &weight, 0.9, &mut want);
     let mut got = vec![[0_i64; 2]; p.len()];
-    kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&q, &mass, &mut got);
+    kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&mut got);
     let largest = want
         .iter()
         .map(|f| math::hypot(f[0], f[1]))
@@ -1852,7 +1852,7 @@ fn fixed_tree_has_no_more_pairs_than_barnes_hut() {
         let today =
             crate::barnes_hut::Tree::new(&p, &weight).repulsions(&p, &weight, 0.9, &mut out);
         let mut got = vec![[0_i64; 2]; p.len()];
-        let fixed = kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&q, &mass, &mut got);
+        let fixed = kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&mut got);
         println!("fixed tree pairs after {iterations}: {fixed} against {today}");
         assert!(fixed <= today);
     }

@@ -1,10 +1,10 @@
 //! The adaptive integer quadtree: Barnes and Hut's far field on Q8 positions, built the same way on the CPU and the
 //! GPU.
 //!
-//! Positions become Morton keys relative to their bounding box (axis 0 the higher bit of each pair), sorted by a stable
-//! LSD radix sort, so a cell is a run of keys sharing a prefix and its children are the runs of its next two bits. A
-//! cell's side is a power of two in Q8. Masses and moments are exact integer sums, so neither the build nor the
-//! repulsion depends on the order nodes come in.
+//! A cell is a square of side `2^k` in Q8 over the nodes inside it, its children its four quarters with nodes in them
+//! (axis 0 the higher bit of their number), down to [`LEAF`] nodes. The GPU gets the same cells from sorted Morton keys,
+//! as runs sharing a prefix. Masses and moments are exact integer sums, so neither the build nor the repulsion depends on
+//! the order nodes come in.
 //!
 //! Limits: node masses below 2^24 and at most 2^20 nodes, so a cell's moment fits a `u64` and a node's force sum an
 //! `i64`.
@@ -28,15 +28,24 @@ struct Cell {
     far_from: u64,
     /// The index of the first cell after this one's subtree.
     skip: u32,
-    /// For a leaf, its nodes as a range of `order`; empty for a cell with children.
+    /// For a leaf, its nodes as a range of the tree's; empty for a cell with children.
     nodes: [u32; 2],
+}
+
+/// A node as the tree holds it: its position in Q8, its mass and its index.
+#[derive(Debug, Clone, Copy)]
+struct Node {
+    at: [i32; 2],
+    mass: u32,
+    index: u32,
 }
 
 /// The quadtree over Q8 positions and integer masses.
 #[derive(Debug, Clone)]
 pub struct Tree {
     cells: Vec<Cell>,
-    order: Vec<u32>,
+    /// The nodes, each leaf's together.
+    nodes: Vec<Node>,
     /// Per node, the leaf cell that holds it.
     leaf: Vec<u32>,
     /// Theta in Q8.
@@ -45,16 +54,6 @@ pub struct Tree {
 
 fn index(value: usize) -> u32 {
     u32::try_from(value).expect("node and cell counts fit in u32")
-}
-
-/// The bits of `x` spread to the even positions of a `u64`.
-fn spread(x: u32) -> u64 {
-    let mut x = u64::from(x);
-    x = (x | (x << 16)) & 0x0000_FFFF_0000_FFFF;
-    x = (x | (x << 8)) & 0x00FF_00FF_00FF_00FF;
-    x = (x | (x << 4)) & 0x0F0F_0F0F_0F0F_0F0F;
-    x = (x | (x << 2)) & 0x3333_3333_3333_3333;
-    (x | (x << 1)) & 0x5555_5555_5555_5555
 }
 
 /// The squared distance a cell must exceed to count as one body under `theta_q8` (theta in Q8):
@@ -105,6 +104,8 @@ pub fn pair_term(along: [i32; 2], mass: u64) -> [i64; 2] {
 
 /// Bodies summed at a time, so the compiler turns each step of [`Bodies::repulsion`] into SIMD.
 const LANES: usize = 8;
+/// Batches summed in f64 before the sums move to whole numbers: 2^13 terms of at most [`TERM_CAP`].
+const FLUSH: usize = (1 << 13) / LANES;
 
 /// A leaf's bodies for [`Bodies::repulsion`]: positions and masses as f64, which holds each exactly.
 #[derive(Debug, Default)]
@@ -168,13 +169,13 @@ impl Bodies {
     fn repulsion(&self, n: usize, at: [i32; 2]) -> [i64; 2] {
         const CAP: f64 = TERM_CAP as f64;
         let at = at.map(f64::from);
-        // Per axis and lane; a lane's sum of up to 2^13 terms is exact in f64, so the whole numbers move to `force` in
-        // time
+        // Per axis and lane; a run of batches' terms sum to at most 2^53 over every lane, so exact in f64, and the whole
+        // numbers move to `force` in time
         let (mut force, mut sums) = ([0_i64; 2], [[0.0_f64; LANES]; 2]);
         let flush = |sums: &mut [[f64; LANES]; 2], force: &mut [i64; 2]| {
             for axis in 0..2 {
-                #[allow(clippy::cast_possible_truncation, reason = "whole numbers")]
-                let whole = sums[axis].iter().map(|&s| s as i64).sum::<i64>();
+                #[allow(clippy::cast_possible_truncation, reason = "a whole number")]
+                let whole = sums[axis].iter().sum::<f64>() as i64;
                 force[axis] += whole;
                 sums[axis] = [0.0; LANES];
             }
@@ -186,7 +187,7 @@ impl Bodies {
             .zip(self.y[..n].as_chunks::<LANES>().0)
             .zip(self.mass[..n].as_chunks::<LANES>().0);
         for (batch, ((x, y), mass)) in batches.enumerate() {
-            if batch % 4096 == 4095 {
+            if batch % FLUSH == FLUSH - 1 {
                 flush(&mut sums, &mut force);
             }
             for i in 0..LANES {
@@ -223,56 +224,41 @@ impl Tree {
         let n = p.len();
         let mut tree = Self {
             cells: Vec::with_capacity(2 * n),
-            order: Vec::with_capacity(n),
+            nodes: p
+                .iter()
+                .zip(mass)
+                .enumerate()
+                .map(|(v, (&at, &mass))| Node {
+                    at,
+                    mass,
+                    index: index(v),
+                })
+                .collect(),
             leaf: vec![0; n],
             theta: theta_q8,
         };
         if n == 0 {
             return tree;
         }
-        let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
-        for q in p {
-            for axis in 0..2 {
-                low[axis] = low[axis].min(q[axis]);
-                high[axis] = high[axis].max(q[axis]);
-            }
-        }
+        let (low, high) = bounds(&tree.nodes);
         let extent = (high[0].abs_diff(low[0])).max(high[1].abs_diff(low[1]));
-        let k = extent.bit_width();
-        let keys: Vec<u64> = p
-            .iter()
-            .map(|q| (spread(q[0].abs_diff(low[0])) << 1) | spread(q[1].abs_diff(low[1])))
-            .collect();
-        tree.order = radix_sort(&keys, 2 * k);
-        let sorted: Vec<u64> = tree.order.iter().map(|&v| keys[v as usize]).collect();
-        tree.build(p, mass, &sorted, [0, n], low, k);
+        let mut spare = tree.nodes.clone();
+        tree.build(&mut spare, [0, n], low, extent.bit_width());
         tree
     }
 
-    /// Adds the cell over `order[from..to]` (their keys `sorted[from..to]`), its corner at `corner`, side `2^k`, and
-    /// its subtree.
-    fn build(
-        &mut self,
-        p: &[[i32; 2]],
-        mass: &[u32],
-        sorted: &[u64],
-        [from, to]: [usize; 2],
-        corner: [i32; 2],
-        k: u32,
-    ) {
+    /// Adds the cell over `nodes[from..to]`, its corner at `corner`, side `2^k`, and its subtree, putting each child's
+    /// nodes together by way of `spare`.
+    fn build(&mut self, spare: &mut [Node], [from, to]: [usize; 2], corner: [i32; 2], k: u32) {
         let sh = k.saturating_sub(MOMENT_BITS);
         let (mut total, mut moment) = (0_u64, [0_u64; 2]);
-        let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
-        for &v in &self.order[from..to] {
-            let v = v as usize;
-            for axis in 0..2 {
-                low[axis] = low[axis].min(p[v][axis]);
-                high[axis] = high[axis].max(p[v][axis]);
-            }
-            let m = u64::from(mass[v]);
+        let nodes = &mut self.nodes[from..to];
+        let (low, high) = bounds(nodes);
+        for node in &*nodes {
+            let m = u64::from(node.mass);
             total += m;
             for axis in 0..2 {
-                moment[axis] += m * u64::from(p[v][axis].abs_diff(corner[axis]) >> sh);
+                moment[axis] += m * u64::from(node.at[axis].abs_diff(corner[axis]) >> sh);
             }
         }
         let centre = if total > 0 {
@@ -287,15 +273,10 @@ impl Tree {
                 corner[axis] + offset
             })
         } else {
-            p[self.order[from] as usize]
+            nodes[0].at
         };
         let at = self.cells.len();
         let leaf = to - from <= LEAF || k == 0;
-        if leaf {
-            for &v in &self.order[from..to] {
-                self.leaf[v as usize] = index(at);
-            }
-        }
         self.cells.push(Cell {
             centre,
             mass: total,
@@ -310,18 +291,41 @@ impl Tree {
                 [0, 0]
             },
         });
-        if !leaf {
-            let child = |key: u64| (key >> (2 * (k - 1))) & 3;
-            let mut start = from;
-            for bits in 0..4_u64 {
-                let end = from + sorted[from..to].partition_point(|&key| child(key) <= bits);
+        if leaf {
+            for node in nodes {
+                self.leaf[node.index as usize] = index(at);
+            }
+        } else {
+            let child = |node: &Node| {
+                let bit =
+                    |axis: usize| (node.at[axis].abs_diff(corner[axis]) >> (k - 1)) as usize & 1;
+                2 * bit(0) + bit(1)
+            };
+            // Where each child's nodes end, then where its next one goes
+            let mut ends = [0; 4];
+            for node in &*nodes {
+                ends[child(node)] += 1;
+            }
+            for c in 1..4 {
+                ends[c] += ends[c - 1];
+            }
+            let mut next = [0, ends[0], ends[1], ends[2]];
+            let spared = &mut spare[from..to];
+            spared.copy_from_slice(nodes);
+            for node in &*spared {
+                let c = child(node);
+                nodes[next[c]] = *node;
+                next[c] += 1;
+            }
+            let half = 1_i32 << (k - 1);
+            let mut start = 0;
+            for (c, end) in ends.into_iter().enumerate() {
                 if start < end {
-                    let half = 1_i32 << (k - 1);
                     let corner = [
-                        corner[0] + if bits & 2 == 0 { 0 } else { half },
-                        corner[1] + if bits & 1 == 0 { 0 } else { half },
+                        corner[0] + if c & 2 == 0 { 0 } else { half },
+                        corner[1] + if c & 1 == 0 { 0 } else { half },
                     ];
-                    self.build(p, mass, sorted, [start, end], corner, k - 1);
+                    self.build(spare, [from + start, from + end], corner, k - 1);
                 }
                 start = end;
             }
@@ -333,19 +337,19 @@ impl Tree {
     /// walk per leaf as [`Tree`]'s f64 counterpart does: a cell counts as one body for all of a leaf's nodes when its
     /// side over its distance to the leaf's bounding box is below theta , and a
     /// cell holding the leaf never does. Returns the node-body pairs on the leaves' lists (the force budget's units).
-    pub fn repulsions(&self, p: &[[i32; 2]], mass: &[u32], out: &mut [[i64; 2]]) -> u64 {
+    pub fn repulsions(&self, out: &mut [[i64; 2]]) -> u64 {
         // Every cell and every node (in tree order) as a body once, copied to each leaf's list
         let (mut cells, mut nodes) = (Bodies::default(), Bodies::default());
         for cell in &self.cells {
             cells.push(cell.centre, cell.mass);
         }
-        for &v in &self.order {
-            nodes.push(p[v as usize], u64::from(mass[v as usize]));
+        for node in &self.nodes {
+            nodes.push(node.at, u64::from(node.mass));
         }
         for _ in 0..LANES {
             nodes.push([0, 0], 0);
         }
-        let mut bodies = Bodies::room(self.cells.len() + self.order.len());
+        let mut bodies = Bodies::room(self.cells.len() + self.nodes.len());
         let mut pairs = 0_u64;
         for (at, leaf) in self
             .cells
@@ -353,14 +357,8 @@ impl Tree {
             .enumerate()
             .filter(|(_, c)| c.nodes[0] < c.nodes[1])
         {
-            let own = &self.order[leaf.nodes[0] as usize..leaf.nodes[1] as usize];
-            let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
-            for &v in own {
-                for axis in 0..2 {
-                    low[axis] = low[axis].min(p[v as usize][axis]);
-                    high[axis] = high[axis].max(p[v as usize][axis]);
-                }
-            }
+            let own = &self.nodes[leaf.nodes[0] as usize..leaf.nodes[1] as usize];
+            let (low, high) = bounds(own);
             let mut count = 0;
             let mut i = 0;
             while i < self.cells.len() {
@@ -390,23 +388,16 @@ impl Tree {
             }
             pairs += (own.len() * count) as u64;
             let whole = bodies.pad(count);
-            for &v in own {
-                out[v as usize] = bodies.repulsion(whole, p[v as usize]);
+            for node in own {
+                out[node.index as usize] = bodies.repulsion(whole, node.at);
             }
         }
         pairs
     }
 
-    /// Node `v`'s repulsion by its own walk (a cell counts as one body when its side over its distance to `p[v]` is
+    /// Node `v`'s repulsion by its own walk from `at` (a cell counts as one body when its side over its distance to it is
     /// below theta), adding the bodies it summed to `pairs`: for runs where few nodes move.
-    pub fn repulsion_of(
-        &self,
-        p: &[[i32; 2]],
-        mass: &[u32],
-        node: usize,
-        pairs: &mut u64,
-    ) -> [i64; 2] {
-        let at = p[node];
+    pub fn repulsion_of(&self, at: [i32; 2], node: usize, pairs: &mut u64) -> [i64; 2] {
         let own = self.leaf[node] as usize;
         let mut force = [0_i64; 2];
         let mut i = 0;
@@ -427,12 +418,11 @@ impl Tree {
             }
             let [from, to] = cell.nodes;
             if from < to {
-                for &u in &self.order[from as usize..to as usize] {
-                    let u = u as usize;
-                    let along = [at[0] - p[u][0], at[1] - p[u][1]];
-                    if u != node && along != [0, 0] {
+                for other in &self.nodes[from as usize..to as usize] {
+                    let along = [at[0] - other.at[0], at[1] - other.at[1]];
+                    if other.index as usize != node && along != [0, 0] {
                         *pairs += 1;
-                        let t = pair_term(along, u64::from(mass[u]));
+                        let t = pair_term(along, u64::from(other.mass));
                         force = [force[0] + t[0], force[1] + t[1]];
                     }
                 }
@@ -445,28 +435,16 @@ impl Tree {
     }
 }
 
-/// The node indices ordered by `keys` (ties in index order), by a stable LSD radix sort of 8 bits a pass over the low
-/// `bits` bits: counting sorts with a prefix sum each, the same on the CPU and the GPU.
-fn radix_sort(keys: &[u64], bits: u32) -> Vec<u32> {
-    let mut order: Vec<u32> = (0..index(keys.len())).collect();
-    let mut next = vec![0_u32; keys.len()];
-    for pass in 0..bits.div_ceil(8) {
-        let digit = |v: u32| ((keys[v as usize] >> (8 * pass)) & 0xFF) as usize;
-        let mut count = [0_usize; 257];
-        for &v in &order {
-            count[digit(v) + 1] += 1;
+/// The least and greatest coordinates of `nodes`.
+fn bounds(nodes: &[Node]) -> ([i32; 2], [i32; 2]) {
+    let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
+    for node in nodes {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(node.at[axis]);
+            high[axis] = high[axis].max(node.at[axis]);
         }
-        for d in 0..256 {
-            count[d + 1] += count[d];
-        }
-        for &v in &order {
-            let d = digit(v);
-            next[count[d]] = v;
-            count[d] += 1;
-        }
-        std::mem::swap(&mut order, &mut next);
     }
-    order
+    (low, high)
 }
 
 #[cfg(test)]
@@ -523,11 +501,35 @@ mod tests {
     }
 
     #[test]
+    fn a_long_run_of_capped_terms_sums_exactly() {
+        // Odd bodies at the cap, past two flushes, with one small one on top: a sum past 2^53 would lose it
+        let n = 2 * FLUSH * LANES + LANES + 3;
+        let mut bodies = Bodies::default();
+        let mut want = [0_i64; 2];
+        for i in 0..n {
+            let (from, mass) = if i % LANES == 1 {
+                ([-300, 7], 1)
+            } else {
+                ([-1, 0], 1 << 44)
+            };
+            bodies.push(from, mass);
+            let t = pair_term([-from[0], -from[1]], mass);
+            want = [want[0] + t[0], want[1] + t[1]];
+        }
+        assert!(want[0] > 1 << 53);
+        for _ in 0..LANES {
+            bodies.push([0, 0], 0);
+        }
+        let whole = bodies.pad(n);
+        assert_eq!(bodies.repulsion(whole, [0, 0]), want);
+    }
+
+    #[test]
     fn theta_zero_sums_every_pair() {
         let (p, mass) = scatter(200, 5);
         let tree = Tree::new(&p, &mass, 0);
         let mut out = vec![[0_i64; 2]; p.len()];
-        tree.repulsions(&p, &mass, &mut out);
+        tree.repulsions(&mut out);
         for v in 0..p.len() {
             let mut want = [0_i64; 2];
             for u in (0..p.len()).filter(|&u| u != v) {
@@ -549,8 +551,8 @@ mod tests {
         let moved: Vec<[i32; 2]> = order.iter().map(|&v| p[v]).collect();
         let weights: Vec<u32> = order.iter().map(|&v| mass[v]).collect();
         let (mut first, mut second) = (vec![[0; 2]; p.len()], vec![[0; 2]; p.len()]);
-        let pairs_a = Tree::new(&p, &mass, 230).repulsions(&p, &mass, &mut first);
-        let pairs_b = Tree::new(&moved, &weights, 230).repulsions(&moved, &weights, &mut second);
+        let pairs_a = Tree::new(&p, &mass, 230).repulsions(&mut first);
+        let pairs_b = Tree::new(&moved, &weights, 230).repulsions(&mut second);
         assert_eq!(pairs_a, pairs_b);
         for (i, &v) in order.iter().enumerate() {
             assert_eq!(second[i], first[v], "node {v}");
@@ -559,8 +561,8 @@ mod tests {
         let tree = Tree::new(&moved, &weights, 230);
         let (mut count, mut again) = (0, 0);
         assert_eq!(
-            tree.repulsion_of(&moved, &weights, 7, &mut count),
-            Tree::new(&p, &mass, 230).repulsion_of(&p, &mass, order[7], &mut again)
+            tree.repulsion_of(moved[7], 7, &mut count),
+            Tree::new(&p, &mass, 230).repulsion_of(p[order[7]], order[7], &mut again)
         );
         assert_eq!(count, again);
     }
@@ -571,7 +573,7 @@ mod tests {
         let mass = vec![1; 1_000];
         let tree = Tree::new(&p, &mass, 230);
         let mut out = vec![[1_i64; 2]; p.len()];
-        tree.repulsions(&p, &mass, &mut out);
+        tree.repulsions(&mut out);
         assert!(out.iter().all(|f| *f == [0, 0]));
     }
 }

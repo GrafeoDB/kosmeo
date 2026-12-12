@@ -287,12 +287,12 @@ impl FixedClassic {
             let mut pairs = 0;
             for v in 0..n {
                 if !self.held(v) {
-                    self.pushes[v] = tree.repulsion_of(&self.q, &self.mass, v, &mut pairs);
+                    self.pushes[v] = tree.repulsion_of(self.q[v], v, &mut pairs);
                 }
             }
             pairs
         } else {
-            tree.repulsions(&self.q, &self.mass, &mut self.pushes)
+            tree.repulsions(&mut self.pushes)
         };
         self.evaluations = pairs + (n + self.edges.len()) as u64;
         // Per node, the exact sum of its terms, saturated once at the end

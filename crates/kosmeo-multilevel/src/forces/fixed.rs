@@ -87,15 +87,22 @@ pub struct FixedClassic {
     evaluations: u64,
 }
 
-/// `x` in Q16 as a `u32`, clamped to `0..=cap`.
-fn q16(x: f64, cap: f64) -> u32 {
+/// `x` rounded to a whole number and clamped to `0..=cap`. Never inlined: it runs once per level, and every loop around
+/// it would be unrolled into the WASM module.
+#[inline(never)]
+fn whole(x: f64, cap: f64) -> u32 {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "clamped first"
     )]
-    let q = (x * 65_536.0).round().clamp(0.0, cap) as u32;
-    q
+    let x = x.round().clamp(0.0, cap) as u32;
+    x
+}
+
+/// `x` in Q16 as a `u32`, clamped to `0..=cap`.
+fn q16(x: f64, cap: f64) -> u32 {
+    whole(x * 65_536.0, cap)
 }
 
 /// `x` (an exact integer sum) saturated to plus or minus [`FORCE_CAP`].
@@ -192,12 +199,6 @@ impl FixedClassic {
             .iter()
             .map(|ends| ends.map(|x| q16(x / shrink, f64::from(u32::MAX))))
             .collect();
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "clamped first"
-        )]
-        let quantised = |x: f64, scale: f64, cap: f64| (x * scale).round().clamp(0.0, cap) as u32;
         let fast = (0.05 * (n as f64).sqrt() * 65_536.0).round();
         #[allow(
             clippy::cast_possible_truncation,
@@ -225,18 +226,18 @@ impl FixedClassic {
             pull,
             repel: mass
                 .iter()
-                .map(|&m| quantised(settings.scaling * m, 256.0, f64::from(u32::MAX)))
+                .map(|&m| whole(settings.scaling * m * 256.0, f64::from(u32::MAX)))
                 .collect(),
             gravity: mass
                 .iter()
-                .map(|&m| quantised(settings.gravity * m, 65_536.0, f64::from(u32::MAX)))
+                .map(|&m| q16(settings.gravity * m, f64::from(u32::MAX)))
                 .collect(),
             mass: mass
                 .iter()
-                .map(|&m| quantised(m, 16.0, MASS_CAP).max(1))
+                .map(|&m| whole(m * 16.0, MASS_CAP).max(1))
                 .collect(),
             slow: u64::from(q16(1.0 / settings.slow_down, f64::from(u32::MAX))),
-            theta: quantised(settings.theta, 256.0, f64::from(u32::MAX)),
+            theta: whole(settings.theta * 256.0, f64::from(u32::MAX)),
             separation: q16(settings.cluster_separation, 65_536.0),
             force: vec![[0; 2]; n],
             old: vec![[0; 2]; n],
@@ -255,13 +256,16 @@ impl FixedClassic {
         }
     }
 
-    /// The same run with the nodes `fixed` marks held where they are (see `ClassicForces::fixing`).
+    /// The same run with the nodes `fixed` marks held where they are: they still push and pull the others, but take no
+    /// force and never move.
     #[must_use]
     pub fn fixing(self, fixed: Vec<bool>) -> Self {
         Self { fixed, ..self }
     }
 
-    /// The same run summing the repulsion only for the nodes that move, one tree walk each.
+    /// The same run summing the repulsion only for the nodes that move, one tree walk each, instead of one walk per
+    /// leaf for every node: far cheaper when a few nodes move among many held ones (`place: "new"`), but not the same
+    /// sums, so only the runs that ask for it get it.
     #[must_use]
     pub fn walking_moving(self) -> Self {
         Self {
@@ -749,15 +753,15 @@ mod tests {
     }
 
     #[test]
-    fn heavy_weights_lay_out_as_f64_has_them() {
+    fn light_and_heavy_weights_lay_out_as_f64_has_them() {
         let graph = Graph::new(&GraphInput::new(
             300,
             kosmeo_test_graphs::clustered(300, 1_200).edges,
         ));
         let mut off = Vec::new();
         for motion in [Motion::Fast, Motion::Smooth] {
-            for most in [1.0, 100.0, 1e4, 1e6, 1e12] {
-                // From 1 to `most`, each power of ten as often as the next
+            for most in [1e-4, 1.0, 100.0, 1e4, 1e6, 1e12] {
+                // Between 1 and `most`, each power of ten as often as the next
                 let mut rng = kosmeo_core::rng::Rng::new(3);
                 let weight: Vec<f64> = graph
                     .edges()

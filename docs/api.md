@@ -134,7 +134,7 @@ What each layout does with each goal, from `presetDials` (honoured: applied as a
 
 ## Force options (`classic`)
 
-`classic` is the classic force-directed look, with the settings grafeo-ui's layout infers; these options set what that layout lets a caller set. In Rust they are fields of `LayoutOptions`. Every default is today's value, so a layout without them is byte for byte the one before. They apply wherever `classic` draws: in 2D and 3D, with `previous`, `place: "new"` and `hide`, and for the energy presets drawn as `classic` (`springs` from `exactBelow` nodes, or with `detail: "fast"`). The other presets ignore them, except the edge weights, which they refuse.
+`classic` is the classic force-directed look, with the settings grafeo-ui's layout infers; these options set what that layout lets a caller set. In Rust they are fields of `LayoutOptions`. They apply wherever `classic` draws: in 2D and 3D, with `previous`, `place: "new"` and `hide`, and for the energy presets drawn as `classic` (`springs` from `exactBelow` nodes, or with `detail: "fast"`). The other presets ignore them, except the edge weights, which they refuse.
 
 | Rust (WASM, Python) | Default | Meaning |
 | --- | --- | --- |
@@ -145,7 +145,7 @@ What each layout does with each goal, from `presetDials` (honoured: applied as a
 | `gravity`, `None` for auto | `"auto"` (0.05 in 2D, 0.2 in 3D) | The pull towards the centre, `"auto"` or a finite number at least 0; in 3D the auto value is 0.2 so `classic` holds a round form, and an explicit value wins (WASM: another type is `InvalidOption`). `chosen.gravity` reports `{ value, auto }` on `classic` (Python `chosen["gravity"]`, Rust `Chosen::gravity`), `null` on the other presets |
 | `gravity_grows` (`gravityGrows`, `gravity_grows=`) | `true` | Gravity growing with the distance from the centre; `false` pulls with the same force at any distance |
 | `pack` (`pack`, `pack=`) | 1 | The smaller components and isolated nodes packed in near the main body, this many edge lengths outside its circle, finite, at least 0; `null` (Python and Rust `None`) leaves them where gravity holds them |
-| `theta` | 0.9 | The Barnes-Hut accuracy, finite, at least 0, 0 summing every pair: a cell counts as one body for a leaf's nodes when its side over its distance to the leaf's box is below it. `multilevel` keeps its own 0.6 |
+| `theta` | 0.9 | The Barnes-Hut accuracy, finite, at least 0, 0 summing every pair: a cell counts as one body for a leaf's nodes when its side over its distance to the leaf's box is below it; 2D rounds it to a 256th. `multilevel` keeps its own 0.6 |
 
 Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_power`, `cluster_separation`, `gravity`, `pack`, `theta`).
 

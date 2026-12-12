@@ -1,8 +1,8 @@
 //! `classic` in 2D with default options on every graph of a folder: crossings, node overlaps, the work units spent,
-//! the iterations and a hash of the output, one table row per graph. Run once without and once with the
-//! `fixed-classic` feature to compare today's `classic` with the integer one (design section 7's bar).
+//! the iterations and a hash of the output, one table row per graph. Run it before and after a change to the engine to
+//! compare the two.
 //!
-//! cargo run --release -p kosmeo-test-graphs --example classic_bar [--features fixed-classic] -- <dir>
+//! cargo run --release -p kosmeo-test-graphs --example classic_bar -- <dir> [seed]
 //!
 //! Each graph is a `.txt` file of `a b` per edge, then a line `captions` and one `width height` per node (the files
 //! `identical` writes); only the number of captions is read, as the node count.

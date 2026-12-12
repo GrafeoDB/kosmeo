@@ -24,7 +24,6 @@ use kosmeo_core::{
 
 use crate::coarsen::{Level, coarsen};
 use crate::forces::classic::{ClassicForces, Settings};
-#[cfg(feature = "fixed-classic")]
 use crate::forces::fixed::{FixedClassic, Moved};
 use crate::forces::spring::Spring;
 use crate::space::{cast, in_ball, length, sub};
@@ -180,8 +179,7 @@ impl Default for Space {
 #[derive(Debug, Clone)]
 enum Forces<const D: usize> {
     Classic(ClassicForces<D>),
-    /// `classic` on integers (2D, behind the `fixed-classic` feature until the swap).
-    #[cfg(feature = "fixed-classic")]
+    /// `classic` on integers, in 2D.
     Fixed(FixedClassic),
     Spring(Spring<D>),
 }
@@ -746,7 +744,6 @@ impl<const D: usize> Run<D> {
                     slow_down: Settings::inferred(graph.node_count()).slow_down,
                     ..settings
                 };
-                #[cfg(feature = "fixed-classic")]
                 if D == 2 {
                     let forces = FixedClassic::new(graph, weight.as_deref(), settings);
                     return Forces::Fixed(match self.pinned() {
@@ -759,9 +756,6 @@ impl<const D: usize> Run<D> {
                 }
                 let forces = ClassicForces::new(graph, weight.as_deref(), settings);
                 Forces::Classic(match self.pinned() {
-                    Some(pinned) if self.origins.is_some() => {
-                        forces.fixing(pinned.clone()).walking_moving()
-                    }
                     Some(pinned) => forces.fixing(pinned.clone()),
                     None => forces,
                 })
@@ -871,14 +865,14 @@ impl<const D: usize> Run<D> {
         } else {
             &self.levels[self.level - 1].graph
         };
-        #[cfg(feature = "fixed-classic")]
         let mut exact: Option<Moved> = None;
         let (evaluated, moved, energy, cost) = match &mut self.forces {
+            // Known when compiled, so the 2D run carries none of the f64 loop
+            Forces::Classic(_) if D == 2 => unreachable!("2D classic runs on integers"),
             Forces::Classic(forces) => {
                 let (moved, energy) = forces.iterate(&mut self.p);
                 (n, moved, energy, forces.evaluations())
             }
-            #[cfg(feature = "fixed-classic")]
             Forces::Fixed(forces) => {
                 let moved = iterate_fixed(forces, &mut self.p);
                 exact = Some(moved);
@@ -896,14 +890,6 @@ impl<const D: usize> Run<D> {
                 (evaluated, None) => return evaluated,
             },
         };
-        #[cfg(feature = "fixed-classic")]
-        let length = if exact.is_some() {
-            self.plan.unit
-        } else {
-            mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit)
-        };
-        #[cfg(not(feature = "fixed-classic"))]
-        let length = mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit);
         self.energy = energy;
         self.iterations += 1;
         self.total_iterations = self.total_iterations.saturating_add(1);
@@ -914,10 +900,8 @@ impl<const D: usize> Run<D> {
         self.last = cost;
         // A warm run's pinned nodes don't move, so the mean is over the ones that do
         let free = if self.warmed.is_some() { self.free } else { n };
-        let settled = moved / free as f64 / length < self.plan.stop.tolerance;
-        // On integers the test is integer too: moved / free / length < tolerance, all in Q8 and Q16
-        #[cfg(feature = "fixed-classic")]
-        let settled = exact.map_or(settled, |moved| {
+        let settled = if let Some(moved) = exact {
+            // On integers the test is integer too: moved / free / length < tolerance, all in Q8 and Q16
             let length = if moved.length_q8 > 0 {
                 u128::from(moved.length_q8)
             } else {
@@ -930,7 +914,10 @@ impl<const D: usize> Run<D> {
             )]
             let tolerance = (self.plan.stop.tolerance * 65_536.0).round().max(0.0) as u128;
             u128::from(moved.moved_q16) << 8 < tolerance * free as u128 * length
-        });
+        } else {
+            let length = mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit);
+            moved / free as f64 / length < self.plan.stop.tolerance
+        };
         if settled || self.iterations >= self.full(self.level) {
             self.finish_level();
         }
@@ -944,23 +931,14 @@ impl<const D: usize> Run<D> {
         let Some(reopen) = &mut self.reopen else {
             return;
         };
-        let (moved, energy, cost) = match &mut self.forces {
-            Forces::Classic(forces) => {
-                let (moved, energy) = forces.iterate(&mut self.p);
-                (moved, energy, forces.evaluations())
-            }
-            #[cfg(feature = "fixed-classic")]
-            Forces::Fixed(forces) => {
-                let moved = iterate_fixed(forces, &mut self.p);
-                (
-                    moved.moved_q16 as f64 / 65_536.0,
-                    moved.energy_q16 as f64 / 65_536.0,
-                    forces.evaluations(),
-                )
-            }
-            Forces::Spring(_) => return,
+        // Only 2D `classic` reopens
+        let Forces::Fixed(forces) = &mut self.forces else {
+            return;
         };
-        self.energy = energy;
+        let moved = iterate_fixed(forces, &mut self.p);
+        let cost = forces.evaluations();
+        self.energy = moved.energy_q16 as f64 / 65_536.0;
+        let moved = moved.moved_q16 as f64 / 65_536.0;
         self.total_iterations = self.total_iterations.saturating_add(1);
         self.ran += self.p.len() as u64;
         self.spent = self.spent.saturating_add(cost);
@@ -1094,31 +1072,13 @@ impl<const D: usize> Run<D> {
             ..settings
         };
         let held: Vec<bool> = share.iter().map(|&s| s == 0.0).collect();
-        #[cfg(feature = "fixed-classic")]
-        if D == 2 {
-            self.forces = Forces::Fixed(
-                FixedClassic::new(&self.graph, weight.as_deref(), settings)
-                    .fixing(held)
-                    .walking_moving()
-                    .sharing(share.clone()),
-            );
-        } else {
-            self.forces = Forces::Classic(
-                ClassicForces::new(&self.graph, weight.as_deref(), settings)
-                    .fixing(held)
-                    .walking_moving()
-                    .sharing(share.clone()),
-            );
-        }
-        #[cfg(not(feature = "fixed-classic"))]
-        {
-            self.forces = Forces::Classic(
-                ClassicForces::new(&self.graph, weight.as_deref(), settings)
-                    .fixing(held)
-                    .walking_moving()
-                    .sharing(share.clone()),
-            );
-        }
+        // A drag is 2D only, so on integers
+        self.forces = Forces::Fixed(
+            FixedClassic::new(&self.graph, weight.as_deref(), settings)
+                .fixing(held)
+                .walking_moving()
+                .sharing(share.clone()),
+        );
         self.done = moving == 0;
         self.reopen = Some(Reopen {
             base,
@@ -1188,7 +1148,6 @@ impl<const D: usize> Run<D> {
         let mut p = Vec::with_capacity(level.parent.len());
         // On integers: each finer node at its parent times the growth (Q16), plus jitter and its sunflower spot in Q8,
         // from the same draws; the three arrays a GPU run is given
-        #[cfg(feature = "fixed-classic")]
         if D == 2 && matches!(self.plan.model, Model::Classic(_)) {
             #[allow(
                 clippy::cast_possible_truncation,
@@ -1221,10 +1180,7 @@ impl<const D: usize> Run<D> {
                 }));
             }
         }
-        #[cfg(feature = "fixed-classic")]
         let float = p.is_empty();
-        #[cfg(not(feature = "fixed-classic"))]
-        let float = true;
         for &up in level.parent.iter().filter(|_| float) {
             let up = up as usize;
             let at = self.p[up];
@@ -1238,7 +1194,7 @@ impl<const D: usize> Run<D> {
                 p.push(placed);
             }
         }
-        #[cfg(all(test, feature = "fixed-classic"))]
+        #[cfg(test)]
         OFF_GRID.with_borrow_mut(|off| {
             off.push(
                 p.iter()
@@ -1562,7 +1518,6 @@ impl<const D: usize> Run<D> {
         }
         match &mut self.forces {
             Forces::Classic(forces) => forces.set_fixed(fixed),
-            #[cfg(feature = "fixed-classic")]
             Forces::Fixed(forces) => forces.set_fixed(fixed),
             Forces::Spring(_) => {}
         }
@@ -1721,12 +1676,10 @@ thread_local! {
     /// edge lengths: what the frames add at a level change, apart from the iterations' own moves.
     pub(crate) static FRAME_JUMPS: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Per level change on integers, the coordinates prolongation left off the Q8 grid (none, when it works).
-    #[cfg(feature = "fixed-classic")]
     pub(crate) static OFF_GRID: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// One iteration of the integer `classic` on a `D`-dimensional run's positions (2D only), through a 2D copy.
-#[cfg(feature = "fixed-classic")]
 fn iterate_fixed<const D: usize>(forces: &mut FixedClassic, p: &mut [[f64; D]]) -> Moved {
     let mut flat: Vec<[f64; 2]> = p.iter().map(cast).collect();
     let moved = forces.iterate(&mut flat);

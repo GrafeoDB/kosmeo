@@ -1862,7 +1862,6 @@ fn fixed_tree_has_about_barnes_hut_s_pairs() {
     }
 }
 
-#[cfg(feature = "fixed-classic")]
 mod fixed_classic {
     use super::*;
 

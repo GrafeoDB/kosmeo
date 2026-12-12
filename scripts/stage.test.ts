@@ -92,6 +92,17 @@ test("grey-out reasons", () => {
   assert.equal(offReason("dim", "3D", { ...s, dataset: "small" }), null);
 });
 
+test("a pick listed as too slow is greyed, and a pick landing on it falls back to 2D", () => {
+  SLOW.add("large/kosmeo/3D");
+  try {
+    assert.match(offReason("dim", "3D", { dataset: "large", preset: "kosmeo", dim: "2D" }) ?? "", /too long/);
+    assert.equal(offReason("dim", "3D", { dataset: "small", preset: "kosmeo", dim: "2D" }), null);
+    assert.equal(dimAfter({ dataset: "large", preset: "kosmeo", dim: "3D" }), "2D");
+  } finally {
+    SLOW.delete("large/kosmeo/3D");
+  }
+});
+
 test("2.5D is offered only on kosmeo, classic and multilevel", () => {
   for (const preset of ["kosmeo", "classic", "multilevel"]) assert.deepEqual(dimsFor(preset), DIMS, preset);
   for (const preset of ["radial", "focus", "grouped"]) assert.deepEqual(dimsFor(preset), ["2D", "3D"], preset);
@@ -111,6 +122,9 @@ test("2.5D hides each dataset's own pick", () => {
   assert.deepEqual(DATASETS.map((d: any) => d.hide), [["City"], ["City", "Place"], ["Disease"]]);
 });
 
+// Each combination's seed-1 positions from the sweep, which the seed test compares against
+const first = new Map<string, string>();
+
 test("every combination runs, with frames exactly for the force presets", async () => {
   const k = await built();
   for (const { d, preset, dim } of combos()) {
@@ -125,6 +139,7 @@ test("every combination runs, with frames exactly for the force presets", async 
     assert.ok(Array.from(r.positions).every(Number.isFinite), `${at}: a non-finite coordinate`);
     assert.equal(frames > 0, FORCE.has(preset), `${at}: frames`);
     if (dim === "2.5D") assert.equal(r.hidden?.type, d.hide[0], `${at}: the type hidden`);
+    first.set(at, Array.from(r.positions).join(","));
     r.free(); o.free();
   }
 });
@@ -132,8 +147,9 @@ test("every combination runs, with frames exactly for the force presets", async 
 test("Again exactly where the seed changes the layout", async () => {
   const k = await built();
   for (const { d, preset, dim } of combos()) {
-    const g = graphOf(d.file), runs: string[] = [];
-    for (const seed of [1, 2]) {
+    // Seed 1 is the run above; only seed 2 runs here
+    const g = graphOf(d.file), runs: string[] = [first.get(`${preset} ${dim} on ${d.id}`)!];
+    for (const seed of [2]) {
       const o = optionsFor(new k.Options(), g, preset, dim, seed);
       const r = await k.runLayout(g.nodeType.length, new Uint32Array(g.edges), o, { frames: false });
       runs.push(Array.from(r.positions).join(","));
@@ -152,9 +168,10 @@ test("grouped is capped below 1,000 nodes in 2D and 2.5D only", () => {
   assert.equal(optionsFor({}, large, "grouped", "2.5D", 1).budget, undefined);
 });
 
-test("kosmeo is capped on Small only; Large takes the coarse path uncapped", () => {
-  const small = graphOf("sample"), large = graphOf("reactome");
+test("kosmeo is capped up to 300 nodes (Small and Medium); Large takes the coarse path uncapped", () => {
+  const small = graphOf("sample"), medium = graphOf("pied-piper"), large = graphOf("reactome");
   assert.equal(optionsFor({}, small, "kosmeo", "2D", 1).budget, 8800);
+  assert.equal(optionsFor({}, medium, "kosmeo", "2D", 1).budget, 8800);
   // a cap on the coarse path starves classic's refinement: 400,000 left 8,816 overlaps where none is 0
   assert.equal(optionsFor({}, large, "kosmeo", "2D", 1).budget, undefined);
   assert.equal(optionsFor({}, large, "kosmeo", "2.5D", 1).budget, undefined);

@@ -45,7 +45,7 @@ At 9,001 nodes each progress frame the view draws holds the main thread for abou
 
 ## kosmeo
 
-The tables in this section measure the exact energy engine, which `detail: "full"` keeps at every size. Under the default `detail: "auto"`, `kosmeo` takes the coarse path from 300 nodes (see below), and these test graphs, at 4 edges per node, draw as `classic` there.
+The tables in this section measure the exact energy engine, which `detail: "full"` keeps at every size. Under the default `detail: "auto"`, `kosmeo` takes the coarse path above 300 nodes (see below), and these test graphs, at 4 edges per node, draw as `classic` there.
 
 Long runs were stopped after 60 s of stepping (then `finish()`), so for those the table gives how far the run got; the shares below hold either way.
 
@@ -69,7 +69,7 @@ Where setup and stepping spend their time:
 
 - **Crossing checks are the largest part at every size**: each move tests the moving node's edges against every edge near them, and setup and every scale step test all pairs once. On a dense graph that is most of the time.
 - **Setup grows with the crossings of the starting layout**, and the scene's grid with the length of the edges: a long edge is entered in every cell it passes. Barnes-Hut repulsion, which a GPU pass would speed up, is under 2 % of `kosmeo`'s time.
-- **A single step call can run for seconds** (20 s on the dense graph, minutes from 9,000 nodes), when it holds a scale step that recounts every pair.
+- **A single step call can run for seconds** (20 s on the dense graph at 1,000 nodes, minutes at 20,000), when it holds a scale step that recounts every pair.
 
 Call to drawn in kosmeo-view, with its default 30 s time limit:
 

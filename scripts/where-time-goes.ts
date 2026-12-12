@@ -22,9 +22,9 @@ const { default: init, Layout, Options } = await import(pkg);
 // The runner's chunking (crates/bindings/wasm/runner.ts): energy chunks double up to 16 moves while under a quarter
 // of the slice, force chunks are step(1)
 const ENERGY_MOVES = 16;
-const SLICE_MS = 8;
+const SLICE_MS = 6;
 const TOP = 12;
-// The phases, as patterns over a cleaned function name; the catch-alls (true) only when no caller has a specific one
+// The phases, as patterns over a cleaned function name; the catch-all ones (true) only when no caller has a specific one
 const PHASES: [string, RegExp, boolean][] = [
   ["measures (crossing and overlap counts)", /kosmeo_core::measure::/, false],
   ["repulsion (Barnes-Hut walk)", /barnes_hut::Tree<[^>]*>>::repulsion/, false],
@@ -64,7 +64,10 @@ type Profile = { nodes: Node[]; startTime: number; endTime: number; samples: num
 // A plain wasm-bindgen build fetches its .wasm beside it, which Node's fetch can't read from disk: hand it the bytes
 await init(process.env.KOSMEO_PKG ? { module_or_path: readFileSync(process.env.KOSMEO_PKG.replace(/\.js$/, "_bg.wasm")) } : undefined);
 const [dir, preset = "kosmeo", only, seconds]: string[] = process.argv.slice(2);
-const limit = seconds ? Number(seconds) * 1000 : Infinity;
+const limit = seconds === undefined ? Infinity : Number(seconds) * 1000;
+if (!(limit > 0)) throw new Error(`seconds must be a number above 0, not ${seconds}`);
+// The shipped build names no wasm function, so every engine sample would land in the JS bucket
+if (!process.env.KOSMEO_PKG) console.warn("KOSMEO_PKG unset: the shipped build has no function names, so the phases are empty; build a named one (see above)");
 const session = new Session();
 session.connect();
 await session.post("Profiler.enable");
@@ -131,7 +134,7 @@ function print(title: string, { self, phases, origins, total }: ReturnType<typeo
   }
 }
 
-const pct = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
+const pct = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
 const files = readdirSync(dir).filter((f) => f.endsWith(".txt"))
   .filter((f) => !only || f.split("-")[1] === only)
   .sort((a, b) => Number(a.split("-")[1]) - Number(b.split("-")[1]) || a.localeCompare(b));
@@ -189,6 +192,7 @@ for (const file of files) {
   console.log(`setup ${ms(setup)} ms · stepping ${ms(stepping)} ms in ${calls.length} calls${stopped >= 0 ? ` (stopped at ${(100 * stopped).toFixed(1)} % of the plan, then finish() ${ms(finish)} ms)` : ""} · result ${ms(resultTime)} ms`);
   console.log(`step calls: median ${ms(pct(sorted, 0.5))} ms · p95 ${ms(pct(sorted, 0.95))} ms · longest ${ms(sorted.at(-1)!)} ms`);
   console.log(`crossings ${result.crossings} · overlaps ${result.clash}`);
+  result.free();
   if (levels.size > 1) {
     console.log(`per level (coarsest is 0): ${[...levels].sort((a, b) => a[0] - b[0]).map(([l, t]) => `${l}: ${ms(t)} ms`).join(" · ")}`);
   }

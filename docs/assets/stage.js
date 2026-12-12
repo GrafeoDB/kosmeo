@@ -147,7 +147,7 @@ export function optionsFor(o, g, preset, dim, seed) {
   // shortcut: the engine hides one node type, so Medium shows City alone; pass every type once 0.4.0 takes several
   if (dim === "2.5D") o.hide = { node: DATASETS.find((d) => d.file === g.name)?.hide[0] };
   // a numeric budget is refused in 3D
-  // from 300 nodes kosmeo takes its coarse path, about 1 s on Large; a cap there starves classic's refinement
+  // above 300 nodes kosmeo takes its coarse path, about 1 s on Large; a cap there starves classic's refinement
   if (preset === "kosmeo" && dim !== "3D" && g.nodeType.length <= 300) o.budget = KOSMEO_BUDGET;
   if (preset === "grouped" && dim !== "3D" && g.nodeType.length < 1000) o.budget = GROUPED_BUDGET;
   return o;

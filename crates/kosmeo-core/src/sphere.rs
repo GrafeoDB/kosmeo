@@ -3,7 +3,7 @@
 //! azimuth turns from +x towards +z.
 
 use crate::math;
-use crate::measure3::Point3;
+use crate::measure3::{Point3, cubes};
 
 /// The unit direction at `azimuth` (radians from +x towards +z) and `height` (y, from -1 to 1).
 pub fn direction(azimuth: f64, height: f64) -> Point3 {
@@ -64,14 +64,7 @@ pub fn closest(points: &[Point3]) -> f64 {
     if cell <= 0.0 {
         return 0.0;
     }
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "a cube index of a bounded point set; NaN maps to 0"
-    )]
-    let key = |q: &Point3| q.map(|x| (x / cell).floor() as i64);
-    let keys: Vec<[i64; 3]> = points.iter().map(key).collect();
-    let mut order: Vec<u32> = (0..u32::try_from(n).expect("point counts fit in u32")).collect();
-    order.sort_unstable_by_key(|&v| (keys[v as usize], v));
+    let (keys, order) = cubes(points, cell);
     let mut best = f64::INFINITY;
     for a in 0..n {
         for dx in -1..=1 {

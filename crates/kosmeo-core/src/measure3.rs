@@ -194,6 +194,20 @@ pub fn thickness(p: &[Point3]) -> f64 {
     }
 }
 
+/// The cube of side `cell` each point lies in, and the points sorted by cube, then by index.
+pub(crate) fn cubes(p: &[Point3], cell: f64) -> (Vec<[i64; 3]>, Vec<u32>) {
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a cube index of a bounded point set; NaN maps to 0"
+    )]
+    let key = |q: &Point3| q.map(|x| (x / cell).floor() as i64);
+    let keys: Vec<[i64; 3]> = p.iter().map(key).collect();
+    let mut order: Vec<u32> =
+        (0..u32::try_from(p.len()).expect("point counts fit in u32")).collect();
+    order.sort_by_key(|&v| keys[v as usize]);
+    (keys, order)
+}
+
 /// The pairs of spheres that overlap, centres closer than the sum of their radii, in index order. Over a grid of cubes
 /// twice the largest radius, so only neighbouring cubes are searched; each candidate spends one check of `budget`, and
 /// once it runs out the list stops there.
@@ -221,15 +235,7 @@ pub fn sphere_overlaps_of(
     if p.len() < 2 || cell <= 0.0 {
         return Vec::new();
     }
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "a cube index of a layout far inside i64; NaN maps to 0"
-    )]
-    let key = |q: &Point3| q.map(|x| (x / cell).floor() as i64);
-    let keys: Vec<[i64; 3]> = p.iter().map(key).collect();
-    let mut order: Vec<u32> =
-        (0..u32::try_from(p.len()).expect("node counts fit in u32")).collect();
-    order.sort_unstable_by_key(|&v| (keys[v as usize], v));
+    let (keys, order) = cubes(p, cell);
     let mut pairs = Vec::new();
     let on = |v: usize| active.is_none_or(|marks| marks[v]);
     for a in (0..p.len()).filter(|&a| on(a)) {

@@ -9,6 +9,8 @@
 //! - `ln(1 + x)` is [`ln_1p_q16`], within 2 units of Q16 (smooth motion's speed, LinLog's blend).
 //! - Repulsion is the integer tree's (an 8-bit mantissa per pair, see [`kosmeo_fixed::pair_term`]).
 //! - Masses are kept in Q4 (exact for unweighted graphs), below 2^24; an edge's pull per unit of distance below 2^16.
+//! - Weights are scaled out: masses and pulls are divided by their means and the layout drawn at the size it has without
+//!   weights ([`Scales`]), and the constants take the bits their largest leaves free, so light nodes keep theirs.
 //! - Speeds and steps are kept in Q32: a node of heavy edges takes steps far below 2^-16.
 //!
 //! Each node's force saturates at plus or minus 2^50 in Q16 (about 1.7e10 units), and positions at the Q8 range; a
@@ -25,7 +27,7 @@ const FORCE_CAP: i64 = 1 << 50;
 /// The bits of an edge's pull bound in Q16, per axis, on nodes of up to 2^20 edges; one less per doubling past that, so
 /// a node's sum of them fits an `i64`.
 const PULL_CAP_BITS: u32 = 42;
-/// Masses below this in Q4 (the tree's limit).
+/// Masses below this, in their own fraction bits (the tree's limit).
 const MASS_CAP: f64 = ((1 << 24) - 1) as f64;
 /// One in Q16.
 const ONE: u64 = 1 << 16;
@@ -42,22 +44,45 @@ pub struct Moved {
     pub length_q8: u64,
 }
 
+/// The fraction bits of a run's constants: [`Point::PLAIN`] without weights.
+#[derive(Debug, Clone, Copy)]
+struct Point {
+    pull: u32,
+    mass: u32,
+    repel: u32,
+    gravity: u32,
+}
+
+impl Point {
+    const PLAIN: Self = Self {
+        pull: 16,
+        mass: 4,
+        repel: 8,
+        gravity: 16,
+    };
+}
+
 /// A `classic` run on integers between iterations, in 2D.
 #[derive(Debug, Clone)]
 pub struct FixedClassic {
     settings: Settings,
     edges: Vec<[u32; 2]>,
-    /// Per edge, its pull at its first and second end in Q16: the weight to its power, times each end's hub factor.
+    /// Per edge, its pull at its first and second end: the weight to its power, times each end's hub factor. In the
+    /// fraction bits of `point`, as the three below.
     pull: Vec<[u32; 2]>,
-    /// Per edge, `pull` as f64; the bits of the largest pull and of the largest degree (see `pull_exact`).
+    /// Per edge, `pull` as f64 in Q16; the bits of the largest pull and of the largest degree (see `pull_exact`).
     pull_f64: Vec<[f64; 2]>,
     pull_bits: [u32; 2],
-    /// Per node, 1 plus its weighted degree, in Q4.
+    /// Per node, 1 plus its weighted degree.
     mass: Vec<u32>,
-    /// Per node, `scaling * mass` in Q8.
+    /// Per node, `scaling * mass`.
     repel: Vec<u32>,
-    /// Per node, `gravity * mass` in Q16.
+    /// Per node, `gravity * mass`.
     gravity: Vec<u32>,
+    point: Point,
+    pace: Pace,
+    /// One over [`Scales::size`] in Q16: what LinLog's logarithm reads a distance in.
+    unscale: u64,
     /// `1 / slow_down` in Q16.
     slow: u64,
     /// Theta in Q8.
@@ -137,20 +162,142 @@ fn reach(q: &[[i32; 2]]) -> u32 {
         .bit_width()
 }
 
-/// What every mass and pull is divided by: the same forces over a layout smaller by its root, so the same layout, as the
-/// output is scaled by its edges. 1 unless the weights are heavy: then their means come down to a few units, where
-/// positions and steps have the bits they have for an unweighted graph, and the largest to their caps.
-fn shrink(mass: &[f64], pull: &[[f64; 2]]) -> f64 {
-    let mean = |sum: f64, n: usize| sum / n.max(1) as f64;
-    let pulls = || pull.iter().flatten().copied();
-    let heavy = (mean(pulls().sum(), 2 * pull.len()) / 16.0)
-        .min(mean(mass.iter().sum(), mass.len()) / 64.0);
-    let most_mass = mass.iter().copied().fold(0.0, f64::max);
-    let most_pull = pulls().fold(0.0, f64::max);
-    heavy
-        .max(most_mass / f64::from(1 << 20))
-        .max(most_pull / f64::from(1 << 16))
-        .max(1.0)
+/// How a run's weights are scaled out: the masses divided by `mass`, the pulls by `pull`. With the repulsion's factor
+/// left as it is, that is the same layout drawn `size` times as large, at the size it has without weights; gravity
+/// follows suit. Every one is 1 without weights.
+struct Scales {
+    mass: f64,
+    pull: f64,
+    size: f64,
+}
+
+impl Scales {
+    const NONE: Self = Self {
+        mass: 1.0,
+        pull: 1.0,
+        size: 1.0,
+    };
+
+    /// From the mean mass, the mean mass without weights, and the mean pull, hubs left out.
+    fn of(mass: f64, unweighted: f64, pull: f64) -> Self {
+        let (mass, pull) = (mass / unweighted, if pull > 0.0 { pull } else { 1.0 });
+        Self {
+            mass,
+            pull,
+            size: pull.sqrt() / mass,
+        }
+    }
+}
+
+/// The exponent of a positive, normal `x`: the largest `e` with `2^e <= x`.
+fn exponent(x: f64) -> i32 {
+    #[allow(clippy::cast_possible_truncation, reason = "11 bits")]
+    let e = (x.to_bits() >> 52) as i32;
+    e - 1023
+}
+
+/// A positive factor as a 17-bit mantissa and a shift: exactly 1 for 1.
+#[derive(Debug, Clone, Copy)]
+struct Factor {
+    by: u32,
+    shift: i32,
+}
+
+impl Factor {
+    fn new(x: f64) -> Self {
+        // x = by / 2^shift, with by from 2^16 up to 2^17
+        let up = 16 - exponent(x);
+        Self {
+            by: whole(x * math::powi(2.0, up), 131_071.0),
+            shift: up,
+        }
+    }
+
+    /// `x` times the factor, saturated.
+    fn times(self, x: u64) -> u64 {
+        let wide = u128::from(x) * u128::from(self.by);
+        narrow(shifted(wide, self.shift))
+    }
+}
+
+/// `x >> by`, or `x << -by` saturated.
+fn shifted(x: u128, by: i32) -> u128 {
+    let bits = by.unsigned_abs();
+    if by >= 0 {
+        x.checked_shr(bits).unwrap_or(0)
+    } else if x.bit_width() + bits > 128 {
+        u128::MAX
+    } else {
+        x << bits
+    }
+}
+
+/// What keeps each node's speed the one `classic`'s f64 formulas give it, whatever [`Scales`] made of its force: they
+/// add 1 to the root of the swinging, so they depend on the forces' size. Every factor is 1 without weights.
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    /// The 1 and the swinging's root of `1 + sqrt(swinging)`, in Q16, both divided by the pull's scale and times
+    /// `2^lift`, which brings the larger one near 1.
+    one: u64,
+    root: u64,
+    lift: i32,
+    /// The bits a swinging has past Q16, 16 with weights: a light node's is far below 2^-16 there, and one rounded to
+    /// nothing would take the step of a node at rest.
+    fine: u32,
+    /// Smooth motion: the traction, and the convergence factor.
+    traction: Factor,
+    convergence: Factor,
+}
+
+impl Pace {
+    fn of(scales: &Scales) -> Self {
+        // The swinging is mass times force: both scales, and the size the forces grew by
+        let swinging = scales.mass * scales.pull / scales.size;
+        let (one, root) = (1.0 / scales.pull, swinging.sqrt() / scales.pull);
+        let lift = -exponent(one.max(root));
+        let up = math::powi(2.0, lift);
+        Self {
+            one: u64::from(q16(one * up, f64::from(u32::MAX))),
+            root: u64::from(q16(root * up, f64::from(u32::MAX))),
+            lift,
+            fine: if scales.mass == 1.0 && scales.pull == 1.0 {
+                0
+            } else {
+                16
+            },
+            traction: Factor::new(scales.pull / scales.size),
+            convergence: Factor::new(up / scales.size),
+        }
+    }
+
+    /// `1 + sqrt(x)` in Q16, scaled as the fields are, for `x` (a swinging) in Q16 plus `fine` more bits.
+    fn damp(&self, x: u128) -> u64 {
+        let root = if self.fine == 0 {
+            // The root in Q8
+            u128::from(isqrt(narrow(x))) << 8
+        } else {
+            // In Q16, its argument past 64 bits shifted down by whole pairs
+            let shift = x.bit_width().saturating_sub(64).next_multiple_of(2);
+            u128::from(isqrt(narrow(x >> shift))) << (shift / 2)
+        };
+        narrow(u128::from(self.one) + ((root * u128::from(self.root)) >> 16)).max(1)
+    }
+
+    /// A step over [`Pace::damp`], the scales taken out again.
+    fn step(&self, x: u64) -> u64 {
+        narrow(shifted(u128::from(x), -self.lift))
+    }
+}
+
+/// The fraction bits for values up to `most` in `room` bits, within `least..=up_to`.
+fn bits_for(most: f64, room: u32, least: u32, up_to: u32) -> u32 {
+    let whole = whole(most.ceil(), f64::from(u32::MAX)).bit_width();
+    room.saturating_sub(whole).clamp(least, up_to)
+}
+
+/// `x` with `bits` fraction bits, clamped to `0..=cap`.
+fn with_bits(x: f64, bits: u32, cap: f64) -> u32 {
+    whole(x * f64::from(1_u32 << bits), cap)
 }
 
 /// The length of `v`, floored: exact while both parts are below 2^31, else both shifted right until they are and the
@@ -185,21 +332,57 @@ impl FixedClassic {
             Hubs::Neutral => 1.0,
             Hubs::Outside => mean_mass / m,
         };
+        let strength = |e: usize| math::powf(weight_of(e), settings.edge_weight_power);
+        let count = edges.len();
+        let plain = (0..count).all(|e| weight_of(e) == 1.0);
+        let scales = if plain {
+            Scales::NONE
+        } else {
+            let pulls = (0..count).map(strength).sum::<f64>();
+            let unweighted = 1.0 + 2.0 * count as f64 / n as f64;
+            Scales::of(mean_mass, unweighted, pulls / count as f64)
+        };
         let pull: Vec<[f64; 2]> = edges
             .iter()
             .enumerate()
             .map(|(e, &[a, b])| {
-                let pull = math::powf(weight_of(e), settings.edge_weight_power);
+                let pull = strength(e) / scales.pull;
                 [a, b].map(|end| pull * hub(mass[end as usize]))
             })
             .collect();
-        let shrink = shrink(&mass, &pull);
-        let mass: Vec<f64> = mass.iter().map(|m| m / shrink).collect();
+        // A constant pull is per node, not per unit of distance, so it grows with the layout
+        let grown = if settings.gravity_grows {
+            1.0
+        } else {
+            scales.size
+        };
+        let gravity = settings.gravity * scales.mass / scales.pull * grown;
+        let mass: Vec<f64> = mass.iter().map(|m| m / scales.mass).collect();
+        let most_mass = mass.iter().copied().fold(0.0, f64::max);
+        let most_pull = pull.iter().flatten().copied().fold(0.0, f64::max);
+        let point = if plain {
+            Point::PLAIN
+        } else {
+            Point {
+                // 26 bits in all, so the edge loop stays in f64 (see `pull_exact`)
+                pull: bits_for(most_pull, 26, 16, 24),
+                mass: bits_for(most_mass, 24, 0, 16),
+                repel: bits_for(settings.scaling * most_mass, 32, 8, 24),
+                gravity: bits_for(gravity * most_mass, 32, 16, 30),
+            }
+        };
         let pull: Vec<[u32; 2]> = pull
             .iter()
-            .map(|ends| ends.map(|x| q16(x / shrink, f64::from(u32::MAX))))
+            .map(|ends| ends.map(|x| with_bits(x, point.pull, f64::from(u32::MAX))))
             .collect();
-        let fast = (0.05 * (n as f64).sqrt() * 65_536.0).round();
+        let per_node = |by: f64, bits: u32, cap: f64| -> Vec<u32> {
+            mass.iter().map(|&m| with_bits(by * m, bits, cap)).collect()
+        };
+        // Against the traction, so in its scale; past 2^40 the jitter is at its most long before
+        let grown = scales.mass * scales.pull / scales.size;
+        let fast = (0.05 * (n as f64).sqrt() * 65_536.0 * grown)
+            .round()
+            .min(f64::from(1 << 20) * f64::from(1 << 20));
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -221,21 +404,21 @@ impl FixedClassic {
         Self {
             settings,
             edges,
-            pull_f64: pull.iter().map(|ends| ends.map(f64::from)).collect(),
+            pull_f64: pull
+                .iter()
+                .map(|ends| ends.map(|x| f64::from(x) / f64::from(1_u32 << (point.pull - 16))))
+                .collect(),
             pull_bits,
             pull,
-            repel: mass
-                .iter()
-                .map(|&m| whole(settings.scaling * m * 256.0, f64::from(u32::MAX)))
+            repel: per_node(settings.scaling, point.repel, f64::from(u32::MAX)),
+            gravity: per_node(gravity, point.gravity, f64::from(u32::MAX)),
+            mass: per_node(1.0, point.mass, MASS_CAP)
+                .into_iter()
+                .map(|m| m.max(1))
                 .collect(),
-            gravity: mass
-                .iter()
-                .map(|&m| q16(settings.gravity * m, f64::from(u32::MAX)))
-                .collect(),
-            mass: mass
-                .iter()
-                .map(|&m| whole(m * 16.0, MASS_CAP).max(1))
-                .collect(),
+            point,
+            pace: Pace::of(&scales),
+            unscale: u64::from(q16(1.0 / scales.size, f64::from(u32::MAX))).max(1),
             slow: u64::from(q16(1.0 / settings.slow_down, f64::from(u32::MAX))),
             theta: whole(settings.theta * 256.0, f64::from(u32::MAX)),
             separation: q16(settings.cluster_separation, 65_536.0),
@@ -338,21 +521,24 @@ impl FixedClassic {
             if self.held(v) {
                 continue;
             }
-            // The tree's sum is in Q16 per Q4 of mass; times scaling * mass in Q8 is Q28
-            let repel = self.repel[v];
+            // The tree's sum is in Q16 per bit of mass; times scaling * mass that is all three fractions
+            let repel = i64::from(self.repel[v]);
+            let by = self.point.mass + self.point.repel;
             let push = self.pushes[v].map(|x| {
-                let x = x.clamp(-(1 << 40), 1 << 40);
-                if repel < 1 << 22 {
-                    (x * i64::from(repel)) >> 12
+                if x.unsigned_abs() < 1 << 40 && repel < 1 << 22 {
+                    (x * repel) >> by
                 } else {
-                    // Past 64 bits; below 2^60 after the shift
-                    ((x >> 10) * i64::from(repel)) >> 2
+                    // Past 64 bits: light weights' masses have more of them, a hub's factor too
+                    let far = 1_i128 << 60;
+                    #[allow(clippy::cast_possible_truncation, reason = "clamped first")]
+                    let x = ((i128::from(x) * i128::from(repel)) >> by).clamp(-far, far) as i64;
+                    x
                 }
             });
             let at = self.q[v].map(i64::from);
             let g = i64::from(self.gravity[v]);
             let pull = if self.settings.gravity_grows {
-                at.map(|x| (x * g) >> 8)
+                at.map(|x| (x * g) >> (self.point.gravity - 8))
             } else {
                 let d = norm(at);
                 if d == 0 {
@@ -360,7 +546,7 @@ impl FixedClassic {
                 } else {
                     // A 64-bit division per node
                     #[allow(clippy::cast_possible_wrap, reason = "d is below 2^30")]
-                    at.map(|x| ((x * g) >> 8) * 256 / d as i64)
+                    at.map(|x| ((x * g) >> (self.point.gravity - 8)) * 256 / d as i64)
                 }
             };
             total[v] = [0, 1].map(|axis| push[axis] - pull[axis]);
@@ -451,15 +637,17 @@ impl FixedClassic {
                 pull.map(i64::from)
             } else {
                 let length = norm(along).max(1);
-                let ln = u64::from(ln_1p_q16(length << 8));
-                let ratio = (ln << 8) / length;
+                let apart = ((length * self.unscale) >> 8).max(1);
+                let ln = u64::from(ln_1p_q16(apart));
+                let ratio = (ln << 16) / apart;
                 let blend = ((ONE - u64::from(self.separation)) * ONE
                     + u64::from(self.separation) * ratio)
                     >> 16;
                 #[allow(clippy::cast_possible_wrap, reason = "pulls are below 2^33")]
                 pull.map(|x| ((u64::from(x) * blend) >> 16) as i64)
             };
-            let term = |at: i64| along.map(|x| ((x * at) >> 8).clamp(-end, end));
+            let term =
+                |at: i64| along.map(|x| ((x * at) >> (self.point.pull - 8)).clamp(-end, end));
             if !self.held(a) {
                 let pulled = term(pull[0]);
                 total[a] = [total[a][0] - pulled[0], total[a][1] - pulled[1]];
@@ -471,12 +659,18 @@ impl FixedClassic {
         }
     }
 
-    /// Node `v`'s swinging and twice its traction in Q16: its mass times the change of its force, and the sum of its
-    /// last two forces.
+    /// Node `v`'s swinging, its mass times the change of its force, in Q16 and [`Pace::fine`] more bits, and the sum of
+    /// its last two forces in Q16. With weights the change is at least the forces' own precision.
     fn swing(&self, v: usize) -> (u128, u64) {
         let (force, old) = (self.force[v], self.old[v]);
         let change = norm([old[0] - force[0], old[1] - force[1]]);
-        let swinging = mul_wide(change, u64::from(self.mass[v]), 4);
+        let mass = u64::from(self.mass[v]);
+        let swinging = if self.pace.fine == 0 {
+            mul_wide(change, mass, self.point.mass)
+        } else {
+            // Below 2^91
+            ((u128::from(change.max(1)) * u128::from(mass)) << self.pace.fine) >> self.point.mass
+        };
         (swinging, norm([old[0] + force[0], old[1] + force[1]]))
     }
 
@@ -523,18 +717,23 @@ impl FixedClassic {
         let mut out = Moved::default();
         for v in 0..self.q.len() {
             let (swinging, twice) = self.swing(v);
-            // 1 + sqrt(swinging) in Q8
-            let damp = 256 + u64::from(isqrt(narrow(swinging)));
+            let damp = self.pace.damp(swinging);
+            let traction = self.pace.traction.times(twice >> 1);
             let speed =
-                u64::from(self.convergence[v]) * u64::from(ln_1p_q16(twice >> 1)) * 256 / damp;
+                u64::from(self.convergence[v]) * u64::from(ln_1p_q16(traction)) * ONE / damp;
             let f = norm(self.force[v]);
             // sqrt(speed f^2 / damp) = |f| sqrt(speed / damp)
-            let ratio = speed * 256 / damp;
+            let ratio = narrow(u128::from(speed) * u128::from(ONE) / u128::from(damp));
             #[allow(clippy::cast_possible_truncation, reason = "at most 2^16")]
-            let convergence = (f.saturating_mul(u64::from(isqrt(ratio))) >> 16).min(ONE) as u32;
+            let convergence = self
+                .pace
+                .convergence
+                .times(mul_shift(f, u64::from(isqrt(ratio)), 16))
+                .min(ONE) as u32;
             // Never 0: the next speed is a multiple of it, so a node that settled would not move again
             self.convergence[v] = convergence.max(1);
-            let step = (((speed * self.slow) >> 16) * self.share_of(v)) >> 16;
+            let step = self.pace.step(mul_shift(speed, self.slow, 16));
+            let step = mul_shift(step, self.share_of(v), 16);
             let (moved, f2) = self.step(v, f, step);
             out.moved_q16 = out.moved_q16.saturating_add(moved);
             out.energy_q16 = out.energy_q16.saturating_add(f2 >> 16);
@@ -554,8 +753,9 @@ impl FixedClassic {
             let (swing, pulls) = self.swing(v);
             swings.push(narrow(swing));
             swinging += swing;
-            twice += mul_wide(pulls, u64::from(self.mass[v]), 4);
+            twice += mul_wide(pulls, u64::from(self.mass[v]), self.point.mass);
         }
+        let swinging = swinging >> self.pace.fine;
         let traction = twice >> 1;
         let one = u128::from(ONE);
         // jitter = max(sqrt(optimal), min(optimal traction / n^2, 10)), in Q16
@@ -597,13 +797,13 @@ impl FixedClassic {
         let mut out = Moved::default();
         for (v, swing) in swings.into_iter().enumerate() {
             // speed / (1 + sqrt(speed swinging)), with sqrt of a Q16 value in Q8 scaled up to Q16
-            let damp = ONE + (u64::from(isqrt(mul_shift(self.speed, swing, 32))) << 8);
+            let damp = self.pace.damp(mul_wide(self.speed, swing, 32));
             let step = if self.speed < 1 << 48 {
                 (self.speed << 16) / damp
             } else {
                 narrow((u128::from(self.speed) << 16) / u128::from(damp))
             };
-            let step = mul_shift(step, self.share_of(v), 16);
+            let step = mul_shift(self.pace.step(step), self.share_of(v), 16);
             let (moved, f2) = self.step(v, norm(self.force[v]), step);
             out.moved_q16 = out.moved_q16.saturating_add(moved);
             out.energy_q16 = out.energy_q16.saturating_add(f2 >> 16);
@@ -751,6 +951,37 @@ mod tests {
             let spread = p.iter().map(|q| q[0] * q[0] + q[1] * q[1]).sum::<f64>();
             mean / (spread / n as f64).sqrt()
         })
+    }
+
+    #[test]
+    fn powers_of_the_weights_lay_out_as_f64_has_them() {
+        let mut off = Vec::new();
+        for (name, edges) in [
+            ("clustered", kosmeo_test_graphs::clustered(300, 1_200).edges),
+            ("tree", kosmeo_test_graphs::deep_tree(300)),
+        ] {
+            let graph = Graph::new(&GraphInput::new(300, edges));
+            for (power, most) in [(2.0, 3e3), (3.0, 100.0)] {
+                let mut rng = kosmeo_core::rng::Rng::new(5);
+                let weight: Vec<f64> = graph
+                    .edges()
+                    .iter()
+                    .map(|_| math::powf(most, rng.next_f64()))
+                    .collect();
+                let settings = Settings {
+                    edge_weight_power: power,
+                    ..Settings::inferred(300)
+                };
+                let [want, got] = shapes(&graph, &weight, settings);
+                // Chance alone moves a tree's by 9 %
+                if (got / want - 1.0).abs() > 0.2 {
+                    off.push(format!(
+                        "{name}, power {power}, to {most:e}: {got:.3} against {want:.3}"
+                    ));
+                }
+            }
+        }
+        assert!(off.is_empty(), "{off:#?}");
     }
 
     #[test]

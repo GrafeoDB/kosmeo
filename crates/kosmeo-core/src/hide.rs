@@ -12,64 +12,10 @@ use crate::output::HiddenType;
 pub const MAX_CANDIDATES: usize = 32;
 /// The opacity of a node on the hidden layer.
 pub const HIDDEN_OPACITY: f32 = 0.25;
-/// Each drawn segment once, as the measures count it: the input's edges as unordered pairs, loops left out, with the
-/// input edges drawn on each.
-struct Segments {
-    pairs: Vec<[u32; 2]>,
-    /// The input edges of pair `i` are `members[starts[i]..starts[i + 1]]`.
-    starts: Vec<usize>,
-    members: Vec<usize>,
-}
-
-impl Segments {
-    fn new(input: &GraphInput) -> Self {
-        let key = |e: usize| {
-            let [a, b] = input.edges[e];
-            [a.min(b), a.max(b)]
-        };
-        let mut members: Vec<usize> = (0..input.edges.len())
-            .filter(|&e| input.edges[e][0] != input.edges[e][1])
-            .collect();
-        members.sort_by_key(|&e| (key(e), e));
-        let (mut pairs, mut starts) = (Vec::new(), Vec::new());
-        for (i, &e) in members.iter().enumerate() {
-            if pairs.last() != Some(&key(e)) {
-                pairs.push(key(e));
-                starts.push(i);
-            }
-        }
-        starts.push(members.len());
-        Self {
-            pairs,
-            starts,
-            members,
-        }
-    }
-
-    fn members(&self, i: usize) -> &[usize] {
-        &self.members[self.starts[i]..self.starts[i + 1]]
-    }
-
-    /// Whether hiding `kind` removes segment `i`: a node type at either end, or an edge type on every edge drawn there.
-    fn hidden_by(&self, input: &GraphInput, kind: &HiddenType, i: usize) -> bool {
-        if kind.node {
-            let types = input.node_type.as_deref().unwrap_or_default();
-            self.pairs[i]
-                .iter()
-                .any(|&v| types.get(v as usize) == Some(&kind.type_index))
-        } else {
-            let types = input.edge_type.as_deref().unwrap_or_default();
-            self.members(i)
-                .iter()
-                .all(|&e| types.get(e) == Some(&kind.type_index))
-        }
-    }
-}
-
 /// The node and edge types `auto` scores, score 0, in their kind and index order: every type present, each marked
 /// eligible when hiding it leaves at least half the nodes and half the edges visible and at least one edge (Steven,
-/// 2026-12-01: a graph's only edge type is never hidden). Above [`MAX_CANDIDATES`] the types hiding the most segments
-/// are kept (ties: node types first, then by index).
+/// 2026-12-01: a graph's only edge type is never hidden). Above [`MAX_CANDIDATES`] the costliest types are kept, as
+/// [`cost`] orders them.
 pub fn candidates(input: &GraphInput) -> Vec<HiddenType> {
     candidates_within(input, 0.5, 0.5)
 }
@@ -170,19 +116,11 @@ pub fn candidates_within(input: &GraphInput, most_nodes: f64, most_edges: f64) -
         }))
         .collect();
     if all.len() > MAX_CANDIDATES {
-        let segments = Segments::new(input);
-        let hides = |kind: &HiddenType| {
-            (0..segments.pairs.len())
-                .filter(|&i| segments.hidden_by(input, kind, i))
-                .count()
-        };
-        // shortcut: one pass per type to rank them; a single pass over the segments if types run into the hundreds
-        let mut ranked: Vec<(usize, HiddenType)> = all.iter().map(|k| (hides(k), *k)).collect();
-        ranked.sort_by_key(|&(hidden, k)| (std::cmp::Reverse(hidden), !k.node, k.type_index));
-        all = ranked
+        // The costliest kept, by the measure `auto` picks with
+        all = cost(input, &all)
             .into_iter()
             .take(MAX_CANDIDATES)
-            .map(|(_, k)| k)
+            .map(|k| HiddenType { score: 0.0, ..k })
             .collect();
         all.sort_by_key(|k| (!k.node, k.type_index));
     }
@@ -468,16 +406,20 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_type_hides_a_segment_only_with_every_edge_drawn_on_it() {
+    fn above_the_cap_the_costliest_types_are_kept() {
+        // 33 node types: type 0 is 10 nodes without an edge (cost 10, no segment), types 1 to 32 one node each on a
+        // path (cost 2 or 3), so one type has to go
+        let mut node_type = vec![0; 10];
+        node_type.extend(1..=32);
+        let edges = (10..41).map(|v| [v, v + 1]).collect();
         let input = GraphInput {
-            edge_type: Some(vec![1, 2, 1]),
-            ..GraphInput::new(3, vec![[0, 1], [1, 0], [1, 2]])
+            node_type: Some(node_type),
+            ..GraphInput::new(42, edges)
         };
-        let segments = Segments::new(&input);
-        assert_eq!(segments.pairs, [[0, 1], [1, 2]]);
-        let one = kind(false, 1, 0);
-        assert!(!segments.hidden_by(&input, &one, 0));
-        assert!(segments.hidden_by(&input, &one, 1));
+        let kept = candidates(&input);
+        assert_eq!(kept.len(), MAX_CANDIDATES);
+        assert!(kept.iter().any(|k| k.node && k.type_index == 0));
+        assert!(kept.iter().all(|k| k.score == 0.0));
     }
 
     #[test]

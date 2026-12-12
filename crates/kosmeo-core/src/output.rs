@@ -243,7 +243,8 @@ pub struct HiddenType {
     pub node: bool,
     /// The type's index into the caller's type names.
     pub type_index: u32,
-    /// Crossings removed per hidden edge, on the layout with positions fixed.
+    /// What hiding it takes out of the layout: its nodes plus the edges it hides, as a share of the graph's nodes plus
+    /// edges (0 for a type not scored).
     pub score: f32,
     /// Nodes it hides (0 for an edge type).
     pub hidden_nodes: u32,

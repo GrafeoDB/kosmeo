@@ -1134,7 +1134,9 @@ impl Tuning {
             29 => Slot::Number(&mut self.edge_edge_gap),
             30 => Slot::Number(&mut self.default_radius),
             31 => Slot::Number(&mut self.caption_gap),
-            _ => Slot::Whole(&mut self.coarse_target),
+            32 => Slot::Whole(&mut self.coarse_target),
+            // Every key of TUNING has its own arm above
+            _ => unreachable!("no tuning key {i}"),
         }
     }
 
@@ -1398,6 +1400,12 @@ mod tests {
             gone.to_string()
                 .contains("removed: use kosmeo with compactness 1")
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "no tuning key")]
+    fn a_key_past_the_list_has_no_slot() {
+        let _ = Tuning::DEFAULT.get(TUNING.len());
     }
 
     #[test]

@@ -21,6 +21,8 @@ use super::classic::{Hubs, Motion, Settings};
 
 /// A node's force bound in Q16, per axis.
 const FORCE_CAP: i64 = 1 << 50;
+/// An edge's pull bound in Q16, per axis, so a node's sum of up to 2^20 of them fits an `i64`.
+const PULL_CAP: i64 = 1 << 42;
 /// Masses below this in Q4 (the tree's limit).
 const MASS_CAP: f64 = ((1 << 24) - 1) as f64;
 /// One in Q16.
@@ -92,16 +94,26 @@ fn q16(x: f64, cap: f64) -> u32 {
 }
 
 /// `x` (an exact integer sum) saturated to plus or minus [`FORCE_CAP`].
-fn cap(x: i128) -> i64 {
-    #[allow(clippy::cast_possible_truncation, reason = "clamped first")]
-    let c = x.clamp(-i128::from(FORCE_CAP), i128::from(FORCE_CAP)) as i64;
-    c
+fn cap(x: i64) -> i64 {
+    x.clamp(-FORCE_CAP, FORCE_CAP)
+}
+
+/// `(a * b) >> shift`, in 64 bits where the product fits them (WASM has no 128-bit product), saturated.
+fn mul_shift(a: u64, b: u64, shift: u32) -> u64 {
+    if a < 1 << 40 && b < 1 << 24 {
+        (a * b) >> shift
+    } else {
+        u64::try_from((u128::from(a) * u128::from(b)) >> shift).unwrap_or(u64::MAX)
+    }
 }
 
 /// The length of `v`, floored: exact while both parts are below 2^31, else both shifted right until they are and the
 /// root shifted back.
 fn norm(v: [i64; 2]) -> u64 {
     let (a, b) = (v[0].unsigned_abs(), v[1].unsigned_abs());
+    if (a | b) < 1 << 31 {
+        return u64::from(isqrt(a * a + b * b));
+    }
     let shift = a
         .max(b)
         .checked_ilog2()
@@ -256,7 +268,7 @@ impl FixedClassic {
         };
         self.evaluations = pairs + (n + self.edges.len()) as u64;
         // Per node, the exact sum of its terms, saturated once at the end
-        let mut total = vec![[0_i128; 2]; n];
+        let mut total = vec![[0_i64; 2]; n];
         for v in 0..n {
             if self.held(v) {
                 continue;
@@ -278,34 +290,34 @@ impl FixedClassic {
                     at.map(|x| ((x * g) >> 8) * 256 / d as i64)
                 }
             };
-            total[v] = [0, 1].map(|axis| i128::from(push[axis]) - i128::from(pull[axis]));
+            total[v] = [0, 1].map(|axis| push[axis] - pull[axis]);
         }
-        for (e, &[a, b]) in self.edges.iter().enumerate() {
+        let all_move = self.fixed.is_empty();
+        for (&[a, b], pull) in self.edges.iter().zip(&self.pull) {
             let (a, b) = (a as usize, b as usize);
-            let along = [0, 1].map(|axis| i64::from(self.q[a][axis]) - i64::from(self.q[b][axis]));
-            if along == [0, 0] {
-                continue;
-            }
+            let (at_a, at_b) = (self.q[a], self.q[b]);
+            let along = [at_a[0] - at_b[0], at_a[1] - at_b[1]].map(i64::from);
             // Force over distance: 1 for linear attraction, a blend towards ln(1 + d) / d for LinLog, in Q16
-            let blend = if self.separation == 0 {
-                ONE
+            let pull = if self.separation == 0 {
+                pull.map(i64::from)
             } else {
                 let length = norm(along).max(1);
                 let ln = u64::from(ln_1p_q16(length << 8));
                 let ratio = (ln << 8) / length;
-                ((ONE - u64::from(self.separation)) * ONE + u64::from(self.separation) * ratio)
-                    >> 16
+                let blend = ((ONE - u64::from(self.separation)) * ONE
+                    + u64::from(self.separation) * ratio)
+                    >> 16;
+                #[allow(clippy::cast_possible_wrap, reason = "pulls are below 2^30")]
+                pull.map(|x| ((u64::from(x) * blend) >> 16) as i64)
             };
-            let [at_a, at_b] = self.pull[e].map(|x| (u64::from(x) * blend) >> 16);
-            #[allow(clippy::cast_possible_wrap, reason = "pulls are below 2^30")]
-            let term = |at: u64| along.map(|x| ((x * at as i64) >> 8).clamp(-FORCE_CAP, FORCE_CAP));
-            if !self.held(a) {
-                let pulled = term(at_a);
-                total[a] = [0, 1].map(|axis| total[a][axis] - i128::from(pulled[axis]));
+            let term = |at: i64| along.map(|x| ((x * at) >> 8).clamp(-PULL_CAP, PULL_CAP));
+            if all_move || !self.fixed[a] {
+                let pulled = term(pull[0]);
+                total[a] = [total[a][0] - pulled[0], total[a][1] - pulled[1]];
             }
-            if !self.held(b) {
-                let pulled = term(at_b);
-                total[b] = [0, 1].map(|axis| total[b][axis] + i128::from(pulled[axis]));
+            if all_move || !self.fixed[b] {
+                let pulled = term(pull[1]);
+                total[b] = [total[b][0] + pulled[0], total[b][1] + pulled[1]];
             }
         }
         for v in 0..n {
@@ -322,8 +334,10 @@ impl FixedClassic {
             .edges
             .iter()
             .map(|&[a, b]| {
-                let (a, b) = (a as usize, b as usize);
-                norm([0, 1].map(|axis| i64::from(self.q[a][axis]) - i64::from(self.q[b][axis])))
+                let (a, b) = (self.q[a as usize], self.q[b as usize]);
+                // Below 2^29 per axis, so the squares fit
+                let along = [0, 1].map(|axis| u64::from(a[axis].abs_diff(b[axis])));
+                u64::from(isqrt(along[0] * along[0] + along[1] * along[1]))
             })
             .fold(0_u64, u64::saturating_add);
         moved.length_q8 = sum / self.edges.len().max(1) as u64;
@@ -335,9 +349,7 @@ impl FixedClassic {
     fn swing(&self, v: usize) -> (u64, u64) {
         let (force, old) = (self.force[v], self.old[v]);
         let change = norm([old[0] - force[0], old[1] - force[1]]);
-        #[allow(clippy::cast_possible_truncation, reason = "clamped first")]
-        let swinging =
-            ((u128::from(self.mass[v]) * u128::from(change)) >> 4).min(u128::from(u64::MAX)) as u64;
+        let swinging = mul_shift(change, u64::from(self.mass[v]), 4);
         (swinging, norm([old[0] + force[0], old[1] + force[1]]) >> 1)
     }
 
@@ -346,27 +358,33 @@ impl FixedClassic {
     fn step(&mut self, v: usize, step: u64) -> (u64, u64) {
         let force = self.force[v];
         let step = step.min(1 << 40);
+        let f = norm(force);
+        // In 64 bits where every product fits them, which is all but extreme weights
+        let small = f < 1 << 36 && step < 1 << 26;
         for axis in 0..2 {
-            let by = i128::from(force[axis]) * i128::from(step) + i128::from(self.rest[v][axis]);
-            #[allow(clippy::cast_possible_truncation, reason = "masked to 24 bits")]
-            let rest = (by & ((1 << 24) - 1)) as i32;
+            let rest = self.rest[v][axis];
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "the rest masked to 24 bits, the move clamped or below 2^38"
+            )]
+            let (by, rest) = if small {
+                let by = force[axis] * step as i64 + i64::from(rest);
+                (by >> 24, (by & 0xFF_FFFF) as i32)
+            } else {
+                let by = i128::from(force[axis]) * i128::from(step) + i128::from(rest);
+                let far = 1_i128 << 40;
+                ((by >> 24).clamp(-far, far) as i64, (by & 0xFF_FFFF) as i32)
+            };
             self.rest[v][axis] = rest;
-            let x = i128::from(self.q[v][axis]) + (by >> 24);
+            let end = i64::from(kosmeo_fixed::POS_MAX);
             #[allow(clippy::cast_possible_truncation, reason = "clamped first")]
-            let x = x.clamp(
-                -i128::from(kosmeo_fixed::POS_MAX),
-                i128::from(kosmeo_fixed::POS_MAX),
-            ) as i32;
+            let x = (i64::from(self.q[v][axis]) + by).clamp(-end, end) as i32;
             self.q[v][axis] = x;
         }
-        let f = u128::from(norm(force));
-        let wide = u128::from(u64::MAX);
-        #[allow(clippy::cast_possible_truncation, reason = "clamped first")]
-        let out = (
-            ((f * u128::from(step)) >> 16).min(wide) as u64,
-            (f * f).min(wide) as u64,
-        );
-        out
+        // From 2^32 up the square is past 64 bits
+        let f2 = if f < 1 << 32 { f * f } else { u64::MAX };
+        (mul_shift(f, step, 16), f2)
     }
 
     /// `classic`'s smooth moves: per node, speed = convergence ln(1 + traction) / (1 + sqrt(swinging)).

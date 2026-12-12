@@ -26,28 +26,30 @@ pub fn to_f64(q: i32) -> f64 {
     f64::from(q) / f64::from(Q8)
 }
 
-/// The floor of the square root of `x`, bit by bit (the same steps in WGSL on `u32` pairs).
+/// The floor of the square root of `x`, exactly: the hardware's f64 root, corrected in integers where it can be off, so
+/// it gives the bytes a bit-by-bit root gives (the GPU's, which has no f64).
+#[inline]
 pub fn isqrt(x: u64) -> u32 {
-    let (mut rest, mut root) = (x, 0_u64);
-    let mut bit = 1_u64 << 62;
-    while bit > rest {
-        bit >>= 2;
-    }
-    while bit != 0 {
-        if rest >= root + bit {
-            rest -= root + bit;
-            root = (root >> 1) + bit;
-        } else {
-            root >>= 1;
-        }
-        bit >>= 2;
-    }
     #[allow(
         clippy::cast_possible_truncation,
-        reason = "the root of a u64 fits a u32"
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        reason = "each value fits where it is cast"
     )]
-    let root = root as u32;
-    root
+    if x < 1 << 52 {
+        // `x` is exact in f64 and its root is below 2^26, so the rounded root never reaches the next whole number
+        (x as i64 as f64).sqrt() as i32 as u32
+    } else {
+        let mut root = ((x as f64).sqrt() as u64).min(u64::from(u32::MAX));
+        while root * root > x {
+            root -= 1;
+        }
+        while root < u64::from(u32::MAX) && (root + 1) * (root + 1) <= x {
+            root += 1;
+        }
+        root as u32
+    }
 }
 
 /// `d` shifted right by the least `s` that leaves both components with at most `bits` bits of magnitude (sign kept,
@@ -140,6 +142,10 @@ mod tests {
         let mut rng = Rng::new(7);
         for _ in 0..10_000 {
             check(rng.next_u64());
+            // Where an f64 root rounds over the edge: a square, and one under it
+            let k = rng.next_u64() >> 32;
+            check(k * k);
+            check((k * k).saturating_sub(1));
         }
         check(u64::MAX);
     }

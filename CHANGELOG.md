@@ -4,7 +4,7 @@ All notable changes to kosmeo, graph layout for node-link views.
 
 ## [0.4.0] - Unreleased
 
-Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and refines them with `classic`'s forces, and 2.5D lays out the graph without the hidden type and places that type underneath. Every 2D `classic` layout changes position once, and under the default `detail: "auto"` so do `kosmeo` above 300 nodes and every layout with `hide`; `detail: "full"` keeps `kosmeo`'s exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
+Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and refines them with `classic`'s forces, and 2.5D lays out the graph without the hidden type and places that type underneath. Every 2D `classic` layout changes position once, and so do `kosmeo` from 50 nodes, which starts from `classic`, and every layout with `hide`; `detail: "full"` keeps `kosmeo`'s exact engine above 300 nodes. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
 
 ### Added
 
@@ -16,9 +16,10 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 
 - **Dense graphs draw as `classic` under `kosmeo`'s coarse path**: a graph whose coarse graph keeps more than 3 edges per node, or that won't coarsen to `tuning.coarseTarget` nodes, is drawn by `classic`, and `drawnReason` says so.
 - **`detail: "fast"` draws `kosmeo` as `classic` above `tuning.coarseTarget` nodes**, not from 1,000, so `fast` is never slower than the default.
-- **2D `classic` runs on integer math**: every 2D `classic` layout changes position once, as do the layouts that start from it or refine with it (`kosmeo`'s coarse path, `grouped`, 2.5D); on 20 test graphs, crossings and overlaps stay level with 0.3.x on average and a layout takes 6 % less time in the browser. The work units in `chosen.budget` count slightly different pairs, so a numeric `budget` can end a run at another iteration.
+- **2D `classic` runs on integer math**: every 2D `classic` layout changes position once, as do the layouts that start from it or refine with it (`kosmeo` from 50 nodes except on forests, also with `detail: "full"`, its coarse path, `grouped`, 2.5D); on 20 test graphs, crossings and overlaps stay level with 0.3.x on average and a layout takes 6 % less time in the browser. The work units in `chosen.budget` count slightly different pairs, so a numeric `budget` can end a run at another iteration.
+- **`classic` centres a given `start` on the origin first**, in 2D and 3D, so the same start gives the same layout wherever it lies.
 - **Size switches happen only under `detail: "auto"`**: with `detail: "full"`, `focus` and `grouped` stay annealed above 1,000 nodes instead of being built, which takes hours on large graphs.
-- **The WebAssembly build is compiled for speed**: `kosmeo` runs 30 % and `classic` 8 % faster in the browser, and the module grows from 414 KB to 465 KB gzipped.
+- **The WebAssembly build is compiled for speed**: `kosmeo` runs 30 % and `classic` 8 % faster in the browser, and the module grows from 414 KB to 467 KB gzipped.
 - **2.5D lays out the rest of the graph without the hidden type**: `classic` then places the hidden nodes underneath, keeping every visible node still. On a 2,890-node graph `kosmeo`'s exact engine (`detail: "full"`) takes 11.9 s in 2.5D against 22.9 s in 2D, where 0.3.x took 30.9 s in 2.5D; `classic` and `multilevel` stay under half a second.
 - **`hide: "auto"` picks the type that removes the most**: the node or edge type that takes out the most nodes plus edges, by default at most half of either (`mostHiddenNodes`, `mostHiddenEdges`), counted before any layout.
 - **Hidden nodes follow a drag**: each keeps its place relative to its visible neighbours, so the hidden layer moves with them.

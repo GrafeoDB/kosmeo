@@ -63,6 +63,8 @@ pub struct Tree {
     nodes: Vec<Node>,
     /// Per node, the leaf cell that holds it.
     leaf: Vec<u32>,
+    /// Whether a term can reach [`TERM_CAP`]: one of mass `m` is at most `2^24 m`.
+    capped: bool,
 }
 
 fn index(value: usize) -> u32 {
@@ -74,10 +76,15 @@ fn index(value: usize) -> u32 {
 /// every cell of a size, so each test is one comparison. The side is the square's, as f64's tree has it: by the extent
 /// of the cell's nodes a test sums fewer pairs, but moves with every node, and runs took up to 30 % more iterations.
 fn threshold(k: u32, theta_q8: u32) -> u64 {
-    let theta = u128::from(theta_q8);
-    (1_u128 << (2 * k + 16))
-        .checked_div(theta * theta)
-        .map_or(u64::MAX, |d2| u64::try_from(d2).unwrap_or(u64::MAX))
+    let a = u64::from(theta_q8) * u64::from(theta_q8);
+    if a == 0 {
+        u64::MAX
+    } else if k < 24 {
+        (1 << (2 * k + 16)) / a
+    } else {
+        // WASM divides 128 bits in software
+        u64::try_from((1_u128 << (2 * k + 16)) / u128::from(a)).unwrap_or(u64::MAX)
+    }
 }
 
 /// The repulsion term of one body of `mass` at `along = p[v] - p[body]` (Q8): `mass * along / d^2` in Q16 of one over a
@@ -181,8 +188,9 @@ impl Bodies {
     }
 
     /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Every step is `pair_term`'s on whole numbers below
-    /// 2^53 or a product with a power of two, so f64 gives the same integers, several bodies at a time.
-    fn repulsion(&self, n: usize, at: [i32; 2]) -> [i64; 2] {
+    /// 2^53 or a product with a power of two, so f64 gives the same integers, several bodies at a time. Without
+    /// `CAPPED` no term may reach the cap.
+    fn repulsion<const CAPPED: bool>(&self, n: usize, at: [i32; 2]) -> [i64; 2] {
         const CAP: f64 = TERM_CAP as f64;
         let at = at.map(f64::from);
         // Per axis and lane; a run of batches' terms sum to at most 2^53 over every lane, so exact in f64, and the whole
@@ -219,7 +227,7 @@ impl Bodies {
                 let weight = floor(16_777_216.0 / r2) * mass[i] * scale;
                 for axis in 0..2 {
                     let t = v[axis] * weight;
-                    let t = if t < CAP { t } else { CAP };
+                    let t = if !CAPPED || t < CAP { t } else { CAP };
                     sums[axis][i] += floor(t.copysign(along[axis]));
                 }
             }
@@ -251,6 +259,7 @@ impl Tree {
                 })
                 .collect(),
             leaf: vec![0; n],
+            capped: false,
         };
         if n == 0 {
             return tree;
@@ -259,9 +268,14 @@ impl Tree {
         let extent = (high[0].abs_diff(low[0])).max(high[1].abs_diff(low[1]));
         let k = extent.bit_width();
         let total: u64 = mass.iter().map(|&m| u64::from(m)).sum();
+        tree.capped = total >= 1 << 16;
+        let mut far_from = [0; 33];
+        for (k, far_from) in (0..=k).zip(&mut far_from) {
+            *far_from = threshold(k, theta_q8);
+        }
         let root = Root {
             low,
-            far_from: std::array::from_fn(|k| threshold(index(k), theta_q8)),
+            far_from,
             shift: (total.bit_width() + k).saturating_sub(u64::BITS),
         };
         let mut spare = tree.nodes.clone();
@@ -420,7 +434,11 @@ impl Tree {
             pairs += (own.len() * count) as u64;
             let whole = bodies.pad(count);
             for node in own {
-                out[node.index as usize] = bodies.repulsion(whole, node.at);
+                out[node.index as usize] = if self.capped {
+                    bodies.repulsion::<true>(whole, node.at)
+                } else {
+                    bodies.repulsion::<false>(whole, node.at)
+                };
             }
         }
         pairs
@@ -524,10 +542,14 @@ mod tests {
             }
             let whole = room.pad(4);
             assert_eq!(
-                room.repulsion(whole, at),
+                room.repulsion::<true>(whole, at),
                 want,
                 "round {round}: {bodies:?} {at:?}"
             );
+            // Under a total mass of 2^16 no term reaches the cap, however near the body
+            if room.mass.iter().sum::<f64>() < 65_536.0 {
+                assert_eq!(room.repulsion::<false>(whole, at), want, "round {round}");
+            }
         }
     }
 
@@ -552,7 +574,7 @@ mod tests {
             bodies.push([0, 0], 0);
         }
         let whole = bodies.pad(n);
-        assert_eq!(bodies.repulsion(whole, [0, 0]), want);
+        assert_eq!(bodies.repulsion::<true>(whole, [0, 0]), want);
     }
 
     #[test]

@@ -20,16 +20,16 @@ impl Graph {
     /// Panics if an edge names a node past the node count, which [`GraphInput::check`] refuses first.
     pub fn new(input: &GraphInput) -> Self {
         let n = input.node_count as usize;
-        let mut pairs: Vec<(u32, u32)> = input
+        let mut pairs: Vec<[u32; 2]> = input
             .edges
             .iter()
             .filter(|[a, b]| a != b)
-            .flat_map(|&[a, b]| [(a, b), (b, a)])
+            .flat_map(|&[a, b]| [[a, b], [b, a]])
             .collect();
         pairs.sort_unstable();
         pairs.dedup();
         let mut offsets = vec![0_u32; n + 1];
-        for &(a, _) in &pairs {
+        for &[a, _] in &pairs {
             offsets[a as usize + 1] += 1;
         }
         for v in 0..n {
@@ -37,7 +37,7 @@ impl Graph {
         }
         Self {
             offsets,
-            neighbours: pairs.into_iter().map(|(_, b)| b).collect(),
+            neighbours: pairs.into_iter().map(|[_, b]| b).collect(),
         }
     }
 

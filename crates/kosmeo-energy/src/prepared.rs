@@ -147,7 +147,7 @@ fn siblings(graph: &Graph, input: &GraphInput) -> Vec<Vec<(u32, f64)>> {
         let k = members.len();
         if k <= SIBLING_GROUP {
             for (i, &a) in members.iter().enumerate() {
-                pairs.extend(members[i + 1..].iter().map(|&b| (a, b)));
+                pairs.extend(members[i + 1..].iter().map(|&b| [a, b]));
             }
         } else {
             // shortcut: a large group pairs each member with its window of neighbours in index order, so siblings
@@ -155,7 +155,7 @@ fn siblings(graph: &Graph, input: &GraphInput) -> Vec<Vec<(u32, f64)>> {
             for (i, &a) in members.iter().enumerate() {
                 for step in 1..=SIBLING_WINDOW {
                     let b = members[(i + step) % k];
-                    pairs.push((a.min(b), a.max(b)));
+                    pairs.push([a.min(b), a.max(b)]);
                 }
             }
         }
@@ -163,16 +163,19 @@ fn siblings(graph: &Graph, input: &GraphInput) -> Vec<Vec<(u32, f64)>> {
     pairs.sort_unstable();
     pairs.dedup();
     let mut siblings = vec![Vec::new(); n];
-    for (a, b) in pairs.into_iter().filter(|(a, b)| a != b) {
+    for [a, b] in pairs.into_iter().filter(|[a, b]| a != b) {
         let (left, right) = (&signature[a as usize], &signature[b as usize]);
         let shared = left.intersection(right).count();
         let alike = shared as f64 / (left.len() + right.len() - shared) as f64;
         siblings[a as usize].push((b, alike));
         siblings[b as usize].push((a, alike));
     }
-    for list in &mut siblings {
-        list.sort_unstable_by_key(|&(u, _)| u);
-    }
+    // The pairs come in order, lower end first, so each list is in order too
+    debug_assert!(
+        siblings
+            .iter()
+            .all(|list| list.is_sorted_by_key(|&(u, _)| u))
+    );
     siblings
 }
 

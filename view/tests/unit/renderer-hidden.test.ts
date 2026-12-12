@@ -627,6 +627,31 @@ describe("label placement and hidden nodes", () => {
     expect(graph.getEdgeAttribute("ab", "size")).toBe(1);
   });
 
+  it("a derived relationship keeps half a plain one's width, framed and unframed, also when it comes after the frame", async () => {
+    const { createRenderer } = await import("../../src/graph/renderer.js");
+    const { DERIVED_SIZE } = await import("../../src/graph/layers.js");
+    const graph = new MultiDirectedGraph();
+    for (const id of ["A", "B", "C"]) graph.addNode(id, { x: 0, y: 0, label: id });
+    graph.addEdgeWithKey("ab", "A", "B", { size: 1 });
+    graph.addEdgeWithKey("ac", "A", "C", { derived: true, edgeWidth: DERIVED_SIZE });
+    const { sigma, frame } = createRenderer(graph, document.createElement("div"), "Inter", { current: { palette: DARK } });
+    const fake = sigma as unknown as { getDimensions(): { width: number; height: number } };
+    fake.getDimensions = () => ({ width: 1240, height: 800 });
+    frame({ width: 620, height: 400 });
+    flush();
+    expect(graph.getEdgeAttribute("ac", "edgeWidth")).toBe(2 * DERIVED_SIZE);
+    // Added while framed: the next camera move sizes it
+    graph.addEdgeWithKey("bc", "B", "C", { derived: true, edgeWidth: DERIVED_SIZE });
+    sigma.getCamera().setState({ x: 0.4 });
+    flush();
+    expect(graph.getEdgeAttribute("bc", "edgeWidth")).toBe(2 * DERIVED_SIZE);
+    // Unframed: back to its own share of 1 px
+    frame(null);
+    flush();
+    expect(graph.getEdgeAttribute("ac", "edgeWidth")).toBe(DERIVED_SIZE);
+    expect(graph.getEdgeAttributes("ab")).not.toHaveProperty("edgeWidth");
+  });
+
   it("a node hovered across a swap stays lit when the next graph has it, and lights nothing when it does not", async () => {
     const { createRenderer } = await import("../../src/graph/renderer.js");
     const first = new MultiDirectedGraph();

@@ -3,7 +3,8 @@
 // writes them into the graph model, where the renderer, the gestures and the fit read them.
 import type { MultiDirectedGraph } from "graphology";
 
-/** A type kosmeo weighed for the lower layer: crossings removed per hidden relationship, and the nodes it would hide. */
+/** A type kosmeo weighed for the lower layer: what hiding it takes out (its nodes plus relationships, as a share of the
+ * graph's), and the nodes it would hide. */
 export interface HideCandidate {
   kind: "node" | "edge";
   type: string;
@@ -17,7 +18,7 @@ export interface HideCandidate {
 export interface HiddenChoice {
   kind: "node" | "edge";
   type: string;
-  /** Crossings removed per hidden relationship. */
+  /** What hiding it takes out: its nodes plus relationships, as a share of the graph's. */
   score: number;
   candidates: HideCandidate[];
 }
@@ -40,7 +41,8 @@ export interface LayerData {
   hideCandidates?: HideCandidate[];
 }
 
-/** A derived relationship's width: half a plain relationship's (1), so it reads as running behind. */
+/** A derived relationship's width, as a share of a plain relationship's (1 px, or its framed width): half, so it reads as
+ * running behind. Written as its `edgeWidth`, which the renderer draws. */
 export const DERIVED_SIZE = 0.5;
 
 /** A relationship's alpha at the density's `edgeAlpha`: a derived one takes half, lighter than the edges beside it. */
@@ -85,7 +87,7 @@ export function applyLayers(graph: MultiDirectedGraph, data: LayerData): void {
     // A result's own edge may already have the key: the derived one takes the next free one
     let key = `${DERIVED}${triple}`;
     for (let n = 1; graph.hasEdge(key); n++) key = `${DERIVED}${triple}#${n}`;
-    graph.addDirectedEdgeWithKey(key, a, b, { derived: true, via, size: DERIVED_SIZE, head: "none", relType: "", ...ink });
+    graph.addDirectedEdgeWithKey(key, a, b, { derived: true, via, edgeWidth: DERIVED_SIZE, head: "none", relType: "", ...ink });
   }
 }
 

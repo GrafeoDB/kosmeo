@@ -45,7 +45,7 @@ describe("the 2.5D layers in the graph model", () => {
     const derived = g.filterEdges((_e, a) => a.derived === true);
     expect(derived).toHaveLength(1);
     expect(g.extremities(derived[0])).toEqual(["a", "b"]);
-    expect(g.getEdgeAttributes(derived[0])).toMatchObject({ via: "x", size: DERIVED_SIZE, head: "none" });
+    expect(g.getEdgeAttributes(derived[0])).toMatchObject({ via: "x", edgeWidth: DERIVED_SIZE, head: "none" });
     expect(g.getEdgeAttribute(derived[0], "dashGap")).toBeUndefined();
     // a plain relationship is size 1 (model.ts)
     expect(DERIVED_SIZE).toBeLessThan(1);

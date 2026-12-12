@@ -7,7 +7,7 @@ import { extremityArrow, layerPlain, pathCurved, pathLine, pathLoop, sdfCircle, 
 import type { Palette } from "../theme/types.js";
 import { EDGE_PICKING_PADDING } from "./gestures.js";
 import { neighbourhood } from "./interaction.js";
-import { inkAlphaOf, raisedOf } from "./layers.js";
+import { DERIVED_SIZE, inkAlphaOf, raisedOf } from "./layers.js";
 import {
   litFirst,
   LABEL_BOX,
@@ -861,6 +861,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
   let litAt = 0;
   // The relationships' plain width last written, the lit one being twice it
   let edgesAt = 0;
+  // The relationship count edgesAt was written for
+  let edgesFor = 0;
   let ringsFrame = 0;
   // shortcut: Sigma 4.0.6 drops its program indices on a full refresh (a state or setting change, a swap) until its next
   // process, and an attribute write hinted as paint only throws "can't be repaint" in between; the pending process is
@@ -881,7 +883,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
             const rest = { ...attrs };
             delete rest.edgeWidth;
             delete rest.litEdgeWidth;
-            return rest;
+            // A derived relationship keeps its share of the plain width
+            return attrs.derived === true ? { ...rest, edgeWidth: DERIVED_SIZE * EDGE } : rest;
           },
           { attributes: ["edgeWidth", "litEdgeWidth"] },
         );
@@ -901,11 +904,18 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
       return;
     }
     const perUnit = boxScale() / camera.getState().ratio;
-    if (EDGE * perUnit !== edgesAt) {
+    // Also when relationships came or went since (the derived ones a layout adds)
+    if (EDGE * perUnit !== edgesAt || graph.size !== edgesFor) {
       edgesAt = EDGE * perUnit;
-      graph.updateEachEdgeAttributes((_edge, attrs) => ({ ...attrs, edgeWidth: EDGE * perUnit, litEdgeWidth: LIT_EDGE * perUnit }), {
-        attributes: ["edgeWidth", "litEdgeWidth"],
-      });
+      edgesFor = graph.size;
+      graph.updateEachEdgeAttributes(
+        (_edge, attrs) => ({
+          ...attrs,
+          edgeWidth: (attrs.derived === true ? DERIVED_SIZE : 1) * EDGE * perUnit,
+          litEdgeWidth: LIT_EDGE * perUnit,
+        }),
+        { attributes: ["edgeWidth", "litEdgeWidth"] },
+      );
     }
     const ring = Math.max(RING_MIN_PX, FRAMED_RING * perUnit);
     const lit = Math.max(RING_MIN_PX, FRAMED_LIT_RING * perUnit);

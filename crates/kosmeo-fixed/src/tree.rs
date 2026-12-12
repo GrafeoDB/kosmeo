@@ -24,9 +24,8 @@ struct Cell {
     centre: [i32; 2],
     /// The total mass inside.
     mass: u64,
-    /// The opening test's side: the extent of the cell's own nodes in Q8 (tighter than the cell's square, so a clumped
-    /// cell counts as one body sooner).
-    side: u32,
+    /// The squared distance past which it counts as one body (see [`threshold`]).
+    far_from: u64,
     /// The index of the first cell after this one's subtree.
     skip: u32,
     /// For a leaf, its nodes as a range of `order`; empty for a cell with children.
@@ -37,11 +36,11 @@ struct Cell {
 #[derive(Debug, Clone)]
 pub struct Tree {
     cells: Vec<Cell>,
-    /// Per cell, the squared distance past which it counts as one body (see [`thresholds`]).
-    far_from: Vec<u64>,
     order: Vec<u32>,
     /// Per node, the leaf cell that holds it.
     leaf: Vec<u32>,
+    /// Theta in Q8.
+    theta: u32,
 }
 
 fn index(value: usize) -> u32 {
@@ -58,21 +57,20 @@ fn spread(x: u32) -> u64 {
     (x | (x << 1)) & 0x5555_5555_5555_5555
 }
 
-/// Per cell, the squared distance it must exceed to count as one body under `theta_q8` (theta in Q8):
-/// `side^2 * 256^2 < theta^2 * d2`, that is `d2 > floor(side^2 * 2^16 / theta^2)`; never under theta 0. Constants of
-/// one walk, one 128-bit division per cell (never per pair), so each test is one comparison.
-fn thresholds(cells: &[Cell], theta_q8: u32) -> Vec<u64> {
-    let a = u128::from(theta_q8) * u128::from(theta_q8);
-    cells
-        .iter()
-        .map(|cell| {
-            if a == 0 {
-                return u64::MAX;
-            }
-            let side = u128::from(cell.side);
-            u64::try_from(((side * side) << 16) / a).unwrap_or(u64::MAX)
-        })
-        .collect()
+/// The squared distance a cell must exceed to count as one body under `theta_q8` (theta in Q8):
+/// `side^2 * 256^2 < theta^2 * d2`, that is `d2 > floor(side^2 * 2^16 / theta^2)`; never under theta 0. `side` is the
+/// extent of the cell's own nodes in Q8 (tighter than the cell's square, so a clumped cell counts as one body sooner). A
+/// constant of one walk, one division per cell (never per pair), so each test is one comparison.
+fn threshold(side: u32, theta_q8: u32) -> u64 {
+    let (side, theta) = (u64::from(side), u64::from(theta_q8));
+    let a = theta * theta;
+    if a == 0 {
+        u64::MAX
+    } else if side < 1 << 24 {
+        ((side * side) << 16) / a
+    } else {
+        u64::try_from((u128::from(side * side) << 16) / u128::from(a)).unwrap_or(u64::MAX)
+    }
 }
 
 /// The repulsion term of one body of `mass` at `along = p[v] - p[body]` (Q8): `mass * along / d^2` in Q16 of one over a
@@ -108,45 +106,54 @@ pub fn pair_term(along: [i32; 2], mass: u64) -> [i64; 2] {
 /// Bodies summed at a time, so the compiler turns each step of [`Bodies::repulsion`] into SIMD.
 const LANES: usize = 8;
 
-/// A leaf's bodies for [`Bodies::repulsion`]: positions and masses as f64, which holds each exactly.
+/// Bodies for [`Bodies::repulsion`]: positions in Q8, and masses as f32, which holds their 24 leading bits exactly.
 #[derive(Debug, Default)]
 struct Bodies {
-    x: Vec<f64>,
-    y: Vec<f64>,
-    mass: Vec<f64>,
+    x: Vec<i32>,
+    y: Vec<i32>,
+    mass: Vec<f32>,
 }
 
 impl Bodies {
     #[allow(
         clippy::cast_precision_loss,
-        reason = "24 significant bits are exact in f64"
+        reason = "24 significant bits are exact in f32"
     )]
     fn push(&mut self, at: [i32; 2], mass: u64) {
-        self.x.push(f64::from(at[0]));
-        self.y.push(f64::from(at[1]));
+        self.x.push(at[0]);
+        self.y.push(at[1]);
         // The 24 leading bits, as `pair_term` keeps
         let me = mass.bit_width().saturating_sub(24);
-        self.mass.push(((mass >> me) << me) as f64);
+        self.mass.push(((mass >> me) << me) as f32);
     }
 
-    /// Room for `n` bodies and their padding, all without mass.
+    /// Room for `n` bodies and a copy past them, all without mass.
     fn room(n: usize) -> Self {
         let n = (n + LANES).next_multiple_of(LANES);
         Self {
-            x: vec![0.0; n],
-            y: vec![0.0; n],
+            x: vec![0; n],
+            y: vec![0; n],
             mass: vec![0.0; n],
         }
     }
 
-    /// Writes `range` of `from`'s bodies at `at`, one by one: the ranges are short, and WASM makes a call of every
-    /// slice copy.
-    fn put(&mut self, at: usize, from: &Self, range: std::ops::Range<usize>) {
-        for (to, i) in range.enumerate() {
-            self.x[at + to] = from.x[i];
-            self.y[at + to] = from.y[i];
-            self.mass[at + to] = from.mass[i];
+    /// Copies `from`'s body `i` to `at`.
+    fn put(&mut self, at: usize, from: &Self, i: usize) {
+        self.x[at] = from.x[i];
+        self.y[at] = from.y[i];
+        self.mass[at] = from.mass[i];
+    }
+
+    /// Copies `from`'s bodies from `i` on to `at`, [`LANES`] of them whatever the number wanted: a copy of a fixed size
+    /// is a few loads and stores, where WASM makes a call of any other. Both must have room for them.
+    fn put_batch(&mut self, at: usize, from: &Self, i: usize) {
+        fn copy<T: Copy>(to: &mut [T], at: usize, from: &[T], i: usize) {
+            let batch: [T; LANES] = *from[i..].first_chunk().expect("padded");
+            *to[at..].first_chunk_mut().expect("room") = batch;
         }
+        copy(&mut self.x, at, &from.x, i);
+        copy(&mut self.y, at, &from.y, i);
+        copy(&mut self.mass, at, &from.mass, i);
     }
 
     /// Fills the batch that holds the body before `n` with bodies of no mass; the length of the whole batches.
@@ -156,11 +163,16 @@ impl Bodies {
         end
     }
 
-    /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Every step is `pair_term`'s on whole numbers below
-    /// 2^53 or a product with a power of two, so f64 gives the same integers, several bodies at a time.
+    /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Each step is `pair_term`'s, on
+    /// values its float type holds exactly (f32 up to 24 significant bits, f64 for the products and sums), so a batch
+    /// gives the same integers in SIMD.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        reason = "whole numbers the type holds, and a sign bit"
+    )]
     fn repulsion(&self, n: usize, at: [i32; 2]) -> [i64; 2] {
         const CAP: f64 = TERM_CAP as f64;
-        let at = at.map(f64::from);
         // Per axis and lane; a lane's sum of up to 2^13 terms is exact in f64, so the whole numbers move to `force` in
         // time
         let (mut force, mut sums) = ([0_i64; 2], [[0.0_f64; LANES]; 2]);
@@ -182,21 +194,35 @@ impl Bodies {
             if batch % 4096 == 4095 {
                 flush(&mut sums, &mut force);
             }
+            // Per axis and lane, the mantissa times the quotient, signed; per lane, the mass over the mantissa's shift
+            let (mut push, mut weight) = ([[0.0_f32; LANES]; 2], [0.0_f32; LANES]);
             for i in 0..LANES {
                 let along = [at[0] - x[i], at[1] - y[i]];
-                let size = along.map(f64::abs);
+                // Without the bit 8 below the leading one, so f32 can't round a value up into its 8 leading bits, the
+                // only ones the mantissa keeps
+                let size = along.map(|c| {
+                    let c = c.abs();
+                    (c & !(c >> 8)) as f32
+                });
                 let m = if size[0] > size[1] { size[0] } else { size[1] };
                 let m = if m > 128.0 { m } else { 128.0 };
                 // 2^-s of the mantissa's shift: 128 over the power of two at or below m, by their exponents
-                let scale = f64::from_bits(((2 * 1023 + 7) << 52) - (m.to_bits() & (0x7FF << 52)));
-                let v = size.map(|c| floor(c * scale));
+                let scale = f32::from_bits(((2 * 127 + 7) << 23) - (m.to_bits() & (0xFF << 23)));
+                let v = size.map(|c| floor_f32(c * scale));
                 let r2 = v[0] * v[0] + v[1] * v[1];
                 let r2 = if r2 > 1.0 { r2 } else { 1.0 };
-                let weight = floor(16_777_216.0 / r2) * mass[i] * scale;
+                let q = floor_f32(16_777_216.0 / r2);
                 for axis in 0..2 {
-                    let t = v[axis].copysign(along[axis]) * weight;
-                    let t = if t > CAP { CAP } else { t };
-                    let t = if t < -CAP { -CAP } else { t };
+                    let sign = along[axis] as u32 & (1 << 31);
+                    push[axis][i] = f32::from_bits((v[axis] * q).to_bits() | sign);
+                }
+                weight[i] = mass[i] * scale;
+            }
+            for axis in 0..2 {
+                for i in 0..LANES {
+                    let t = f64::from(push[axis][i]) * f64::from(weight[i]);
+                    let t = if t < CAP { t } else { CAP };
+                    let t = if t > -CAP { t } else { -CAP };
                     sums[axis][i] += floor(t);
                 }
             }
@@ -204,6 +230,19 @@ impl Bodies {
         flush(&mut sums, &mut force);
         force
     }
+}
+
+/// The floor of `x`, for `x` from 0 to 2^24, without the call [`f32::floor`] is on x86-64's baseline (see [`floor`]).
+#[inline]
+fn floor_f32(x: f32) -> f32 {
+    if cfg!(not(target_arch = "x86_64")) {
+        return x.floor();
+    }
+    // From 2^23 up every f32 is whole, and the sum would round it
+    const WHOLE: f32 = 8_388_608.0;
+    let near = (x + WHOLE) - WHOLE;
+    let near = if near > x { near - 1.0 } else { near };
+    if x < WHOLE { near } else { x }
 }
 
 impl Tree {
@@ -217,9 +256,9 @@ impl Tree {
         let n = p.len();
         let mut tree = Self {
             cells: Vec::with_capacity(2 * n),
-            far_from: Vec::new(),
             order: Vec::with_capacity(n),
             leaf: vec![0; n],
+            theta: theta_q8,
         };
         if n == 0 {
             return tree;
@@ -240,7 +279,6 @@ impl Tree {
         tree.order = radix_sort(&keys, 2 * k);
         let sorted: Vec<u64> = tree.order.iter().map(|&v| keys[v as usize]).collect();
         tree.build(p, mass, &sorted, [0, n], low, k);
-        tree.far_from = thresholds(&tree.cells, theta_q8);
         tree
     }
 
@@ -294,7 +332,10 @@ impl Tree {
         self.cells.push(Cell {
             centre,
             mass: total,
-            side: high[0].abs_diff(low[0]).max(high[1].abs_diff(low[1])),
+            far_from: threshold(
+                high[0].abs_diff(low[0]).max(high[1].abs_diff(low[1])),
+                self.theta,
+            ),
             skip: 0,
             nodes: if leaf {
                 [index(from), index(to)]
@@ -334,6 +375,9 @@ impl Tree {
         for &v in &self.order {
             nodes.push(p[v as usize], u64::from(mass[v as usize]));
         }
+        for _ in 0..LANES {
+            nodes.push([0, 0], 0);
+        }
         let mut bodies = Bodies::room(self.cells.len() + self.order.len());
         let mut pairs = 0_u64;
         for (at, leaf) in self
@@ -362,14 +406,16 @@ impl Tree {
                 #[allow(clippy::cast_sign_loss, reason = "a sum of squares")]
                 let d2 = (x * x + y * y) as u64;
                 let holds = i <= at && at < cell.skip as usize;
-                if !holds && d2 > self.far_from[i] {
-                    bodies.put(count, &cells, i..i + 1);
+                if !holds && d2 > cell.far_from {
+                    bodies.put(count, &cells, i);
                     count += 1;
                     i = cell.skip as usize;
                 } else if cell.nodes[0] < cell.nodes[1] {
-                    let range = cell.nodes[0] as usize..cell.nodes[1] as usize;
-                    bodies.put(count, &nodes, range.clone());
-                    count += range.len();
+                    let [from, to] = cell.nodes.map(|v| v as usize);
+                    for batch in (from..to).step_by(LANES) {
+                        bodies.put_batch(count + batch - from, &nodes, batch);
+                    }
+                    count += to - from;
                     i = cell.skip as usize;
                 } else {
                     i += 1;
@@ -405,7 +451,7 @@ impl Tree {
                 .map(|&a| u64::from(a.unsigned_abs()).pow(2))
                 .sum::<u64>();
             let holds = i <= own && own < cell.skip as usize;
-            if !holds && d2 > self.far_from[i] {
+            if !holds && d2 > cell.far_from {
                 *pairs += 1;
                 let t = pair_term(along, cell.mass);
                 force = [force[0] + t[0], force[1] + t[1]];
@@ -497,13 +543,25 @@ mod tests {
             }
             // Over an older, longer list
             room.mass.fill(9.0);
-            room.put(0, &bodies, 0..4);
+            for i in 0..4 {
+                room.put(i, &bodies, i);
+            }
             let whole = room.pad(4);
             assert_eq!(
                 room.repulsion(whole, at),
                 want,
                 "round {round}: {bodies:?} {at:?}"
             );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss, reason = "below 2^24")]
+    fn f32_quotients_are_the_whole_ones() {
+        // Every squared length two 8-bit mantissas can have
+        for r2 in 1..=2 * 255 * 255_u32 {
+            let want = div_floor(1 << 24, r2) as f32;
+            assert_eq!(floor_f32(16_777_216.0 / r2 as f32), want, "{r2}");
         }
     }
 

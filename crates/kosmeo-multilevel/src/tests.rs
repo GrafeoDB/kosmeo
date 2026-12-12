@@ -1885,6 +1885,28 @@ mod fixed_classic {
     }
 
     #[test]
+    fn pinned_nodes_keep_positions_off_the_q8_grid() {
+        let input = clustered(300);
+        let mut previous = run(&input, &LayoutOptions::preset(Preset::Classic)).positions;
+        // A 1,000th of a unit is no whole 256th
+        for x in &mut previous {
+            *x += 0.001;
+        }
+        let options = LayoutOptions {
+            previous: Some(previous.clone()),
+            pinned: Some((0..300).map(|v| v < 200).collect()),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let mut engine = create(&input, &options).expect("classic warm starts");
+        let mut done = false;
+        while !done {
+            done = engine.step(1).done;
+            assert_eq!(engine.positions()[..400], previous[..400]);
+        }
+        assert_eq!(engine.result().positions[..400], previous[..400]);
+    }
+
+    #[test]
     fn given_positions_beyond_the_clamp_stay_finite() {
         let input = clustered(300);
         let options = LayoutOptions {

@@ -10,14 +10,15 @@ pub const POS_MAX: i32 = 1 << 28;
 /// `x` layout units in Q8: `x * 256` rounded half away from zero, clamped to plus or minus [`POS_MAX`]; NaN gives 0.
 /// The only way f64 enters the integer core.
 pub fn quantise(x: f64) -> i32 {
+    let x = x * f64::from(Q8);
+    // A position that came from Q8 is whole already; the rounding is a call on WASM
+    let whole = if x.trunc() == x { x } else { x.round() };
     // shortcut: NaN quantises to 0, which the casts give; a caller that can produce NaN checks before
     #[allow(
         clippy::cast_possible_truncation,
         reason = "clamped to the i32 range first"
     )]
-    let q = (x * f64::from(Q8))
-        .round()
-        .clamp(-f64::from(POS_MAX), f64::from(POS_MAX)) as i32;
+    let q = whole.clamp(-f64::from(POS_MAX), f64::from(POS_MAX)) as i32;
     q
 }
 
@@ -40,6 +41,11 @@ pub fn isqrt(x: u64) -> u32 {
     if x < 1 << 52 {
         // `x` is exact in f64 and its root is below 2^26, so the rounded root never reaches the next whole number
         (x as i64 as f64).sqrt() as i32 as u32
+    } else if x < 1 << 62 {
+        // The root is below 2^31 and off by at most the rounding up to the next whole number: the root of a rounded
+        // square is its whole root
+        let root = (x as i64 as f64).sqrt() as i64 as u64;
+        (root - u64::from(root * root > x)) as u32
     } else {
         let mut root = ((x as f64).sqrt() as u64).min(u64::from(u32::MAX));
         while root * root > x {
@@ -65,7 +71,7 @@ pub fn floor(x: f64) -> f64 {
 }
 
 /// `d` shifted right by the least `s` that leaves both components with at most `bits` bits of magnitude (sign kept,
-/// magnitude truncated): a mantissa and an exponent, so products of mantissas stay within 32 bits.
+/// magnitude truncated): a mantissa and an exponent, so products of mantissas stay within 32 bits. `bits` is at most 31.
 pub fn norm_shift(d: [i32; 2], bits: u32) -> ([i32; 2], u32) {
     let m = d[0].unsigned_abs().max(d[1].unsigned_abs());
     let s = m.bit_width().saturating_sub(bits);
@@ -158,6 +164,13 @@ mod tests {
             let k = rng.next_u64() >> 32;
             check(k * k);
             check((k * k).saturating_sub(1));
+            let k = k >> 1;
+            check(k * k);
+            check((k * k).saturating_sub(1));
+        }
+        // Either side of where the f64 root stops being exact, and of where its one correction does
+        for k in [1_u64 << 26, 1 << 31] {
+            (k * k - 1..=k * k + 1).for_each(check);
         }
         check(u64::MAX);
     }

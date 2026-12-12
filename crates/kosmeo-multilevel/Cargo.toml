@@ -11,9 +11,14 @@ description = "The multilevel force engine of kosmeo: coarsening with Barnes-Hut
 
 [dependencies]
 kosmeo-core.workspace = true
+kosmeo-fixed.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Temporary: 2D `classic` on the integer force model, to compare it with today's before the swap
+fixed-classic = []
 
 [dev-dependencies]
 kosmeo-test-graphs = { path = "../kosmeo-test-graphs" }

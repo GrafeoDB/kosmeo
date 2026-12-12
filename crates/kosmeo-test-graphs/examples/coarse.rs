@@ -20,11 +20,15 @@ fn width(name: &str) -> f32 {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // A flag given with a value that isn't a whole number stops the run, so no table runs at a default by mistake
     let value = |flag: &str| {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1))
-            .and_then(|v| v.parse::<u32>().ok())
+        let i = args.iter().position(|a| a == flag)?;
+        let given = args.get(i + 1).map_or("", String::as_str);
+        Some(
+            given
+                .parse::<u32>()
+                .unwrap_or_else(|_| panic!("{flag} takes a whole number, not {given:?}")),
+        )
     };
     let target = value("--target").unwrap_or(Tuning::DEFAULT.coarse_target);
     let only = value("--only");
@@ -35,6 +39,7 @@ fn main() {
     } else {
         Dimensions::Two
     };
+    println!("coarse target {target}\n");
     println!(
         "| graph | coarse s | crossings | overlaps | classic s | crossings | overlaps | exact s | crossings |"
     );
@@ -80,7 +85,7 @@ fn main() {
             preset: Preset::Classic,
             ..base.clone()
         });
-        let exact_cell = if exact {
+        let exact_cell = if exact && nodes <= 3_000 {
             let (exact_secs, exact) = time(&LayoutOptions {
                 detail: Detail::Full,
                 ..base.clone()

@@ -21,6 +21,8 @@ default = ["energy", "multilevel", "layered"]
 energy = ["dep:kosmeo-energy"]
 multilevel = ["dep:kosmeo-multilevel"]
 layered = ["dep:kosmeo-layered"]
+# Temporary: 2D `classic` on the integer force model
+fixed-classic = ["kosmeo-multilevel?/fixed-classic"]
 
 [dev-dependencies]
 kosmeo-test-graphs = { path = "../kosmeo-test-graphs" }

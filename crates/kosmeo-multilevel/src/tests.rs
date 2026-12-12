@@ -1797,3 +1797,106 @@ fn a_coarse_start_keeps_its_shape() {
     };
     assert!(mean(true) < mean(false), "{} {}", mean(true), mean(false));
 }
+
+/// The 9,001-node clustered ladder graph's positions after `iterations` of f64 `classic` from its spiral start, on the
+/// Q8 grid, and its masses (1 plus the degree).
+fn fixed_tree_case(n: u32, iterations: usize) -> (Vec<[f64; 2]>, Vec<[i32; 2]>, Vec<u32>) {
+    let graph = Graph::new(&GraphInput::new(
+        n,
+        kosmeo_test_graphs::clustered(n, 4 * n).edges,
+    ));
+    let mut run = crate::forces::classic::ClassicForces::<2>::new(
+        &graph,
+        None,
+        crate::forces::classic::Settings::inferred(n as usize),
+    );
+    let mut p = crate::spiral(n as usize);
+    for _ in 0..iterations {
+        run.iterate(&mut p);
+    }
+    let q: Vec<[i32; 2]> = p.iter().map(|x| x.map(kosmeo_fixed::quantise)).collect();
+    let p = q.iter().map(|x| x.map(kosmeo_fixed::to_f64)).collect();
+    let mass = (0..n as usize)
+        .map(|v| 1 + u32::try_from(graph.neighbours(v).len()).expect("small"))
+        .collect();
+    (p, q, mass)
+}
+
+#[test]
+fn fixed_tree_tracks_f64_barnes_hut() {
+    let (p, q, mass) = fixed_tree_case(2_000, 30);
+    let weight: Vec<f64> = mass.iter().map(|&m| f64::from(m)).collect();
+    let mut want = vec![[0.0; 2]; p.len()];
+    crate::barnes_hut::Tree::new(&p, &weight).repulsions(&p, &weight, 0.9, &mut want);
+    let mut got = vec![[0_i64; 2]; p.len()];
+    kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&q, &mass, &mut got);
+    let largest = want
+        .iter()
+        .map(|f| math::hypot(f[0], f[1]))
+        .fold(0.0, f64::max);
+    for v in 0..p.len() {
+        let miss = math::hypot(
+            got[v][0] as f64 / 65_536.0 - want[v][0],
+            got[v][1] as f64 / 65_536.0 - want[v][1],
+        );
+        assert!(miss <= 0.02 * largest, "node {v}: {miss} against {largest}");
+    }
+}
+
+#[test]
+fn fixed_tree_has_no_more_pairs_than_barnes_hut() {
+    for iterations in [0, 50] {
+        let (p, q, mass) = fixed_tree_case(9_001, iterations);
+        let weight: Vec<f64> = mass.iter().map(|&m| f64::from(m)).collect();
+        let mut out = vec![[0.0; 2]; p.len()];
+        let today =
+            crate::barnes_hut::Tree::new(&p, &weight).repulsions(&p, &weight, 0.9, &mut out);
+        let mut got = vec![[0_i64; 2]; p.len()];
+        let fixed = kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&q, &mass, &mut got);
+        println!("fixed tree pairs after {iterations}: {fixed} against {today}");
+        assert!(fixed <= today);
+    }
+}
+
+#[cfg(feature = "fixed-classic")]
+mod fixed_classic {
+    use super::*;
+
+    fn clustered(n: u32) -> GraphInput {
+        GraphInput::new(n, kosmeo_test_graphs::clustered(n, 4 * n).edges)
+    }
+
+    #[test]
+    fn integer_classic_is_the_same_twice() {
+        let input = clustered(9_001);
+        let options = LayoutOptions::preset(Preset::Classic);
+        let (a, b) = (run(&input, &options), run(&input, &options));
+        assert!(a.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(a.positions, b.positions);
+    }
+
+    #[test]
+    fn integer_classic_prolongs_in_q8() {
+        crate::run::OFF_GRID.with_borrow_mut(Vec::clear);
+        run(&clustered(2_000), &LayoutOptions::preset(Preset::Classic));
+        let off = crate::run::OFF_GRID.take();
+        assert!(!off.is_empty(), "no level change recorded");
+        assert!(off.iter().all(|&count| count == 0), "{off:?}");
+    }
+
+    #[test]
+    fn given_positions_beyond_the_clamp_stay_finite() {
+        let input = clustered(300);
+        let options = LayoutOptions {
+            start: Start::Given(
+                (0..600)
+                    .map(|i| if i % 2 == 0 { 5.0e6 } else { -5.0e6 + i as f32 })
+                    .collect(),
+            ),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let (a, b) = (run(&input, &options), run(&input, &options));
+        assert!(a.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(a.positions, b.positions);
+    }
+}

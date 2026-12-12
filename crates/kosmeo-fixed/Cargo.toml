@@ -1,0 +1,18 @@
+[package]
+name = "kosmeo-fixed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Fixed-point math for kosmeo: the integer primitives the CPU and the GPU share, so a layout gives the same bytes on both"
+
+[dependencies]
+
+[dev-dependencies]
+kosmeo-core.workspace = true
+
+[lints]
+workspace = true

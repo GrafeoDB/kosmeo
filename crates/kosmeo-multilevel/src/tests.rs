@@ -1854,8 +1854,11 @@ fn fixed_tree_has_about_barnes_hut_s_pairs() {
         let mut got = vec![[0_i64; 2]; p.len()];
         let fixed = kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&mut got);
         println!("fixed tree pairs after {iterations}: {fixed} against {today}");
-        // The same rule on sides that are powers of two, up to twice the f64 tree's
-        assert!(4 * fixed <= 5 * today, "{fixed} against {today}");
+        // The same rule on the same cells, as both root squares fit the layout
+        assert!(
+            fixed.abs_diff(today) * 50 <= today,
+            "{fixed} against {today}"
+        );
     }
 }
 

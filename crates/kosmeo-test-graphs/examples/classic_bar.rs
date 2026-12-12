@@ -39,7 +39,9 @@ fn main() {
                 [(); 2].map(|()| ends.next().expect("two ends"))
             })
             .collect();
-        let nodes = u32::try_from(captions.trim().lines().count()).expect("a u32 node count");
+        // A caption is two numbers; a warm case's `previous` and `pinned` sections follow
+        let captions = captions.trim().lines().take_while(|l| l.contains(' '));
+        let nodes = u32::try_from(captions.count()).expect("a u32 node count");
         let edge_count = edges.len();
         let input = GraphInput::new(nodes, edges);
         let mut run = kosmeo::create_layout(

@@ -393,6 +393,16 @@ fn ball_radius(unit: f64, ball: f64, count: usize) -> f64 {
     ball * unit * math::powf(count as f64, 1.0 / 3.0)
 }
 
+/// `p` about its mean, times `scale`.
+fn centred<const D: usize>(p: &[[f64; D]], scale: f64) -> Vec<[f64; D]> {
+    let count = p.len().max(1) as f64;
+    let centre: [f64; D] =
+        std::array::from_fn(|axis| p.iter().map(|q| q[axis]).sum::<f64>() / count);
+    p.iter()
+        .map(|q| std::array::from_fn(|axis| (q[axis] - centre[axis]) * scale))
+        .collect()
+}
+
 impl<const D: usize> Run<D> {
     /// A run of `plan` over `input`, seeded with `seed`.
     pub fn new(
@@ -481,11 +491,10 @@ impl<const D: usize> Run<D> {
     fn begin(&mut self) {
         let start = match &mut self.plan.begin {
             Begin::Given(p) => {
-                // Read up to scale: their mean edge length becomes the plan's unit
+                // Centred, and read up to scale: their mean edge length becomes the plan's unit
                 self.levels = Vec::new();
                 let unit = mean_edge(&self.graph, p).unwrap_or(self.edge_length);
-                let shrink = self.plan.unit / unit;
-                p.iter().map(|q| q.map(|x| x * shrink)).collect()
+                centred(p, self.plan.unit / unit)
             }
             Begin::Coarse { levels, p } => {
                 // Centred, and read up to scale: the coarsest level's mean edge length becomes the plan's unit
@@ -497,12 +506,7 @@ impl<const D: usize> Run<D> {
                 };
                 let coarsest = self.levels.last().map_or(&self.graph, |level| &level.graph);
                 let shrink = mean_edge(coarsest, p).map_or(1.0, |unit| self.plan.unit / unit);
-                let count = p.len().max(1) as f64;
-                let centre: [f64; D] =
-                    std::array::from_fn(|axis| p.iter().map(|q| q[axis]).sum::<f64>() / count);
-                p.iter()
-                    .map(|q| std::array::from_fn(|axis| (q[axis] - centre[axis]) * shrink))
-                    .collect()
+                centred(p, shrink)
             }
             Begin::Warm(warm) => {
                 self.levels = Vec::new();

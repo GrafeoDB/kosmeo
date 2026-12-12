@@ -1924,4 +1924,39 @@ mod fixed_classic {
         assert!(a.positions.iter().all(|x| x.is_finite()));
         assert_eq!(a.positions, b.positions);
     }
+
+    #[test]
+    fn a_given_start_far_from_the_origin_is_the_same_start_near_it() {
+        // A 30 x 30 street grid, its blocks 128 wide
+        let (k, at) = (30_u32, |v: u32| [v % 30, v / 30].map(|x| 128.0 * x as f32));
+        let edges = (0..k * k)
+            .flat_map(|v| {
+                let right = (v % k + 1 < k).then_some([v, v + 1]);
+                let down = (v / k + 1 < k).then_some([v, v + k]);
+                [right, down]
+            })
+            .flatten()
+            .collect();
+        let input = GraphInput::new(k * k, edges);
+        let from = |far: f32| {
+            let start = (0..k * k).flat_map(|v| at(v).map(|x| x + far)).collect();
+            let options = LayoutOptions {
+                start: Start::Given(start),
+                ..LayoutOptions::preset(Preset::Classic)
+            };
+            run(&input, &options).positions
+        };
+        // 2^23: every position is exact in f32
+        let (near, far) = (from(0.0), from(8_388_608.0));
+        let mut spots: Vec<[u32; 2]> = far
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|q| q.map(f32::to_bits))
+            .collect();
+        spots.sort_unstable();
+        spots.dedup();
+        assert_eq!(spots.len(), 900);
+        assert_eq!(near, far);
+    }
 }

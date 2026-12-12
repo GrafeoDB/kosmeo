@@ -61,6 +61,11 @@ describe("the 2.5D layers in the graph model", () => {
     applyLayers(g, lowerX());
     const [derived] = g.filterEdges((_e, a) => a.derived === true);
     expect(g.getEdgeAttribute(derived, "inkAlpha")).toBeCloseTo(0.3);
+    // Alpha 0 is an alpha: the derived one stays unseen too
+    const unseen = graph();
+    unseen.updateEachEdgeAttributes((_e, a) => ({ ...a, inkAlpha: 0 }));
+    applyLayers(unseen, lowerX());
+    expect(unseen.getEdgeAttribute(unseen.filterEdges((_e, a) => a.derived === true)[0], "inkAlpha")).toBe(0);
     // Before any density pass it waits for that pass, as every edge does
     const fresh = graph();
     applyLayers(fresh, lowerX());

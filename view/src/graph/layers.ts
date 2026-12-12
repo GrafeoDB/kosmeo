@@ -81,7 +81,7 @@ export function applyLayers(graph: MultiDirectedGraph, data: LayerData): void {
   const drawn = {
     edgeWidth: DERIVED_SIZE * edgeWidth,
     litEdgeWidth,
-    ...(inkAlpha && { inkAlpha: inkAlphaOf({ derived: true }, inkAlpha) }),
+    ...(inkAlpha !== undefined && { inkAlpha: inkAlphaOf({ derived: true }, inkAlpha) }),
   };
   const added = new Set<string>();
   for (let k = 0; k + 2 < data.derived.length; k += 3) {

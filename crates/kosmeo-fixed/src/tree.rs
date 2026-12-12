@@ -106,33 +106,33 @@ pub fn pair_term(along: [i32; 2], mass: u64) -> [i64; 2] {
 /// Bodies summed at a time, so the compiler turns each step of [`Bodies::repulsion`] into SIMD.
 const LANES: usize = 8;
 
-/// Bodies for [`Bodies::repulsion`]: positions in Q8, and masses as f32, which holds their 24 leading bits exactly.
+/// A leaf's bodies for [`Bodies::repulsion`]: positions and masses as f64, which holds each exactly.
 #[derive(Debug, Default)]
 struct Bodies {
-    x: Vec<i32>,
-    y: Vec<i32>,
-    mass: Vec<f32>,
+    x: Vec<f64>,
+    y: Vec<f64>,
+    mass: Vec<f64>,
 }
 
 impl Bodies {
     #[allow(
         clippy::cast_precision_loss,
-        reason = "24 significant bits are exact in f32"
+        reason = "24 significant bits are exact in f64"
     )]
     fn push(&mut self, at: [i32; 2], mass: u64) {
-        self.x.push(at[0]);
-        self.y.push(at[1]);
+        self.x.push(f64::from(at[0]));
+        self.y.push(f64::from(at[1]));
         // The 24 leading bits, as `pair_term` keeps
         let me = mass.bit_width().saturating_sub(24);
-        self.mass.push(((mass >> me) << me) as f32);
+        self.mass.push(((mass >> me) << me) as f64);
     }
 
     /// Room for `n` bodies and a copy past them, all without mass.
     fn room(n: usize) -> Self {
         let n = (n + LANES).next_multiple_of(LANES);
         Self {
-            x: vec![0; n],
-            y: vec![0; n],
+            x: vec![0.0; n],
+            y: vec![0.0; n],
             mass: vec![0.0; n],
         }
     }
@@ -147,13 +147,13 @@ impl Bodies {
     /// Copies `from`'s bodies from `i` on to `at`, [`LANES`] of them whatever the number wanted: a copy of a fixed size
     /// is a few loads and stores, where WASM makes a call of any other. Both must have room for them.
     fn put_batch(&mut self, at: usize, from: &Self, i: usize) {
-        fn copy<T: Copy>(to: &mut [T], at: usize, from: &[T], i: usize) {
-            let batch: [T; LANES] = *from[i..].first_chunk().expect("padded");
+        let copy = |to: &mut [f64], from: &[f64]| {
+            let batch: [f64; LANES] = *from[i..].first_chunk().expect("padded");
             *to[at..].first_chunk_mut().expect("room") = batch;
-        }
-        copy(&mut self.x, at, &from.x, i);
-        copy(&mut self.y, at, &from.y, i);
-        copy(&mut self.mass, at, &from.mass, i);
+        };
+        copy(&mut self.x, &from.x);
+        copy(&mut self.y, &from.y);
+        copy(&mut self.mass, &from.mass);
     }
 
     /// Fills the batch that holds the body before `n` with bodies of no mass; the length of the whole batches.
@@ -163,16 +163,11 @@ impl Bodies {
         end
     }
 
-    /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Each step is `pair_term`'s, on
-    /// values its float type holds exactly (f32 up to 24 significant bits, f64 for the products and sums), so a batch
-    /// gives the same integers in SIMD.
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_sign_loss,
-        reason = "whole numbers the type holds, and a sign bit"
-    )]
+    /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Every step is `pair_term`'s on whole numbers below
+    /// 2^53 or a product with a power of two, so f64 gives the same integers, several bodies at a time.
     fn repulsion(&self, n: usize, at: [i32; 2]) -> [i64; 2] {
         const CAP: f64 = TERM_CAP as f64;
+        let at = at.map(f64::from);
         // Per axis and lane; a lane's sum of up to 2^13 terms is exact in f64, so the whole numbers move to `force` in
         // time
         let (mut force, mut sums) = ([0_i64; 2], [[0.0_f64; LANES]; 2]);
@@ -194,55 +189,27 @@ impl Bodies {
             if batch % 4096 == 4095 {
                 flush(&mut sums, &mut force);
             }
-            // Per axis and lane, the mantissa times the quotient, signed; per lane, the mass over the mantissa's shift
-            let (mut push, mut weight) = ([[0.0_f32; LANES]; 2], [0.0_f32; LANES]);
             for i in 0..LANES {
                 let along = [at[0] - x[i], at[1] - y[i]];
-                // Without the bit 8 below the leading one, so f32 can't round a value up into its 8 leading bits, the
-                // only ones the mantissa keeps
-                let size = along.map(|c| {
-                    let c = c.abs();
-                    (c & !(c >> 8)) as f32
-                });
+                let size = along.map(f64::abs);
                 let m = if size[0] > size[1] { size[0] } else { size[1] };
                 let m = if m > 128.0 { m } else { 128.0 };
                 // 2^-s of the mantissa's shift: 128 over the power of two at or below m, by their exponents
-                let scale = f32::from_bits(((2 * 127 + 7) << 23) - (m.to_bits() & (0xFF << 23)));
-                let v = size.map(|c| floor_f32(c * scale));
+                let scale = f64::from_bits(((2 * 1023 + 7) << 52) - (m.to_bits() & (0x7FF << 52)));
+                let v = size.map(|c| floor(c * scale));
                 let r2 = v[0] * v[0] + v[1] * v[1];
                 let r2 = if r2 > 1.0 { r2 } else { 1.0 };
-                let q = floor_f32(16_777_216.0 / r2);
+                let weight = floor(16_777_216.0 / r2) * mass[i] * scale;
                 for axis in 0..2 {
-                    let sign = along[axis] as u32 & (1 << 31);
-                    push[axis][i] = f32::from_bits((v[axis] * q).to_bits() | sign);
-                }
-                weight[i] = mass[i] * scale;
-            }
-            for axis in 0..2 {
-                for i in 0..LANES {
-                    let t = f64::from(push[axis][i]) * f64::from(weight[i]);
+                    let t = v[axis] * weight;
                     let t = if t < CAP { t } else { CAP };
-                    let t = if t > -CAP { t } else { -CAP };
-                    sums[axis][i] += floor(t);
+                    sums[axis][i] += floor(t.copysign(along[axis]));
                 }
             }
         }
         flush(&mut sums, &mut force);
         force
     }
-}
-
-/// The floor of `x`, for `x` from 0 to 2^24, without the call [`f32::floor`] is on x86-64's baseline (see [`floor`]).
-#[inline]
-fn floor_f32(x: f32) -> f32 {
-    if cfg!(not(target_arch = "x86_64")) {
-        return x.floor();
-    }
-    // From 2^23 up every f32 is whole, and the sum would round it
-    const WHOLE: f32 = 8_388_608.0;
-    let near = (x + WHOLE) - WHOLE;
-    let near = if near > x { near - 1.0 } else { near };
-    if x < WHOLE { near } else { x }
 }
 
 impl Tree {
@@ -552,16 +519,6 @@ mod tests {
                 want,
                 "round {round}: {bodies:?} {at:?}"
             );
-        }
-    }
-
-    #[test]
-    #[allow(clippy::cast_precision_loss, reason = "below 2^24")]
-    fn f32_quotients_are_the_whole_ones() {
-        // Every squared length two 8-bit mantissas can have
-        for r2 in 1..=2 * 255 * 255_u32 {
-            let want = div_floor(1 << 24, r2) as f32;
-            assert_eq!(floor_f32(16_777_216.0 / r2 as f32), want, "{r2}");
         }
     }
 

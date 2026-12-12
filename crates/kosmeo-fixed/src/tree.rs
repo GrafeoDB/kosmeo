@@ -2,8 +2,8 @@
 //! GPU.
 //!
 //! A cell is a square of side `2^k` in Q8 over the nodes inside it, its children its four quarters with nodes in them
-//! (axis 0 the higher bit of their number), down to [`LEAF`] nodes. The GPU gets the same cells from sorted Morton keys,
-//! as runs sharing a prefix. Masses and moments are exact integer sums, so neither the build nor the repulsion depends on
+//! (axis 0 the higher bit of their number), down to [`LEAF`] nodes. What a cell holds is the sum of its children, so the
+//! GPU builds the same cells level by level, without a sort. Masses and moments are exact integer sums, so neither the build nor the repulsion depends on
 //! the order nodes come in.
 //!
 //! Limits: node masses below 2^24 and at most 2^20 nodes, so a cell's moment fits a `u64` and a node's force sum an
@@ -15,8 +15,6 @@ use crate::scalar::{div_floor, floor, norm_shift};
 const LEAF: usize = 8;
 /// A single body's term is capped at this, per axis, so a node's sum of up to 2^21 terms fits an `i64`.
 const TERM_CAP: i64 = 1 << 40;
-/// A centre of mass is kept to this many bits inside its cell.
-const MOMENT_BITS: u32 = 16;
 /// A square cell of side `2^k` in Q8. Cells are stored depth first, so a cell's first child follows it.
 #[derive(Debug, Clone, Copy)]
 struct Cell {
@@ -40,6 +38,23 @@ struct Node {
     index: u32,
 }
 
+/// What every cell of one tree shares: the root cell's corner, the [`threshold`] per side, and the shift that keeps every
+/// moment relative to that corner inside a `u64` (0 up to a total mass times side of 2^64). One shift for the whole tree
+/// makes a cell's moment the sum of its children's.
+#[derive(Debug)]
+struct Root {
+    low: [i32; 2],
+    far_from: [u64; 33],
+    shift: u32,
+}
+
+/// What a cell holds: its total mass and its moment relative to the root's corner.
+#[derive(Debug, Clone, Copy, Default)]
+struct Held {
+    mass: u64,
+    moment: [u64; 2],
+}
+
 /// The quadtree over Q8 positions and integer masses.
 #[derive(Debug, Clone)]
 pub struct Tree {
@@ -48,28 +63,21 @@ pub struct Tree {
     nodes: Vec<Node>,
     /// Per node, the leaf cell that holds it.
     leaf: Vec<u32>,
-    /// Theta in Q8.
-    theta: u32,
 }
 
 fn index(value: usize) -> u32 {
     u32::try_from(value).expect("node and cell counts fit in u32")
 }
 
-/// The squared distance a cell must exceed to count as one body under `theta_q8` (theta in Q8):
-/// `side^2 * 256^2 < theta^2 * d2`, that is `d2 > floor(side^2 * 2^16 / theta^2)`; never under theta 0. `side` is the
-/// extent of the cell's own nodes in Q8 (tighter than the cell's square, so a clumped cell counts as one body sooner). A
-/// constant of one walk, one division per cell (never per pair), so each test is one comparison.
-fn threshold(side: u32, theta_q8: u32) -> u64 {
-    let (side, theta) = (u64::from(side), u64::from(theta_q8));
-    let a = theta * theta;
-    if a == 0 {
-        u64::MAX
-    } else if side < 1 << 24 {
-        ((side * side) << 16) / a
-    } else {
-        u64::try_from((u128::from(side * side) << 16) / u128::from(a)).unwrap_or(u64::MAX)
-    }
+/// The squared distance a cell of side `2^k` in Q8 must exceed to count as one body under `theta_q8` (theta in Q8):
+/// `side^2 * 256^2 < theta^2 * d2`, that is `d2 > floor(side^2 * 2^16 / theta^2)`; never under theta 0. One value for
+/// every cell of a size, so each test is one comparison. The side is the square's, as f64's tree has it: by the extent
+/// of the cell's nodes a test sums fewer pairs, but moves with every node, and runs took up to 30 % more iterations.
+fn threshold(k: u32, theta_q8: u32) -> u64 {
+    let theta = u128::from(theta_q8);
+    (1_u128 << (2 * k + 16))
+        .checked_div(theta * theta)
+        .map_or(u64::MAX, |d2| u64::try_from(d2).unwrap_or(u64::MAX))
 }
 
 /// The repulsion term of one body of `mass` at `along = p[v] - p[body]` (Q8): `mass * along / d^2` in Q16 of one over a
@@ -243,55 +251,40 @@ impl Tree {
                 })
                 .collect(),
             leaf: vec![0; n],
-            theta: theta_q8,
         };
         if n == 0 {
             return tree;
         }
         let (low, high) = bounds(&tree.nodes);
         let extent = (high[0].abs_diff(low[0])).max(high[1].abs_diff(low[1]));
+        let k = extent.bit_width();
+        let total: u64 = mass.iter().map(|&m| u64::from(m)).sum();
+        let root = Root {
+            low,
+            far_from: std::array::from_fn(|k| threshold(index(k), theta_q8)),
+            shift: (total.bit_width() + k).saturating_sub(u64::BITS),
+        };
         let mut spare = tree.nodes.clone();
-        tree.build(&mut spare, [0, n], low, extent.bit_width());
+        tree.build(&root, &mut spare, [0, n], low, k);
         tree
     }
 
     /// Adds the cell over `nodes[from..to]`, its corner at `corner`, side `2^k`, and its subtree, putting each child's
-    /// nodes together by way of `spare`.
-    fn build(&mut self, spare: &mut [Node], [from, to]: [usize; 2], corner: [i32; 2], k: u32) {
-        let sh = k.saturating_sub(MOMENT_BITS);
-        let (mut total, mut moment) = (0_u64, [0_u64; 2]);
-        let nodes = &mut self.nodes[from..to];
-        let (low, high) = bounds(nodes);
-        for node in &*nodes {
-            let m = u64::from(node.mass);
-            total += m;
-            for axis in 0..2 {
-                moment[axis] += m * u64::from(node.at[axis].abs_diff(corner[axis]) >> sh);
-            }
-        }
-        let centre = if total > 0 {
-            // A 64-bit division per cell, never per pair
-            std::array::from_fn(|axis| {
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_possible_wrap,
-                    reason = "inside the cell"
-                )]
-                let offset = ((moment[axis] / total) << sh) as i32;
-                corner[axis] + offset
-            })
-        } else {
-            nodes[0].at
-        };
+    /// nodes together by way of `spare`. What it holds is summed from its children, and from its nodes for a leaf.
+    fn build(
+        &mut self,
+        root: &Root,
+        spare: &mut [Node],
+        [from, to]: [usize; 2],
+        corner: [i32; 2],
+        k: u32,
+    ) -> Held {
         let at = self.cells.len();
         let leaf = to - from <= LEAF || k == 0;
         self.cells.push(Cell {
-            centre,
-            mass: total,
-            far_from: threshold(
-                high[0].abs_diff(low[0]).max(high[1].abs_diff(low[1])),
-                self.theta,
-            ),
+            centre: [0; 2],
+            mass: 0,
+            far_from: root.far_from[k as usize],
             skip: 0,
             nodes: if leaf {
                 [index(from), index(to)]
@@ -299,10 +292,19 @@ impl Tree {
                 [0, 0]
             },
         });
-        if leaf {
+        let nodes = &mut self.nodes[from..to];
+        let held = if leaf {
+            let mut held = Held::default();
             for node in nodes {
                 self.leaf[node.index as usize] = index(at);
+                let m = u64::from(node.mass);
+                held.mass += m;
+                for axis in 0..2 {
+                    let offset = node.at[axis].abs_diff(root.low[axis]) >> root.shift;
+                    held.moment[axis] += m * u64::from(offset);
+                }
             }
+            held
         } else {
             let child = |node: &Node| {
                 let bit =
@@ -327,18 +329,38 @@ impl Tree {
             }
             let half = 1_i32 << (k - 1);
             let mut start = 0;
+            let mut held = Held::default();
             for (c, end) in ends.into_iter().enumerate() {
                 if start < end {
                     let corner = [
                         corner[0] + if c & 2 == 0 { 0 } else { half },
                         corner[1] + if c & 1 == 0 { 0 } else { half },
                     ];
-                    self.build(spare, [from + start, from + end], corner, k - 1);
+                    let child = self.build(root, spare, [from + start, from + end], corner, k - 1);
+                    held.mass += child.mass;
+                    for axis in 0..2 {
+                        held.moment[axis] += child.moment[axis];
+                    }
                 }
                 start = end;
             }
-        }
-        self.cells[at].skip = index(self.cells.len());
+            held
+        };
+        let skip = index(self.cells.len());
+        let cell = &mut self.cells[at];
+        cell.skip = skip;
+        cell.mass = held.mass;
+        cell.centre = std::array::from_fn(|axis| {
+            // A 64-bit division per cell, never per pair; a cell without mass adds nothing wherever it is
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "inside the cell"
+            )]
+            let offset = ((held.moment[axis] / held.mass.max(1)) << root.shift) as i32;
+            root.low[axis] + offset
+        });
+        held
     }
 
     /// Every node's repulsion, `sum over bodies of mass * (p[v] - body) / d^2` in Q16 (see [`pair_term`]), with one
@@ -574,6 +596,23 @@ mod tests {
             Tree::new(&p, &mass, 230).repulsion_of(p[order[7]], order[7], &mut again)
         );
         assert_eq!(count, again);
+    }
+
+    #[test]
+    fn the_heaviest_widest_tree_keeps_its_centres() {
+        // Two groups in opposite corners of the range, every mass at its limit: without the shift the root's moment is
+        // past 2^64
+        let (end, heavy) = (crate::POS_MAX, (1 << 24) - 1);
+        let p: Vec<[i32; 2]> = (0..6_000)
+            .map(|v| if v % 2 == 0 { [-end; 2] } else { [end; 2] })
+            .collect();
+        let tree = Tree::new(&p, &vec![heavy; 6_000], 230);
+        let near = |centre: [i32; 2], want: i32| centre.iter().all(|c| c.abs_diff(want) <= 8);
+        assert!(near(tree.cells[0].centre, 0), "{:?}", tree.cells[0]);
+        for cell in &tree.cells[1..] {
+            let want = if cell.centre[0] < 0 { -end } else { end };
+            assert!(near(cell.centre, want), "{cell:?}");
+        }
     }
 
     #[test]

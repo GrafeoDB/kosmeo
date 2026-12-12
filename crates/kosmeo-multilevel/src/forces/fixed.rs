@@ -102,13 +102,23 @@ fn cap(x: i64) -> i64 {
     x.clamp(-FORCE_CAP, FORCE_CAP)
 }
 
-/// `(a * b) >> shift`, in 64 bits where the product fits them (WASM has no 128-bit product), saturated.
-fn mul_shift(a: u64, b: u64, shift: u32) -> u64 {
+/// `(a * b) >> shift`, in 64 bits where the product fits them (WASM has no 128-bit product).
+fn mul_wide(a: u64, b: u64, shift: u32) -> u128 {
     if a.bit_width() + b.bit_width() <= 64 {
-        (a * b) >> shift
+        u128::from((a * b) >> shift)
     } else {
-        u64::try_from((u128::from(a) * u128::from(b)) >> shift).unwrap_or(u64::MAX)
+        (u128::from(a) * u128::from(b)) >> shift
     }
+}
+
+/// `x` as a `u64`, saturated.
+fn narrow(x: u128) -> u64 {
+    u64::try_from(x).unwrap_or(u64::MAX)
+}
+
+/// [`mul_wide`], saturated to 64 bits.
+fn mul_shift(a: u64, b: u64, shift: u32) -> u64 {
+    narrow(mul_wide(a, b, shift))
 }
 
 /// The bits of the largest coordinate's magnitude.
@@ -426,13 +436,13 @@ impl FixedClassic {
         }
     }
 
-    /// Node `v`'s swinging and traction in Q16: its mass times the change of its force, and the mean of its last two
-    /// forces.
-    fn swing(&self, v: usize) -> (u64, u64) {
+    /// Node `v`'s swinging and twice its traction in Q16: its mass times the change of its force, and the sum of its
+    /// last two forces.
+    fn swing(&self, v: usize) -> (u128, u64) {
         let (force, old) = (self.force[v], self.old[v]);
         let change = norm([old[0] - force[0], old[1] - force[1]]);
-        let swinging = mul_shift(change, u64::from(self.mass[v]), 4);
-        (swinging, norm([old[0] + force[0], old[1] + force[1]]) >> 1)
+        let swinging = mul_wide(change, u64::from(self.mass[v]), 4);
+        (swinging, norm([old[0] + force[0], old[1] + force[1]]))
     }
 
     /// Moves node `v` by `step` (Q16) along its force, of length `f`; returns the distance moved (Q16) and its squared force (Q32),
@@ -472,10 +482,10 @@ impl FixedClassic {
     fn move_smooth(&mut self) -> Moved {
         let mut out = Moved::default();
         for v in 0..self.q.len() {
-            let (swinging, traction) = self.swing(v);
+            let (swinging, twice) = self.swing(v);
             // 1 + sqrt(swinging) in Q8
-            let damp = 256 + u64::from(isqrt(swinging));
-            let speed = ((u64::from(self.convergence[v]) * u64::from(ln_1p_q16(traction))) >> 16)
+            let damp = 256 + u64::from(isqrt(narrow(swinging)));
+            let speed = ((u64::from(self.convergence[v]) * u64::from(ln_1p_q16(twice >> 1))) >> 16)
                 * 256
                 / damp;
             let f = norm(self.force[v]);
@@ -496,14 +506,17 @@ impl FixedClassic {
     /// 1), per node speed / (1 + sqrt(speed swinging)). The global state is updated in 128 bits, once per iteration.
     fn move_fast(&mut self) -> Moved {
         let n = self.q.len() as u128;
-        let (mut swinging, mut traction) = (0_u128, 0_u128);
+        // Twice the traction, halved once at the end: halved per node, the floors take it below the swinging it equals
+        // on a first iteration, and the efficiency below would drop by half
+        let (mut swinging, mut twice) = (0_u128, 0_u128);
         let mut swings = Vec::with_capacity(self.q.len());
         for v in 0..self.q.len() {
-            let (swing, pull) = self.swing(v);
-            swings.push(swing);
-            swinging += u128::from(swing);
-            traction += u128::from(mul_shift(pull, u64::from(self.mass[v]), 4));
+            let (swing, pulls) = self.swing(v);
+            swings.push(narrow(swing));
+            swinging += swing;
+            twice += mul_wide(pulls, u64::from(self.mass[v]), 4);
         }
+        let traction = twice >> 1;
         let one = u128::from(ONE);
         // jitter = max(sqrt(optimal), min(optimal traction / n^2, 10)), in Q16
         let mut jitter = u128::from(self.optimal_root).max(
@@ -512,7 +525,7 @@ impl FixedClassic {
         );
         let min_efficiency = u128::from(q16(0.05, 65_536.0));
         let mut efficiency = u128::from(self.efficiency);
-        if swinging > 2 * traction {
+        if swinging > twice {
             if efficiency > min_efficiency {
                 efficiency /= 2;
             }
@@ -815,6 +828,37 @@ mod tests {
         run.pull_wide(&mut total);
         assert_eq!(total[0], [0, 0]);
         assert!(total[1].iter().all(|&x| x < -FORCE_CAP), "{total:?}");
+    }
+
+    #[test]
+    fn a_first_fast_step_does_not_count_as_jitter() {
+        // With no force before it, the swinging is exactly twice the traction, which is not more than twice: half the
+        // odd forces floored, it was, and every level began at half the speed
+        let graph = Graph::new(&GraphInput::new(3, vec![[0, 1]]));
+        let mut run = FixedClassic::new(&graph, None, Settings::inferred(3));
+        run.q = vec![[0; 2]; 3];
+        run.force = vec![[65_537, 0], [0, -65_539], [3, 0]];
+        run.move_fast();
+        // The 0.7 of a swinging above the jitter's share, without the half
+        assert_eq!(run.efficiency, 45_875);
+    }
+
+    #[test]
+    fn the_fast_speed_counts_traction_past_64_bits() {
+        // Forces and masses at their caps: either total saturated at 2^64 a node was as large as the other, where the
+        // swinging is twice the traction
+        let graph = Graph::new(&GraphInput::new(1, Vec::new()));
+        let speed = |force: i64, mass: u32| {
+            let mut run = FixedClassic::new(&graph, None, Settings::inferred(1));
+            (run.q, run.force, run.mass) = (vec![[0; 2]], vec![[force, 0]], vec![mass]);
+            // Above any target, so the new speed is the target
+            run.speed = 1 << 40;
+            run.move_fast();
+            run.speed
+        };
+        let mass = (1 << 24) - 1;
+        // Past the jitter's bound of 10 both ways, so the same target
+        assert_eq!(speed(FORCE_CAP, mass), speed(1 << 36, mass));
     }
 
     #[test]

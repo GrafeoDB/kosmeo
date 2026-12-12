@@ -9,16 +9,18 @@ pub const POS_MAX: i32 = 1 << 28;
 
 /// `x` layout units in Q8: `x * 256` rounded half away from zero, clamped to plus or minus [`POS_MAX`]; NaN gives 0.
 /// The only way f64 enters the integer core.
+#[inline]
 pub fn quantise(x: f64) -> i32 {
-    let x = x * f64::from(Q8);
-    // A position that came from Q8 is whole already; the rounding is a call on WASM
-    let whole = if x.trunc() == x { x } else { x.round() };
+    let x = (x * f64::from(Q8)).clamp(-f64::from(POS_MAX), f64::from(POS_MAX));
+    // `x.round()`, which is a call on WASM, in two steps that are one instruction each there
+    let whole = x.trunc();
+    let whole = whole + (2.0 * (x - whole)).trunc();
     // shortcut: NaN quantises to 0, which the casts give; a caller that can produce NaN checks before
     #[allow(
         clippy::cast_possible_truncation,
         reason = "clamped to the i32 range first"
     )]
-    let q = whole.clamp(-f64::from(POS_MAX), f64::from(POS_MAX)) as i32;
+    let q = whole as i32;
     q
 }
 
@@ -181,6 +183,15 @@ mod tests {
         assert_eq!(quantise(-0.5 / 256.0), -1);
         assert_eq!(quantise(1e7), POS_MAX);
         assert_eq!(quantise(-1e7), -POS_MAX);
+        assert_eq!(quantise(f64::INFINITY), POS_MAX);
+        assert_eq!(quantise(f64::NAN), 0);
+        let mut rng = Rng::new(13);
+        for _ in 0..10_000 {
+            let x = (rng.next_f64() - 0.5) * f64::from(1_u32 << rng.below(22));
+            assert_eq!(f64::from(quantise(x)), (x * 256.0).round(), "{x}");
+        }
+        // The largest value under a half
+        assert_eq!(quantise(0.499_999_999_999_999_94 / 256.0), 0);
         for k in [-1000_i32, -1, 0, 1, 255, 77_777] {
             let x = f64::from(k) / 256.0;
             assert_eq!(to_f64(quantise(x)), x);

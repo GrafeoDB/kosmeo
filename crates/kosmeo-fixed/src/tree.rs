@@ -128,6 +128,14 @@ impl Bodies {
         self.mass.push(((mass >> me) << me) as f64);
     }
 
+    fn with_capacity(n: usize) -> Self {
+        Self {
+            x: Vec::with_capacity(n),
+            y: Vec::with_capacity(n),
+            mass: Vec::with_capacity(n),
+        }
+    }
+
     /// Room for `n` bodies and a copy past them, all without mass.
     fn room(n: usize) -> Self {
         let n = (n + LANES).next_multiple_of(LANES);
@@ -339,7 +347,8 @@ impl Tree {
     /// cell holding the leaf never does. Returns the node-body pairs on the leaves' lists (the force budget's units).
     pub fn repulsions(&self, out: &mut [[i64; 2]]) -> u64 {
         // Every cell and every node (in tree order) as a body once, copied to each leaf's list
-        let (mut cells, mut nodes) = (Bodies::default(), Bodies::default());
+        let mut cells = Bodies::with_capacity(self.cells.len());
+        let mut nodes = Bodies::with_capacity(self.nodes.len() + LANES);
         for cell in &self.cells {
             cells.push(cell.centre, cell.mass);
         }

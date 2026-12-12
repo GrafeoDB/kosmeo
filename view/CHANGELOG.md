@@ -13,7 +13,7 @@ All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 ### Changed
 
 - **Relationships through the hidden layer are solid and light**: thinner than the other relationships and at half their alpha, in `GraphView` and `GraphView3D`, instead of dashed.
-- **`hide` is dropped on layouts that refuse it**: `GraphView` and `GraphView3D` lay those out in 2D without layers; the view's own layouts (`circular`, `random`, `given`) keep the layers an app gives.
+- **`hide` is dropped on layouts that refuse it**: `GraphView` and `GraphView3D` lay those out without layers, each in its own dimensions; the view's own layouts (`circular`, `random`, `given`) keep the layers an app gives.
 
 ## [0.3.3] - 2026-12-09
 

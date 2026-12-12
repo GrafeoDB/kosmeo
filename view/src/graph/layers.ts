@@ -76,12 +76,12 @@ export function applyLayers(graph: MultiDirectedGraph, data: LayerData): void {
   });
   // The alpha the density pass gave every plain edge, and the widths a framed box did: a new derived edge takes its share
   // now, not its own until the next pass or zoom
-  const plain = graph.findEdge((_edge, attrs) => !attrs.derived);
+  const plain = graph.findEdge(() => true);
   const { inkAlpha, edgeWidth = 1, litEdgeWidth } = { ...(plain && graph.getEdgeAttributes(plain)) };
   const drawn = {
     edgeWidth: DERIVED_SIZE * edgeWidth,
     litEdgeWidth,
-    ...(inkAlpha !== undefined && { inkAlpha: inkAlphaOf({ derived: true }, inkAlpha) }),
+    ...(inkAlpha >= 0 && { inkAlpha: inkAlphaOf({ derived: true }, inkAlpha) }),
   };
   const added = new Set<string>();
   for (let k = 0; k + 2 < data.derived.length; k += 3) {

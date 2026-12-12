@@ -35,12 +35,12 @@ hide:
 Each tile is a preset with its default options, on a graph it suits, drawn by kosmeo; the same images open the README. Six of the 24 are here; the [gallery](gallery.md) has all of them, with the options that drew each one.
 
 <div class="kosmeo-gallery">
-<a class="kosmeo-tile" href="gallery/#commanche-multilevel-3d-spectrum"><img class="kosmeo-only-dark" src="assets/gallery/commanche-multilevel-3d-spectrum-dark.svg" alt="multilevel · 3D · Comanche helicopter" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/commanche-multilevel-3d-spectrum-light.svg" alt="multilevel · 3D · Comanche helicopter" width="480" height="360" loading="lazy"></a>
+<a class="kosmeo-tile" href="gallery/#sample-kosmeo"><img class="kosmeo-only-dark" src="assets/gallery/sample-kosmeo-dark.svg" alt="kosmeo · 2D · Pied Piper sample" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/sample-kosmeo-light.svg" alt="kosmeo · 2D · Pied Piper sample" width="480" height="360" loading="lazy"></a>
+<a class="kosmeo-tile" href="gallery/#dolphins-kosmeo-3d"><img class="kosmeo-only-dark" src="assets/gallery/dolphins-kosmeo-3d-dark.svg" alt="kosmeo · 3D · Dolphins of Doubtful Sound" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/dolphins-kosmeo-3d-light.svg" alt="kosmeo · 3D · Dolphins of Doubtful Sound" width="480" height="360" loading="lazy"></a>
+<a class="kosmeo-tile" href="gallery/#polblogs-grouped-3d"><img class="kosmeo-only-dark" src="assets/gallery/polblogs-grouped-3d-dark.svg" alt="grouped (islands) · 3D · Political blogs 2004" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/polblogs-grouped-3d-light.svg" alt="grouped (islands) · 3D · Political blogs 2004" width="480" height="360" loading="lazy"></a>
+<a class="kosmeo-tile" href="gallery/#cldr-kosmeo-hide-3d"><img class="kosmeo-only-dark" src="assets/gallery/cldr-kosmeo-hide-3d-dark.svg" alt="kosmeo (hide) · 3D · Languages of the world's territories" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/cldr-kosmeo-hide-3d-light.svg" alt="kosmeo (hide) · 3D · Languages of the world's territories" width="480" height="360" loading="lazy"></a>
+<a class="kosmeo-tile" href="gallery/#jagmesh1-stress-3d-spectrum"><img class="kosmeo-only-dark" src="assets/gallery/jagmesh1-stress-3d-spectrum-dark.svg" alt="stress · 3D · jagmesh1 mesh" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/jagmesh1-stress-3d-spectrum-light.svg" alt="stress · 3D · jagmesh1 mesh" width="480" height="360" loading="lazy"></a>
 <a class="kosmeo-tile" href="gallery/#counties-multilevel-spectrum"><img class="kosmeo-only-dark" src="assets/gallery/counties-multilevel-spectrum-dark.svg" alt="multilevel · 2D · US county adjacency" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/counties-multilevel-spectrum-light.svg" alt="multilevel · 2D · US county adjacency" width="480" height="360" loading="lazy"></a>
-<a class="kosmeo-tile" href="gallery/#pied-piper-focus-spectrum"><img class="kosmeo-only-dark" src="assets/gallery/pied-piper-focus-spectrum-dark.svg" alt="focus · 2D · Pied Piper" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/pied-piper-focus-spectrum-light.svg" alt="focus · 2D · Pied Piper" width="480" height="360" loading="lazy"></a>
-<a class="kosmeo-tile" href="gallery/#flavor-bi-kosmeo-hide"><img class="kosmeo-only-dark" src="assets/gallery/flavor-bi-kosmeo-hide-dark.svg" alt="kosmeo (hide) · 2.5D · Ingredients and compounds" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/flavor-bi-kosmeo-hide-light.svg" alt="kosmeo (hide) · 2.5D · Ingredients and compounds" width="480" height="360" loading="lazy"></a>
-<a class="kosmeo-tile" href="gallery/#folders-cone"><img class="kosmeo-only-dark" src="assets/gallery/folders-cone-dark.svg" alt="tree (cone) · 3D · Folder tree" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/folders-cone-light.svg" alt="tree (cone) · 3D · Folder tree" width="480" height="360" loading="lazy"></a>
-<a class="kosmeo-tile" href="gallery/#reactome-balloon"><img class="kosmeo-only-dark" src="assets/gallery/reactome-balloon-dark.svg" alt="balloon · 2D · Human pathways (Reactome)" width="480" height="360" loading="lazy"><img class="kosmeo-only-light" src="assets/gallery/reactome-balloon-light.svg" alt="balloon · 2D · Human pathways (Reactome)" width="480" height="360" loading="lazy"></a>
 </div>
 
 <p class="kosmeo-more"><a href="gallery/">All 24 in the gallery</a></p>
@@ -48,13 +48,21 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 ## Install
 
 ```bash
+uv add kosmeo             # Python
 cargo add kosmeo          # Rust
 npm install kosmeo        # browser and Node, WebAssembly
-uv add kosmeo             # Python
 npm install kosmeo-view kosmeo react react-dom   # the React views
 ```
 
 ## Example
+
+=== "Python"
+
+    ```python
+    import kosmeo
+
+    result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
+    ```
 
 === "Rust"
 
@@ -80,14 +88,6 @@ npm install kosmeo-view kosmeo react react-dom   # the React views
     draw(result.positions);
     result.free();
     options.free();
-    ```
-
-=== "Python"
-
-    ```python
-    import kosmeo
-
-    result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
     ```
 
 === "React"

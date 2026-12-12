@@ -2,6 +2,19 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
+## [0.4.0] - Unreleased
+
+2.5D release, with kosmeo 0.4.0: relationships through the hidden layer are drawn solid and light, and `hide` reaches kosmeo only on the presets that take it. Apps that pass `hide` with `tree`, `radial` or another structured layout now get the plain 2D layout instead of an error.
+
+### Added
+
+- **`HIDE_PRESETS` lists the layouts that take `hide`**: `kosmeo`, `classic`, `multilevel`, `stress` and `springs`, for an app to grey its own 2.5D control on the others.
+
+### Changed
+
+- **Relationships through the hidden layer are solid and light**: thinner than the other relationships and at half their alpha, in `GraphView` and `GraphView3D`, instead of dashed.
+- **`hide` is dropped on layouts that refuse it**: `GraphView` and `GraphView3D` lay those out without layers, each in its own dimensions; the view's own layouts (`circular`, `random`, `given`) keep the layers an app gives.
+
 ## [0.3.3] - 2026-12-09
 
 Patch release: a `viewBox` graph that arrives after the view mounted draws in full again. Apps on 0.3.2 with `layout="given"` and a `viewBox` should upgrade.

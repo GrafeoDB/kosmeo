@@ -3,11 +3,11 @@
 import { layerBorder } from "@sigma/node-border";
 import type { MultiDirectedGraph } from "graphology";
 import Sigma from "sigma";
-import { extremityArrow, layerDashed, layerPlain, pathCurved, pathLine, pathLoop, sdfCircle, sdfDiamond, sdfSquare } from "sigma/rendering";
+import { extremityArrow, layerPlain, pathCurved, pathLine, pathLoop, sdfCircle, sdfDiamond, sdfSquare } from "sigma/rendering";
 import type { Palette } from "../theme/types.js";
 import { EDGE_PICKING_PADDING } from "./gestures.js";
 import { neighbourhood } from "./interaction.js";
-import { raisedOf } from "./layers.js";
+import { DERIVED_SIZE, inkAlphaOf, raisedOf } from "./layers.js";
 import {
   litFirst,
   LABEL_BOX,
@@ -331,22 +331,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
             paths: [pathLine(), pathCurved(), pathLoop()],
             // No default head: Sigma reads an edge's "none" as "the default", so each edge's `head` attribute decides
             extremities: [extremityArrow()],
-            // Read by the dashed layer below, from the edge attributes the styles pass on
-            variables: {
-              dashGap: { type: "number", default: 0 },
-              gapColor: { type: "color", default: "rgba(0, 0, 0, 0)" },
-            },
-            // A solid line, and over it the dashes of a derived relationship (2.5D, layers.ts): its `dashGap` opens gaps
-            // between 5px dashes, painted in the stage colour (`gapColor`) over the line. A gap of 0, every other
-            // relationship's, leaves the line as it is
-            layers: [
-              layerPlain(),
-              layerDashed({
-                dashSize: { value: 5, mode: "pixels" },
-                gapSize: { attribute: "dashGap", default: 0, mode: "pixels" },
-                gapColor: { attribute: "gapColor", default: "rgba(0, 0, 0, 0)" },
-              }),
-            ],
+            layers: [layerPlain()],
           },
           // The lower layer (2.5D) draws first, under every other node and relationship
           depthLayers: ["backgroundEdges", "backgroundNodes", "edges", "topEdges", "nodes", "topNodes"],
@@ -528,9 +513,6 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
             parallelPath: "curved",
             selfLoopPath: "loop",
             head: { attribute: "head", defaultValue: "arrow" },
-            // A derived relationship's gaps (2.5D), in the stage colour; 0 draws the line solid
-            dashGap: { attribute: "dashGap", defaultValue: 0 },
-            gapColor: { attribute: "gapColor", defaultValue: "rgba(0, 0, 0, 0)" },
             visibility: { whenState: "isHidden", then: "hidden", else: "visible" },
             depth: {
               whenData: "background",
@@ -899,7 +881,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
             const rest = { ...attrs };
             delete rest.edgeWidth;
             delete rest.litEdgeWidth;
-            return rest;
+            // A derived relationship keeps its share of the plain width
+            return attrs.derived === true ? { ...rest, edgeWidth: DERIVED_SIZE * EDGE } : rest;
           },
           { attributes: ["edgeWidth", "litEdgeWidth"] },
         );
@@ -921,9 +904,14 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     const perUnit = boxScale() / camera.getState().ratio;
     if (EDGE * perUnit !== edgesAt) {
       edgesAt = EDGE * perUnit;
-      graph.updateEachEdgeAttributes((_edge, attrs) => ({ ...attrs, edgeWidth: EDGE * perUnit, litEdgeWidth: LIT_EDGE * perUnit }), {
-        attributes: ["edgeWidth", "litEdgeWidth"],
-      });
+      graph.updateEachEdgeAttributes(
+        (_edge, attrs) => ({
+          ...attrs,
+          edgeWidth: (attrs.derived === true ? DERIVED_SIZE : 1) * EDGE * perUnit,
+          litEdgeWidth: LIT_EDGE * perUnit,
+        }),
+        { attributes: ["edgeWidth", "litEdgeWidth"] },
+      );
     }
     const ring = Math.max(RING_MIN_PX, FRAMED_RING * perUnit);
     const lit = Math.max(RING_MIN_PX, FRAMED_LIT_RING * perUnit);
@@ -996,8 +984,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
       );
       relabelSoon();
     }
-    if (graph.someEdge((_id, a) => (a.inkAlpha ?? 1) !== edgeAlpha))
-      graph.updateEachEdgeAttributes((_id, a) => ({ ...a, inkAlpha: edgeAlpha }), { attributes: ["inkAlpha"] });
+    if (graph.someEdge((_id, a) => (a.inkAlpha ?? 1) !== inkAlphaOf(a, edgeAlpha)))
+      graph.updateEachEdgeAttributes((_id, a) => ({ ...a, inkAlpha: inkAlphaOf(a, edgeAlpha) }), { attributes: ["inkAlpha"] });
     // Last: a new setting clears Sigma's indices until its next full process, and a write before then would throw
     if (sigma.getSetting("hideEdgesOnMove") !== hide) sigma.setSetting("hideEdgesOnMove", hide);
   };

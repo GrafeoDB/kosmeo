@@ -16,7 +16,6 @@ const made: { styles: { nodes: object; edges: object }; settings: Record<string,
 vi.mock("@sigma/node-border", () => ({ layerBorder: () => ({}) }));
 vi.mock("sigma/rendering", () => ({
   extremityArrow: () => ({}),
-  layerDashed: (options: unknown) => ({ dashed: options }),
   layerPlain: () => ({ plain: true }),
   pathCurved: () => ({}),
   pathLine: () => ({}),
@@ -280,19 +279,14 @@ describe("renderer styles", () => {
 });
 
 describe("the 2.5D lower layer's styles", () => {
-  it("draws the lower layer first, in its own depth layers, faint until raised; derived relationships dashed", async () => {
+  it("draws the lower layer first, in its own depth layers, faint until raised; every relationship solid", async () => {
     const { graph, styles } = await setup();
     const options = made[made.length - 1] as unknown as {
-      primitives: { depthLayers: string[]; edges: { layers: { plain?: boolean; dashed?: { gapSize: unknown; gapColor: unknown } }[] } };
+      primitives: { depthLayers: string[]; edges: { layers: { plain?: boolean }[] } };
     };
     expect(options.primitives.depthLayers).toEqual(["backgroundEdges", "backgroundNodes", "edges", "topEdges", "nodes", "topNodes"]);
-    // A solid line under a dashed layer: a gap of 0 (the default) leaves the line, a derived one's dashGap cuts it
-    // with gaps in the stage colour
-    expect(options.primitives.edges.layers[0]).toEqual({ plain: true });
-    expect(options.primitives.edges.layers[1].dashed).toMatchObject({
-      gapSize: { attribute: "dashGap", default: 0, mode: "pixels" },
-      gapColor: { attribute: "gapColor", default: "rgba(0, 0, 0, 0)" },
-    });
+    // One solid line per relationship: a derived one (2.5D) is thinner and lighter, not dashed
+    expect(options.primitives.edges.layers).toEqual([{ plain: true }]);
     graph.mergeNodeAttributes("a", { background: true, layerOpacity: 0.25 });
     graph.mergeEdgeAttributes("e", { background: true, layerOpacity: 0.25 });
     const node = (state: Record<string, unknown>) =>

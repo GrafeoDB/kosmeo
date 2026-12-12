@@ -538,7 +538,8 @@ pub enum Hide {
     /// Nothing hidden.
     #[default]
     None,
-    /// The node or edge type that removes the most crossings per hidden edge.
+    /// The node or edge type that takes out the most nodes plus edges, within `most_hidden_nodes` and
+    /// `most_hidden_edges`.
     Auto,
     /// These types, by index into the caller's type names: a node type, an edge type, or both.
     Types {
@@ -748,11 +749,6 @@ pub struct LayoutOptions {
     pub most_hidden_nodes: f32,
     /// `hide: Auto`: the largest share of the edges a type may hide and still be chosen.
     pub most_hidden_edges: f32,
-    /// `hide` in a fresh run: `Auto` (the default) also tries a relayout of the visible part up to 1,000 nodes and
-    /// keeps it only when it is better; `On` tries it at any size; `Off` keeps the visible nodes still.
-    pub hide_relayout: Switch,
-    /// `hide: Auto`: the candidate checks the score may spend; past them it is estimated.
-    pub hide_score_budget: u64,
     /// `layered`: the most nodes network simplex assigns layers for; longest path above.
     pub simplex_up_to: u32,
     /// `layered`: the most nodes the ordering swaps neighbours with equal crossings for.
@@ -861,8 +857,6 @@ impl Default for LayoutOptions {
             exact_below: 1_000,
             most_hidden_nodes: 0.5,
             most_hidden_edges: 0.5,
-            hide_relayout: Switch::Auto,
-            hide_score_budget: 3_000_000,
             simplex_up_to: 1_000,
             equal_swaps_up_to: 1_000,
             x_simplex_up_to: 4_000,
@@ -974,6 +968,9 @@ pub struct Tuning {
     pub default_radius: f64,
     /// How far right of a node's centre its caption starts, in drawn units.
     pub caption_gap: f64,
+    /// `kosmeo` under `detail: "auto"`: above this many nodes (or `exact_below`, whichever is lower) the graph is
+    /// coarsened to at most this many, the energy engine lays that out and `classic`'s forces refine it.
+    pub coarse_target: u32,
 }
 
 impl Tuning {
@@ -1011,6 +1008,7 @@ impl Tuning {
         edge_edge_gap: crate::measure::EDGE_EDGE_GAP,
         default_radius: crate::boxes::DEFAULT_RADIUS,
         caption_gap: crate::boxes::CAPTION_GAP,
+        coarse_target: 300,
     };
 }
 
@@ -1021,7 +1019,7 @@ impl Default for Tuning {
 }
 
 /// The tuning keys, in [`Tuning`]'s order: name, lowest and highest value. The counts take whole numbers only.
-pub const TUNING: [(&str, f64, f64); 32] = [
+pub const TUNING: [(&str, f64, f64); 33] = [
     ("placeReach", 0.0, 100.0),
     ("dragHops", 1.0, 10.0),
     ("dragRegion", 1.0, 1e6),
@@ -1054,11 +1052,12 @@ pub const TUNING: [(&str, f64, f64); 32] = [
     ("edgeEdgeGap", 0.0, 100.0),
     ("defaultRadius", 0.1, 1000.0),
     ("captionGap", 0.0, 1000.0),
+    ("coarseTarget", 50.0, 20000.0),
 ];
 
 /// Each [`TUNING`] key's range as a refusal names it, static so a refused value allocates nothing; a test holds it to
 /// the table.
-const RANGES: [&str; 32] = [
+const RANGES: [&str; 33] = [
     "a number from 0 to 100",
     "a whole number from 1 to 10",
     "a whole number from 1 to 1000000",
@@ -1091,6 +1090,7 @@ const RANGES: [&str; 32] = [
     "a number from 0 to 100",
     "a number from 0.1 to 1000",
     "a number from 0 to 1000",
+    "a whole number from 50 to 20000",
 ];
 
 /// A key's field, a number or a count.
@@ -1133,7 +1133,10 @@ impl Tuning {
             28 => Slot::Number(&mut self.edge_clearance),
             29 => Slot::Number(&mut self.edge_edge_gap),
             30 => Slot::Number(&mut self.default_radius),
-            _ => Slot::Number(&mut self.caption_gap),
+            31 => Slot::Number(&mut self.caption_gap),
+            32 => Slot::Whole(&mut self.coarse_target),
+            // Every key of TUNING has its own arm above
+            _ => unreachable!("no tuning key {i}"),
         }
     }
 
@@ -1397,6 +1400,12 @@ mod tests {
             gone.to_string()
                 .contains("removed: use kosmeo with compactness 1")
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "no tuning key")]
+    fn a_key_past_the_list_has_no_slot() {
+        let _ = Tuning::DEFAULT.get(TUNING.len());
     }
 
     #[test]

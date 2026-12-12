@@ -323,6 +323,59 @@ fn main() {
         );
         index
     }));
+    // `kosmeo`'s coarse path, in 2D and 3D: a 40 by 25 grid is sparse, so it coarsens and is laid out on its coarse
+    // graph, then refined by `classic`'s forces (a random graph coarsens dense and draws as `classic`)
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
+        let nodes = 1_000_u32;
+        let mut edges = Vec::new();
+        for v in 0..nodes {
+            if v % 40 != 39 {
+                edges.push([v, v + 1]);
+            }
+            if v + 40 < nodes {
+                edges.push([v, v + 40]);
+            }
+        }
+        let captions = captions_of(nodes);
+        for (name, space) in [
+            ("kosmeo-coarse-grid-1000.txt", false),
+            ("kosmeo-3d-coarse-grid-1000.txt", true),
+        ] {
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let base = LayoutOptions::named("kosmeo").expect("a known preset");
+            let options = if space {
+                LayoutOptions {
+                    dimensions: kosmeo::Dimensions::Three,
+                    edge_length: 20.0,
+                    ..base
+                }
+            } else {
+                base
+            };
+            let input = GraphInput {
+                caption: Some(captions.clone()),
+                ..GraphInput::new(nodes, edges.clone())
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            assert!(
+                result.drawn_reason.contains("on a coarse graph"),
+                "{}",
+                result.drawn_reason
+            );
+            let extra = if space {
+                " dimensions=3 edgeLength=20"
+            } else {
+                ""
+            };
+            _ = writeln!(
+                index,
+                "{name} kosmeo {nodes} {:016x}{extra}",
+                hash(&result.positions)
+            );
+        }
+        index
+    }));
     // Leaf stacking: `tree` and `radial` on a folder-like tree (a root, 6 folders of 5 to 40 files, one subfolder)
     jobs.push(Box::new(move || {
         let mut index = String::new();
@@ -362,8 +415,8 @@ fn main() {
         index
     }));
     // ---- 2.5D (track C): `hide` on a 300-node graph with node types A, B, C (node v has type v % 3) and edge types
-    // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (scoring layout, then the visible part),
-    // and node type B hidden over the cold classic layout as `previous` (the warm start under the hide cap).
+    // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (the visible part alone, then the hidden
+    // layer), and node type B hidden over the cold classic layout as `previous` (the warm start under the hide cap).
     jobs.push(Box::new(move || {
         let mut index = String::new();
         let (nodes, edges) = (300_u32, gnm(300, 900));
@@ -411,8 +464,8 @@ fn main() {
             ),
             // An engine without a warm start: visible nodes stay at previous, hidden ones placed
             (
-                "tree-hide-still-300.txt",
-                "tree",
+                "stress-hide-still-300.txt",
+                "stress",
                 Some(cold),
                 kosmeo::Hide::Types {
                     node: Some(1),

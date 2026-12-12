@@ -12,6 +12,10 @@ publish = false
 [dependencies]
 kosmeo-core.workspace = true
 
+[features]
+# Temporary: 2D `classic` on the integer force model
+fixed-classic = ["kosmeo/fixed-classic"]
+
 [dev-dependencies]
 kosmeo = { workspace = true, features = ["energy", "multilevel", "layered"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }

@@ -1,7 +1,6 @@
 //! Measures the 2.5D mode (design section 8) against the same engine without it: on the lab graphs and the shared
-//! ladder, per graph the visible crossings before and after `hide: auto`, the type chosen and its score, the types
-//! scored, the time of the scoring and of the whole run, and for the warm path (`auto` with the plain layout as
-//! `previous`) the mean move of the visible nodes in edge lengths, against the 1.5 L hide cap.
+//! ladder, per graph the visible crossings before and after `hide: auto`, the type chosen and its cost, the types
+//! counted, and the time of both runs.
 //!
 //! Types: the sample graph carries its own (node labels and relationship types); the clustered ladder its labels and
 //! `LINKS`/`SEES`. The other lab graphs and gnm get generated ones: per node one of 3 types, then per edge one of 2,
@@ -16,19 +15,8 @@
 use std::time::Instant;
 
 use kosmeo::{GraphInput, Hide, LayoutOptions, LayoutResult, Preset};
-use kosmeo_core::geometry::Point;
-use kosmeo_core::hide;
-use kosmeo_core::math;
 use kosmeo_core::rng::Rng;
 use kosmeo_test_graphs::{LABELS, LADDER, clustered, clustered_hash, gnm, gnm_hash, seed};
-
-fn points(flat: &[f32]) -> Vec<Point> {
-    flat.as_chunks::<2>()
-        .0
-        .iter()
-        .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
-        .collect()
-}
 
 /// Generated types: 3 node types, then 2 edge types, from SplitMix64 seeded with `nodes * 31 + edges`.
 fn generated(mut input: GraphInput) -> GraphInput {
@@ -54,16 +42,11 @@ fn lab() -> Vec<(String, GraphInput)> {
     graphs
 }
 
-fn run(input: &GraphInput, options: &LayoutOptions) -> (LayoutResult, Vec<f32>, f64) {
+fn run(input: &GraphInput, options: &LayoutOptions) -> (LayoutResult, f64) {
     let clock = Instant::now();
     let mut engine = kosmeo::create_layout(input, options).expect("the graph lays out");
     while !engine.step(1000).done {}
-    let result = engine.result();
-    (
-        result,
-        engine.positions().to_vec(),
-        clock.elapsed().as_secs_f64(),
-    )
+    (engine.result(), clock.elapsed().as_secs_f64())
 }
 
 /// The visible crossings, marked `~` when the result's budget ran out and they are an estimate.
@@ -86,73 +69,24 @@ fn named(kind: Option<&kosmeo::HiddenType>) -> String {
 
 fn measure(name: &str, input: &GraphInput, preset: Preset) {
     let plain_options = LayoutOptions::preset(preset);
-    let (plain, _, plain_time) = run(input, &plain_options);
-    // The score alone, on the positions the cold auto scores on (the plain run's result, as drawn)
-    let kinds = hide::candidates(input);
-    let clock = Instant::now();
-    let scored = hide::score(input, &points(&plain.positions), &kinds);
-    let score_time = clock.elapsed().as_secs_f64();
-    let (auto, _, auto_time) = run(
+    let (plain, plain_time) = run(input, &plain_options);
+    let (auto, auto_time) = run(
         input,
         &LayoutOptions {
             hide: Hide::Auto,
-            ..plain_options.clone()
+            ..plain_options
         },
     );
-    assert_eq!(auto.hide_candidates, scored, "{name}");
-    // Warm: hide switched on over the plain layout
-    let warm_options = LayoutOptions {
-        hide: Hide::Auto,
-        previous: Some(plain.positions.clone()),
-        ..plain_options.clone()
-    };
-    let warm = kosmeo::create_layout(input, &warm_options).map(|_| run(input, &warm_options));
-    let (warm_cell, move_cell) = match warm {
-        Ok((result, _, time)) => {
-            let (was, now) = (points(&plain.positions), points(&result.positions));
-            let visible: Vec<usize> = (0..was.len()).filter(|&v| result.layer[v] == 0).collect();
-            let total: f64 = visible
-                .iter()
-                .map(|&v| math::hypot(now[v][0] - was[v][0], now[v][1] - was[v][1]))
-                .sum();
-            // L as the warm start reads it: the previous mean length of the edges the visible part keeps
-            let node = result.hidden.iter().find(|k| k.node).map(|k| k.type_index);
-            let edge = result.hidden.iter().find(|k| !k.node).map(|k| k.type_index);
-            let (_, hidden_edge) = hide::hides(input, node, edge);
-            let kept: std::collections::BTreeSet<[u32; 2]> = input
-                .edges
-                .iter()
-                .zip(&hidden_edge)
-                .filter(|&(&[a, b], &h)| !h && a != b)
-                .map(|(&[a, b], _)| [a.min(b), a.max(b)])
-                .collect();
-            let length = kept
-                .iter()
-                .map(|&[a, b]| {
-                    let (a, b) = (was[a as usize], was[b as usize]);
-                    math::hypot(a[0] - b[0], a[1] - b[1])
-                })
-                .sum::<f64>()
-                / kept.len().max(1) as f64;
-            let mean = total / visible.len().max(1) as f64 / length;
-            (
-                format!("{} / {:.2}", crossings(&result), time),
-                format!("{mean:.2}"),
-            )
-        }
-        Err(error) => (format!("refused ({error})"), "-".to_owned()),
-    };
     let hidden_nodes = auto.hidden.first().map_or(0, |k| k.hidden_nodes);
     println!(
-        "| {name} | {} | {} / {} | {} | {} | {} | {} ({hidden_nodes} nodes) | {:.3} | {:.2} | {:.2} | {warm_cell} | {move_cell} | {} |",
+        "| {name} | {} | {} / {} | {} | {} | {} ({hidden_nodes} nodes) | {} | {:.2} | {:.2} | {} |",
         preset.name(),
         input.node_count,
         input.edges.len(),
         crossings(&plain),
         crossings(&auto),
         named(auto.hidden.first()),
-        scored.len(),
-        score_time,
+        auto.hide_candidates.len(),
         plain_time,
         auto_time,
         auto.drawn_reason,
@@ -174,9 +108,9 @@ fn main() {
             nodes
         });
     println!(
-        "| graph | preset | nodes / edges | crossings plain | crossings auto | hidden (score) | scored (hidden nodes) | score s | plain s | auto s | warm crossings / s | warm move L |"
+        "| graph | preset | nodes / edges | crossings plain | crossings auto | hidden (cost) | counted | plain s | auto s | reason |"
     );
-    println!("| --- | --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |");
+    println!("| --- | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |");
     if !args.iter().any(|a| a == "--no-lab") && only.is_none() {
         for (name, input) in lab() {
             for preset in [Preset::Classic, Preset::Kosmeo] {

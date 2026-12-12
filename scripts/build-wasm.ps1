@@ -21,15 +21,17 @@ $ErrorActionPreference = "Stop"
 # A trailing separator would put .building and .old inside the package instead of beside it
 if ($OutDir -notmatch '^[A-Za-z]:[\\/]$') { $OutDir = $OutDir.TrimEnd('\', '/') }
 # The entries: folder in the package (empty for the root), kosmeo-wasm's features, and the gzipped bytes its module
-# may take. 320 KiB per engine entry; `kosmeo/energy` holds the force engine too (the energy crate uses it)
-# The all-engines entry is gated at 420 KiB on its own, raised in 0.3.0 for headroom when step splitting took it past
+# may take. 320 KiB per engine entry; `kosmeo/energy` holds the force engine too (the energy crate uses it) and is
+# gated at 370 KiB since 0.4.0's opt-level 3 (357 KiB then)
+# The all-engines entry is gated at 470 KiB on its own, raised in 0.4.0 for opt-level 3 (454 KiB then; 404 KiB at
+# opt-level "s"), and to 420 KiB in 0.3.0 for headroom when step splitting took it past
 # 400 KiB, the final gate of 0.2.0 (397 KiB before the review fixes
 # and refusals of release prep, 390 KiB before tuning and restarts, 384 KiB before live drag,
 # 380 KiB before focus and grouped from 1,000 nodes, 376 KiB before the review fixes and hide in 3D, 360 KiB before
 # the 3D energy engine)
 $Entries = @(
-    @{ Dir = ""; Features = "energy,multilevel,layered"; MaxGzip = 430080 },
-    @{ Dir = "energy"; Features = "energy,multilevel"; MaxGzip = 327680 },
+    @{ Dir = ""; Features = "energy,multilevel,layered"; MaxGzip = 481280 },
+    @{ Dir = "energy"; Features = "energy,multilevel"; MaxGzip = 378880 },
     @{ Dir = "force"; Features = "multilevel"; MaxGzip = 327680 },
     @{ Dir = "layered"; Features = "layered"; MaxGzip = 327680 }
 )

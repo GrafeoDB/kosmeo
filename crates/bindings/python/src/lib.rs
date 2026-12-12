@@ -231,16 +231,14 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// (each node's `(x, y)`, NaN for a new node), `pinned` (per node, `True` keeps its position), `anchor` (the node
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
 /// lengths, or `"hide"`, 1.5). `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
-/// a previous position exactly still and places only the others; `chosen["place"]` reports it, and with `hide`
-/// `chosen["hide"]["relayout"]` is `None` (no relayout contest ran). `tree_style` (`tree` only): `"compact"` (the default: each node aligned with a median neighbour, rows packed) or `"tidy"`.
+/// a previous position exactly still and places only the others; `chosen["place"]` reports it. `tree_style` (`tree` only): `"compact"` (the default: each node aligned with a median neighbour, rows packed) or `"tidy"`.
 /// `layering` (`layered` and `stack`): `"auto"` (the default: `"breadth"` when more than a tenth of the edges close
 /// cycles, else `"longest-path"`), `"longest-path"` or `"breadth"`, reported in `chosen["layering"]`.
 /// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
-/// into them), `group` (per node, for `grouped`). `hide` (2.5D; in 3D one band behind, with `previous` too, of three coordinates a node): `None`, `"auto"` or `{"node": name, "edge": name}`;
+/// into them), `group` (per node, for `grouped`). `hide` (2.5D, on `kosmeo`, `classic`, `multilevel`, `stress` and `springs`: the graph laid out without the type, then `classic` places it underneath; in 3D one band behind, with `previous` too, of three coordinates a node): `None`, `"auto"` or `{"node": name, "edge": name}`; `most_hidden_nodes` and `most_hidden_edges` (shares from 0 to 1, 0.5 by default: the most of the nodes and edges a type `"auto"` picks may hide);
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
 /// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `"auto"` by default, always banded past 4:1; `chosen["subtree_rows"]["reason"]` is `"wide"`, `"auto"` or `"on"`) with `band_width`, `detail`
-/// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
-/// `hide_score_budget`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`; `chosen` reports `focus` (`{"node", "rings"}`) and `grouped` (`{"source": "group", "node_type" or "communities", "groups"}`), or `None`. The dict also holds `layer`,
+/// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`; `chosen` reports `focus` (`{"node", "rings"}`) and `grouped` (`{"source": "group", "node_type" or "communities", "groups"}`), or `None`. The dict also holds `layer`,
 /// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the chosen type and its candidates, or `None`) and
 /// `group_bounds`, `hide_candidates` and `hidden_types` (lists of the same dicts), and `drawn_as` with `drawn_reason`
 /// (the preset that drew the layout, and why when it isn't the one asked for). `main_node`: the middle of `focus`, the
@@ -261,7 +259,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
     previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, layering = None, dimensions = None,
     types = None, node_types = None, group = None, hide = None, derived_cap = None, focus_rings = None,
     leaf_stacking = None, block_width = None, subtree_rows = None, band_width = None, detail = None, exact_below = None, most_hidden_nodes = None,
-    most_hidden_edges = None, hide_relayout = None, hide_score_budget = None, simplex_up_to = None,
+    most_hidden_edges = None, simplex_up_to = None,
     equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
     edge_weights = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
@@ -318,8 +316,6 @@ fn layout_graph<'py>(
     exact_below: Option<u32>,
     most_hidden_nodes: Option<f32>,
     most_hidden_edges: Option<f32>,
-    hide_relayout: Option<&Bound<'py, PyAny>>,
-    hide_score_budget: Option<u64>,
     simplex_up_to: Option<u32>,
     equal_swaps_up_to: Option<u32>,
     x_simplex_up_to: Option<u32>,
@@ -459,8 +455,6 @@ fn layout_graph<'py>(
         exact_below: exact_below.unwrap_or(defaults.exact_below),
         most_hidden_nodes: most_hidden_nodes.unwrap_or(defaults.most_hidden_nodes),
         most_hidden_edges: most_hidden_edges.unwrap_or(defaults.most_hidden_edges),
-        hide_relayout: switch_of(hide_relayout, "hide_relayout")?,
-        hide_score_budget: hide_score_budget.unwrap_or(defaults.hide_score_budget),
         simplex_up_to: simplex_up_to.unwrap_or(defaults.simplex_up_to),
         equal_swaps_up_to: equal_swaps_up_to.unwrap_or(defaults.equal_swaps_up_to),
         x_simplex_up_to: x_simplex_up_to.unwrap_or(defaults.x_simplex_up_to),
@@ -557,12 +551,10 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("subtree_rows", py.None())?,
     }
-    // `relayout` is None when no relayout contest ran (`place="new"`)
     if result.hidden.is_empty() {
         chosen.set_item("hide", py.None())?;
     } else {
         let hide = PyDict::new(py);
-        hide.set_item("relayout", result.chosen.hide_relayout)?;
         hide.set_item("reason", result.drawn_reason)?;
         chosen.set_item("hide", hide)?;
     }

@@ -82,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kosmeo-fixed"
+version = "0.3.0"
+dependencies = [
+ "kosmeo-core",
+]
+
+[[package]]
 name = "kosmeo-layered"
 version = "0.3.0"
 dependencies = [
@@ -94,6 +101,7 @@ name = "kosmeo-multilevel"
 version = "0.3.0"
 dependencies = [
  "kosmeo-core",
+ "kosmeo-fixed",
  "kosmeo-test-graphs",
 ]
 

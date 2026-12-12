@@ -11,7 +11,6 @@ import {
   Fog,
   InstancedMesh,
   LineBasicMaterial,
-  LineDashedMaterial,
   LineSegments,
   Matrix4,
   Mesh,
@@ -69,12 +68,10 @@ export interface Faint {
   nodes: Float32Array;
   /** In the order of the edges the scene was made with. */
   edges: Float32Array;
-  /** kosmeo's [a, b, via] node index triples: a dashed relationship from a to b through the node via, behind. */
+  /** kosmeo's [a, b, via] node index triples: a derived relationship from a to b through the node via, behind. */
   derived: Uint32Array;
 }
 
-/** A derived relationship's dash and gap, in link lengths. */
-const DASH = 0.12;
 
 export interface CameraState {
   position: Point3;
@@ -215,10 +212,10 @@ export function createScene3D(
   const lines = new LineSegments(edgeGeometry, edgeMaterial);
   lines.frustumCulled = false;
   scene.add(lines);
-  // A hide's derived relationships, the paths through the nodes behind: dashed, under the edges' alpha, and shown and
-  // hidden with them (a child of theirs)
+  // A hide's derived relationships, the paths through the nodes behind: solid at half the edges' alpha (as in 2D,
+  // inkAlphaOf), and shown and hidden with them (a child of theirs)
   const derivedGeometry = new BufferGeometry();
-  const derivedMaterial = new LineDashedMaterial({ vertexColors: true, transparent: true, depthWrite: false, dashSize: unit * DASH, gapSize: unit * DASH });
+  const derivedMaterial = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, opacity: 0.5 });
   const derivedLines = new LineSegments(derivedGeometry, derivedMaterial);
   derivedLines.frustumCulled = false;
   lines.add(derivedLines);
@@ -291,12 +288,11 @@ export function createScene3D(
     dirty = true;
   }
 
-  /** The derived relationships between their ends, dashed along their length. */
+  /** The derived relationships between their ends. */
   function placeDerived(): void {
     const at = new Float32Array(derivedIds.length * 6);
     derivedIds.forEach(([a, b], k) => at.set([pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]], k * 6));
     derivedGeometry.setAttribute("position", new BufferAttribute(at, 3));
-    derivedLines.computeLineDistances();
   }
 
   /** The selection's edges, whole and in the highlight colour, over the faded ones. */
@@ -406,7 +402,8 @@ export function createScene3D(
     const hide = hideOnMove(asked.edgesOnMove, edgeIds.length);
     drawn = { ...drawn, edgeAlpha, nodeScale: scale, edgesOnMove: hide ? "hidden" : "shown", coverage, medianEdge, spacing, sphereRadius, growCap: cap };
     if (edgeMaterial.opacity !== edgeAlpha) {
-      edgeMaterial.opacity = derivedMaterial.opacity = edgeAlpha;
+      edgeMaterial.opacity = edgeAlpha;
+      derivedMaterial.opacity = edgeAlpha / 2;
       dirty = true;
     }
     if (scale !== nodeScale) {
@@ -618,7 +615,7 @@ export function createScene3D(
     },
     faint(layers) {
       lower = layers;
-      // One dashed line per pair of ends, whichever node behind it runs through
+      // One line per pair of ends, whichever node behind it runs through
       const pairs = new Map<string, [number, number]>();
       const d = layers?.derived ?? [];
       for (let k = 0; k + 2 < d.length; k += 3)

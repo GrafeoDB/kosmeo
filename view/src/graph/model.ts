@@ -161,8 +161,7 @@ export function paintGraph(graph: MultiDirectedGraph, registry: CategoryRegistry
     graph.mergeEdgeAttributes(id, {
       ...base,
       ...(same ? tintOf(from.color, base) : {}),
-      // A dashed relationship's gaps show the stage; a derived one (2.5D) has no direction of its own, so no head
-      gapColor: stage,
+      // A derived relationship (2.5D) has no direction of its own, so no head
       ...(attrs.derived === true ? { head: "none" } : {}),
     });
   });

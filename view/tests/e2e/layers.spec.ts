@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { MultiDirectedGraph } from "graphology";
 
-// The 2.5D view on the demo's fixture (&layers=Lab): kosmeo's classic hides every Lab on the lower layer, with a dashed
-// derived relationship for the paths through each (a Lab joins its members)
+// The 2.5D view on the demo's fixture (&layers=Lab): kosmeo's classic hides every Lab on the lower layer, with a thin,
+// solid derived relationship for the paths through each (a Lab joins its members)
 
 /** Calls into the graph and its renderer as the demo hands them out. */
 type Gu = {
@@ -20,7 +20,7 @@ function inGraph<T, A>(page: Page, fn: (gu: Gu, arg: A) => T, arg: A): Promise<T
   ] as const) as Promise<T>;
 }
 
-test("the lower layer: faint cities, dashed derived relationships, raised by a neighbour's selection, out of the pointer's way until then", async ({
+test("the lower layer: faint cities, thin solid derived relationships, raised by a neighbour's selection, out of the pointer's way until then", async ({
   page,
 }) => {
   await page.goto("/?part=graph&theme=dark&layout=classic&layers=Lab");
@@ -37,7 +37,12 @@ test("the lower layer: faint cities, dashed derived relationships, raised by a n
         cities,
         background: cities.every((c) => graph.getNodeAttribute(c, "background") === true),
         derived: derived.length,
-        dashed: derived.every((e) => graph.getEdgeAttribute(e, "dashGap") > 0),
+        // Drawn narrower than a plain relationship (the renderer draws `edgeWidth`, 1 px when a plain one has none)
+        thin: derived.every((e) => {
+          const plain = graph.findEdge((_p: string, a: { derived?: boolean }) => a.derived !== true);
+          const width = (plain === undefined ? undefined : graph.getEdgeAttribute(plain, "edgeWidth")) ?? 1;
+          return graph.getEdgeAttribute(e, "edgeWidth") < width && graph.getEdgeAttribute(e, "dashGap") === undefined;
+        }),
       };
     },
     null,
@@ -45,7 +50,7 @@ test("the lower layer: faint cities, dashed derived relationships, raised by a n
   expect(facts.cities.length).toBeGreaterThan(0);
   expect(facts.background).toBe(true);
   expect(facts.derived).toBeGreaterThan(0);
-  expect(facts.dashed).toBe(true);
+  expect(facts.thin).toBe(true);
 
   // The legend marks the lowered type
   await expect(page.locator('.gu-legend li[data-lowered="true"]')).toContainText("Lab");

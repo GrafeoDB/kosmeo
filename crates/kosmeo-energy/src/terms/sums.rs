@@ -59,7 +59,8 @@ pub fn edge_pairs(scene: &Scene, e: u32, mut each: impl FnMut(u32, [i64; 3])) ->
     let prepared = &scene.prepared;
     let delta = scene.prepared.tuning.delta_edge_edge * scene.edge_length;
     let ends = prepared.edges[e as usize];
-    let [pa, pb] = ends.map(|end| scene.p[end as usize]);
+    // Indexed, not `ends.map(..)`: under opt-level s the map stays a call, 8 to 15 % of a dense run in WASM
+    let [pa, pb] = [scene.p[ends[0] as usize], scene.p[ends[1] as usize]];
     let mut sums = [0_i64; 3];
     scene.edge_grid.near_segment(
         pa,
@@ -71,7 +72,7 @@ pub fn edge_pairs(scene: &Scene, e: u32, mut each: impl FnMut(u32, [i64; 3])) ->
             if ends.iter().any(|end| other.contains(end)) {
                 return;
             }
-            let [pc, pd] = other.map(|end| scene.p[end as usize]);
+            let [pc, pd] = [scene.p[other[0] as usize], scene.p[other[1] as usize]];
             let c = if cross(pa, pb, pc, pd) {
                 [1, q(cos2(pa, pb, pc, pd)), 0]
             } else {

@@ -1,0 +1,903 @@
+//! `classic`'s force model on integers: the forces of [`super::classic`] on Q8 positions and Q16 forces, so the same
+//! steps run on the GPU and give the same bytes.
+//!
+//! Per-run constants (each node's mass, repulsion and gravity factors, each edge's pull at either end, the slow-down,
+//! theta, a drag's shares) are computed once in f64 and quantised; every iteration is integer only. Where the integer
+//! form approximates `classic`'s f64 formulas:
+//!
+//! - `sqrt` is [`isqrt`], the floor square root (swinging, traction, lengths, the convergence factor).
+//! - `ln(1 + x)` is [`ln_1p_q16`], within 2 units of Q16 (smooth motion's speed, LinLog's blend).
+//! - Repulsion is the integer tree's (an 8-bit mantissa per pair, see [`kosmeo_fixed::pair_term`]).
+//! - Masses are kept in Q4 (exact for unweighted graphs), below 2^24.
+//!
+//! Each node's force saturates at plus or minus 2^50 in Q16 (about 1.7e10 units), and positions at the Q8 range; a
+//! node's terms are summed in 128 bits, and a force meets a step in 128 bits.
+
+use kosmeo_core::Graph;
+use kosmeo_core::math;
+use kosmeo_fixed::{Tree, floor, isqrt, ln_1p_q16, quantise, to_f64};
+
+use super::classic::{Hubs, Motion, Settings};
+
+/// A node's force bound in Q16, per axis.
+const FORCE_CAP: i64 = 1 << 50;
+/// The bits of an edge's pull bound in Q16, per axis, on nodes of up to 2^20 edges; one less per doubling past that, so
+/// a node's sum of them fits an `i64`.
+const PULL_CAP_BITS: u32 = 42;
+/// Masses below this in Q4 (the tree's limit).
+const MASS_CAP: f64 = ((1 << 24) - 1) as f64;
+/// One in Q16.
+const ONE: u64 = 1 << 16;
+
+/// What one iteration did, as exact integers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Moved {
+    /// The total distance moved, in Q16: finer than the positions, so a level of moves below 1/256 isn't taken for a
+    /// still one.
+    pub moved_q16: u64,
+    /// The sum of the squared forces, in Q16 (saturating, so order-free).
+    pub energy_q16: u64,
+    /// The mean edge length after the moves, in Q8 (0 without edges).
+    pub length_q8: u64,
+}
+
+/// A `classic` run on integers between iterations, in 2D.
+#[derive(Debug, Clone)]
+pub struct FixedClassic {
+    settings: Settings,
+    edges: Vec<[u32; 2]>,
+    /// Per edge, its pull at its first and second end in Q16: the weight to its power, times each end's hub factor.
+    pull: Vec<[u32; 2]>,
+    /// Per edge, `pull` as f64; the bits of the largest pull and of the largest degree (see `pull_exact`).
+    pull_f64: Vec<[f64; 2]>,
+    pull_bits: [u32; 2],
+    /// Per node, 1 plus its weighted degree, in Q4.
+    mass: Vec<u32>,
+    /// Per node, `scaling * mass` in Q8.
+    repel: Vec<u32>,
+    /// Per node, `gravity * mass` in Q16.
+    gravity: Vec<u32>,
+    /// `1 / slow_down` in Q16.
+    slow: u64,
+    /// Theta in Q8.
+    theta: u32,
+    /// LinLog's share in Q16.
+    separation: u32,
+    force: Vec<[i64; 2]>,
+    old: Vec<[i64; 2]>,
+    /// Per node, the convergence factor in Q16 (smooth motion).
+    convergence: Vec<u32>,
+    /// The global speed and efficiency in Q16 (fast motion).
+    speed: u64,
+    efficiency: u64,
+    /// `0.05 sqrt(n)`, its square root, both in Q16 (fast motion).
+    optimal: u64,
+    optimal_root: u64,
+    fixed: Vec<bool>,
+    walk_moving: bool,
+    /// Per node, the share of its step in Q16; empty when every node takes all of it.
+    share: Vec<u32>,
+    q: Vec<[i32; 2]>,
+    /// Per node, what its steps left below a Q8 unit, in Q32 and from 0 up to one unit, carried into its next step: a
+    /// floor alone drags every node towards minus infinity, and rounding alone stalls a node whose steps are small. It
+    /// starts at half a unit, so a first step rounds to the nearest.
+    rest: Vec<[i32; 2]>,
+    pushes: Vec<[i64; 2]>,
+    evaluations: u64,
+}
+
+/// `x` in Q16 as a `u32`, clamped to `0..=cap`.
+fn q16(x: f64, cap: f64) -> u32 {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped first"
+    )]
+    let q = (x * 65_536.0).round().clamp(0.0, cap) as u32;
+    q
+}
+
+/// `x` (an exact integer sum) saturated to plus or minus [`FORCE_CAP`].
+fn cap(x: i64) -> i64 {
+    x.clamp(-FORCE_CAP, FORCE_CAP)
+}
+
+/// `(a * b) >> shift`, in 64 bits where the product fits them (WASM has no 128-bit product).
+fn mul_wide(a: u64, b: u64, shift: u32) -> u128 {
+    if a.bit_width() + b.bit_width() <= 64 {
+        u128::from((a * b) >> shift)
+    } else {
+        (u128::from(a) * u128::from(b)) >> shift
+    }
+}
+
+/// `x` as a `u64`, saturated.
+fn narrow(x: u128) -> u64 {
+    u64::try_from(x).unwrap_or(u64::MAX)
+}
+
+/// [`mul_wide`], saturated to 64 bits.
+fn mul_shift(a: u64, b: u64, shift: u32) -> u64 {
+    narrow(mul_wide(a, b, shift))
+}
+
+/// The bits of the largest coordinate's magnitude.
+fn reach(q: &[[i32; 2]]) -> u32 {
+    q.iter()
+        .flatten()
+        .fold(0, |most, x| most | x.unsigned_abs())
+        .bit_width()
+}
+
+/// The length of `v`, floored: exact while both parts are below 2^31, else both shifted right until they are and the
+/// root shifted back.
+fn norm(v: [i64; 2]) -> u64 {
+    let (a, b) = (v[0].unsigned_abs(), v[1].unsigned_abs());
+    if (a | b) < 1 << 31 {
+        return u64::from(isqrt(a * a + b * b));
+    }
+    let shift = a
+        .max(b)
+        .checked_ilog2()
+        .map_or(0, |bits| bits.saturating_sub(30));
+    let (a, b) = (a >> shift, b >> shift);
+    u64::from(isqrt(a * a + b * b)) << shift
+}
+
+impl FixedClassic {
+    /// A run over `graph`, each edge weighing `weight` (1 when `None`), one entry per edge of `graph.edges()`.
+    pub fn new(graph: &Graph, weight: Option<&[f64]>, settings: Settings) -> Self {
+        let n = graph.node_count();
+        let edges = graph.edges();
+        let weight_of = |e: usize| weight.map_or(1.0, |w| w[e]);
+        let mut mass = vec![1.0; n];
+        for (e, &[a, b]) in edges.iter().enumerate() {
+            mass[a as usize] += weight_of(e);
+            mass[b as usize] += weight_of(e);
+        }
+        let mean_mass = mass.iter().sum::<f64>() / n.max(1) as f64;
+        let hub = |m: f64| match settings.hubs {
+            Hubs::Centre => m / mean_mass,
+            Hubs::Neutral => 1.0,
+            Hubs::Outside => mean_mass / m,
+        };
+        let pull: Vec<[u32; 2]> = edges
+            .iter()
+            .enumerate()
+            .map(|(e, &[a, b])| {
+                let pull = math::powf(weight_of(e), settings.edge_weight_power);
+                [a, b].map(|end| q16(pull * hub(mass[end as usize]), f64::from(1 << 24)))
+            })
+            .collect();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped first"
+        )]
+        let quantised = |x: f64, scale: f64, cap: f64| (x * scale).round().clamp(0.0, cap) as u32;
+        let fast = (0.05 * (n as f64).sqrt() * 65_536.0).round();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "small"
+        )]
+        let (optimal, optimal_root) = (
+            fast as u64,
+            ((0.05 * (n as f64).sqrt()).sqrt() * 65_536.0).round() as u64,
+        );
+        let mut degree = vec![0_u32; n];
+        for &end in edges.iter().flatten() {
+            degree[end as usize] += 1;
+        }
+        let most = |x: Option<u32>| x.unwrap_or(0).bit_width();
+        let pull_bits = [
+            most(pull.iter().flatten().copied().max()),
+            most(degree.into_iter().max()),
+        ];
+        Self {
+            settings,
+            edges,
+            pull_f64: pull.iter().map(|ends| ends.map(f64::from)).collect(),
+            pull_bits,
+            pull,
+            repel: mass
+                .iter()
+                .map(|&m| quantised(settings.scaling * m, 256.0, f64::from(1 << 22)))
+                .collect(),
+            gravity: mass
+                .iter()
+                .map(|&m| quantised(settings.gravity * m, 65_536.0, f64::from(u32::MAX)))
+                .collect(),
+            mass: mass
+                .iter()
+                .map(|&m| quantised(m, 16.0, MASS_CAP).max(1))
+                .collect(),
+            slow: u64::from(q16(1.0 / settings.slow_down, f64::from(u32::MAX))),
+            theta: quantised(settings.theta, 256.0, f64::from(u32::MAX)),
+            separation: q16(settings.cluster_separation, 65_536.0),
+            force: vec![[0; 2]; n],
+            old: vec![[0; 2]; n],
+            convergence: vec![1 << 16; n],
+            speed: ONE,
+            efficiency: ONE,
+            optimal,
+            optimal_root,
+            fixed: Vec::new(),
+            walk_moving: false,
+            share: Vec::new(),
+            q: Vec::new(),
+            rest: vec![[1 << 23; 2]; n],
+            pushes: Vec::new(),
+            evaluations: 0,
+        }
+    }
+
+    /// The same run with the nodes `fixed` marks held where they are (see `ClassicForces::fixing`).
+    #[must_use]
+    pub fn fixing(self, fixed: Vec<bool>) -> Self {
+        Self { fixed, ..self }
+    }
+
+    /// The same run summing the repulsion only for the nodes that move, one tree walk each.
+    #[must_use]
+    pub fn walking_moving(self) -> Self {
+        Self {
+            walk_moving: true,
+            ..self
+        }
+    }
+
+    /// The same run with each node taking `share` of its step (a drag's falloff), quantised to Q16.
+    #[must_use]
+    pub fn sharing(self, share: Vec<f64>) -> Self {
+        Self {
+            share: share.iter().map(|&s| q16(s, 65_536.0)).collect(),
+            ..self
+        }
+    }
+
+    /// Holds the nodes `fixed` marks from the next iteration on.
+    pub fn set_fixed(&mut self, fixed: Vec<bool>) {
+        self.fixed = fixed;
+    }
+
+    /// The run's settings.
+    pub fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    /// The force evaluations of the last iteration: tree node-body pairs, plus one per node and one per edge.
+    pub fn evaluations(&self) -> u64 {
+        self.evaluations
+    }
+
+    fn held(&self, v: usize) -> bool {
+        self.fixed.get(v).copied().unwrap_or(false)
+    }
+
+    fn share_of(&self, v: usize) -> u64 {
+        self.share.get(v).map_or(ONE, |&s| u64::from(s))
+    }
+
+    /// One iteration over every node: `p` quantised to Q8 (exact when it came from the last call), forces, then moves,
+    /// and `p` written back.
+    pub fn iterate(&mut self, p: &mut [[f64; 2]]) -> Moved {
+        let n = p.len();
+        self.q.clear();
+        for at in &mut *p {
+            let q = at.map(quantise);
+            self.q.push(q);
+            // Whole Q8 units from here on, so the edge loops can read them in f64
+            *at = q.map(to_f64);
+        }
+        std::mem::swap(&mut self.old, &mut self.force);
+        let tree = Tree::new(&self.q, &self.mass, self.theta);
+        self.pushes.resize(n, [0; 2]);
+        let pairs = if self.walk_moving {
+            let mut pairs = 0;
+            for v in 0..n {
+                if !self.held(v) {
+                    self.pushes[v] = tree.repulsion_of(self.q[v], v, &mut pairs);
+                }
+            }
+            pairs
+        } else {
+            tree.repulsions(&mut self.pushes)
+        };
+        self.evaluations = pairs + (n + self.edges.len()) as u64;
+        // Per node, the exact sum of its terms, saturated once at the end
+        let mut total = vec![[0_i64; 2]; n];
+        for v in 0..n {
+            if self.held(v) {
+                continue;
+            }
+            // The tree's sum is in Q16 per Q4 of mass; times scaling * mass in Q8 is Q28
+            let push = self.pushes[v]
+                .map(|x| (x.clamp(-(1 << 40), 1 << 40) * i64::from(self.repel[v])) >> 12);
+            let at = self.q[v].map(i64::from);
+            let g = i64::from(self.gravity[v]);
+            let pull = if self.settings.gravity_grows {
+                at.map(|x| (x * g) >> 8)
+            } else {
+                let d = norm(at);
+                if d == 0 {
+                    [0; 2]
+                } else {
+                    // A 64-bit division per node
+                    #[allow(clippy::cast_possible_wrap, reason = "d is below 2^30")]
+                    at.map(|x| ((x * g) >> 8) * 256 / d as i64)
+                }
+            };
+            total[v] = [0, 1].map(|axis| push[axis] - pull[axis]);
+        }
+        // The bits of the largest pull times distance, and of a node's sum of them over 2^8
+        let [pull, degree] = self.pull_bits;
+        let term = reach(&self.q) + 1 + pull;
+        if self.separation == 0 && term <= 50 && term + degree <= 53 + 8 {
+            self.pull_exact(p, &mut total);
+        } else {
+            self.pull_wide(&mut total);
+        }
+        for v in 0..n {
+            self.force[v] = total[v].map(cap);
+        }
+        let mut moved = match self.settings.motion {
+            Motion::Smooth => self.move_smooth(),
+            Motion::Fast => self.move_fast(),
+        };
+        for (to, from) in p.iter_mut().zip(&self.q) {
+            *to = from.map(to_f64);
+        }
+        let sum = if reach(&self.q) < 25 {
+            // Squares below 2^52 and roots below 2^26: exact in f64, as `isqrt` has it
+            let sum: f64 = self
+                .edges
+                .iter()
+                .map(|&[a, b]| {
+                    let (a, b) = (p[a as usize], p[b as usize]);
+                    let along = [a[0] - b[0], a[1] - b[1]];
+                    floor((along[0] * along[0] + along[1] * along[1]).sqrt() * 256.0)
+                })
+                .sum();
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a whole number"
+            )]
+            let sum = sum as u64;
+            sum
+        } else {
+            self.edges
+                .iter()
+                .map(|&[a, b]| {
+                    // Below 2^29 per axis, so the squares fit
+                    let (a, b) = (self.q[a as usize], self.q[b as usize]);
+                    let along = [0, 1].map(|axis| u64::from(a[axis].abs_diff(b[axis])));
+                    u64::from(isqrt(along[0] * along[0] + along[1] * along[1]))
+                })
+                .fold(0_u64, u64::saturating_add)
+        };
+        moved.length_q8 = sum / self.edges.len().max(1) as u64;
+        moved
+    }
+
+    /// Adds the edges' pulls to the moving nodes' `total`, in f64: for linear attraction, and only where every product
+    /// is below 2^50 (so below the cap too) and every sum a whole number of at most 2^53, so the result is [`FixedClassic::pull_wide`]'s to the bit.
+    fn pull_exact(&self, p: &[[f64; 2]], total: &mut [[i64; 2]]) {
+        let mut sums = vec![[0.0_f64; 2]; total.len()];
+        for (&[a, b], pull) in self.edges.iter().zip(&self.pull_f64) {
+            let (a, b) = (a as usize, b as usize);
+            // `p` is the positions over 2^8, which is the wide loop's shift
+            let along = [p[a][0] - p[b][0], p[a][1] - p[b][1]];
+            let term = |at: f64| along.map(|x| floor(x * at));
+            let pulled = term(pull[0]);
+            sums[a] = [sums[a][0] - pulled[0], sums[a][1] - pulled[1]];
+            let pulled = term(pull[1]);
+            sums[b] = [sums[b][0] + pulled[0], sums[b][1] + pulled[1]];
+        }
+        for (v, sum) in sums.iter().enumerate() {
+            if !self.held(v) {
+                #[allow(clippy::cast_possible_truncation, reason = "whole numbers below 2^53")]
+                let sum = sum.map(|x| x as i64);
+                total[v] = [total[v][0] + sum[0], total[v][1] + sum[1]];
+            }
+        }
+    }
+
+    /// Adds the edges' pulls to the moving nodes' `total`, whatever the weights, positions and attraction.
+    fn pull_wide(&self, total: &mut [[i64; 2]]) {
+        let end = 1 << (62 - self.pull_bits[1]).min(PULL_CAP_BITS);
+        for (&[a, b], pull) in self.edges.iter().zip(&self.pull) {
+            let (a, b) = (a as usize, b as usize);
+            let (at_a, at_b) = (self.q[a], self.q[b]);
+            let along = [at_a[0] - at_b[0], at_a[1] - at_b[1]].map(i64::from);
+            // Force over distance: 1 for linear attraction, a blend towards ln(1 + d) / d for LinLog, in Q16
+            let pull = if self.separation == 0 {
+                pull.map(i64::from)
+            } else {
+                let length = norm(along).max(1);
+                let ln = u64::from(ln_1p_q16(length << 8));
+                let ratio = (ln << 8) / length;
+                let blend = ((ONE - u64::from(self.separation)) * ONE
+                    + u64::from(self.separation) * ratio)
+                    >> 16;
+                #[allow(clippy::cast_possible_wrap, reason = "pulls are below 2^30")]
+                pull.map(|x| ((u64::from(x) * blend) >> 16) as i64)
+            };
+            let term = |at: i64| along.map(|x| ((x * at) >> 8).clamp(-end, end));
+            if !self.held(a) {
+                let pulled = term(pull[0]);
+                total[a] = [total[a][0] - pulled[0], total[a][1] - pulled[1]];
+            }
+            if !self.held(b) {
+                let pulled = term(pull[1]);
+                total[b] = [total[b][0] + pulled[0], total[b][1] + pulled[1]];
+            }
+        }
+    }
+
+    /// Node `v`'s swinging and twice its traction in Q16: its mass times the change of its force, and the sum of its
+    /// last two forces.
+    fn swing(&self, v: usize) -> (u128, u64) {
+        let (force, old) = (self.force[v], self.old[v]);
+        let change = norm([old[0] - force[0], old[1] - force[1]]);
+        let swinging = mul_wide(change, u64::from(self.mass[v]), 4);
+        (swinging, norm([old[0] + force[0], old[1] + force[1]]))
+    }
+
+    /// Moves node `v` by `step` (Q16) along its force, of length `f`; returns the distance moved (Q16) and its squared force (Q32),
+    /// both saturated.
+    fn step(&mut self, v: usize, f: u64, step: u64) -> (u64, u64) {
+        let force = self.force[v];
+        let step = step.min(1 << 40);
+        // In 64 bits where every product fits them, which is all but extreme weights
+        let small = f < 1 << 36 && step < 1 << 26;
+        for axis in 0..2 {
+            let rest = self.rest[v][axis];
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "the rest masked to 24 bits, the move clamped or below 2^38"
+            )]
+            let (by, rest) = if small {
+                let by = force[axis] * step as i64 + i64::from(rest);
+                (by >> 24, (by & 0xFF_FFFF) as i32)
+            } else {
+                let by = i128::from(force[axis]) * i128::from(step) + i128::from(rest);
+                let far = 1_i128 << 40;
+                ((by >> 24).clamp(-far, far) as i64, (by & 0xFF_FFFF) as i32)
+            };
+            self.rest[v][axis] = rest;
+            let end = i64::from(kosmeo_fixed::POS_MAX);
+            #[allow(clippy::cast_possible_truncation, reason = "clamped first")]
+            let x = (i64::from(self.q[v][axis]) + by).clamp(-end, end) as i32;
+            self.q[v][axis] = x;
+        }
+        // From 2^32 up the square is past 64 bits
+        let f2 = if f < 1 << 32 { f * f } else { u64::MAX };
+        (mul_shift(f, step, 16), f2)
+    }
+
+    /// `classic`'s smooth moves: per node, speed = convergence ln(1 + traction) / (1 + sqrt(swinging)).
+    fn move_smooth(&mut self) -> Moved {
+        let mut out = Moved::default();
+        for v in 0..self.q.len() {
+            let (swinging, twice) = self.swing(v);
+            // 1 + sqrt(swinging) in Q8
+            let damp = 256 + u64::from(isqrt(narrow(swinging)));
+            let speed = ((u64::from(self.convergence[v]) * u64::from(ln_1p_q16(twice >> 1))) >> 16)
+                * 256
+                / damp;
+            let f = norm(self.force[v]);
+            // sqrt(speed f^2 / damp) = |f| sqrt(speed / damp)
+            let ratio = speed * 256 / damp;
+            #[allow(clippy::cast_possible_truncation, reason = "at most 2^16")]
+            let convergence = (f.saturating_mul(u64::from(isqrt(ratio))) >> 8).min(ONE) as u32;
+            self.convergence[v] = convergence;
+            let step = (((speed * self.slow) >> 16) * self.share_of(v)) >> 16;
+            let (moved, f2) = self.step(v, f, step);
+            out.moved_q16 = out.moved_q16.saturating_add(moved);
+            out.energy_q16 = out.energy_q16.saturating_add(f2 >> 16);
+        }
+        out
+    }
+
+    /// `classic`'s fast moves: one global speed from the total swinging against the total traction (jitter tolerance
+    /// 1), per node speed / (1 + sqrt(speed swinging)). The global state is updated in 128 bits, once per iteration.
+    fn move_fast(&mut self) -> Moved {
+        let n = self.q.len() as u128;
+        // Twice the traction, halved once at the end: halved per node, the floors take it below the swinging it equals
+        // on a first iteration, and the efficiency below would drop by half
+        let (mut swinging, mut twice) = (0_u128, 0_u128);
+        let mut swings = Vec::with_capacity(self.q.len());
+        for v in 0..self.q.len() {
+            let (swing, pulls) = self.swing(v);
+            swings.push(narrow(swing));
+            swinging += swing;
+            twice += mul_wide(pulls, u64::from(self.mass[v]), 4);
+        }
+        let traction = twice >> 1;
+        let one = u128::from(ONE);
+        // jitter = max(sqrt(optimal), min(optimal traction / n^2, 10)), in Q16
+        let mut jitter = u128::from(self.optimal_root).max(
+            ((u128::from(self.optimal).saturating_mul(traction) / (n * n).max(1)) >> 16)
+                .min(10 * one),
+        );
+        let min_efficiency = u128::from(q16(0.05, 65_536.0));
+        let mut efficiency = u128::from(self.efficiency);
+        if swinging > twice {
+            if efficiency > min_efficiency {
+                efficiency /= 2;
+            }
+            jitter = jitter.max(one);
+        }
+        let speed = u128::from(self.speed);
+        // Saturating: extreme weights take the products past 128 bits, where a wrapped one would be a random speed
+        let target = (jitter * efficiency / one)
+            .saturating_mul(traction)
+            .checked_div(swinging);
+        if swinging.saturating_mul(one) > jitter.saturating_mul(traction) {
+            if efficiency > min_efficiency {
+                efficiency = (efficiency * 45_875) >> 16;
+            }
+        } else if speed < 1000 * one {
+            efficiency = (efficiency * 85_197) >> 16;
+        }
+        let speed = match target {
+            Some(target) if target < speed => target,
+            Some(target) => speed + (target - speed).min(speed / 2),
+            None => speed + speed / 2,
+        };
+        let cap = u128::from(u64::MAX >> 8);
+        #[allow(clippy::cast_possible_truncation, reason = "clamped first")]
+        {
+            self.efficiency = efficiency.min(cap) as u64;
+            self.speed = speed.min(cap) as u64;
+        }
+        let mut out = Moved::default();
+        for (v, swing) in swings.into_iter().enumerate() {
+            // speed / (1 + sqrt(speed swinging)), with sqrt of a Q16 value in Q8 scaled up to Q16
+            let damp = ONE + (u64::from(isqrt(mul_shift(self.speed, swing, 16))) << 8);
+            let step = if self.speed < 1 << 48 {
+                (self.speed << 16) / damp
+            } else {
+                u64::try_from((u128::from(self.speed) << 16) / u128::from(damp)).unwrap_or(u64::MAX)
+            };
+            let step = (step.min(1 << 40) * self.share_of(v)) >> 16;
+            let (moved, f2) = self.step(v, norm(self.force[v]), step);
+            out.moved_q16 = out.moved_q16.saturating_add(moved);
+            out.energy_q16 = out.energy_q16.saturating_add(f2 >> 16);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kosmeo_core::GraphInput;
+
+    use super::*;
+
+    fn settle(
+        graph: &Graph,
+        settings: Settings,
+        weight: Option<&[f64]>,
+        iterations: usize,
+    ) -> Vec<[f64; 2]> {
+        let mut run = FixedClassic::new(graph, weight, settings);
+        let mut p = crate::spiral(graph.node_count());
+        for _ in 0..iterations {
+            run.iterate(&mut p);
+        }
+        p
+    }
+
+    #[test]
+    fn a_dense_graph_s_forces_stay_below_the_cap() {
+        // 25,000 edges on 1,000 nodes: masses near 51, so the summed repulsion runs far past 2^30 in Q16, where the
+        // first cap clamped 9 nodes in 10 and froze the layout
+        let input = GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 25_000));
+        let graph = Graph::new(&input);
+        let mut run = FixedClassic::new(&graph, None, Settings::inferred(1_000));
+        let mut p = crate::spiral(1_000);
+        for i in 0..60 {
+            run.iterate(&mut p);
+            let capped = run
+                .force
+                .iter()
+                .filter(|f| f.iter().any(|x| x.abs() == FORCE_CAP))
+                .count();
+            assert_eq!(capped, 0, "iteration {i}");
+        }
+    }
+
+    /// One node with force `f` (Q16) per axis, stepped once by 1: where it ends (from the origin) and the move reported.
+    fn step_once(f: i64) -> ([i32; 2], u64) {
+        let graph = Graph::new(&GraphInput::new(1, Vec::new()));
+        let mut run = FixedClassic::new(&graph, None, Settings::inferred(1));
+        run.q = vec![[0; 2]];
+        run.force = vec![[f, f]];
+        let (moved, _) = run.step(0, norm([f, f]), ONE);
+        (run.q[0], moved)
+    }
+
+    #[test]
+    fn a_step_rounds_to_the_nearest_position() {
+        // 2.75, 0.75 and 0.25 of a Q8 unit, either way: a floor would pull every node towards minus infinity
+        for (f, q) in [(704, 3), (192, 1), (64, 0)] {
+            assert_eq!(step_once(f).0, [q, q], "{f}");
+            assert_eq!(step_once(-f).0, [-q, -q], "-{f}");
+        }
+    }
+
+    #[test]
+    fn steps_below_a_position_unit_add_up() {
+        let graph = Graph::new(&GraphInput::new(1, Vec::new()));
+        let mut run = FixedClassic::new(&graph, None, Settings::inferred(1));
+        run.q = vec![[0; 2]];
+        // A quarter of a Q8 unit, one way on x and the other on y: rounded on its own, each step is nothing
+        run.force = vec![[64, -64]];
+        for _ in 0..40 {
+            run.step(0, norm([64, -64]), ONE);
+        }
+        assert_eq!(run.q[0], [10, -10]);
+    }
+
+    #[test]
+    fn a_move_below_a_q8_unit_still_counts() {
+        // 0.5 of a Q8 unit per axis is a move of 181 in Q16; floored to Q8 it was 0, and a level of such moves settled
+        // too soon
+        assert_eq!(step_once(128).1, 181);
+    }
+
+    #[test]
+    fn exact_f64_pulls_are_the_wide_ones_to_the_bit() {
+        let mut rng = kosmeo_core::rng::Rng::new(9);
+        let graph = Graph::new(&GraphInput::new(
+            1_000,
+            kosmeo_test_graphs::clustered(1_000, 4_000).edges,
+        ));
+        let weight: Vec<f64> = graph.edges().iter().map(|_| 4.0 * rng.next_f64()).collect();
+        for weight in [None, Some(weight.as_slice())] {
+            let mut run = FixedClassic::new(&graph, weight, Settings::inferred(1_000));
+            run.q = (0..1_000)
+                .map(|_| [0; 2].map(|_: i32| quantise(8_000.0 * (rng.next_f64() - 0.5))))
+                .collect();
+            let (mut exact, mut wide) = (vec![[0; 2]; 1_000], vec![[0; 2]; 1_000]);
+            let p: Vec<[f64; 2]> = run.q.iter().map(|q| q.map(to_f64)).collect();
+            run.pull_exact(&p, &mut exact);
+            run.pull_wide(&mut wide);
+            assert_eq!(exact, wide);
+        }
+    }
+
+    #[test]
+    fn an_edge_settles_where_attraction_meets_repulsion() {
+        let graph = Graph::new(&GraphInput::new(2, vec![[0, 1]]));
+        let settings = Settings {
+            gravity: 0.0,
+            ..Settings::inferred(2)
+        };
+        for motion in [Motion::Smooth, Motion::Fast] {
+            let mut run = FixedClassic::new(&graph, None, Settings { motion, ..settings });
+            let mut p = vec![[0.0, 0.0], [1.0, 0.5]];
+            for _ in 0..2000 {
+                run.iterate(&mut p);
+            }
+            let d = math::hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]);
+            assert!((d - 40_f64.sqrt()).abs() < 0.1, "{motion:?}: {d}");
+        }
+    }
+
+    #[test]
+    fn every_planned_option_changes_the_layout_and_stays_finite() {
+        let edges = vec![
+            [0, 1],
+            [0, 2],
+            [0, 3],
+            [0, 4],
+            [4, 5],
+            [5, 6],
+            [6, 4],
+            [2, 7],
+        ];
+        let graph = Graph::new(&GraphInput::new(8, edges));
+        let base = Settings::inferred(8);
+        let plain = settle(&graph, base, None, 300);
+        let variants = [
+            settle(
+                &graph,
+                Settings {
+                    hubs: Hubs::Centre,
+                    ..base
+                },
+                None,
+                300,
+            ),
+            settle(
+                &graph,
+                Settings {
+                    hubs: Hubs::Outside,
+                    ..base
+                },
+                None,
+                300,
+            ),
+            settle(
+                &graph,
+                Settings {
+                    cluster_separation: 1.0,
+                    ..base
+                },
+                None,
+                300,
+            ),
+            settle(
+                &graph,
+                Settings {
+                    motion: Motion::Fast,
+                    ..base
+                },
+                None,
+                300,
+            ),
+            settle(
+                &graph,
+                Settings {
+                    gravity_grows: false,
+                    ..base
+                },
+                None,
+                300,
+            ),
+            settle(&graph, base, Some(&[2.0; 8]), 300),
+        ];
+        for (i, p) in variants.iter().enumerate() {
+            assert!(p.iter().flatten().all(|x| x.is_finite()), "variant {i}");
+            assert_ne!(*p, plain, "variant {i}");
+        }
+    }
+
+    #[test]
+    fn the_same_input_gives_the_same_bytes() {
+        let graph = Graph::new(&GraphInput::new(
+            1_000,
+            kosmeo_test_graphs::clustered(1_000, 4_000).edges,
+        ));
+        let settings = Settings::inferred(1_000);
+        let (a, b) = (
+            settle(&graph, settings, None, 300),
+            settle(&graph, settings, None, 300),
+        );
+        assert!(a.iter().flatten().all(|x| x.is_finite()));
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_huge_hub_stays_finite() {
+        let n = 20_001_u32;
+        let graph = Graph::new(&GraphInput::new(n, (1..n).map(|v| [0, v]).collect()));
+        let settings = Settings::inferred(n as usize);
+        let (a, b) = (
+            settle(&graph, settings, None, 200),
+            settle(&graph, settings, None, 200),
+        );
+        let limit = kosmeo_fixed::to_f64(kosmeo_fixed::POS_MAX);
+        assert!(
+            a.iter()
+                .flatten()
+                .all(|x| x.is_finite() && x.abs() <= limit)
+        );
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn extreme_weights_stay_finite() {
+        let edges = vec![
+            [0, 1],
+            [0, 2],
+            [0, 3],
+            [0, 4],
+            [4, 5],
+            [5, 6],
+            [6, 4],
+            [2, 7],
+        ];
+        let graph = Graph::new(&GraphInput::new(8, edges));
+        for motion in [Motion::Smooth, Motion::Fast] {
+            let settings = Settings {
+                motion,
+                ..Settings::inferred(8)
+            };
+            let p = settle(&graph, settings, Some(&[1e6; 8]), 300);
+            assert!(p.iter().flatten().all(|x| x.is_finite()), "{motion:?}");
+        }
+    }
+
+    #[test]
+    fn any_number_of_capped_pulls_fits_a_node_s_sum() {
+        let graph = Graph::new(&GraphInput::new(2, vec![[0, 1]]));
+        let mut run = FixedClassic::new(&graph, None, Settings::inferred(2));
+        let end = kosmeo_fixed::POS_MAX;
+        run.q = vec![[-end, -end], [end, end]];
+        (run.edges, run.pull) = (vec![[0, 1]; 1 << 22], vec![[1 << 24; 2]; 1 << 22]);
+        run.pull_bits = [25, 23];
+        // One node held, by a mask shorter than the graph
+        run.fixed = vec![true];
+        let mut total = vec![[0; 2]; 2];
+        run.pull_wide(&mut total);
+        assert_eq!(total[0], [0, 0]);
+        assert!(total[1].iter().all(|&x| x < -FORCE_CAP), "{total:?}");
+    }
+
+    #[test]
+    fn a_first_fast_step_does_not_count_as_jitter() {
+        // With no force before it, the swinging is exactly twice the traction, which is not more than twice: half the
+        // odd forces floored, it was, and every level began at half the speed
+        let graph = Graph::new(&GraphInput::new(3, vec![[0, 1]]));
+        let mut run = FixedClassic::new(&graph, None, Settings::inferred(3));
+        run.q = vec![[0; 2]; 3];
+        run.force = vec![[65_537, 0], [0, -65_539], [3, 0]];
+        run.move_fast();
+        // The 0.7 of a swinging above the jitter's share, without the half
+        assert_eq!(run.efficiency, 45_875);
+    }
+
+    #[test]
+    fn the_fast_speed_counts_traction_past_64_bits() {
+        // Forces and masses at their caps: either total saturated at 2^64 a node was as large as the other, where the
+        // swinging is twice the traction
+        let graph = Graph::new(&GraphInput::new(1, Vec::new()));
+        let speed = |force: i64, mass: u32| {
+            let mut run = FixedClassic::new(&graph, None, Settings::inferred(1));
+            (run.q, run.force, run.mass) = (vec![[0; 2]], vec![[force, 0]], vec![mass]);
+            // Above any target, so the new speed is the target
+            run.speed = 1 << 40;
+            run.move_fast();
+            run.speed
+        };
+        let mass = (1 << 24) - 1;
+        // Past the jitter's bound of 10 both ways, so the same target
+        assert_eq!(speed(FORCE_CAP, mass), speed(1 << 36, mass));
+    }
+
+    #[test]
+    fn a_fast_run_at_its_speed_cap_still_steps() {
+        // A still graph speeds up by half each iteration; at the cap a step times a share ran past 64 bits
+        let graph = Graph::new(&GraphInput::new(1, Vec::new()));
+        let mut run = FixedClassic::new(&graph, None, Settings::inferred(1));
+        run.q = vec![[0; 2]];
+        (run.force, run.old) = (vec![[1 << 16, 0]], vec![[1 << 16, 0]]);
+        run.speed = u64::MAX >> 8;
+        run.move_fast();
+        assert_eq!(run.q[0], [kosmeo_fixed::POS_MAX, 0]);
+    }
+
+    #[test]
+    fn fixed_nodes_never_move() {
+        let graph = Graph::new(&GraphInput::new(
+            1_000,
+            kosmeo_test_graphs::clustered(1_000, 4_000).edges,
+        ));
+        let fixed: Vec<bool> = (0..1_000).map(|v| v % 2 == 0).collect();
+        for walk in [false, true] {
+            let mut run =
+                FixedClassic::new(&graph, None, Settings::inferred(1_000)).fixing(fixed.clone());
+            if walk {
+                run = run.walking_moving();
+            }
+            let start: Vec<[f64; 2]> = crate::spiral(1_000)
+                .iter()
+                .map(|q| q.map(|x| kosmeo_fixed::to_f64(kosmeo_fixed::quantise(x))))
+                .collect();
+            let mut p = start.clone();
+            for _ in 0..50 {
+                run.iterate(&mut p);
+            }
+            for v in (0..1_000).filter(|&v| fixed[v]) {
+                assert_eq!(p[v], start[v], "node {v}");
+            }
+            assert!((0..1_000).any(|v| !fixed[v] && p[v] != start[v]));
+        }
+    }
+}

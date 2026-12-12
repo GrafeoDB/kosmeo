@@ -75,6 +75,10 @@ fn trivial_graphs_are_done_at_create_on_every_preset() {
                 let mut run = match kosmeo::create_layout(&typed, &options) {
                     Ok(run) => run,
                     Err(LayoutError::NotImplemented { .. }) => continue,
+                    // The presets that place by structure refuse hide
+                    Err(LayoutError::Unsupported { option: "hide", .. }) if hide != Hide::None => {
+                        continue;
+                    }
                     Err(error) => panic!("{label}: {error}"),
                 };
                 assert_eq!(run.progress().fraction, 1.0, "{label}");
@@ -121,6 +125,10 @@ fn progress_climbs_to_exactly_one_on_every_preset() {
             let mut run = match kosmeo::create_layout(&input, &options) {
                 Ok(run) => run,
                 Err(LayoutError::NotImplemented { .. }) => continue,
+                // The presets that place by structure refuse hide
+                Err(LayoutError::Unsupported { option: "hide", .. }) if hide != Hide::None => {
+                    continue;
+                }
                 Err(error) => panic!("{preset:?}: {error}"),
             };
             let before = run.progress();
@@ -199,10 +207,9 @@ fn accepted() -> Vec<(&'static str, LayoutOptions)> {
             },
         ),
         (
-            "hide auto, relayouts on",
+            "hide auto",
             LayoutOptions {
                 hide: Hide::Auto,
-                hide_relayout: Switch::On,
                 ..base()
             },
         ),

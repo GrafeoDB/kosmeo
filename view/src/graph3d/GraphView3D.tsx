@@ -21,7 +21,7 @@ import { Tooltip } from "../page/Tooltip.js";
 import type { FlyKeys } from "./fly.js";
 import type { DensityLook, Drawing } from "../graph/density.js";
 import type { LayoutStopped } from "../graph/engine-run.js";
-import { threeDName } from "./names.js";
+import { hideFor, threeDName } from "./names.js";
 
 /** What `onReady` hands out once the nodes are placed: for tooling and end-to-end tests. */
 export interface GraphView3DApi {
@@ -173,7 +173,7 @@ function sceneNodes(graph: ReturnType<typeof buildGraph>): SceneNode[] {
 /**
  * kosmeo's layers as the scene draws them: a node behind at its opacity; an edge on its own lower layer, or touching a
  * node behind, at the fainter of its ends (an end in front counting as LOWER_OPACITY), as the 2.5D view does; and the
- * derived relationships, dashed.
+ * derived relationships, solid and light.
  */
 function faintOf(layers: LayerData, ids: string[], edges: [string, string][]): Faint {
   const at = new Map(ids.map((id, i) => [id, i]));
@@ -201,7 +201,7 @@ function Canvas3D({
   note,
   layout: preset,
   layoutCapMs,
-  hide = null,
+  hide: hideAsked = null,
   onHideResult,
   onLayoutFallback,
   edgeAlpha,
@@ -272,7 +272,8 @@ function Canvas3D({
     () => ({ edgeAlpha, edgeTint, nodeScale, edgesOnMove, depthCue }),
     [edgeAlpha, edgeTint, nodeScale, edgesOnMove, depthCue],
   );
-  // A new choice lays out again; the same one from a new object does not
+  // A new choice lays out again; the same one from a new object does not. A preset that refuses hide lays out without it
+  const hide = hideFor(preset ?? "classic", hideAsked);
   const hideKey = hide === null ? null : JSON.stringify(hide);
   const latest = {
     onSelect,

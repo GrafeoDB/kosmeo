@@ -76,14 +76,24 @@ One call takes the graph as flat arrays, a named preset and any options that ove
 ### Install
 
 ```bash
+uv add kosmeo             # Python
 cargo add kosmeo          # Rust
 npm install kosmeo        # browser and Node, WebAssembly
-uv add kosmeo             # Python
 ```
 
 On JSR (`@kosmeo/kosmeo`) the engine comes without its plain-JavaScript fallback; a page whose Content Security Policy refuses WebAssembly uses `npm:kosmeo`.
 
 ### Example
+
+Python:
+
+```python
+import kosmeo
+
+result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
+```
+
+Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up, as in maths; on a canvas or in SVG, where y points down, draw node `i` at `(x, -y)`.
 
 Rust:
 
@@ -122,16 +132,6 @@ assignPositions(graph, ids, result.positions); // x and y on every node
 result.free();
 ```
 
-Python:
-
-```python
-import kosmeo
-
-result = kosmeo.layout(3, [[0, 1], [1, 2]], preset="kosmeo")
-```
-
-Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up, as in maths; on a canvas or in SVG, where y points down, draw node `i` at `(x, -y)`.
-
 ### Features
 
 - **Presets:** 12 standard layouts. Force-directed and energy: `kosmeo`, `classic` (the classic force-directed look), `stress` (drawn distances follow hop distances), `springs` (spring forces from a spectral start) and `multilevel` (spring-electrical forces on a coarsened hierarchy).
@@ -149,14 +149,14 @@ Positions are `x, y` pairs (`x, y, z` in 3D) in layout units, with y pointing up
 <details>
 <summary>Sizes</summary>
 
-`kosmeo` and `stress` stay on the energy engine at every size, up to 20,000 nodes (exact mode below 1,000, edge and pivot pairs from there); from 50 nodes `kosmeo` starts from `classic`'s result and removes crossings from it. `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `kosmeo` and `stress` there too. From a few thousand nodes their energy runs take long (`stress` longest): set a numeric `budget` (2D only), pass `stop` to `runLayout`, or use `detail: "fast"`. Above 500 nodes the default can take a while; `classic` is the fast choice.
+Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`: the energy engine lays out a coarse graph of about 300 nodes and `classic`'s forces refine it to every node (a dense graph draws as `classic`); `detail: "full"` keeps the exact energy engine, which from 50 nodes starts from `classic`'s result and removes crossings from it. `stress` stays on the energy engine at every size, up to 20,000 nodes (exact mode below 1,000, edge and pivot pairs from there). `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `stress` there too; it draws `kosmeo` as `classic` above 300 nodes. From a few thousand nodes the energy runs take long (`stress` longest): set a numeric `budget` (2D only), pass `stop` to `runLayout`, or use `detail: "fast"`.
 
 </details>
 
 <details>
 <summary>Loading</summary>
 
-`kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 318, 203 and 246 KB gzipped, against 410 KB for every engine.
+`kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 365, 217 and 255 KB gzipped, against 465 KB for every engine.
 
 </details>
 

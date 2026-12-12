@@ -107,8 +107,6 @@ pub struct Chosen {
     /// `tree` with subtree rows: why it is banded or not: `"wide"` (wider than 4:1, or three times the frame's aspect:
     /// always banded), `"auto"` (auto's pick) or `"on"` (asked for).
     pub band_reason: Option<&'static str>,
-    /// `hide` in a fresh run: whether the visible part was relaid out rather than kept still (`hide_relayout`).
-    pub hide_relayout: Option<bool>,
     /// `circle`: the start order kept, `"depth-first"`, `"greedy"` or `"input"` (`circle_start`).
     pub circle_start: Option<&'static str>,
     /// `circle`: whether nodes an edge skims were lifted off the ring (`circle_lift`).
@@ -245,7 +243,8 @@ pub struct HiddenType {
     pub node: bool,
     /// The type's index into the caller's type names.
     pub type_index: u32,
-    /// Crossings removed per hidden edge, on the layout with positions fixed.
+    /// What hiding it takes out of the layout: its nodes plus the edges it hides, as a share of the graph's nodes plus
+    /// edges (0 for a type not scored).
     pub score: f32,
     /// Nodes it hides (0 for an edge type).
     pub hidden_nodes: u32,

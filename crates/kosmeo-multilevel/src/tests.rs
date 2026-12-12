@@ -1681,3 +1681,245 @@ fn multilevel_splits_a_large_iteration_across_steps_and_keeps_its_bytes() {
     let parts = engine.result();
     assert_eq!(whole.positions, parts.positions);
 }
+
+/// A 2,000-node grid, its cluster levels down to 200 nodes, and the coarsest placed on a circle.
+fn coarse_case() -> (GraphInput, Vec<crate::coarsen::Level>, Vec<[f64; 2]>) {
+    // A 40 by 50 grid: sparse and structured, so it coarsens to a sparse coarse graph as real graphs do (a random
+    // graph coarsens to a near-complete one)
+    let mut edges = Vec::new();
+    for v in 0..2_000_u32 {
+        if v % 40 != 39 {
+            edges.push([v, v + 1]);
+        }
+        if v + 40 < 2_000 {
+            edges.push([v, v + 40]);
+        }
+    }
+    let input = GraphInput::new(2_000, edges);
+    let graph = Graph::new(&input);
+    let levels = crate::cluster::cluster(&graph, 200, 0.75, &mut kosmeo_core::rng::Rng::new(3));
+    let count = levels.last().expect("it coarsens").graph.node_count();
+    let p = (0..count)
+        .map(|v| {
+            let a = std::f64::consts::TAU * v as f64 / count as f64;
+            [50.0 * math::cos(a), 50.0 * math::sin(a)]
+        })
+        .collect();
+    (input, levels, p)
+}
+
+#[test]
+fn a_coarse_start_refines_down_to_every_node() {
+    let (input, levels, p) = coarse_case();
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+        .expect("a coarse start");
+    while !engine.step(1_000).done {}
+    let result = engine.result();
+    assert_eq!(result.positions.len(), 2 * 2_000);
+    assert!(result.positions.iter().all(|x| x.is_finite()));
+    // Read up to scale: edges at a cold `classic` run's length
+    let classic = run(&input, &LayoutOptions::preset(Preset::Classic)).measures;
+    let mean = result.measures.length_mean;
+    let cold = classic.length_mean;
+    assert!(
+        (mean / cold - 1.0).abs() < 0.1,
+        "mean edge {mean} against {cold}"
+    );
+    // And the release bar's overlaps: within 10 % of a cold `classic` run's
+    let (overlaps, cold) = (result.measures.node_overlaps, classic.node_overlaps);
+    assert!(
+        overlaps as f64 <= 1.1 * cold as f64,
+        "{overlaps} overlaps against {cold}"
+    );
+}
+
+#[test]
+fn a_coarse_start_refuses_what_it_would_ignore() {
+    let (input, levels, p) = coarse_case();
+    let ignored = [
+        (
+            "previous",
+            LayoutOptions {
+                previous: Some(vec![0.0; 2 * 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+        (
+            "pinned",
+            LayoutOptions {
+                pinned: Some(vec![false; 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+        (
+            "start",
+            LayoutOptions {
+                start: kosmeo_core::Start::Given(vec![0.0; 2 * 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+    ];
+    for (option, options) in ignored {
+        assert_eq!(crate::coarse_refusal(&options), Some(option));
+        let refused = crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone());
+        assert!(
+            matches!(refused, Err(LayoutError::Unsupported { option: o, .. }) if o == option),
+            "{option}"
+        );
+    }
+}
+
+#[test]
+fn a_coarse_start_keeps_its_shape() {
+    let (input, levels, _) = coarse_case();
+    let count = levels.last().expect("it coarsens").graph.node_count();
+    // The coarsest nodes split in two halves, placed far apart on x: their members stay on their side
+    let half = count / 2;
+    let p: Vec<[f64; 2]> = (0..count)
+        .map(|v| [if v < half { -100.0 } else { 100.0 }, (v % half) as f64])
+        .collect();
+    let mut up: Vec<u32> = (0..2_000).collect();
+    for level in &levels {
+        for v in &mut up {
+            *v = level.parent[*v as usize];
+        }
+    }
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+        .expect("a coarse start");
+    while !engine.step(1_000).done {}
+    let x = engine.result().positions;
+    let mean = |left: bool| {
+        let xs: Vec<f64> = (0..2_000)
+            .filter(|&v| ((up[v] as usize) < half) == left)
+            .map(|v| f64::from(x[2 * v]))
+            .collect();
+        xs.iter().sum::<f64>() / xs.len() as f64
+    };
+    assert!(mean(true) < mean(false), "{} {}", mean(true), mean(false));
+}
+
+/// The 9,001-node clustered ladder graph's positions after `iterations` of f64 `classic` from its spiral start, on the
+/// Q8 grid, and its masses (1 plus the degree).
+fn fixed_tree_case(n: u32, iterations: usize) -> (Vec<[f64; 2]>, Vec<[i32; 2]>, Vec<u32>) {
+    let graph = Graph::new(&GraphInput::new(
+        n,
+        kosmeo_test_graphs::clustered(n, 4 * n).edges,
+    ));
+    let mut run = crate::forces::classic::ClassicForces::<2>::new(
+        &graph,
+        None,
+        crate::forces::classic::Settings::inferred(n as usize),
+    );
+    let mut p = crate::spiral(n as usize);
+    for _ in 0..iterations {
+        run.iterate(&mut p);
+    }
+    let q: Vec<[i32; 2]> = p.iter().map(|x| x.map(kosmeo_fixed::quantise)).collect();
+    let p = q.iter().map(|x| x.map(kosmeo_fixed::to_f64)).collect();
+    let mass = (0..n as usize)
+        .map(|v| 1 + u32::try_from(graph.neighbours(v).len()).expect("small"))
+        .collect();
+    (p, q, mass)
+}
+
+#[test]
+fn fixed_tree_tracks_f64_barnes_hut() {
+    let (p, q, mass) = fixed_tree_case(2_000, 30);
+    let weight: Vec<f64> = mass.iter().map(|&m| f64::from(m)).collect();
+    let mut want = vec![[0.0; 2]; p.len()];
+    crate::barnes_hut::Tree::new(&p, &weight).repulsions(&p, &weight, 0.9, &mut want);
+    let mut got = vec![[0_i64; 2]; p.len()];
+    kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&mut got);
+    let largest = want
+        .iter()
+        .map(|f| math::hypot(f[0], f[1]))
+        .fold(0.0, f64::max);
+    for v in 0..p.len() {
+        let miss = math::hypot(
+            got[v][0] as f64 / 65_536.0 - want[v][0],
+            got[v][1] as f64 / 65_536.0 - want[v][1],
+        );
+        assert!(miss <= 0.02 * largest, "node {v}: {miss} against {largest}");
+    }
+}
+
+#[test]
+fn fixed_tree_has_about_barnes_hut_s_pairs() {
+    for iterations in [0, 50] {
+        let (p, q, mass) = fixed_tree_case(9_001, iterations);
+        let weight: Vec<f64> = mass.iter().map(|&m| f64::from(m)).collect();
+        let mut out = vec![[0.0; 2]; p.len()];
+        let today =
+            crate::barnes_hut::Tree::new(&p, &weight).repulsions(&p, &weight, 0.9, &mut out);
+        let mut got = vec![[0_i64; 2]; p.len()];
+        let fixed = kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&mut got);
+        println!("fixed tree pairs after {iterations}: {fixed} against {today}");
+        // The same rule on sides that are powers of two, up to twice the f64 tree's
+        assert!(4 * fixed <= 5 * today, "{fixed} against {today}");
+    }
+}
+
+#[cfg(feature = "fixed-classic")]
+mod fixed_classic {
+    use super::*;
+
+    fn clustered(n: u32) -> GraphInput {
+        GraphInput::new(n, kosmeo_test_graphs::clustered(n, 4 * n).edges)
+    }
+
+    #[test]
+    fn integer_classic_is_the_same_twice() {
+        let input = clustered(9_001);
+        let options = LayoutOptions::preset(Preset::Classic);
+        let (a, b) = (run(&input, &options), run(&input, &options));
+        assert!(a.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(a.positions, b.positions);
+    }
+
+    #[test]
+    fn integer_classic_prolongs_in_q8() {
+        crate::run::OFF_GRID.with_borrow_mut(Vec::clear);
+        run(&clustered(2_000), &LayoutOptions::preset(Preset::Classic));
+        let off = crate::run::OFF_GRID.take();
+        assert!(!off.is_empty(), "no level change recorded");
+        assert!(off.iter().all(|&count| count == 0), "{off:?}");
+    }
+
+    #[test]
+    fn pinned_nodes_keep_positions_off_the_q8_grid() {
+        let input = clustered(300);
+        let mut previous = run(&input, &LayoutOptions::preset(Preset::Classic)).positions;
+        // A 1,000th of a unit is no whole 256th
+        for x in &mut previous {
+            *x += 0.001;
+        }
+        let options = LayoutOptions {
+            previous: Some(previous.clone()),
+            pinned: Some((0..300).map(|v| v < 200).collect()),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let mut engine = create(&input, &options).expect("classic warm starts");
+        let mut done = false;
+        while !done {
+            done = engine.step(1).done;
+            assert_eq!(engine.positions()[..400], previous[..400]);
+        }
+        assert_eq!(engine.result().positions[..400], previous[..400]);
+    }
+
+    #[test]
+    fn given_positions_beyond_the_clamp_stay_finite() {
+        let input = clustered(300);
+        let options = LayoutOptions {
+            start: Start::Given(
+                (0..600)
+                    .map(|i| if i % 2 == 0 { 5.0e6 } else { -5.0e6 + i as f32 })
+                    .collect(),
+            ),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let (a, b) = (run(&input, &options), run(&input, &options));
+        assert!(a.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(a.positions, b.positions);
+    }
+}

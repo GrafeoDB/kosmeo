@@ -123,7 +123,8 @@ impl Scene {
 
     /// Where edge `e` runs, from its first end to its second.
     pub fn edge_ends(&self, e: usize) -> [Point; 2] {
-        self.prepared.edges[e].map(|end| self.p[end as usize])
+        let [a, b] = self.prepared.edges[e];
+        [self.p[a as usize], self.p[b as usize]]
     }
 
     /// Whether a move's crossings count: a crossing term is on, or the crossings are held.

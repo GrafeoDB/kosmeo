@@ -15,7 +15,7 @@
 
 use kosmeo_core::Graph;
 use kosmeo_core::math;
-use kosmeo_fixed::{Tree, isqrt, ln_1p_q16, quantise, to_f64};
+use kosmeo_fixed::{Tree, floor, isqrt, ln_1p_q16, quantise, to_f64};
 
 use super::classic::{Hubs, Motion, Settings};
 
@@ -47,6 +47,9 @@ pub struct FixedClassic {
     edges: Vec<[u32; 2]>,
     /// Per edge, its pull at its first and second end in Q16: the weight to its power, times each end's hub factor.
     pull: Vec<[u32; 2]>,
+    /// Per edge, `pull` over 2^8 as f64; the bits of the largest pull and of the largest degree (see `pull_exact`).
+    pull_f64: Vec<[f64; 2]>,
+    pull_bits: [u32; 2],
     /// Per node, 1 plus its weighted degree, in Q4.
     mass: Vec<u32>,
     /// Per node, `scaling * mass` in Q8.
@@ -107,6 +110,14 @@ fn mul_shift(a: u64, b: u64, shift: u32) -> u64 {
     }
 }
 
+/// The bits of the largest coordinate's magnitude.
+fn reach(q: &[[i32; 2]]) -> u32 {
+    q.iter()
+        .flatten()
+        .fold(0, |most, x| most | x.unsigned_abs())
+        .bit_width()
+}
+
 /// The length of `v`, floored: exact while both parts are below 2^31, else both shifted right until they are and the
 /// root shifted back.
 fn norm(v: [i64; 2]) -> u64 {
@@ -139,7 +150,7 @@ impl FixedClassic {
             Hubs::Neutral => 1.0,
             Hubs::Outside => mean_mass / m,
         };
-        let pull = edges
+        let pull: Vec<[u32; 2]> = edges
             .iter()
             .enumerate()
             .map(|(e, &[a, b])| {
@@ -163,9 +174,23 @@ impl FixedClassic {
             fast as u64,
             ((0.05 * (n as f64).sqrt()).sqrt() * 65_536.0).round() as u64,
         );
+        let mut degree = vec![0_u32; n];
+        for &end in edges.iter().flatten() {
+            degree[end as usize] += 1;
+        }
+        let most = |x: Option<u32>| x.unwrap_or(0).bit_width();
+        let pull_bits = [
+            most(pull.iter().flatten().copied().max()),
+            most(degree.into_iter().max()),
+        ];
         Self {
             settings,
             edges,
+            pull_f64: pull
+                .iter()
+                .map(|ends| ends.map(|x| f64::from(x) / 256.0))
+                .collect(),
+            pull_bits,
             pull,
             repel: mass
                 .iter()
@@ -292,6 +317,81 @@ impl FixedClassic {
             };
             total[v] = [0, 1].map(|axis| push[axis] - pull[axis]);
         }
+        // The bits of the largest pull times distance, and of a node's sum of them over 2^8
+        let [pull, degree] = self.pull_bits;
+        let term = reach(&self.q) + 1 + pull;
+        if self.separation == 0 && term <= 50 && term + degree <= 53 + 8 {
+            self.pull_exact(&mut total);
+        } else {
+            self.pull_wide(&mut total);
+        }
+        for v in 0..n {
+            self.force[v] = total[v].map(cap);
+        }
+        let mut moved = match self.settings.motion {
+            Motion::Smooth => self.move_smooth(),
+            Motion::Fast => self.move_fast(),
+        };
+        for (to, from) in p.iter_mut().zip(&self.q) {
+            *to = from.map(to_f64);
+        }
+        let ends = self
+            .edges
+            .iter()
+            .map(|&[a, b]| (self.q[a as usize], self.q[b as usize]));
+        let sum = if reach(&self.q) < 25 {
+            // Squares below 2^52 and roots below 2^26: exact in f64, as `isqrt` has it
+            let sum: f64 = ends
+                .map(|(a, b)| {
+                    let (a, b) = (a.map(f64::from), b.map(f64::from));
+                    let along = [a[0] - b[0], a[1] - b[1]];
+                    floor((along[0] * along[0] + along[1] * along[1]).sqrt())
+                })
+                .sum();
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a whole number"
+            )]
+            let sum = sum as u64;
+            sum
+        } else {
+            ends.map(|(a, b)| {
+                // Below 2^29 per axis, so the squares fit
+                let along = [0, 1].map(|axis| u64::from(a[axis].abs_diff(b[axis])));
+                u64::from(isqrt(along[0] * along[0] + along[1] * along[1]))
+            })
+            .fold(0_u64, u64::saturating_add)
+        };
+        moved.length_q8 = sum / self.edges.len().max(1) as u64;
+        moved
+    }
+
+    /// Adds the edges' pulls to the moving nodes' `total`, in f64: for linear attraction, and only where every product
+    /// is below 2^50 (so below the cap too) and every sum a whole number of at most 2^53, so the result is [`FixedClassic::pull_wide`]'s to the bit.
+    fn pull_exact(&self, total: &mut [[i64; 2]]) {
+        let mut sums = vec![[0.0_f64; 2]; total.len()];
+        for (&[a, b], pull) in self.edges.iter().zip(&self.pull_f64) {
+            let (a, b) = (a as usize, b as usize);
+            let (at_a, at_b) = (self.q[a].map(f64::from), self.q[b].map(f64::from));
+            let along = [at_a[0] - at_b[0], at_a[1] - at_b[1]];
+            let term = |at: f64| along.map(|x| floor(x * at));
+            let pulled = term(pull[0]);
+            sums[a] = [sums[a][0] - pulled[0], sums[a][1] - pulled[1]];
+            let pulled = term(pull[1]);
+            sums[b] = [sums[b][0] + pulled[0], sums[b][1] + pulled[1]];
+        }
+        for (v, sum) in sums.iter().enumerate() {
+            if !self.held(v) {
+                #[allow(clippy::cast_possible_truncation, reason = "whole numbers below 2^53")]
+                let sum = sum.map(|x| x as i64);
+                total[v] = [total[v][0] + sum[0], total[v][1] + sum[1]];
+            }
+        }
+    }
+
+    /// Adds the edges' pulls to the moving nodes' `total`, whatever the weights, positions and attraction.
+    fn pull_wide(&self, total: &mut [[i64; 2]]) {
         let all_move = self.fixed.is_empty();
         for (&[a, b], pull) in self.edges.iter().zip(&self.pull) {
             let (a, b) = (a as usize, b as usize);
@@ -320,28 +420,6 @@ impl FixedClassic {
                 total[b] = [total[b][0] + pulled[0], total[b][1] + pulled[1]];
             }
         }
-        for v in 0..n {
-            self.force[v] = total[v].map(cap);
-        }
-        let mut moved = match self.settings.motion {
-            Motion::Smooth => self.move_smooth(),
-            Motion::Fast => self.move_fast(),
-        };
-        for (to, from) in p.iter_mut().zip(&self.q) {
-            *to = from.map(to_f64);
-        }
-        let sum = self
-            .edges
-            .iter()
-            .map(|&[a, b]| {
-                let (a, b) = (self.q[a as usize], self.q[b as usize]);
-                // Below 2^29 per axis, so the squares fit
-                let along = [0, 1].map(|axis| u64::from(a[axis].abs_diff(b[axis])));
-                u64::from(isqrt(along[0] * along[0] + along[1] * along[1]))
-            })
-            .fold(0_u64, u64::saturating_add);
-        moved.length_q8 = sum / self.edges.len().max(1) as u64;
-        moved
     }
 
     /// Node `v`'s swinging and traction in Q16: its mass times the change of its force, and the mean of its last two
@@ -553,6 +631,26 @@ mod tests {
         // 0.5 of a Q8 unit per axis is a move of 181 in Q16; floored to Q8 it was 0, and a level of such moves settled
         // too soon
         assert_eq!(step_once(128).1, 181);
+    }
+
+    #[test]
+    fn exact_f64_pulls_are_the_wide_ones_to_the_bit() {
+        let mut rng = kosmeo_core::rng::Rng::new(9);
+        let graph = Graph::new(&GraphInput::new(
+            1_000,
+            kosmeo_test_graphs::clustered(1_000, 4_000).edges,
+        ));
+        let weight: Vec<f64> = graph.edges().iter().map(|_| 4.0 * rng.next_f64()).collect();
+        for weight in [None, Some(weight.as_slice())] {
+            let mut run = FixedClassic::new(&graph, weight, Settings::inferred(1_000));
+            run.q = (0..1_000)
+                .map(|_| [0; 2].map(|_: i32| quantise(8_000.0 * (rng.next_f64() - 0.5))))
+                .collect();
+            let (mut exact, mut wide) = (vec![[0; 2]; 1_000], vec![[0; 2]; 1_000]);
+            run.pull_exact(&mut exact);
+            run.pull_wide(&mut wide);
+            assert_eq!(exact, wide);
+        }
     }
 
     #[test]

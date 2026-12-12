@@ -9,7 +9,7 @@
 //! Limits: node masses below 2^24 and at most 2^20 nodes, so a cell's moment fits a `u64` and a node's force sum an
 //! `i64`.
 
-use crate::scalar::{div_floor, norm_shift};
+use crate::scalar::{div_floor, floor, norm_shift};
 
 /// Cells with at most this many nodes are leaves.
 const LEAF: usize = 8;
@@ -103,6 +103,107 @@ pub fn pair_term(along: [i32; 2], mass: u64) -> [i64; 2] {
         };
         t.clamp(-TERM_CAP, TERM_CAP)
     })
+}
+
+/// Bodies summed at a time, so the compiler turns each step of [`Bodies::repulsion`] into SIMD.
+const LANES: usize = 8;
+
+/// A leaf's bodies for [`Bodies::repulsion`]: positions and masses as f64, which holds each exactly.
+#[derive(Debug, Default)]
+struct Bodies {
+    x: Vec<f64>,
+    y: Vec<f64>,
+    mass: Vec<f64>,
+}
+
+impl Bodies {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "24 significant bits are exact in f64"
+    )]
+    fn push(&mut self, at: [i32; 2], mass: u64) {
+        self.x.push(f64::from(at[0]));
+        self.y.push(f64::from(at[1]));
+        // The 24 leading bits, as `pair_term` keeps
+        let me = mass.bit_width().saturating_sub(24);
+        self.mass.push(((mass >> me) << me) as f64);
+    }
+
+    /// Room for `n` bodies and their padding, all without mass.
+    fn room(n: usize) -> Self {
+        let n = (n + LANES).next_multiple_of(LANES);
+        Self {
+            x: vec![0.0; n],
+            y: vec![0.0; n],
+            mass: vec![0.0; n],
+        }
+    }
+
+    /// Writes `range` of `from`'s bodies at `at`, one by one: the ranges are short, and WASM makes a call of every
+    /// slice copy.
+    fn put(&mut self, at: usize, from: &Self, range: std::ops::Range<usize>) {
+        for (to, i) in range.enumerate() {
+            self.x[at + to] = from.x[i];
+            self.y[at + to] = from.y[i];
+            self.mass[at + to] = from.mass[i];
+        }
+    }
+
+    /// Fills the batch that holds the body before `n` with bodies of no mass; the length of the whole batches.
+    fn pad(&mut self, n: usize) -> usize {
+        let end = n.next_multiple_of(LANES);
+        self.mass[n..end].fill(0.0);
+        end
+    }
+
+    /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Every step is `pair_term`'s on whole numbers below
+    /// 2^53 or a product with a power of two, so f64 gives the same integers, several bodies at a time.
+    fn repulsion(&self, n: usize, at: [i32; 2]) -> [i64; 2] {
+        const CAP: f64 = TERM_CAP as f64;
+        let at = at.map(f64::from);
+        // Per axis and lane; a lane's sum of up to 2^13 terms is exact in f64, so the whole numbers move to `force` in
+        // time
+        let (mut force, mut sums) = ([0_i64; 2], [[0.0_f64; LANES]; 2]);
+        let flush = |sums: &mut [[f64; LANES]; 2], force: &mut [i64; 2]| {
+            for axis in 0..2 {
+                #[allow(clippy::cast_possible_truncation, reason = "whole numbers")]
+                let whole = sums[axis].iter().map(|&s| s as i64).sum::<i64>();
+                force[axis] += whole;
+                sums[axis] = [0.0; LANES];
+            }
+        };
+        let batches = self.x[..n]
+            .as_chunks::<LANES>()
+            .0
+            .iter()
+            .zip(self.y[..n].as_chunks::<LANES>().0)
+            .zip(self.mass[..n].as_chunks::<LANES>().0);
+        for (batch, ((x, y), mass)) in batches.enumerate() {
+            if batch % 4096 == 4095 {
+                flush(&mut sums, &mut force);
+            }
+            for i in 0..LANES {
+                let along = [at[0] - x[i], at[1] - y[i]];
+                let size = along.map(f64::abs);
+                let m = if size[0] > size[1] { size[0] } else { size[1] };
+                let m = if m > 128.0 { m } else { 128.0 };
+                // 2^-s of the mantissa's shift: 128 over the power of two at or below m, by their exponents
+                let scale = f64::from_bits(((2 * 1023 + 7) << 52) - (m.to_bits() & (0x7FF << 52)));
+                let v = size.map(|c| floor(c * scale));
+                let r2 = v[0] * v[0] + v[1] * v[1];
+                let r2 = if r2 > 1.0 { r2 } else { 1.0 };
+                let weight = floor(16_777_216.0 / r2) * mass[i] * scale;
+                for axis in 0..2 {
+                    let t = v[axis].copysign(along[axis]) * weight;
+                    let t = if t > CAP { CAP } else { t };
+                    let t = if t < -CAP { -CAP } else { t };
+                    sums[axis][i] += floor(t);
+                }
+            }
+        }
+        flush(&mut sums, &mut force);
+        force
+    }
 }
 
 impl Tree {
@@ -225,7 +326,15 @@ impl Tree {
     /// side over its distance to the leaf's bounding box is below theta , and a
     /// cell holding the leaf never does. Returns the node-body pairs on the leaves' lists (the force budget's units).
     pub fn repulsions(&self, p: &[[i32; 2]], mass: &[u32], out: &mut [[i64; 2]]) -> u64 {
-        let (mut far, mut near) = (Vec::new(), Vec::new());
+        // Every cell and every node (in tree order) as a body once, copied to each leaf's list
+        let (mut cells, mut nodes) = (Bodies::default(), Bodies::default());
+        for cell in &self.cells {
+            cells.push(cell.centre, cell.mass);
+        }
+        for &v in &self.order {
+            nodes.push(p[v as usize], u64::from(mass[v as usize]));
+        }
+        let mut bodies = Bodies::room(self.cells.len() + self.order.len());
         let mut pairs = 0_u64;
         for (at, leaf) in self
             .cells
@@ -241,54 +350,35 @@ impl Tree {
                     high[axis] = high[axis].max(p[v as usize][axis]);
                 }
             }
-            far.clear();
-            near.clear();
+            let mut count = 0;
             let mut i = 0;
             while i < self.cells.len() {
                 let cell = &self.cells[i];
-                let d2: u64 = (0..2)
-                    .map(|axis| {
-                        let c = cell.centre[axis];
-                        let o = if c < low[axis] {
-                            low[axis].abs_diff(c)
-                        } else if c > high[axis] {
-                            c.abs_diff(high[axis])
-                        } else {
-                            0
-                        };
-                        u64::from(o) * u64::from(o)
-                    })
-                    .sum();
+                // How far the centre lies outside the box, per axis: below 2^29, so the squares fit
+                let [x, y] = [0, 1].map(|axis| {
+                    let c = cell.centre[axis];
+                    i64::from((low[axis] - c).max(c - high[axis]).max(0))
+                });
+                #[allow(clippy::cast_sign_loss, reason = "a sum of squares")]
+                let d2 = (x * x + y * y) as u64;
                 let holds = i <= at && at < cell.skip as usize;
                 if !holds && d2 > self.far_from[i] {
-                    far.push((cell.centre, cell.mass));
+                    bodies.put(count, &cells, i..i + 1);
+                    count += 1;
                     i = cell.skip as usize;
                 } else if cell.nodes[0] < cell.nodes[1] {
-                    near.extend_from_slice(
-                        &self.order[cell.nodes[0] as usize..cell.nodes[1] as usize],
-                    );
+                    let range = cell.nodes[0] as usize..cell.nodes[1] as usize;
+                    bodies.put(count, &nodes, range.clone());
+                    count += range.len();
                     i = cell.skip as usize;
                 } else {
                     i += 1;
                 }
             }
-            pairs += (own.len() * (far.len() + near.len())) as u64;
+            pairs += (own.len() * count) as u64;
+            let whole = bodies.pad(count);
             for &v in own {
-                let v = v as usize;
-                let at = p[v];
-                let mut force = [0_i64; 2];
-                let mut add = |t: [i64; 2]| force = [force[0] + t[0], force[1] + t[1]];
-                for &(from, weight) in &far {
-                    add(pair_term([at[0] - from[0], at[1] - from[1]], weight));
-                }
-                for &u in &near {
-                    let u = u as usize;
-                    add(pair_term(
-                        [at[0] - p[u][0], at[1] - p[u][1]],
-                        u64::from(mass[u]),
-                    ));
-                }
-                out[v] = force;
+                out[v as usize] = bodies.repulsion(whole, p[v as usize]);
             }
         }
         pairs
@@ -381,6 +471,40 @@ mod tests {
             .map(|_| 1 + u32::try_from(rng.below(6)).expect("small"))
             .collect();
         (p, mass)
+    }
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation, reason = "random bits")]
+    fn summed_bodies_are_pair_terms_to_the_bit() {
+        let mut rng = Rng::new(5);
+        for round in 0..20_000 {
+            let mut point = || {
+                [0; 2].map(|_: i32| {
+                    let x = (rng.next_u64() as i32) >> (3 + rng.below(28));
+                    x.clamp(-crate::POS_MAX, crate::POS_MAX)
+                })
+            };
+            let (at, mut from) = (point(), vec![point(), point(), point()]);
+            from.push(at);
+            let (mut bodies, mut room) = (Bodies::default(), Bodies::room(4));
+            let mut want = [0_i64; 2];
+            for from in from {
+                // Up to 2^44, a cell of 2^20 nodes of 2^24
+                let mass = rng.next_u64() >> (20 + rng.below(44));
+                bodies.push(from, mass);
+                let t = pair_term([at[0] - from[0], at[1] - from[1]], mass);
+                want = [want[0] + t[0], want[1] + t[1]];
+            }
+            // Over an older, longer list
+            room.mass.fill(9.0);
+            room.put(0, &bodies, 0..4);
+            let whole = room.pad(4);
+            assert_eq!(
+                room.repulsion(whole, at),
+                want,
+                "round {round}: {bodies:?} {at:?}"
+            );
+        }
     }
 
     #[test]

@@ -52,6 +52,18 @@ pub fn isqrt(x: u64) -> u32 {
     }
 }
 
+/// The floor of `x`, for `|x| < 2^51`: rounded to a whole number by adding and taking off 1.5 * 2^52, then corrected.
+/// `f64::floor` is one instruction on WASM and ARM, but a call per lane on x86-64's baseline, hence the sum there.
+#[inline]
+pub fn floor(x: f64) -> f64 {
+    if cfg!(not(target_arch = "x86_64")) {
+        return x.floor();
+    }
+    const WHOLE: f64 = 6_755_399_441_055_744.0;
+    let near = (x + WHOLE) - WHOLE;
+    if near > x { near - 1.0 } else { near }
+}
+
 /// `d` shifted right by the least `s` that leaves both components with at most `bits` bits of magnitude (sign kept,
 /// magnitude truncated): a mantissa and an exponent, so products of mantissas stay within 32 bits.
 pub fn norm_shift(d: [i32; 2], bits: u32) -> ([i32; 2], u32) {

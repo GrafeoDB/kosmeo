@@ -44,6 +44,7 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 
 ### Fixed
 
+- **Dense small graphs end without overlapping nodes, sooner**: `classic` and `multilevel` drop a scale as soon as it is too tight and go on to the next, where the first few could spend the whole `resultBudget`. A random graph of 300 nodes and 600 edges ends with no overlapping nodes instead of 266, and at 100 nodes and 200 edges `result()` takes 15 to 40 % of the time.
 - **Far-off nodes no longer leave overlaps on large graphs**: pulling them in could spend the whole `resultBudget` of an energy preset, so no overlap was cleared; it gets at most half.
 - **`bubble` gives binary trees depth**: each level of the tree turns by the golden angle, where a tree with two children per node lay in one plane. Every `bubble` layout changes position; edge lengths stay.
 - **Frames no longer jump on graphs of separate parts**: the level below one without edges starts at that level's scale, where a frame could be up to 25,000 edge lengths too large. Results are unchanged.

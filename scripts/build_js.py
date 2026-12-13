@@ -257,7 +257,12 @@ const naming = (Raw, Options) =>
 )
 
 # The runner, one hand-written module the three entries share
-strip_types(Path(__file__).parent.parent / "crates/bindings/wasm/runner.ts", pkg / "runner.js")
+BINDING = Path(__file__).parent.parent / "crates/bindings/wasm"
+strip_types(BINDING / "runner.ts", pkg / "runner.js")
+# The GPU driver and its kernels
+(pkg / "gpu").mkdir(exist_ok=True)
+for module in ("driver", "kernels"):
+    strip_types(BINDING / "gpu" / f"{module}.ts", pkg / "gpu" / f"{module}.js")
 RUNNER_TYPES = """
 /** How far a run is, as `Layout.progress()` gives it. */
 export interface Progress {

@@ -112,6 +112,7 @@
     "wasm.js",
     "wasm.d.ts",
     "runner.js",
+    "gpu/",
     "js/",
     "asset/",
     "energy/",

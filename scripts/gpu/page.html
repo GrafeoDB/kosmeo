@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>kosmeo on the GPU</title></head><body><script type="module">
+// One layout of check-gpu.ts: run(graph) lays it out on the CPU and with every level of `from` nodes or more on the GPU
+import init, { Layout, Options } from "/pkg/index.js";
+import { openGpu } from "/pkg/gpu/driver.js";
+await init();
+// Seeded edges: uniform ones, or mostly within clusters of about 50 nodes
+function edges({ nodes, count, clustered }) {
+  let s = 7;
+  const next = (k) => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0), Math.floor((s / 4294967296) * k));
+  const out = new Uint32Array(2 * count);
+  for (let e = 0; e < count; e++) {
+    const a = next(nodes), near = clustered && next(20) > 0;
+    const b = near ? Math.min(nodes - 1, Math.floor(a / 50) * 50 + next(50)) : next(nodes);
+    out.set([a, b === a ? (a + 1) % nodes : b], 2 * e);
+  }
+  return out;
+}
+const hash = (f) => { let h = 0xcbf29ce484222325n; for (const b of new Uint8Array(f.buffer, f.byteOffset, f.byteLength)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n); return h.toString(16).padStart(16, "0"); };
+function make(graph) {
+  const o = new Options();
+  Object.assign(o, { preset: "classic" }, graph.options);
+  return new Layout(graph.nodes, edges(graph), o);
+}
+function finish(run) {
+  const result = run.result(), out = { hash: hash(result.positions), chosen: JSON.stringify(result.chosen) };
+  result.free(); run.free();
+  return out;
+}
+let gpu;
+window.open_ = async (options) => { gpu = await openGpu(options); return gpu && gpu.adapter; };
+window.run = async (graph) => {
+  const cpu = make(graph);
+  while (!cpu.step(1000)) {}
+  const here = finish(cpu), run = make(graph), levels = [];
+  for (;;) {
+    const job = run.takeLevel(graph.from ?? 200);
+    if (job) {
+      const back = await gpu.run(job, { onSlice: ({ iterations }) => (iterations >= (graph.back ?? Infinity) ? "hand back" : "go") });
+      levels.push({ nodes: job[0], iterations: back && back[1], failed: back ? undefined : gpu.failed });
+      if (back) {
+        run.giveLevel(back);
+        // The next level starts at once, and a step would start it here
+        continue;
+      }
+    }
+    if (run.step(1)) break;
+  }
+  return { here, there: finish(run), levels };
+};
+window.ready = true;
+</script></body></html>

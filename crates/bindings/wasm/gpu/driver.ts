@@ -1,0 +1,257 @@
+// Runs a level of `classic` on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
+// bytes the CPU would have. Whatever goes wrong (no WebGPU, a limit, a kernel's flag, a lost device) is a null: the
+// level then runs on the CPU. No DOM, so it runs in a Worker too.
+import { AT, DEPTH, GLOBALS, GROUP, KERNELS } from "./kernels.js";
+
+/** What a slice shows: the positions, every iteration's units so far (two words each, as `levelFrame` takes them). */
+interface Slice {
+  positions: Int32Array;
+  costs: Uint32Array;
+  iterations: number;
+}
+
+/** Called after each slice but the last: go on, hand the level back as it stands, or give it up. */
+interface Hooks {
+  onSlice?: (slice: Slice) => "go" | "hand back" | "drop" | Promise<"go" | "hand back" | "drop">;
+}
+
+/** The time a slice aims for: short enough for a smooth page, long enough that reading it back costs little. */
+const SLICE_MS = 30;
+/** The iterations of a level's first slice. */
+const FIRST = 4;
+
+/** What a job needs that the kernels don't have yet, or can't hold; undefined when they can run it. */
+function refused(n: number, pulls: number, c: Uint32Array, node: Uint32Array): string | undefined {
+  const theta = c[1], most = c[19] | c[21] | c[23];
+  if (n < 9) return "a tiny level";
+  // Gravity that grows and fast motion, linear attraction, no weights
+  if (c[0] !== 1 || c[2] !== 0 || pulls > 0 || c[10] !== 0) return "an option";
+  if (theta === 0 || theta > 0xffff) return "theta";
+  let mass = 0;
+  for (let v = 0; v < n; v++) mass += node[3 * v];
+  if (mass > 0xffffffff || most !== 0) return "a size";
+  return undefined;
+}
+
+class Gpu {
+  /** The adapter's name, for a report. */
+  readonly adapter: string;
+  /** Why the last `run` gave null. */
+  failed: string | undefined;
+  #device: GPUDevice;
+  #pipelines: Map<string, GPUComputePipeline>;
+  #lost = false;
+
+  constructor(adapter: string, device: GPUDevice, pipelines: Map<string, GPUComputePipeline>) {
+    this.adapter = adapter;
+    this.#device = device;
+    this.#pipelines = pipelines;
+    device.lost.then(() => (this.#lost = true));
+  }
+
+  /** Runs the level `job` describes to its end, or as far as `hooks` lets it; null when it has to run on the CPU. */
+  async run(job: Uint32Array, hooks: Hooks = {}): Promise<Uint32Array | null> {
+    const buffers: GPUBuffer[] = [];
+    this.failed = undefined;
+    try {
+      return await this.#run(job, hooks, buffers);
+    } catch (e) {
+      this.failed ??= e instanceof Error ? e.message : String(e);
+      return null;
+    } finally {
+      for (const buffer of buffers) buffer.destroy();
+    }
+  }
+
+  async #run(job: Uint32Array, hooks: Hooks, buffers: GPUBuffer[]): Promise<Uint32Array | null> {
+    const [n, ends, pulls, constants] = job;
+    let at = 4;
+    const take = (length: number): Uint32Array => job.subarray(at, (at += length));
+    const c = take(constants), offsets = take(n + 1), neighbours = take(ends);
+    take(pulls);
+    const perNode = take(3 * n), start = take(2 * n);
+    const why = this.#lost ? "the device is lost" : refused(n, pulls, c, perNode);
+    if (why !== undefined) throw new Error(why);
+
+    const device = this.#device, cells = 4 * n + 1024, cap = c[15];
+    const { STORAGE, UNIFORM, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
+    const { maxStorageBufferBindingSize, maxBufferSize } = device.limits;
+    const make = (bytes: number, usage: number): GPUBuffer => {
+      const size = Math.max(16, Math.ceil(bytes / 16) * 16);
+      if (size > Math.min(maxStorageBufferBindingSize, maxBufferSize)) throw new Error("a buffer past the device's limit");
+      const buffer = device.createBuffer({ size, usage });
+      buffers.push(buffer);
+      return buffer;
+    };
+    const storage = (words: number): GPUBuffer => make(4 * words, STORAGE | COPY_SRC | COPY_DST);
+    const filled = (data: Uint32Array, usage = STORAGE | COPY_SRC | COPY_DST): GPUBuffer => {
+      const buffer = make(data.byteLength, usage);
+      device.queue.writeBuffer(buffer, 0, data);
+      return buffer;
+    };
+
+    const node = new Uint32Array(4 * n), g = new Uint32Array(GLOBALS);
+    for (let v = 0; v < n; v++) node.set(perNode.subarray(3 * v, 3 * v + 3), 4 * v);
+    g[AT.lowX] = g[AT.lowY] = 0xffffffff;
+    // A level starts at speed and efficiency 1, in Q32 and Q16, and every node half a unit into its rest
+    g[AT.speed + 1] = 1;
+    g[AT.efficiency] = 1 << 16;
+    const levels = new Uint32Array(64 * (DEPTH + 1));
+    for (let d = 0; d <= DEPTH; d++) levels[64 * d] = d;
+    const prm = new Uint32Array([n, DEPTH, cells, ends / 2, c[20], c[22], c[1] * c[1], cap, c[16], c[17], c[30], c[31]]);
+
+    // A buffer that can't be had only shows in an error scope
+    device.pushErrorScope("out-of-memory");
+    device.pushErrorScope("validation");
+    const b: Record<string, GPUBuffer> = {
+      prm: filled(prm, UNIFORM | COPY_DST),
+      lv: filled(levels, UNIFORM | COPY_DST),
+      g: filled(g),
+      pos: filled(start),
+      node: filled(node),
+      rest: filled(new Uint32Array(2 * n).fill(1 << 23)),
+      off: filled(offsets),
+      nb: filled(neighbours),
+      costs: storage(2 * cap),
+      slot: storage(n),
+      cnt: storage(4 * cells),
+      kid: storage(4 * cells),
+      cells: storage(8 * cells),
+      held: storage(12 * cells),
+      walk: storage(12 * cells),
+      bodies: storage(4 * n),
+      bodyLeaf: storage(n),
+      push: storage(4 * n),
+      force: storage(4 * n),
+      swing: storage(2 * n),
+    };
+    const groups = new Map<string, GPUBindGroup>();
+    const iteration = this.#plan(n).map(([kernel, count, d]): [GPUComputePipeline, GPUBindGroup, number] => {
+      const pipeline = this.#pipelines.get(kernel)!;
+      const key = `${kernel} ${d}`;
+      let group = groups.get(key);
+      if (!group) {
+        const entries = [...KERNELS[kernel].matchAll(/@binding\((\d+)\) var<[^>]+> (\w+)/g)].map(([, binding, name]) => ({
+          binding: Number(binding),
+          resource: name === "lv" ? { buffer: b.lv, offset: 256 * d, size: 16 } : { buffer: b[name] },
+        }));
+        group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
+        groups.set(key, group);
+      }
+      return [pipeline, group, count];
+    });
+    const invalid = await device.popErrorScope(), full = await device.popErrorScope();
+    if (invalid || full) throw new Error((invalid ?? full)!.message);
+
+    // One read per slice: the globals, the positions, then the units of at most `most` iterations
+    const most = Math.min(cap, 4096), posAt = 4 * GLOBALS, costsAt = posAt + 8 * n;
+    const staging = make(costsAt + 8 * most, MAP_READ | COPY_DST);
+    const costs = new Uint32Array(2 * cap);
+    let done = 0, ask = Math.min(FIRST, most);
+    for (;;) {
+      const begun = performance.now();
+      const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
+      for (let i = 0; i < ask; i++) {
+        for (const [pipeline, group, count] of iteration) {
+          pass.setPipeline(pipeline);
+          pass.setBindGroup(0, group);
+          pass.dispatchWorkgroups(count);
+        }
+      }
+      pass.end();
+      encoder.copyBufferToBuffer(b.g, 0, staging, 0, 4 * GLOBALS);
+      encoder.copyBufferToBuffer(b.pos, 0, staging, posAt, 8 * n);
+      encoder.copyBufferToBuffer(b.costs, 8 * done, staging, costsAt, 8 * Math.min(ask, cap - done));
+      device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      const read = new Uint32Array(staging.getMappedRange().slice(0));
+      staging.unmap();
+      const now = read[AT.iterations];
+      if (read[AT.error] !== 0) throw new Error(`flag ${read[AT.error]}`);
+      if (now <= done || now > done + ask) throw new Error("the device ran nothing");
+      costs.set(read.subarray(costsAt / 4, costsAt / 4 + 2 * (now - done)), 2 * done);
+      done = now;
+      const positions = read.subarray(GLOBALS, GLOBALS + 2 * n), spent = costs.slice(0, 2 * done);
+      const words = (state: boolean): Uint32Array => {
+        const out = new Uint32Array(9 + 2 * done + (state ? 9 : 2) * n);
+        // No energy: nothing the package shows reads it
+        const total = [AT.speed, AT.speed + 1, AT.efficiency, AT.efficiency + 1].map((i) => read[i]);
+        out.set([n, done, read[AT.settled] | (state ? 2 : 0), 0, 0, ...total]);
+        out.set(spent, 9);
+        out.set(positions, 9 + 2 * done);
+        return out;
+      };
+      if (read[AT.done] !== 0) return words(false);
+      const shown = { positions: new Int32Array(positions.slice().buffer), costs: spent, iterations: done };
+      const next = (await hooks.onSlice?.(shown)) ?? "go";
+      if (next === "drop") return null;
+      if (next === "hand back") {
+        const out = words(true), state = await this.#read(b.force, 16 * n, b.rest, 8 * n, buffers);
+        out.set(state, 9 + 2 * done + 2 * n);
+        // The convergence factors are smooth motion's: 1 here
+        out.fill(1 << 16, out.length - n);
+        return out;
+      }
+      // Towards SLICE_MS, at most twice as many as before
+      const by = Math.min(2, SLICE_MS / Math.max(performance.now() - begun, 0.1));
+      ask = Math.max(1, Math.min(Math.floor(ask * by), most, cap - done));
+    }
+  }
+
+  /** The kernels of one iteration in order: name, workgroups, depth. */
+  #plan(n: number): [string, number, number][] {
+    const nodes = Math.ceil(n / GROUP), at = (d: number): number => Math.ceil(Math.min(4 ** d, n) / GROUP);
+    const plan: [string, number, number][] = [["bbox", nodes, 0], ["root", 1, 0]];
+    for (let d = 0; d <= DEPTH; d++) {
+      plan.push(["split", nodes, d]);
+      if (d < DEPTH) plan.push(["alloc", at(d), d]);
+    }
+    for (let d = DEPTH; d >= 0; d--) plan.push(["up", at(d), d]);
+    for (const kernel of ["walk", "force"]) plan.push([kernel, nodes, 0]);
+    plan.push(["speed", 1, 0], ["move", nodes, 0], ["length", nodes, 0], ["end", 1, 0]);
+    return plan;
+  }
+
+  /** Two buffers' words, one after the other. */
+  async #read(a: GPUBuffer, aBytes: number, b: GPUBuffer, bBytes: number, buffers: GPUBuffer[]): Promise<Uint32Array> {
+    const size = aBytes + bBytes, to = this.#device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    buffers.push(to);
+    const encoder = this.#device.createCommandEncoder();
+    encoder.copyBufferToBuffer(a, 0, to, 0, aBytes);
+    encoder.copyBufferToBuffer(b, 0, to, aBytes, bBytes);
+    this.#device.queue.submit([encoder.finish()]);
+    await to.mapAsync(GPUMapMode.READ);
+    return new Uint32Array(to.getMappedRange().slice(0));
+  }
+
+  /** Gives the device up. */
+  destroy(): void {
+    this.#device.destroy();
+  }
+}
+
+/** The GPU with the kernels compiled; null where there is none, or none that can run them. */
+export async function openGpu(options: { adapter?: "high-performance" | "low-power" } = {}): Promise<Gpu | null> {
+  try {
+    const powerPreference = options.adapter ?? "high-performance";
+    const adapter = await (globalThis.navigator as Navigator | undefined)?.gpu?.requestAdapter({ powerPreference });
+    // The split kernel's nine buffers
+    if (!adapter || adapter.limits.maxStorageBuffersPerShaderStage < 9) return null;
+    const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
+    const device = await adapter.requestDevice({
+      requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage: 9 },
+    });
+    const names = Object.keys(KERNELS);
+    const pipelines = await Promise.all(
+      names.map((name) => {
+        const module = device.createShaderModule({ code: KERNELS[name], label: name });
+        return device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "main" }, label: name });
+      }),
+    );
+    const { vendor, architecture, description } = adapter.info;
+    const about = [vendor, architecture, description].filter(Boolean).join(" ") || "unnamed";
+    return new Gpu(about, device, new Map(names.map((name, i) => [name, pipelines[i]])));
+  } catch {
+    return null;
+  }
+}

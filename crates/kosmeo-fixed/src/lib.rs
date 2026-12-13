@@ -10,8 +10,10 @@
 //!   64-bit step. Sums are exact, so the order of their terms never changes a result.
 //! - f64 enters only through [`quantise`], for constants computed once per run or level.
 
+mod pair;
 mod scalar;
 mod tree;
 
+pub use pair::part;
 pub use scalar::*;
 pub use tree::{Lists, Tree, pair_term};

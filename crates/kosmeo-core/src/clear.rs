@@ -2,12 +2,14 @@
 //!
 //! Growing the layout about its origin keeps every crossing, angle and order, but a few tight spots alone would set the
 //! scale (4 to 4,600 times the area on real graphs). Pushing boxes apart costs no room, but tangles a crowded layout. So
-//! the layout first grows until few pairs of boxes meet, and those are then pushed apart: on 1,000 to 9,000 nodes that
-//! moved the crossings by about 1 % at most, where pushing alone raised them by up to six times.
+//! the layout first grows until few pairs of boxes meet, and those are then pushed apart: on 250 to
+//! 20,000 nodes that moved the crossings by 2 % at most (4 % on one small graph), where pushing alone raised them by up to
+//! six times.
 
 use crate::boxes::Boxes;
 use crate::budget::Budget;
 use crate::grid::{Grid, Rect};
+use crate::math::powf;
 use crate::measure3::Point3;
 use crate::project::{GAP, MAX_PASSES, apart, grid_over, id};
 use crate::sort;
@@ -18,10 +20,10 @@ pub const SHARE: f64 = 0.5;
 /// Times the boxes' own area (or volume) a layout may take up and still grow before a push: past it what meets is lumps
 /// on a few spots, which growing doesn't part.
 const SPARSE: f64 = 100.0;
-/// The most one step grows the layout: the search for meeting pairs stops early in a crowd, so a step there is blind.
-const STEP: f64 = 1.5;
-/// The most such steps, for nodes on one spot, which no growth parts: together over 600 times the length.
-const STEPS: u32 = 16;
+/// The most one step grows the layout, and how many there are: an end for nodes on one spot, which no growth parts. In a
+/// crowd the search stops early, and what its pairs need is then the least the layout grows by.
+const STEP: f64 = 4.0;
+const STEPS: u32 = 6;
 /// Meeting pairs per node a search stops at.
 const CROWD: usize = 8;
 /// How often a push that hasn't ended gets a tenth more room and goes on.
@@ -317,7 +319,8 @@ impl<'a> Nodes<'a> {
         };
         for _ in 0..STEPS {
             let found = self.pairs(None, CROWD * n, budget);
-            if budget.ran_out() || found.len() <= most || (most > 0 && self.sparse()) {
+            let spare = if most > 0 { self.spare() } else { STEP };
+            if budget.ran_out() || found.len() <= most || spare <= 1.0 {
                 return;
             }
             let scales: Vec<[f64; 2]> = found.iter().map(|&pair| self.parts_at(pair)).collect();
@@ -335,12 +338,12 @@ impl<'a> Nodes<'a> {
                 // Past this one, at most `most` pairs still meet
                 [need(order[most]); 2]
             };
-            self.grow(by.map(|x| x.min(STEP)));
+            self.grow(by.map(|x| x.min(STEP).min(spare)));
         }
     }
 
-    /// Whether the layout takes up more than [`SPARSE`] times its boxes' own area, or volume.
-    fn sparse(&self) -> bool {
+    /// The growth that takes the layout to [`SPARSE`] times its boxes' own area, or volume.
+    fn spare(&self) -> f64 {
         let axes = if self.flat { 2 } else { 3 };
         let mut filled = 0.0;
         let (mut low, mut high) = (self.p[0], self.p[0]);
@@ -353,7 +356,7 @@ impl<'a> Nodes<'a> {
             }
         }
         let taken: f64 = (0..axes).map(|k| high[k] - low[k]).product();
-        taken > SPARSE * filled
+        powf(SPARSE * filled / taken, 1.0 / axes as f64)
     }
 
     /// The scales about the origin at which the boxes of a pair are the gap apart, across and down; the same for both
@@ -451,6 +454,20 @@ mod tests {
             );
             assert_eq!(overlaps(&p, &boxes), 0, "side {side}");
         }
+    }
+
+    #[test]
+    fn a_large_crowd_ends_within_the_budget() {
+        let (mut p, boxes) = crowd::<2>(20_000, 1_000.0);
+        let mut budget = Budget::new(4_000_000);
+        clear_overlaps(
+            &mut p,
+            &boxes,
+            &vec![false; 20_000],
+            Room::Share(SHARE),
+            &mut budget,
+        );
+        assert_eq!(overlaps(&p, &boxes), 0);
     }
 
     #[test]

@@ -954,6 +954,46 @@ fn main() {
         );
         index
     }));
+    // A length per edge (`edgeLengths`): `stress` over every pair and over pivots, and the annealing presets
+    for (name, preset, space, nodes, edges) in [
+        ("stress-lengths-200.txt", "stress", false, 200_u32, planned),
+        (
+            "stress-lengths-1200.txt",
+            "stress",
+            false,
+            1_200,
+            &clustered(1_200, 3_000).edges,
+        ),
+        ("stress-3d-lengths-200.txt", "stress", true, 200, planned),
+        ("kosmeo-lengths-200.txt", "kosmeo", false, 200, planned),
+        ("springs-3d-lengths-200.txt", "springs", true, 200, planned),
+    ] {
+        let edges = edges.clone();
+        jobs.push(Box::new(move || {
+            let captions = captions_of(nodes);
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let lengths: Vec<f32> = (0..edges.len())
+                .map(|e| [1.0, 2.5, 0.3, 7.0][e % 4])
+                .collect();
+            let words: Vec<String> = lengths.iter().map(f32::to_string).collect();
+            let input = GraphInput {
+                caption: Some(captions),
+                edge_lengths: Some(lengths),
+                ..GraphInput::new(nodes, edges)
+            };
+            let mut options = LayoutOptions::named(preset).expect("a known preset");
+            if space {
+                options.dimensions = kosmeo::Dimensions::Three;
+            }
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            format!(
+                "{name} {preset} {nodes} {:016x}{} edgeLengths={}\n",
+                hash(&result.positions),
+                if space { " dimensions=3" } else { "" },
+                words.join(",")
+            )
+        }));
+    }
     let index: String = std::thread::scope(|scope| {
         let running: Vec<_> = jobs.into_iter().map(|job| scope.spawn(job)).collect();
         running

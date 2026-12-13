@@ -218,7 +218,7 @@ fn horizontal(
             into[to] += 1;
         }
     }
-    let mut ready: BTreeSet<usize> = blocks.iter().copied().filter(|&b| into[b] == 0).collect();
+    let mut ready = kosmeo_core::sort::set(blocks.iter().copied().filter(|&b| into[b] == 0));
     let mut order = Vec::with_capacity(blocks.len());
     while let Some(b) = ready.pop_first() {
         order.push(b);

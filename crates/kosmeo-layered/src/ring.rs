@@ -7,7 +7,6 @@
 //! first puts any tree (and a plain cycle) on the circle without crossings, and sifting never adds one.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
 
 /// Rounds of sifting at most.
 pub const ROUNDS: usize = 4;
@@ -82,8 +81,7 @@ fn greedy(near: &[Vec<u32>]) -> Vec<u32> {
     let n = near.len();
     let mut placed = vec![0_usize; n];
     let mut done = vec![false; n];
-    let mut queue: BTreeSet<(Reverse<usize>, usize, usize)> =
-        (0..n).map(|v| (Reverse(0), near[v].len(), v)).collect();
+    let mut queue = kosmeo_core::sort::set((0..n).map(|v| (Reverse(0), near[v].len(), v)));
     let mut ring = std::collections::VecDeque::with_capacity(n);
     let mut at = vec![0_i64; n];
     let (mut front, mut back) = (0_i64, -1_i64);

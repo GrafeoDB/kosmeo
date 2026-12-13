@@ -312,7 +312,7 @@ impl Embedding {
         }
         counted[h0 as usize] = true;
         let start = self.tail(h0);
-        let mut on_face = BTreeSet::from([start]);
+        let mut on_face = crate::sort::set([start]);
         let mut size = 1;
         let mut current = h0;
         let mut next = self.next_face(current);

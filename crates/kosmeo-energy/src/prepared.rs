@@ -128,11 +128,12 @@ fn siblings(graph: &Graph, input: &GraphInput) -> Vec<Vec<(u32, f64)>> {
     let signature: Vec<BTreeSet<(u32, u32)>> = (0..n)
         .map(|v| {
             let low = u32::try_from(v).expect("node indices come from a u32 node count");
-            graph
-                .neighbours(v)
-                .iter()
-                .map(|&u| (u, kind[&(low.min(u), low.max(u))]))
-                .collect()
+            kosmeo_core::sort::set(
+                graph
+                    .neighbours(v)
+                    .iter()
+                    .map(|&u| (u, kind[&(low.min(u), low.max(u))])),
+            )
         })
         .collect();
     // Nodes that reach one neighbour by one edge type form a group; only pairs inside a group can share anything

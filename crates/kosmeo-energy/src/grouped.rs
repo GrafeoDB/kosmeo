@@ -113,13 +113,12 @@ pub fn groups(input: &GraphInput, graph: &Graph, settings: &GroupSettings) -> Re
         ),
     };
     // Dense numbers in increasing order of the labels, so groups come out in the caller's order
-    let dense: BTreeMap<u32, u32> = labels
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<u32>>()
-        .into_iter()
-        .zip(0..)
-        .collect();
+    let mut dense: BTreeMap<u32, u32> = BTreeMap::new();
+    dense.extend(
+        kosmeo_core::sort::set(labels.iter().copied())
+            .into_iter()
+            .zip(0..),
+    );
     let of: Vec<u32> = labels.iter().map(|label| dense[label]).collect();
     let mut size = vec![0; dense.len()];
     for &g in &of {

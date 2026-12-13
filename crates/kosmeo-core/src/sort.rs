@@ -2,6 +2,7 @@
 //! so the sorts whose speed doesn't matter go through these. They are stable.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 /// Sorts node numbers by `compare`.
 pub fn nodes(list: &mut [usize], compare: &mut dyn FnMut(usize, usize) -> Ordering) {
@@ -17,6 +18,13 @@ pub fn ids(list: &mut [u32], compare: &mut dyn FnMut(u32, u32) -> Ordering) {
 /// ordered sets use) is 10 KB of code.
 pub fn pairs(list: &mut [[u32; 2]]) {
     list.sort_by(Ord::cmp);
+}
+
+/// The set of `items`, put in one by one: collecting a set sorts first, which is 3.5 KB of code per type.
+pub fn set<T: Ord>(items: impl IntoIterator<Item = T>) -> BTreeSet<T> {
+    let mut set = BTreeSet::new();
+    set.extend(items);
+    set
 }
 
 #[cfg(test)]

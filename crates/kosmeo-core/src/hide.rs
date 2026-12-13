@@ -94,13 +94,14 @@ pub fn candidates_within(input: &GraphInput, most_nodes: f64, most_edges: f64) -
     for &t in input.node_type.as_deref().unwrap_or_default() {
         *nodes.entry(t).or_default() += 1;
     }
-    let edges: BTreeSet<u32> = input
-        .edge_type
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .copied()
-        .collect();
+    let edges = crate::sort::set(
+        input
+            .edge_type
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .copied(),
+    );
     let mut all: Vec<HiddenType> = nodes
         .into_iter()
         .map(|(type_index, hidden_nodes)| HiddenType {
@@ -241,13 +242,14 @@ pub fn derived(
     hidden_edge: &[bool],
     cap: u32,
 ) -> Vec<[u32; 3]> {
-    let visible: BTreeSet<[u32; 2]> = input
-        .edges
-        .iter()
-        .zip(hidden_edge)
-        .filter(|&(_, &hidden)| !hidden)
-        .map(|(&[a, b], _)| [a.min(b), a.max(b)])
-        .collect();
+    let visible = crate::sort::set(
+        input
+            .edges
+            .iter()
+            .zip(hidden_edge)
+            .filter(|&(_, &hidden)| !hidden)
+            .map(|(&[a, b], _)| [a.min(b), a.max(b)]),
+    );
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for via in (0..input.node_count).filter(|&v| hidden_node[v as usize]) {

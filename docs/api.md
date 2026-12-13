@@ -221,7 +221,7 @@ The slicing never changes the final result: it is byte-identical to the direct r
 
 ### GPU
 
-With WebGPU, `runLayout` hands whole levels of 2D `classic` and `multilevel` to the GPU, of the energy presets drawn as `classic`, and of `kosmeo`'s coarse path once its energy phase is done. Both compute with integers, so the positions are the same to the byte wherever a level runs. 3D, `hide`, `previous` (so `resumeFrom` too), the energy engine's own phase and every other preset stay on the CPU.
+With WebGPU, `runLayout` hands whole levels of `classic` and `multilevel` to the GPU, in 2D and 3D, of the energy presets drawn as `classic`, and of `kosmeo`'s coarse path once its energy phase is done. Both compute with integers, so the positions are the same to the byte wherever a level runs. `hide`, `previous` (so `resumeFrom` too), the energy engine's own phase and every other preset stay on the CPU.
 
 | `device` | Where the run goes |
 | --- | --- |

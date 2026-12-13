@@ -23,6 +23,7 @@ kosmeo-3d-coarse-grid-1000.txt 42746268ac387fde
 tree-stacked-146.txt 455ff5190c212964
 radial-stacked-146.txt 86a57bda5aca3c87
 classic-hide-auto-300.txt 028ad3ad8f4c59b7
+classic-hide-several-300.txt 6b5d894573e3ea31
 classic-hide-warm-300.txt 8306c2c5e1592598
 stress-hide-still-300.txt 8306c2c5e1592598
 classic-hide-drag-300.txt 9ddd12bb4e7a760d

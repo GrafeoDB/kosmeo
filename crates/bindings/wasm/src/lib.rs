@@ -349,8 +349,9 @@ pub struct Options {
     /// faster for this graph, else the CPU; `"cpu"`; or `"gpu"`, refused without a WebGPU adapter and on layouts the
     /// GPU doesn't run. Only `runLayout` reaches the GPU: a `Layout` runs on the CPU and refuses `"gpu"`.
     pub device: Option<String>,
-    /// The type to put on a lower layer (2.5D): `null` or unset for none, `"auto"`, or `{ node?, edge? }` with type
-    /// names from `types`. The graph is laid out without it, then `classic` places it underneath; `kosmeo`,
+    /// The types to put on a lower layer (2.5D): `null` or unset for none, `"auto"` for the one that costs the layout
+    /// the most, or `{ node?: string | string[], edge?: string | string[] }` with type names from `types`, all hidden
+    /// together. The graph is laid out without them, then `classic` places them underneath; `kosmeo`,
     /// `classic`, `multilevel`, `stress` and `springs` take it, the other presets refuse it.
     pub hide: JsValue,
     /// With `hide`: the most derived edges per hidden node; 10 when unset.
@@ -717,7 +718,7 @@ fn hide_of(
     let wrong = || {
         KosmeoError::invalid(
             "hide",
-            "hide is null, \"auto\" or { node?, edge? } with type names",
+            "hide is null, \"auto\" or { node?, edge? } with type names or lists of them",
         )
     };
     if value.is_undefined() || value.is_null() {
@@ -729,14 +730,13 @@ fn hide_of(
             _ => Err(wrong()),
         };
     }
-    let index = |key: &str| -> Result<Option<u32>, KosmeoError> {
-        let named = reflect_get(value, &JsValue::from_str(key)).map_err(|_| wrong())?;
-        if named.is_undefined() || named.is_null() {
-            return Ok(None);
-        }
-        let name = named
-            .as_string()
-            .ok_or_else(|| KosmeoError::invalid("hide", &format!("hide.{key} is a type name")))?;
+    let index = |key: &str, name: &JsValue| -> Result<u32, KosmeoError> {
+        let name = name.as_string().ok_or_else(|| {
+            KosmeoError::invalid(
+                "hide",
+                &format!("hide.{key} is a type name or a list of them"),
+            )
+        })?;
         let at = types
             .and_then(|all| all.iter().position(|t| *t == name))
             .ok_or_else(|| {
@@ -751,12 +751,31 @@ fn hide_of(
         if !typed[usize::from(key == "edge")].is_some_and(|all| all.contains(&at)) {
             return Err(KosmeoError::invalid("hide", UNCARRIED));
         }
-        Ok(Some(at))
+        Ok(at)
     };
-    match (index("node")?, index("edge")?) {
-        (None, None) => Ok(Hide::None),
-        (node, edge) => Ok(Hide::Types { node, edge }),
-    }
+    // One name, or a list of them
+    let indices = |key: &str| -> Result<Vec<u32>, KosmeoError> {
+        let named = reflect_get(value, &JsValue::from_str(key)).map_err(|_| wrong())?;
+        if named.is_undefined() || named.is_null() {
+            Ok(Vec::new())
+        } else if named.is_array() {
+            object_keys(&named)
+                .iter()
+                .map(|at| {
+                    let name = reflect_get(&named, &JsValue::from_str(at)).map_err(|_| wrong())?;
+                    index(key, &name)
+                })
+                .collect()
+        } else {
+            Ok(vec![index(key, &named)?])
+        }
+    };
+    let (node, edge) = (indices("node")?, indices("edge")?);
+    Ok(if node.is_empty() && edge.is_empty() {
+        Hide::None
+    } else {
+        Hide::Several { node, edge }
+    })
 }
 
 /// A string as a JSON string literal.
@@ -1366,8 +1385,8 @@ pub struct Finished {
 
 #[wasm_bindgen(js_class = "LayoutResult")]
 impl Finished {
-    /// With `hide`: `{ kind: "node" | "edge", type, score, hiddenNodes, eligible, candidates: [{ kind,
-    /// type, score, hiddenNodes, eligible }] }`, `type` the name from `types`; `null` when nothing is hidden. A plain object, so it posts
+    /// With `hide`, the hidden type, the first of `hiddenTypes` when there are several: `{ kind: "node" | "edge", type,
+    /// score, hiddenNodes, eligible, candidates: [{ kind, type, score, hiddenNodes, eligible }] }`, `type` the name from `types`; `null` when nothing is hidden. A plain object, so it posts
     /// from a worker as is.
     #[wasm_bindgen(getter)]
     pub fn hidden(&self) -> JsValue {
@@ -1389,8 +1408,8 @@ impl Finished {
         json_parse(&self.candidates_json)
     }
 
-    /// Every hidden type, each `{ kind, type, score, hiddenNodes, eligible }`: the node type and the edge type when both are
-    /// given. Empty when nothing is hidden.
+    /// Every hidden type, each `{ kind, type, score, hiddenNodes, eligible }`: the node types, then the edge types, each
+    /// in the order given. Empty when nothing is hidden.
     #[wasm_bindgen(getter, js_name = hiddenTypes)]
     pub fn hidden_types(&self) -> JsValue {
         json_parse(&self.hidden_types_json)

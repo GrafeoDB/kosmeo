@@ -83,6 +83,40 @@ const shaped = (h: any): boolean =>
     shaped(h) && h.kind === "edge" && h.type === "Knows" && h.hiddenNodes === 0 && h.candidates.length === 0,
   );
 }
+{
+  const same = (a: any, b: any) => a.positions.join() === b.positions.join();
+  const types = (r: any) => r.hiddenTypes.map((h: any) => `${h.kind} ${h.type}`).join();
+  // Nodes 0 to 2 are Person, 3 Place and 4 City
+  const places = (hide: unknown) => {
+    const options = typed();
+    options.types = ["Person", "Knows", "Likes", "Place", "City"];
+    options.nodeType = new Uint32Array([0, 0, 0, 3, 4]);
+    options.edgeType = new Uint32Array([1, 2, 1, 2, 1, 2, 1, 2, 1, 2]);
+    options.hide = hide;
+    const run = new Layout(5, k5, options);
+    while (!run.step(100)) {}
+    return run.result();
+  };
+  const both = places({ node: ["Place", "City"], edge: "Likes" });
+  expect(
+    "hide takes lists: every type is hidden and listed, the node types first",
+    types(both) === "node Place,node City,edge Likes" && both.layer.join() === "0,0,0,-1,-1",
+  );
+  expect("several types: hidden is the first, chosen.hide the reason", both.hidden.type === "Place" && typeof both.chosen.hide.reason === "string");
+  const one = places({ node: "Place" });
+  expect("a list of one name is that name", same(places({ node: ["Place"] }), one) && types(one) === "node Place");
+  expect("a name twice is hidden once", types(places({ node: ["Place", "Place"] })) === "node Place");
+  expect("empty lists hide nothing", places({ node: [], edge: [] }).hidden === null);
+  for (const [hide, pattern] of [
+    [{ node: ["Place", "Town"] }, /hide\.node: no type named "Town"/],
+    [{ node: ["Place", "Knows"] }, /no node has type "Knows"/],
+    [{ edge: ["Knows", "City"] }, /no edge has type "City"/],
+    [{ node: ["Place", 4] }, /hide\.node is a type name or a list of them/],
+    [{ node: 4 }, /hide\.node is a type name or a list of them/],
+  ] as const) {
+    expect(`hide ${JSON.stringify(hide)} is refused`, throws(() => places(hide), pattern));
+  }
+}
 expect(
   "an unknown type name is refused",
   throws(() => {

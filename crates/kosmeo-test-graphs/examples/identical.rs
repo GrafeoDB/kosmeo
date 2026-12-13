@@ -416,7 +416,8 @@ fn main() {
     }));
     // ---- 2.5D (track C): `hide` on a 300-node graph with node types A, B, C (node v has type v % 3) and edge types
     // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (the visible part alone, then the hidden
-    // layer), and node type B hidden over the cold classic layout as `previous` (the warm start under the hide cap).
+    // layer), node types B and C with edge type X hidden together, and node type B hidden over the cold classic layout
+    // as `previous` (the warm start under the hide cap).
     jobs.push(Box::new(move || {
         let mut index = String::new();
         let (nodes, edges) = (300_u32, gnm(300, 900));
@@ -451,6 +452,16 @@ fn main() {
                 None,
                 kosmeo::Hide::Auto,
                 " hide=auto",
+            ),
+            (
+                "classic-hide-several-300.txt",
+                "classic",
+                None,
+                kosmeo::Hide::Several {
+                    node: vec![1, 2],
+                    edge: vec![3],
+                },
+                r#" hide={"node":["B","C"],"edge":"X"}"#,
             ),
             (
                 "classic-hide-warm-300.txt",

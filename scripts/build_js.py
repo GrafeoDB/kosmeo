@@ -224,9 +224,9 @@ const naming = (Raw, Options) =>
       } catch (e) {
         if (e?.message === UNCARRIED) {
           for (const key of ["node", "edge"]) {
-            const name = options.hide?.[key];
             const typed = key === "node" ? options.nodeType : options.edgeType;
-            if (name != null && !typed?.includes(options.types.indexOf(name))) {
+            const name = [options.hide?.[key] ?? []].flat().find((n) => !typed?.includes(options.types.indexOf(n)));
+            if (name != null) {
               e.message = `hide.${key}: no ${key} has type ${JSON.stringify(name)}`;
               e.detail.type = name;
               break;

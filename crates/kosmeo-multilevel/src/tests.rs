@@ -1862,11 +1862,13 @@ fn the_quadtree_at_classic_s_theta_is_near_the_sum_over_pairs() {
     let mass: Vec<u32> = (0..n as usize)
         .map(|v| 1 + u32::try_from(graph.neighbours(v).len()).expect("small"))
         .collect();
-    let [want, got] = [0, 230].map(|theta| {
+    let [(want, all), (got, pairs)] = [0, 230].map(|theta| {
         let mut out = vec![[0_i64; 2]; p.len()];
-        kosmeo_fixed::Tree::new(&q, &mass, theta).repulsions(&mut out);
-        out
+        let pairs = kosmeo_fixed::Tree::new(&q, &mass, theta).repulsions(&mut out);
+        (out, pairs)
     });
+    // About 200 a node of 2,000
+    assert!(pairs * 5 < all, "{pairs} pairs of {all}");
     let largest = want
         .iter()
         .map(|f| math::hypot(f[0] as f64, f[1] as f64))

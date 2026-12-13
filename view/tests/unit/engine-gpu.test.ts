@@ -19,8 +19,9 @@ const fake = vi.hoisted(() => ({
   drags: [] as number[][],
   finishedAt: null as number | null,
   freed: 0,
-  // Energy moves before the levels
+  // Energy moves before the levels, and how many each step asked for, in that phase and after it
   energy: 0,
+  asks: { energy: [] as number[], after: [] as number[] },
   given: {} as Record<string, unknown>,
 }));
 const ENDS = [4, 11, 19];
@@ -35,6 +36,10 @@ class Options {
 for (const name of ["measures", "device", "preset"]) Object.defineProperty(Options.prototype, name, { value: undefined, writable: true });
 class Layout {
   gone = false;
+  nodes: number;
+  constructor(nodes: number) {
+    this.nodes = nodes;
+  }
   canDrag = true;
   engine = fake.energy > 0 ? "energy" : "force";
   givesLevels = true;
@@ -44,6 +49,7 @@ class Layout {
   step(n: number) {
     this.live();
     // The energy phase ends its last step itself, as kosmeo's does
+    fake.asks[fake.energy > 0 ? "energy" : "after"].push(n);
     if (fake.energy > 0) {
       fake.energy = Math.max(0, fake.energy - n);
       return false;
@@ -68,7 +74,7 @@ class Layout {
   result() {
     this.live();
     const stopped = fake.finishedAt === null ? null : { early: true, fraction: fake.finishedAt / DONE_AT };
-    return { positions: new Float32Array(6), chosen: { stopped, device: fake.onGpu ? "gpu" : "cpu" }, free() {} };
+    return { positions: new Float32Array(2 * this.nodes), chosen: { stopped, device: fake.onGpu ? "gpu" : "cpu" }, free() {} };
   }
   free() {
     this.gone = true;
@@ -163,7 +169,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  Object.assign(fake, { clock: 0, steps: 0, ran: [], onGpu: false, gpu: true, refusal: null, opening: null, asked: [], inSlice: null, drags: [], finishedAt: null, freed: 0, energy: 0, given: {} });
+  Object.assign(fake, { clock: 0, steps: 0, ran: [], onGpu: false, gpu: true, refusal: null, opening: null, asked: [], inSlice: null, drags: [], finishedAt: null, freed: 0, energy: 0, asks: { energy: [], after: [] }, given: {} });
 });
 const count = (what: string) => fake.ran.filter((r) => r === what).length;
 
@@ -186,9 +192,11 @@ for (const [where, open, backend] of [
     });
 
     it("an energy run that refines in levels batches its moves, then steps one iteration at a time", async () => {
-      fake.energy = 6;
+      fake.energy = 60;
       const { send } = open();
       await send(request());
+      expect(Math.max(...fake.asks.energy)).toBeGreaterThan(1);
+      expect(new Set(fake.asks.after)).toEqual(new Set([1]));
       // No step ran into a level: both went there whole
       expect([count("cpu"), count("gpu")]).toEqual([5, 8]);
     });
@@ -257,12 +265,13 @@ describe("a run ended inside a level on the GPU", () => {
     let newer: Promise<void> | undefined;
     fake.inSlice = () => {
       if (newer) return;
-      newer = send(request({ progress: false }));
+      newer = send(request({ progress: false, nodeCount: 2, edges: new Uint32Array([0, 1]), size: new Float32Array(2) }));
       fake.steps = 4;
     };
     await send(request({ progress: false }));
     await newer;
-    expect(said.filter((m) => m.done)).toHaveLength(1);
+    const done = said.filter((m) => m.done) as { positions: Float32Array }[];
+    expect(done.map((m) => m.positions.length)).toEqual([4]);
     expect(said.filter((m) => "error" in m)).toEqual([]);
   });
 

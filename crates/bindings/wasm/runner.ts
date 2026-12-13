@@ -201,6 +201,7 @@ export function runner(classes: () => LayoutClass) {
         if (signal?.aborted) throw aborted();
         if (ran) {
           show();
+          slice = performance.now();
           // The next level starts at once: a step would start it here
           continue;
         }

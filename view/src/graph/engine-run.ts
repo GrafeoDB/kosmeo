@@ -315,6 +315,7 @@ export function serve(init: () => Promise<unknown>, Layout: typeof KosmeoLayout,
         if (live !== run) return;
         if (there) {
           show(performance.now());
+          slice = performance.now();
           // The next level may go there too: a step would start it here
           continue;
         }

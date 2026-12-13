@@ -165,6 +165,7 @@ export class MainThreadEngine {
         if (this.live !== run) return;
         if (there) {
           show();
+          slice = performance.now();
           // The next level may go there too: a step would start it here
           continue;
         }

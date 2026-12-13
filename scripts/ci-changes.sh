@@ -13,6 +13,8 @@ if [ "${1:-}" = "--all" ]; then
 else
   while IFS= read -r path; do
     [ -z "$path" ] && continue
+    # The benchmarks are run by hand: a workspace of their own that no job builds
+    case "$path" in bench/*) continue ;; esac
     case "$path" in
       *.rs | Cargo.toml | */Cargo.toml | Cargo.lock) rust=true ;;
     esac

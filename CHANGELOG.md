@@ -11,6 +11,7 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 - **`kosmeo` takes a coarse path on large graphs**: under `detail: "auto"`, above `tuning.coarseTarget` nodes (300 by default, or `exactBelow` when lower) the graph is coarsened to about that many nodes, the energy engine lays out the coarse graph and `classic`'s forces refine it down to every node. On a 2,890-node graph it takes 1.09 s in the browser instead of 22.9 s, with 186 crossings and no overlaps against `classic`'s 6,358 and 1,001.
 - **Force layouts run on the GPU**: with WebGPU, `runLayout` hands the large levels of `classic`, `multilevel` and `kosmeo`'s coarse path to the GPU, in 2D and 3D, with the same positions to the byte; `device` is `"auto"` (default), `"cpu"` or `"gpu"`, and `chosen.device` says where a run went. On an RTX 4090 a warm 2D run takes 5 to 27 % less time from 4,000 nodes; `"auto"` leaves a GPU that is no faster alone, and never waits for one to get ready.
 - **`kosmeo/gpu`**: `gpuLevels` does the same for a caller that steps a `Layout` itself.
+- **`hide` takes several types**: `hide: { node: ["City", "Place"], edge: "KNOWS" }` lays the graph out without all of them and places them underneath in one pass; one name works as before, and `hiddenTypes` (Python `hidden_types`) lists every type hidden.
 - **`tuning.coarseTarget`**: the size where the coarse path starts, from 50 to 20,000 (Python `coarse_target`).
 - **A loosely attached hidden type lies behind as its own layer**: a hidden part where fewer than half its nodes link to the rest is laid out on its own, fitted into the graph's extent and centred behind it, instead of hanging off one node as a cluster.
 
@@ -29,6 +30,7 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 - **`hide: "auto"` picks the type that removes the most**: the node or edge type that takes out the most nodes plus edges, by default at most half of either (`mostHiddenNodes`, `mostHiddenEdges`), counted before any layout.
 - **Hidden nodes follow a drag**: each keeps its place relative to its visible neighbours, so the hidden layer moves with them.
 - **A numeric `budget` is split under `hide`**: the visible part gets its share of the nodes plus edges, the pass underneath the rest.
+- **`Hide` has a `Several` variant** (Rust, breaking): `Hide::Several { node, edge }` takes lists of type indices, and `Hide` is no longer `Copy`.
 
 ### Removed
 

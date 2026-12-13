@@ -72,6 +72,15 @@ pub fn floor(x: f64) -> f64 {
     if near > x { near - 1.0 } else { near }
 }
 
+/// `f64::trunc` for values below 2^51 either way, inline on x86-64 as [`floor`] is.
+#[inline]
+pub fn trunc(x: f64) -> f64 {
+    if cfg!(not(target_arch = "x86_64")) {
+        return x.trunc();
+    }
+    floor(x.abs()).copysign(x)
+}
+
 /// `d` shifted right by the least `s` that leaves every component with at most `bits` bits of magnitude (sign kept,
 /// magnitude truncated): a mantissa and an exponent, so products of mantissas stay within 32 bits. `bits` is at most 31.
 pub fn norm_shift<const D: usize>(d: [i32; D], bits: u32) -> ([i32; D], u32) {
@@ -243,6 +252,20 @@ mod tests {
         assert_eq!(mul_q16(i32::MIN, u32::MAX), i32::MIN);
         assert_eq!(mul_q16(256, 65_536), 256);
         assert_eq!(mul_q16(-3, 1 << 15), -2);
+    }
+
+    #[test]
+    fn floor_and_trunc_are_the_standard_library_s() {
+        let mut rng = Rng::new(5);
+        for bits in 0..51 {
+            let most = math::powi(2.0, bits);
+            for x in [most, most - 0.5, (rng.next_f64() - 0.5) * most] {
+                for x in [x, -x] {
+                    assert_eq!(floor(x).to_bits(), x.floor().to_bits(), "{x}");
+                    assert_eq!(trunc(x).to_bits(), x.trunc().to_bits(), "{x}");
+                }
+            }
+        }
     }
 
     #[test]

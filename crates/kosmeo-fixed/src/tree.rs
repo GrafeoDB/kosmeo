@@ -9,7 +9,7 @@
 //! Limits: node masses below 2^24 and at most 2^20 nodes, so a cell's moment fits a `u64` and a node's force sum an
 //! `i64`.
 
-use crate::scalar::{div_floor, floor, norm_shift};
+use crate::scalar::{div_floor, floor, norm_shift, trunc};
 
 /// Cells with at most this many nodes are leaves.
 const LEAF: usize = 8;
@@ -235,7 +235,8 @@ impl<const D: usize> Bodies<D> {
                 // 2^-s of the mantissa's shift: 128 over the power of two at or below the largest, by their exponents
                 let scale =
                     f64::from_bits(((2 * 1023 + 7) << 52) - (f64::to_bits(most) & (0x7FF << 52)));
-                let v = size.map(|c| floor(c * scale));
+                // Cut towards 0, so the sign needs no putting back
+                let v = along.map(|c| trunc(c * scale));
                 let mut r2 = v[0] * v[0];
                 for c in &v[1..] {
                     r2 += c * c;
@@ -245,7 +246,8 @@ impl<const D: usize> Bodies<D> {
                 for axis in 0..D {
                     let t = v[axis] * weight;
                     let t = if !CAPPED || t < CAP { t } else { CAP };
-                    sums[axis][i] += floor(t.copysign(along[axis]));
+                    let t = if !CAPPED || t > -CAP { t } else { -CAP };
+                    sums[axis][i] += floor(t);
                 }
             }
         }

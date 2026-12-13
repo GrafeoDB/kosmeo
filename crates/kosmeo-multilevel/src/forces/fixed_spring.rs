@@ -23,6 +23,8 @@ use super::spring::GRAVITY;
 
 /// The natural spring length K in layout units.
 pub const SPRING: f64 = 16.0;
+/// The bit of a job's first constant that marks a spring level; the GPU driver's `kindOf` reads it too.
+pub(crate) const SPRING_LEVEL: u32 = 4;
 /// `C K²`, the repulsion's strength, in Q8.
 const REPEL: u32 = 13_107;
 /// Theta 0.7 in Q8. The f64 model's is 0.6, per node; opening cells for a leaf's nodes together sums 1.2 times the pairs
@@ -345,14 +347,14 @@ impl<const D: usize> FixedSpring<D> {
 
 impl FixedSpring {
     /// The level starting at `p`, as a job in the words [`super::fixed::FixedClassic::job`] has, marked by its first
-    /// constant: each node has mass 1, the one repulsion and the one gravity (Q32), the first wide constant is the step.
+    /// constant: each node has mass 1, the one repulsion and the one gravity (Q32), the first wide constant is the step. A run that holds nodes has no job.
     pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
-        debug_assert!(!self.under_way());
+        debug_assert!(!self.under_way() && !self.fixed.contains(&true));
         let n = self.mass.len();
         let (offsets, neighbours, _) = adjacency(n, &self.edges);
         let degree = offsets.windows(2).map(|at| at[1] - at[0]).max();
         let mut constants = vec![0; 32];
-        constants[0] = 4 | u32::from(!self.adaptive) << 3;
+        constants[0] = SPRING_LEVEL | u32::from(!self.adaptive) << 3;
         constants[1] = THETA;
         constants[4] = degree.unwrap_or(0).bit_width();
         constants[15..18].copy_from_slice(&[stop.cap, stop.tolerance, stop.unit]);

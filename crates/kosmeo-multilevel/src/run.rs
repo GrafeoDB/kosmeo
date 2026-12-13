@@ -52,7 +52,7 @@ pub enum Model {
 pub enum Begin<const D: usize> {
     /// grafeo-ui's seed spiral on the coarsest level (2D).
     Spiral,
-    /// Uniformly at random on the coarsest level, in a square of side sqrt(n) (2D).
+    /// Uniformly at random on the coarsest level, in a square of side sqrt(n) units of the plan (2D).
     Random,
     /// Uniformly at random on the coarsest level, in a ball of radius cbrt(n) edge lengths, as grafeo-ui's 3D layout
     /// starts.

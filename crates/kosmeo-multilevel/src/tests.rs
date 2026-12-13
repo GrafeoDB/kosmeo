@@ -9,7 +9,7 @@ use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult, WorkBudget};
 
 use super::*;
 use crate::forces::fixed::{FixedClassic, LevelStop, Moved};
-use crate::forces::fixed_spring::FixedSpring;
+use crate::forces::fixed_spring::{FixedSpring, SPRING_LEVEL};
 use crate::run::{DRAG_CAP, DRAG_HOPS};
 
 const PRESETS: [Preset; 2] = [Preset::Classic, Preset::Multilevel];
@@ -942,6 +942,50 @@ fn pins_hold_in_space_and_the_rest_stays_in_the_callers_coordinates() {
                 d < 2.0 * reach,
                 "{preset:?}: node {v} at {d}, reach {reach}"
             );
+        }
+    }
+}
+
+#[test]
+fn space_runs_are_the_same_twice_and_in_parts() {
+    let graph = kosmeo_test_graphs::clustered(1_000, 3_000);
+    let input = GraphInput::new(1_000, graph.edges);
+    for preset in PRESETS {
+        let options = space(preset);
+        let whole = run(&input, &options).positions;
+        let mut parts = create(&input, &options).expect("3D is built");
+        while !parts.step(1).done {}
+        assert_eq!(whole, parts.result().positions, "{preset:?}");
+        assert!(whole.iter().all(|x| x.is_finite()));
+    }
+}
+
+#[test]
+fn far_positions_in_space_stay_finite() {
+    let input = ringed(150);
+    for preset in PRESETS {
+        let first = run(&input, &space(preset)).positions;
+        // As wide apart as the whole range, and a small layout far away
+        let wide: Vec<f32> = (0..450)
+            .map(|i| ((i * 7919) % 1_000) as f32 * 1e4 - 5e6)
+            .collect();
+        let away: Vec<f32> = first.iter().map(|x| x + 5e6).collect();
+        for (previous, pins) in [(&wide, false), (&away, false), (&away, true), (&wide, true)] {
+            let options = LayoutOptions {
+                previous: Some(previous.clone()),
+                pinned: pins.then(|| (0..150).map(|v| v % 3 == 0).collect()),
+                ..space(preset)
+            };
+            let after = run(&input, &options).positions;
+            assert!(after.iter().all(|x| x.is_finite()), "{preset:?}");
+            assert_eq!(after, run(&input, &options).positions);
+            for v in (0..150).step_by(3).filter(|_| pins) {
+                assert_eq!(
+                    after[3 * v..3 * v + 3],
+                    previous[3 * v..3 * v + 3],
+                    "{preset:?}: {v}"
+                );
+            }
         }
     }
 }
@@ -2006,7 +2050,7 @@ enum Far {
 
 impl Far {
     fn of(job: &LevelJob) -> (Self, LevelStop) {
-        if job.constants[0] & 4 == 4 {
+        if job.constants[0] & SPRING_LEVEL != 0 {
             let (forces, stop) = FixedSpring::from_job(job);
             (Self::Spring(forces), stop)
         } else {

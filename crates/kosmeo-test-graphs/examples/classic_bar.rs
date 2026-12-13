@@ -21,7 +21,11 @@ fn main() {
     let preset = std::env::args().nth(3).map_or(Preset::Classic, |name| {
         name.parse().expect("a preset's name")
     });
-    let space = std::env::args().nth(4).is_some_and(|d| d == "3");
+    let space = match std::env::args().nth(4).as_deref() {
+        None | Some("2") => false,
+        Some("3") => true,
+        Some(other) => panic!("2 or 3 dimensions, not {other}"),
+    };
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .expect("a readable folder")
         .filter_map(|entry| entry.ok().map(|e| e.path()))

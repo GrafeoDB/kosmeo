@@ -279,6 +279,7 @@ impl<const D: usize> Tree<D> {
     ///
     /// If there are more than `u32::MAX` nodes or cells.
     pub fn new(p: &[[i32; D]], mass: &[u32], theta_q8: u32) -> Self {
+        const { assert!(D == 2 || D == 3, "a plane or space") };
         let n = p.len();
         let mut tree = Self {
             cells: Vec::with_capacity(2 * n),

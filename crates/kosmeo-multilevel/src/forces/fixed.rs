@@ -91,7 +91,7 @@ impl LevelStop {
 
 /// Each node's neighbours as a [`LevelJob`] lists them: the offsets, the neighbours, and per edge the entries of its
 /// first and second end.
-pub fn adjacency(n: usize, edges: &[[u32; 2]]) -> (Vec<u32>, Vec<u32>, Vec<[usize; 2]>) {
+pub(super) fn adjacency(n: usize, edges: &[[u32; 2]]) -> (Vec<u32>, Vec<u32>, Vec<[usize; 2]>) {
     let mut offsets = vec![0_u32; n + 1];
     for &end in edges.iter().flatten() {
         offsets[end as usize + 1] += 1;

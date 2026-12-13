@@ -81,8 +81,9 @@ export interface Renderer {
    */
   select(id: string | null, emphasis?: Emphasis): void;
   /**
-   * On: place every label so none crosses a node or another label (graphs up to 1,000 nodes), again after each
-   * camera move or resize. Off: sigma's own label grid, for a layout in motion and for large graphs.
+   * On: place every label so none crosses a node or another label, again after each camera move or resize. Above 1,000
+   * nodes only a match's labels are placed, and sigma's own label grid has the rest. Off: the grid for all, for a
+   * layout in motion.
    */
   placeLabels(on: boolean): void;
   /** Captions or sizes changed: place the labels again (when placement is on). */
@@ -438,7 +439,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
                     then: "visible",
                     else: {
                       whenState: { labelSide: "auto" },
-                      // Where sigma's grid picks the labels (above PLACED_LABELS_MAX), a match's nodes keep theirs
+                      // Where sigma's grid picks the labels, a match's nodes keep theirs until they are placed
                       then: { whenState: "isMatched", then: "visible", else: "auto" },
                       else: { whenState: { labelSide: "none" }, then: "hidden", else: "visible" },
                     },
@@ -702,6 +703,9 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
   const textWidth = textMeasure(family, weight);
 
   let placing = false;
+  // Above PLACED_LABELS_MAX nodes: the match's nodes, whose labels are placed there
+  let sided: string[] = [];
+  const all = () => graph.order <= PLACED_LABELS_MAX;
   // Placed in the frame after a move. Placing inside Sigma's own frame (its beforeRender event) was tried: the mere
   // listener made a 5,000-node pan's 95th percentile frame 5 times slower, so the labels may trail a move by a frame
   let frame = 0;
@@ -717,28 +721,33 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
       if (!p) at.set(node, (p = sigma.graphToViewport({ x: attrs.x as number, y: attrs.y as number })));
       return p;
     };
-    graph.forEachNode((node, attrs) => {
+    const match = shown.match ?? null;
+    const nodes = all() ? graph.nodes() : [...(match?.nodes ?? [])].filter((node) => graph.hasNode(node));
+    for (const node of nodes) {
+      const attrs = graph.getNodeAttributes(node);
       const data = sigma.getNodeDisplayData(node);
-      if (!data || typeof attrs.label !== "string" || attrs.label === "" || sigma.getNodeState(node).isHidden) return;
+      if (!data || typeof attrs.label !== "string" || attrs.label === "" || sigma.getNodeState(node).isHidden) continue;
       const p = point(node, attrs);
       // Labels and their boxes are horizontal: a square's side and a diamond's tip both sit at its drawn size
-      const keep = shown.match?.nodes.has(node) ?? false;
+      const keep = match?.nodes.has(node) ?? false;
       items.push({ id: node, x: p.x, y: p.y, r: sigma.scaleSize(data.size), width: textWidth(attrs.label), degree: graph.degree(node), keep });
-    });
+    }
     // A lit path's nodes (the match) keep their labels first, then the larger nodes, then the busier ones, then a stable
     // order (the fit uses the same, run before any path is lit)
-    items.sort(litFirst(shown.match?.nodes));
+    items.sort(litFirst(match?.nodes));
     // The drawn edges as straight segments: a caption takes a side no edge crosses where it has one
     const edges: [number, number, number, number][] = [];
     // Past EDGE_AWARE_MAX the placement doesn't look at them
     if (items.length <= EDGE_AWARE_MAX)
-      graph.forEachEdge((edge, _attrs, source, target) => {
-        if (source === target || (sigma.getEdgeState(edge) as { isHidden?: boolean }).isHidden) return;
+      for (const edge of all() ? graph.edges() : [...(match?.edges ?? [])].filter((e) => graph.hasEdge(e))) {
+        const [source, target] = graph.extremities(edge);
+        if (source === target || (sigma.getEdgeState(edge) as { isHidden?: boolean }).isHidden) continue;
         const s = point(source);
         const t = point(target);
         edges.push([s.x, s.y, t.x, t.y]);
-      });
-    const sides = placeLabels(live.current.radial ? radialSides(items, (id) => sigma.getNodeState(id).labelSide) : items, {
+      }
+    // A ring's centre is fitted to all of its nodes: a part of them is placed as any other layout
+    const sides = placeLabels(live.current.radial && all() ? radialSides(items, (id) => sigma.getNodeState(id).labelSide) : items, {
       width,
       height,
       textHeight: LABEL_BOX,
@@ -747,13 +756,17 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
       obstacles: live.current.obstacles,
       edges,
     });
-    graph.forEachNode((node) => {
-      const side = sides.get(node) ?? "none";
-      if (sigma.getNodeState(node).labelSide !== side) sigma.setNodeState(node, { labelSide: side });
-    });
+    const put = (node: string, side: LabelSide | "auto") => {
+      if (graph.hasNode(node) && sigma.getNodeState(node).labelSide !== side) sigma.setNodeState(node, { labelSide: side });
+    };
+    // The last match's labels go back to the grid
+    for (const node of sided) if (!match?.nodes.has(node)) put(node, "auto");
+    sided = all() ? [] : nodes;
+    for (const node of nodes) put(node, sides.get(node) ?? "none");
   };
   const schedule = () => {
-    if (placing && frame === 0) frame = requestAnimationFrame(place);
+    // A large graph without a match has nothing to place, so a pan over it asks for no frame
+    if (placing && frame === 0 && (all() || shown.match || sided.length > 0)) frame = requestAnimationFrame(place);
   };
   const camera = sigma.getCamera();
   camera.on("updated", schedule);
@@ -765,19 +778,18 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     camera.removeListener("updated", schedule);
   });
 
-  const autoSides = () =>
+  const autoSides = () => {
+    sided = [];
     graph.forEachNode((node) => {
       if (sigma.getNodeState(node).labelSide !== "auto") sigma.setNodeState(node, { labelSide: "auto" });
     });
+  };
 
   const placeLabelsSwitch = (on: boolean) => {
     // A framed box shows every caption on the right: nothing to place
-    placing = on && box === null && graph.order <= PLACED_LABELS_MAX;
-    if (placing) {
-      schedule();
-      return;
-    }
-    autoSides();
+    placing = on && box === null;
+    if (!placing || !all()) autoSides();
+    schedule();
   };
 
   const swap = (next: MultiDirectedGraph) => {

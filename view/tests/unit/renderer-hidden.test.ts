@@ -1,5 +1,6 @@
 import { MultiDirectedGraph } from "graphology";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PLACED_LABELS_MAX } from "../../src/graph/labels.js";
 import { DARK } from "../../src/theme/palette.js";
 
 // jsdom has no WebGL: a Sigma that keeps node states is enough for the label placement
@@ -138,6 +139,31 @@ describe("label placement and hidden nodes", () => {
     flush();
     expect(side("A")).not.toBe("none");
     expect(side("B")).toBe("none");
+  });
+
+  it("above PLACED_LABELS_MAX places a match's captions only, clear of each other, and gives them back with the match", async () => {
+    const { createRenderer } = await import("../../src/graph/renderer.js");
+    const graph = new MultiDirectedGraph();
+    for (let i = 0; i <= PLACED_LABELS_MAX; i++) graph.addNode(`n${i}`, { x: 700, y: 500, label: `Node ${i}` });
+    // B sits where A's caption would go on the right
+    graph.addNode("A", { x: 300, y: 300, label: "Richard" });
+    graph.addNode("B", { x: 320, y: 300, label: "Gilfoyle" });
+    const { sigma, select, placeLabels } = createRenderer(graph, document.createElement("div"), "Inter", { current: { palette: DARK } });
+    const side = (node: string) => (sigma as unknown as { getNodeState(n: string): { labelSide?: string } }).getNodeState(node).labelSide ?? "auto";
+    placeLabels(true);
+    flush();
+    expect([side("A"), side("B"), side("n0")]).toEqual(["auto", "auto", "auto"]);
+    select(null, { match: { nodes: new Set(["A", "B"]), edges: new Set() } });
+    flush();
+    expect([side("A"), side("B"), side("n0")]).toEqual(["left", "right", "auto"]);
+    // Again after a move
+    graph.setNodeAttribute("B", "x", 280);
+    sigma.getCamera().setState({ ratio: 0.5 });
+    flush();
+    expect([side("A"), side("B")]).toEqual(["right", "left"]);
+    select(null);
+    flush();
+    expect([side("A"), side("B"), side("n0")]).toEqual(["auto", "auto", "auto"]);
   });
 
   it("draws the keyboard cursor as a hover: its neighbourhood lit, the rest dimmed, also next to a selection", async () => {

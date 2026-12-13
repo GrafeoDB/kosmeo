@@ -260,8 +260,10 @@ class Gpu {
     for (let d = 0; d <= depth; d++) levels[64 * d] = d;
     const prm = new Uint32Array([n, depth, cells, ends / 2, mass.toString(2).length, 0, 0, 0, ...c]);
     const plan = this.#plan(n, depth, kind, kids, (c[0] & 2) !== 0);
-    const pipelines = new Map<string, GPUComputePipeline>();
-    for (const [kernel] of plan) if (!pipelines.has(kernel)) pipelines.set(kernel, await this.pipeline(kernel, axes));
+    // All at once: one after the other, a kind's first level waits for the sum of their times
+    const pipelines = new Map(
+      await Promise.all([...new Set(plan.map(([kernel]) => kernel))].map(async (kernel) => [kernel, await this.pipeline(kernel, axes)] as const)),
+    );
 
     // A buffer that can't be had, past the device's limits too, only shows in an error scope
     device.pushErrorScope("out-of-memory");

@@ -13,7 +13,7 @@ All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 - **3D nodes have names**: the node under the mouse says its name at any size, with the captions off too, and Escape hides it.
 - **The 3D view works by keyboard**: arrows step to the nearest node that way, Home and End go to the first and last, Enter selects and Escape clears, with each node ringed, named and said to a screen reader.
 - **`meter` says how a layout ran**: one line at the stage's foot with the preset, GPU or CPU, the time to the graph on screen, and "stopped early" where a limit cut it short. Off by default; `drawing().run` has the same facts.
-- **Relationships take a length in 2D**: `layoutOptions={{ edgeLengths }}` gives one length per relationship in `edges`, with kosmeo's `stress`, `kosmeo` and `springs`; a relationship the view leaves out takes its length with it.
+- **Relationships take a length in 2D**: `layoutOptions={{ edgeLengths }}` gives one length per relationship in `edges`, with kosmeo's `stress`, `kosmeo` and `springs`; a relationship the view leaves out takes its length with it. Expanding a node places the new ones without lengths, which the next full layout follows again.
 - **`viewBoxFrame`**: the scale and corner `GraphView` will use for a `viewBox`, for an app that draws its own first frame.
 
 ### Changed

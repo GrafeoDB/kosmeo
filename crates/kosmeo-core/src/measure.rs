@@ -5,7 +5,7 @@ use crate::boxes::Boxes;
 use crate::budget::Budget;
 use crate::geometry::{Point, cos2, cross, point_segment, segment_segment};
 use crate::graph::Graph;
-use crate::grid::{Grid, Rect, grow, segment_rect};
+use crate::grid::{Rect, Still, grow, segment_rect};
 use crate::math;
 use crate::output::Measures;
 use crate::pairs::Pairs;
@@ -38,28 +38,20 @@ pub fn drawn_overlaps(p: &[Point], radius: &[f64], edges: &[[u32; 2]]) -> (u32, 
     let grid = grid_over(&rects);
     let mut overlaps = 0;
     for a in 0..p.len() {
-        grid.visit(
-            &rects[a],
-            |b| rects[b as usize],
-            |b| {
-                let b = b as usize;
-                let apart = math::hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]);
-                overlaps += u32::from(b > a && apart < radius[a] + radius[b]);
-            },
-        );
+        grid.visit(&rects[a], |b| {
+            let b = b as usize;
+            let apart = math::hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]);
+            overlaps += u32::from(b > a && apart < radius[a] + radius[b]);
+        });
     }
     let reach = radius.iter().copied().fold(0.0, f64::max);
     let mut hits = 0;
     for &[a, b] in edges {
         let (a, b) = (a as usize, b as usize);
-        grid.visit(
-            &grow(segment_rect(p[a], p[b]), reach),
-            |v| rects[v as usize],
-            |v| {
-                let v = v as usize;
-                hits += u32::from(v != a && v != b && point_segment(p[v], p[a], p[b]) < radius[v]);
-            },
-        );
+        grid.visit(&grow(segment_rect(p[a], p[b]), reach), |v| {
+            let v = v as usize;
+            hits += u32::from(v != a && v != b && point_segment(p[v], p[a], p[b]) < radius[v]);
+        });
     }
     (overlaps, hits)
 }
@@ -67,13 +59,15 @@ pub fn drawn_overlaps(p: &[Point], radius: &[f64], edges: &[[u32; 2]]) -> (u32, 
 /// The number of crossing edge pairs, or `None` when `budget` runs out first.
 pub fn crossings(p: &[Point], edges: &[[u32; 2]], budget: &mut Budget) -> Option<u32> {
     let mut count = 0;
-    edge_pairs(p, edges, 0.0, budget, |one, other| {
-        let (first, second) = (edges[one], edges[other]);
-        if !first.iter().any(|end| second.contains(end)) {
-            // Indexed, not `.map(..)`: under opt-level s the map stays a call in the hot pair loop
-            let [pa, pb] = [p[first[0] as usize], p[first[1] as usize]];
-            let [pc, pd] = [p[second[0] as usize], p[second[1] as usize]];
-            count += u32::from(cross(pa, pb, pc, pd));
+    edge_pairs(edge_rects(p, edges), 0.0, budget, |one, others| {
+        let first = edges[one];
+        let [pa, pb] = [p[first[0] as usize], p[first[1] as usize]];
+        for &other in others {
+            let second = edges[other as usize];
+            if !first.iter().any(|end| second.contains(end)) {
+                let [pc, pd] = [p[second[0] as usize], p[second[1] as usize]];
+                count += u32::from(cross(pa, pb, pc, pd));
+            }
         }
     });
     (!budget.ran_out()).then_some(count)
@@ -101,14 +95,14 @@ fn edge_rects(p: &[Point], edges: &[[u32; 2]]) -> Vec<Rect> {
 }
 
 /// A grid over `rects` with cells their mean width or height, whichever is larger (at least 1).
-fn grid_over(rects: &[Rect]) -> Grid {
+fn grid_over(rects: &[Rect]) -> Still {
     let n = rects.len().max(1) as f64;
     let cell = rects
         .iter()
         .map(|r| (r[1] - r[0]).max(r[3] - r[2]))
         .sum::<f64>()
         / n;
-    Grid::new(rects, cell.max(1.0))
+    Still::new(rects, cell.max(1.0))
 }
 
 fn clashes(p: &[Point], boxes: &Boxes, budget: &mut Budget) -> u32 {
@@ -119,14 +113,10 @@ fn clashes(p: &[Point], boxes: &Boxes, budget: &mut Budget) -> u32 {
         if budget.ran_out() {
             break;
         }
-        grid.visit(
-            &rects[a],
-            |b| rects[b as usize],
-            |b| {
-                let b = b as usize;
-                count += u32::from(budget.spend(1) && b > a && boxes_clash(p, boxes, a, b));
-            },
-        );
+        grid.visit(&rects[a], |b| {
+            let b = b as usize;
+            count += u32::from(budget.spend(1) && b > a && boxes_clash(p, boxes, a, b));
+        });
     }
     count
 }
@@ -142,56 +132,36 @@ fn nodes_on_edges(p: &[Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut B
         }
         let (a, b) = (a as usize, b as usize);
         let query = grow(segment_rect(p[a], p[b]), reach);
-        grid.visit(
-            &query,
-            |v| rects[v as usize],
-            |v| {
-                let v = v as usize;
-                count += u32::from(
-                    budget.spend(1)
-                        && v != a
-                        && v != b
-                        && point_segment(p[v], p[a], p[b]) < boxes.radius[v] + boxes.clearance,
-                );
-            },
-        );
+        grid.visit(&query, |v| {
+            let v = v as usize;
+            count += u32::from(
+                budget.spend(1)
+                    && v != a
+                    && v != b
+                    && point_segment(p[v], p[a], p[b]) < boxes.radius[v] + boxes.clearance,
+            );
+        });
     }
     count
 }
 
-/// Calls `pair(i, j)` for every pair of edges `i < j` whose bounding boxes meet once `i`'s is grown by `by`, in
-/// the order of the all-pairs loop (by `i`, then by `j`), so sums come out the same. Each candidate spends one check
-/// of `budget`; once it runs out, no further edge starts. Returns how many edges `i` were done in full.
+/// Calls `pairs(i, js)` for every edge `i`, in order, with the later edges `j > i`, in no particular order, whose
+/// bounding boxes `rects` meet once `i`'s is grown by `by`. Each candidate (the earlier edges and `i` itself too)
+/// spends one check of `budget`; once it runs out, no further edge starts. Returns how many edges `i` were done in full.
 pub(crate) fn edge_pairs(
-    p: &[Point],
-    edges: &[[u32; 2]],
+    rects: Vec<Rect>,
     by: f64,
     budget: &mut Budget,
-    mut pair: impl FnMut(usize, usize),
+    mut pairs: impl FnMut(usize, &[u32]),
 ) -> usize {
-    let rects = edge_rects(p, edges);
     let grid = grid_over(&rects);
     let mut near = Vec::new();
-    for (i, &rect) in rects.iter().enumerate() {
-        near.clear();
-        let mut seen = 0;
-        grid.visit(
-            &grow(rect, by),
-            |j| rects[j as usize],
-            |j| {
-                seen += 1;
-                if j as usize > i {
-                    near.push(j as usize);
-                }
-            },
-        );
+    for (i, &rect) in (0..).zip(&rects) {
+        let seen = grid.later(&grow(rect, by), i, &mut near);
         if !budget.spend(seen) {
-            return i;
+            return i as usize;
         }
-        near.sort_unstable();
-        for &j in &near {
-            pair(i, j);
-        }
+        pairs(i as usize, &near);
     }
     rects.len()
 }
@@ -206,18 +176,13 @@ fn captions(p: &[Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut Budget)
         if width > 0.0 && !budget.ran_out() {
             let start = [p[v][0] + boxes.caption_gap, p[v][1]];
             let end = [start[0] + width, start[1]];
-            grid.visit(
-                &grow(segment_rect(start, end), height / 2.0),
-                |e| rects[e as usize],
-                |e| {
-                    let [a, b] = edges[e as usize];
-                    count += u32::from(
-                        budget.spend(1)
-                            && segment_segment(start, end, p[a as usize], p[b as usize])
-                                < height / 2.0,
-                    );
-                },
-            );
+            grid.visit(&grow(segment_rect(start, end), height / 2.0), |e| {
+                let [a, b] = edges[e as usize];
+                count += u32::from(
+                    budget.spend(1)
+                        && segment_segment(start, end, p[a as usize], p[b as usize]) < height / 2.0,
+                );
+            });
         }
     }
     count
@@ -327,20 +292,31 @@ fn measure_crossings(
 ) {
     let mut angles = Vec::new();
     let mut shallowness = 0.0;
-    let done = edge_pairs(p, edges, gap, budget, |one, other| {
-        let (first, second) = (edges[one], edges[other]);
-        if first.iter().any(|end| second.contains(end)) {
-            return;
-        }
+    let mut crossed = Vec::new();
+    let done = edge_pairs(edge_rects(p, edges), gap, budget, |one, others| {
+        let first = edges[one];
         let [pa, pb] = [p[first[0] as usize], p[first[1] as usize]];
-        let [pc, pd] = [p[second[0] as usize], p[second[1] as usize]];
-        if cross(pa, pb, pc, pd) {
+        crossed.clear();
+        for &other in others {
+            let second = edges[other as usize];
+            if first.iter().any(|end| second.contains(end)) {
+                continue;
+            }
+            let [pc, pd] = [p[second[0] as usize], p[second[1] as usize]];
+            if cross(pa, pb, pc, pd) {
+                crossed.push(other);
+            } else if segment_segment(pa, pb, pc, pd) < gap {
+                m.edge_edge += 1;
+            }
+        }
+        m.crossings += count_u32(crossed.len());
+        // In the order of the all-pairs loop, so the sum comes out the same
+        crossed.sort_unstable();
+        for &other in &crossed {
+            let [pc, pd] = edges[other as usize].map(|end| p[end as usize]);
             let shallow = cos2(pa, pb, pc, pd).clamp(0.0, 1.0);
-            m.crossings += 1;
             angles.push(math::acos(shallow.sqrt()).to_degrees());
             shallowness += shallow;
-        } else if segment_segment(pa, pb, pc, pd) < gap {
-            m.edge_edge += 1;
         }
     });
     if done < edges.len() {
@@ -361,13 +337,14 @@ fn measure_crossings(
     }
     m.shallowness = narrow(shallowness);
     if !angles.is_empty() {
-        angles.sort_by(f64::total_cmp);
-        m.min_cross_angle = narrow(angles[0]);
+        m.min_cross_angle = narrow(angles.iter().copied().fold(f64::INFINITY, f64::min));
         let mid = angles.len() / 2;
-        let median = if angles.len() % 2 == 1 {
-            angles[mid]
+        let odd = angles.len() % 2 == 1;
+        let (below, &mut upper, _) = angles.select_nth_unstable_by(mid, f64::total_cmp);
+        let median = if odd {
+            upper
         } else {
-            f64::midpoint(angles[mid - 1], angles[mid])
+            f64::midpoint(below.iter().copied().fold(0.0, f64::max), upper)
         };
         m.median_cross_angle = narrow(median);
     }

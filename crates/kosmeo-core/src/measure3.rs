@@ -5,9 +5,10 @@
 use crate::budget::Budget;
 use crate::geometry::{Point, cross};
 use crate::graph::Graph;
-use crate::grid::{Grid, Rect, segment_rect};
+use crate::grid::segment_rect;
 use crate::grid3::{Still3, point_segment, segment_segment};
 use crate::math;
+use crate::measure::edge_pairs;
 use crate::output::Measures;
 use crate::pairs::Pairs;
 
@@ -51,39 +52,15 @@ pub fn view(
     radius: &[f64],
     budget: &mut Budget,
 ) -> (u32, u32, usize) {
-    let rects: Vec<Rect> = edges
+    let rects = edges
         .iter()
         .map(|&[a, b]| segment_rect(plane(&p[a as usize]), plane(&p[b as usize])))
         .collect();
-    // Cells the mean extent of an edge's box, as the plane counts use
-    let cell = rects
-        .iter()
-        .map(|r| (r[1] - r[0]).max(r[3] - r[2]))
-        .sum::<f64>()
-        / rects.len().max(1) as f64;
-    let grid = Grid::new(&rects, cell.max(1.0));
     let (mut crossings, mut separated) = (0, 0);
-    let mut near = Vec::new();
-    for (i, &rect) in rects.iter().enumerate() {
-        near.clear();
-        let mut seen = 0;
-        grid.visit(
-            &rect,
-            |j| rects[j as usize],
-            |j| {
-                seen += 1;
-                if j as usize > i {
-                    near.push(j as usize);
-                }
-            },
-        );
-        if !budget.spend(seen) {
-            return (crossings, separated, i);
-        }
-        near.sort_unstable();
+    let done = edge_pairs(rects, 0.0, budget, |i, others| {
         let first = edges[i];
-        for &j in &near {
-            let second = edges[j];
+        for &j in others {
+            let second = edges[j as usize];
             if first.iter().any(|end| second.contains(end)) {
                 continue;
             }
@@ -112,8 +89,8 @@ pub fn view(
                     .fold(0.0, f64::max);
             separated += u32::from(depth >= diameter);
         }
-    }
-    (crossings, separated, rects.len())
+    });
+    (crossings, separated, done)
 }
 
 /// The eigenvalues and eigenvectors (the columns) of the symmetric 3 by 3 matrix `m`, by Jacobi rotations, largest
@@ -466,6 +443,7 @@ mod tests {
     /// spend included.
     mod reference {
         use super::super::*;
+        use crate::grid::{Grid, Rect};
         use crate::grid3::Grid3;
 
         pub fn clutter(
@@ -570,6 +548,78 @@ mod tests {
             pairs.sort_unstable();
             pairs
         }
+
+        pub fn view(
+            p: &[Point3],
+            edges: &[[u32; 2]],
+            radius: &[f64],
+            budget: &mut Budget,
+        ) -> (u32, u32, usize) {
+            let rects: Vec<Rect> = edges
+                .iter()
+                .map(|&[a, b]| segment_rect(plane(&p[a as usize]), plane(&p[b as usize])))
+                .collect();
+            // Cells the mean extent of an edge's box, as the plane counts use
+            let cell = rects
+                .iter()
+                .map(|r| (r[1] - r[0]).max(r[3] - r[2]))
+                .sum::<f64>()
+                / rects.len().max(1) as f64;
+            let grid = Grid::new(&rects, cell.max(1.0));
+            let (mut crossings, mut separated) = (0, 0);
+            let mut near = Vec::new();
+            for (i, &rect) in rects.iter().enumerate() {
+                near.clear();
+                let mut seen = 0;
+                grid.visit(
+                    &rect,
+                    |j| rects[j as usize],
+                    |j| {
+                        seen += 1;
+                        if j as usize > i {
+                            near.push(j as usize);
+                        }
+                    },
+                );
+                if !budget.spend(seen) {
+                    return (crossings, separated, i);
+                }
+                near.sort_unstable();
+                let first = edges[i];
+                for &j in &near {
+                    let second = edges[j];
+                    if first.iter().any(|end| second.contains(end)) {
+                        continue;
+                    }
+                    let ends = [first[0], first[1], second[0], second[1]];
+                    let [pa, pb, pc, pd] = ends.map(|v| p[v as usize]);
+                    if !cross(plane(&pa), plane(&pb), plane(&pc), plane(&pd)) {
+                        continue;
+                    }
+                    crossings += 1;
+                    // Where they cross: pa + on_first (pb - pa) = pc + on_second (pd - pc) in x, y; a proper crossing has a
+                    // nonzero denominator
+                    let (ab, cd, ac) = (
+                        [pb[0] - pa[0], pb[1] - pa[1]],
+                        [pd[0] - pc[0], pd[1] - pc[1]],
+                        [pc[0] - pa[0], pc[1] - pa[1]],
+                    );
+                    let det = ab[0] * cd[1] - ab[1] * cd[0];
+                    let on_first = (ac[0] * cd[1] - ac[1] * cd[0]) / det;
+                    let on_second = (ac[0] * ab[1] - ac[1] * ab[0]) / det;
+                    let depth = (pa[2] + on_first * (pb[2] - pa[2])
+                        - (pc[2] + on_second * (pd[2] - pc[2])))
+                        .abs();
+                    let diameter = 2.0
+                        * ends
+                            .map(|v| radius[v as usize])
+                            .into_iter()
+                            .fold(0.0, f64::max);
+                    separated += u32::from(depth >= diameter);
+                }
+            }
+            (crossings, separated, rects.len())
+        }
     }
 
     /// Nodes in a cube of `side`, every seventh on another's spot, with edges between any two of them and radii from
@@ -612,6 +662,22 @@ mod tests {
                     );
                     assert_eq!(one, other, "seed {seed}, {checks} checks");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_view_and_its_checks_are_those_of_a_candidate_at_a_time() {
+        for (seed, side) in [(1, 0.0), (2, 40.0), (3, 1_500.0)] {
+            let (p, edges, radius) = scattered(seed, 90, 160, side);
+            for checks in BUDGETS {
+                let (mut one, mut other) = (Budget::new(checks), Budget::new(checks));
+                assert_eq!(
+                    view(&p, &edges, &radius, &mut one),
+                    reference::view(&p, &edges, &radius, &mut other),
+                    "seed {seed}, {checks} checks"
+                );
+                assert_eq!(one, other, "seed {seed}, {checks} checks");
             }
         }
     }

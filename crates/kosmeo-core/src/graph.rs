@@ -259,7 +259,7 @@ impl Graph {
                 for &u in self.neighbours(v) {
                     let u = u as usize;
                     if row[u] == u16::MAX {
-                        row[u] = row[v].saturating_add(1);
+                        row[u] = (row[v] + 1).min(u16::MAX - 1);
                         queue.push_back(u);
                     }
                 }

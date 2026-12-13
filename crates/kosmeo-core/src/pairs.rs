@@ -106,7 +106,7 @@ fn grains(length: u32, grain: u32) -> u16 {
     count
 }
 
-/// Hops from `source` to every node, `u16::MAX` where it can't be reached, written into `row`.
+/// Hops from `source` to every node, at most `u16::MAX - 1`, `u16::MAX` where it can't be reached, written into `row`.
 fn breadth_first(graph: &Graph, source: usize, row: &mut [u16]) {
     row.fill(u16::MAX);
     row[source] = 0;
@@ -115,7 +115,7 @@ fn breadth_first(graph: &Graph, source: usize, row: &mut [u16]) {
         for &u in graph.neighbours(v) {
             let u = u as usize;
             if row[u] == u16::MAX {
-                row[u] = row[v].saturating_add(1);
+                row[u] = (row[v] + 1).min(u16::MAX - 1);
                 queue.push_back(u);
             }
         }
@@ -297,6 +297,17 @@ mod tests {
         let mut found = Vec::new();
         pairs.each(graph, v, |u, hop| found.push((u, hop)));
         found
+    }
+
+    #[test]
+    fn a_path_longer_than_the_hop_table_counts_ends() {
+        let n = 65_600;
+        let graph = Graph::new(&GraphInput::new(n, (1..n).map(|v| [v - 1, v]).collect()));
+        let mut row = vec![0; n as usize];
+        breadth_first(&graph, 0, &mut row);
+        assert_eq!(row[65_534], 65_534);
+        // Farther than the table counts, but reached
+        assert_eq!(row[65_599], 65_534);
     }
 
     #[test]

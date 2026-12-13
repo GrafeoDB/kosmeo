@@ -170,7 +170,26 @@ window.device = async () => {
   const shared = await sharedGpu(), { run } = shared;
   shared.run = (job, hooks) => run.call(shared, ((job = job.slice()), (job[5] = 1 << 16), job), hooks);
   same("a level the GPU refuses", await laid({ device: "gpu" }), "cpu, unavailable");
+  shared.run = async (...args) => (await run.apply(shared, args)).slice(0, -1);
+  same("a level that comes back cut short", await laid({ device: "gpu" }), "cpu, unavailable");
   delete shared.run;
+  // 700,000 nodes are past the 128 MB a binding may have by default
+  const { requestDevice } = GPUAdapter.prototype, scopes = { pushErrorScope: 0, popErrorScope: 0 };
+  GPUAdapter.prototype.requestDevice = function () { return requestDevice.call(this, { requiredLimits: { maxStorageBuffersPerShaderStage: 9 } }); };
+  const least = await (await import("/pkg/gpu/driver.js")).openGpu();
+  GPUAdapter.prototype.requestDevice = requestDevice;
+  for (const name in scopes) {
+    const real = GPUDevice.prototype[name];
+    GPUDevice.prototype[name] = function (...args) { scopes[name]++; return real.apply(this, args); };
+  }
+  // A job's constants over nodes without edges or mass
+  const own = make(small), job = own.takeLevel(0), words = 4 + job[3], wide = new Uint32Array(words + 6 * 700_000 + 1);
+  wide.set(job.subarray(0, words));
+  wide.set([700_000, 0, 0], 0);
+  own.free();
+  const tooMuch = await least.run(wide);
+  least.destroy();
+  expect("a level past the device's limits is refused, its error scopes closed", tooMuch === null && scopes.pushErrorScope === 2 && scopes.popErrorScope === 2, `${least.failed}; ${JSON.stringify(scopes)}`);
   const losing = inside(() => shared.destroy());
   const lost = await laid({ device: "gpu" }, losing.run);
   expect("a device lost inside a level: the CPU's bytes", losing.acted > 0 && lost.hash === cpu.hash && lost.ran.endsWith("unavailable"), lost.error ?? lost.ran);

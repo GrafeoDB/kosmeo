@@ -9,7 +9,7 @@ interface Levels {
   setDeviceReason(reason: string): void;
   takeLevel(atLeast: number): Uint32Array | undefined;
   levelFrame(positions: Int32Array, costs: Uint32Array): void;
-  giveLevel(words: Uint32Array): void;
+  giveLevel(words: Uint32Array): boolean;
 }
 
 type Next = () => "go" | "hand back" | "drop";
@@ -87,13 +87,11 @@ export async function gpuLevels(layout: Levels, nodeCount: number, device?: stri
       });
       if (thrown) throw thrown.error;
       if (dropped) return false;
-      if (run) layout.giveLevel(run);
-      else {
-        // A level it couldn't run, a lost device: the rest runs on the CPU
-        gpu = null;
-        layout.setDeviceReason("unavailable");
-      }
-      return run !== null;
+      if (run && layout.giveLevel(run)) return true;
+      // A level it couldn't run, a lost device: the rest runs on the CPU
+      gpu = null;
+      layout.setDeviceReason("unavailable");
+      return false;
     },
   };
 }

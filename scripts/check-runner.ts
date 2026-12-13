@@ -237,6 +237,15 @@ for (const preset of ["classic", "layered"]) {
   const { error } = await run;
   expect('b. device "gpu" with options freed after the call is still Unsupported', isKosmeoError(error) && error.code === "Unsupported");
 }
+// An abort while the GPU opens is an abort, whatever the GPU said
+{
+  const o = options("classic"), abort = new AbortController();
+  o.device = "gpu";
+  const run = settle(runLayout(30, graph(30), o, { signal: abort.signal }));
+  abort.abort();
+  const { error } = await run;
+  expect('b. device "gpu" aborted while the GPU opens rejects with AbortError, no run left', error?.name === "AbortError" && live() === 0);
+}
 for (const [preset, n, device, reason] of [
   ["classic", 300, undefined, "size"],
   ["classic", 3000, "auto", "unavailable"],

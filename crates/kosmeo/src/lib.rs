@@ -66,7 +66,8 @@ pub use kosmeo_core::{
 /// for layouts not built yet. `place: "new"` is refused with [`LayoutError::Unsupported`] on a preset not drawn by
 /// `classic` in 2D, and with [`LayoutError::OptionOutOfRange`] without `previous`. Edge weights
 /// (`GraphInput::edge_weights`) are refused with [`LayoutError::Unsupported`] on a preset not drawn by `classic`; the other
-/// force options (`hubs`, `gravity` and the rest) are ignored there. Every refusal
+/// force options (`hubs`, `gravity` and the rest) are ignored there. [`Device::Gpu`] is always refused with
+/// [`LayoutError::Unsupported`]: a host with a GPU runs the levels [`gives_levels`] tells of. Every refusal
 /// happens here: `step` and `result` of a run that started never fail.
 ///
 /// A graph of 0 or 1 node, and on the energy and force engines a graph without edges, is placed here: the run is done
@@ -222,7 +223,8 @@ pub fn drags(options: &LayoutOptions, n: u32) -> bool {
 }
 
 /// Whether a run of `options` on `n` nodes hands out levels ([`Engine::take_level`]), so a GPU can run them: `classic`
-/// in 2D and `kosmeo`'s coarse path, without `hide` and from no previous positions.
+/// in 2D and `kosmeo`'s coarse path, without `hide` and from no previous positions. Of a graph placed at create (under
+/// 2 nodes, or without edges) the run is done and has none left to hand out.
 pub fn gives_levels(options: &LayoutOptions, n: u32) -> bool {
     (drags(options, n)
         || (coarse_fits(options, n as usize) && options.dimensions == Dimensions::Two))
@@ -382,8 +384,8 @@ impl Engine for Drawn {
         self.inner.level_frame(positions, costs);
     }
 
-    fn give_level(&mut self, run: LevelRun) {
-        self.inner.give_level(run);
+    fn give_level(&mut self, run: LevelRun) -> bool {
+        self.inner.give_level(run)
     }
 
     fn energy(&self) -> Option<f64> {

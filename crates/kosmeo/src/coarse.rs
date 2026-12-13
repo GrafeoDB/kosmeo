@@ -278,10 +278,10 @@ impl<const D: usize> Engine for Coarse<D> {
         }
     }
 
-    fn give_level(&mut self, run: LevelRun) {
-        if let Some(force) = &mut self.force {
-            force.give_level(run);
-        }
+    fn give_level(&mut self, run: LevelRun) -> bool {
+        self.force
+            .as_mut()
+            .is_some_and(|force| force.give_level(run))
     }
 
     fn finish(&mut self) {

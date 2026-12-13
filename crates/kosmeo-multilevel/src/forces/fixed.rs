@@ -252,10 +252,10 @@ fn shifted(x: u128, by: i32) -> u128 {
     let bits = by.unsigned_abs();
     if by >= 0 {
         x.checked_shr(bits).unwrap_or(0)
-    } else if x.bit_width() + bits > 128 {
+    } else if x != 0 && x.bit_width() + bits > 128 {
         u128::MAX
     } else {
-        x << bits
+        x.checked_shl(bits).unwrap_or(0)
     }
 }
 
@@ -498,8 +498,10 @@ impl FixedClassic {
         self.fixed = fixed;
     }
 
-    /// The level starting at `p`, as a job: every constant an iteration reads, then the stop rule.
+    /// The level starting at `p`, as a job: every constant an iteration reads, then the stop rule. A run that holds
+    /// nodes, shares steps or walks only the moving ones has no job: `Run::take_level` hands out no level of one.
     pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
+        debug_assert!(!self.walk_moving && self.share.is_empty() && !self.fixed.contains(&true));
         let n = self.mass.len();
         let mut offsets = vec![0_u32; n + 1];
         for &end in self.edges.iter().flatten() {
@@ -1066,6 +1068,13 @@ mod tests {
         run.force = vec![[f, f]];
         let (moved, _) = run.step(0, norm([f, f]), ONE << 16);
         (run.q[0], moved)
+    }
+
+    #[test]
+    fn a_shift_saturates_but_nothing_stays_nothing() {
+        assert_eq!(shifted(1, -127), 1 << 127);
+        assert_eq!(shifted(1, -128), u128::MAX);
+        assert_eq!(shifted(0, -200), 0);
     }
 
     #[test]

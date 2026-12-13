@@ -204,7 +204,7 @@ fn stride(i: u32, q32: vec2<u32>) {
 const PACE = /* wgsl */ `
 // x / 2^by, or times 2^-by, saturated to 64 bits
 fn shifted(x: U, by: i32) -> vec2<u32> {
-  if (by >= 128) { return vec2<u32>(0u); }
+  if (by >= 128 || bitsU(x) == 0u) { return vec2<u32>(0u); }
   if (by >= 0) { return narrow(shrU(x, u32(by))); }
   if (bitsU(x) + u32(-by) > 128u) { return vec2<u32>(NONE); }
   return narrow(shlU(x, u32(-by)));

@@ -119,9 +119,11 @@ function create(
     if (onGpu) options.device = undefined;
     return new Layout(nodeCount, edges, options);
   } finally {
-    options.previous = previous;
-    options.pinned = pinned;
-    options.device = device;
+    if (resumeFrom != null) {
+      options.previous = previous;
+      options.pinned = pinned;
+    }
+    if (onGpu) options.device = device;
   }
 }
 
@@ -163,7 +165,9 @@ export function runner(classes: () => LayoutClass) {
         };
         control.release = (node, unpin) => layout.release(node, unpin);
       }
-      const gpu = await gpuLevels(layout, nodeCount, device, preset);
+      const gpu = await gpuLevels(layout, nodeCount, device, preset).catch((error: unknown) => {
+        throw signal?.aborted ? aborted() : error;
+      });
       if (signal?.aborted) throw aborted();
       const energy = layout.engine === "energy";
       let chunk = 1;

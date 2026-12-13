@@ -2105,15 +2105,14 @@ impl<const D: usize> Engine for Run<D> {
         self.update_progress();
     }
 
-    /// A level handed back before its end without its state starts again here.
-    fn give_level(&mut self, run: LevelRun) {
+    fn give_level(&mut self, run: LevelRun) -> bool {
         if D != 2
             || self.done
             || self.taken.is_none()
             || run.costs.is_empty()
             || run.positions.len() != self.p.len()
         {
-            return;
+            return false;
         }
         self.replay(&run.costs);
         let ended = run.settled
@@ -2124,7 +2123,7 @@ impl<const D: usize> Engine for Run<D> {
             _ if ended => {}
             _ => {
                 self.put_back();
-                return;
+                return false;
             }
         }
         self.taken = None;
@@ -2132,6 +2131,7 @@ impl<const D: usize> Engine for Run<D> {
         self.energy = run.energy_q16 as f64 / 65_536.0;
         self.end_iteration(run.settled);
         self.fix_turn();
+        true
     }
 
     /// Units spent (exact), the progress denominators summed as `planned`, and whether the budget ended a level.

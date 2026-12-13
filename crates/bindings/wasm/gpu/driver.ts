@@ -137,11 +137,8 @@ class Gpu {
 
     const device = this.#device, cells = 4 * n + 1024, cap = c[15];
     const { STORAGE, UNIFORM, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
-    const { maxStorageBufferBindingSize, maxBufferSize } = device.limits;
     const make = (bytes: number, usage: number): GPUBuffer => {
-      const size = Math.max(16, Math.ceil(bytes / 16) * 16);
-      if (size > Math.min(maxStorageBufferBindingSize, maxBufferSize)) throw new Error("a buffer past the device's limit");
-      const buffer = device.createBuffer({ size, usage });
+      const buffer = device.createBuffer({ size: Math.max(16, Math.ceil(bytes / 16) * 16), usage });
       buffers.push(buffer);
       return buffer;
     };
@@ -173,7 +170,7 @@ class Gpu {
     const pipelines = new Map<string, GPUComputePipeline>();
     for (const [kernel] of plan) if (!pipelines.has(kernel)) pipelines.set(kernel, await this.pipeline(kernel));
 
-    // A buffer that can't be had only shows in an error scope
+    // A buffer that can't be had, past the device's limits too, only shows in an error scope
     device.pushErrorScope("out-of-memory");
     device.pushErrorScope("validation");
     const b: Record<string, GPUBuffer> = {

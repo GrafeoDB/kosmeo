@@ -525,7 +525,11 @@ fn gives_levels_says_whether_a_run_hands_any_out() {
     let mut given = 0;
     for (input, options) in &cases {
         // A layout that doesn't take the dimensions
-        if kosmeo::create_layout(input, options).is_err() {
+        if let Err(error) = kosmeo::create_layout(input, options) {
+            assert!(
+                matches!(error, LayoutError::Unsupported { .. }),
+                "{error:?}"
+            );
             continue;
         }
         let says = kosmeo::gives_levels(options, input.node_count);

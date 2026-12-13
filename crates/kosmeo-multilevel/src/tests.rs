@@ -2006,13 +2006,14 @@ fn elsewhere(engine: &mut dyn Engine, away: Away) -> u32 {
                     break;
                 }
                 if back || ended {
-                    engine.give_level(LevelRun {
+                    let taken = engine.give_level(LevelRun {
                         positions,
                         energy_q16: moved.energy_q16,
                         settled,
                         state: (!ended).then(|| forces.state()),
                         costs,
                     });
+                    assert!(taken);
                     break;
                 }
             }
@@ -2112,6 +2113,29 @@ fn a_level_dropped_elsewhere_is_done_again_alike() {
     for after in [1, 7] {
         same_elsewhere(Away::Dropped(after));
     }
+}
+
+#[test]
+fn a_run_that_is_not_the_level_s_is_refused() {
+    let (_, input, options) = takeable().swap_remove(0);
+    let mut engine = create(&input, &options).expect("built");
+    let run = |nodes: usize| LevelRun {
+        positions: vec![[0; 2]; nodes],
+        costs: vec![1],
+        energy_q16: 0,
+        settled: true,
+        state: None,
+    };
+    assert!(!engine.give_level(run(1)), "no level is out");
+    let nodes = engine.take_level(0).expect("a level").start.len();
+    assert!(!engine.give_level(run(nodes + 1)), "another level's");
+    let unfinished = LevelRun {
+        settled: false,
+        ..run(nodes)
+    };
+    assert!(!engine.give_level(unfinished), "cut short, without a state");
+    assert!(engine.take_level(0).is_some(), "it starts again here");
+    assert!(engine.give_level(run(nodes)));
 }
 
 #[test]

@@ -46,11 +46,12 @@ impl Progress {
 /// A level of a force run to lay out elsewhere, on a GPU say: everything its iterations read, as whole numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelJob {
-    /// Per node, where its neighbours start in `neighbours`, then their count.
+    /// Node `v`'s neighbours are `neighbours[offsets[v]..offsets[v + 1]]`: one entry per node, then their total.
     pub offsets: Vec<u32>,
     /// Each node's neighbours.
     pub neighbours: Vec<u32>,
-    /// Per entry of `neighbours`, how hard that edge pulls the node whose entry it is; empty when every pull is 1.
+    /// Per entry of `neighbours`, how hard that edge pulls the node whose entry it is, in the fraction bits
+    /// `constants` gives; empty when every pull is 1 in Q16.
     pub pulls: Vec<u32>,
     /// Per node, its mass, and its repulsion and gravity times that mass.
     pub node: Vec<[u32; 3]>,
@@ -151,8 +152,11 @@ pub trait Engine {
     /// Shows a handed-out level as it stands: its positions and the units of each of its iterations so far.
     fn level_frame(&mut self, _positions: &[[i32; 2]], _costs: &[u64]) {}
 
-    /// Takes a handed-out level back, at its end or before it; the run goes on from there.
-    fn give_level(&mut self, _run: LevelRun) {}
+    /// Takes a handed-out level back, at its end or before it, and the run goes on from there; false when it can't be
+    /// that level's (no level is out, other nodes, cut short without its state), and the next `step` starts it here.
+    fn give_level(&mut self, _run: LevelRun) -> bool {
+        false
+    }
 
     /// The energy engine: the total of every node's local energy where the run stands, which `restarts` compares;
     /// `None` on the other engines.

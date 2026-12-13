@@ -1156,14 +1156,15 @@ impl Layout {
             .level_frame(positions.as_chunks::<2>().0, &wides(costs));
     }
 
-    /// Takes a level back, in the words of [`run_of`]; words that aren't a run are ignored, and the next `step` starts
-    /// the level again here. Ask for the next level before the next `step`, which would start it here.
+    /// Takes a level back, in the words of [`run_of`]; false for words that aren't a run of it, and the next `step`
+    /// starts the level again here. Ask for the next level before the next `step`, which would start it here.
     #[wasm_bindgen(js_name = giveLevel, skip_typescript)]
-    pub fn give_level(&mut self, words: &[u32]) {
-        if let Some(run) = run_of(words) {
-            self.run.give_level(run);
+    pub fn give_level(&mut self, words: &[u32]) -> bool {
+        let taken = run_of(words).is_some_and(|run| self.run.give_level(run));
+        if taken {
             self.device = "gpu";
         }
+        taken
     }
 
     /// How far the run is: `{ fraction, iterations, expectedIterations, level, levels }`. `fraction` climbs from 0 to
@@ -1300,10 +1301,11 @@ fn run_of(words: &[u32]) -> Option<LevelRun> {
     let (nodes, iterations) = (head[0] as usize, head[1] as usize);
     let state = head[2] & 2 == 2;
     let per_node = if state { 9 } else { 2 };
-    if rest.len() != nodes.checked_mul(per_node)?.checked_add(2 * iterations)? {
+    let costs = iterations.checked_mul(2)?;
+    if rest.len() != nodes.checked_mul(per_node)?.checked_add(costs)? {
         return None;
     }
-    let (costs, rest) = rest.split_at(2 * iterations);
+    let (costs, rest) = rest.split_at(costs);
     let (positions, rest) = rest.split_at(2 * nodes);
     let totals = wides(&head[3..]);
     Some(LevelRun {

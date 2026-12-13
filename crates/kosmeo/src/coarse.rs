@@ -2,7 +2,7 @@
 //! [`kosmeo_multilevel::cluster::cluster`], the energy engine lays out the coarsest level, and `classic`'s forces
 //! refine it down level by level ([`kosmeo_multilevel::create_coarse`]).
 
-use kosmeo_core::engine::{LevelJob, LevelRun};
+use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::options::Detail;
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{
@@ -268,7 +268,7 @@ impl<const D: usize> Engine for Coarse<D> {
     }
 
     // The refinement's levels are `classic`'s
-    fn take_level(&mut self, at_least: u32) -> Option<LevelJob> {
+    fn take_level(&mut self, at_least: u32) -> Option<Job> {
         self.force.as_mut()?.take_level(at_least)
     }
 
@@ -391,7 +391,7 @@ mod tests {
         assert!(run.take_level(0).is_none(), "the energy phase stays here");
         let mut taken = 0;
         loop {
-            if let Some(job) = run.take_level(0) {
+            if let Some(kosmeo_core::engine::Job::Level(job)) = run.take_level(0) {
                 taken += 1;
                 // Shown elsewhere, then given up on: the next step starts the level again here
                 run.level_frame(&vec![0; job.start.len()], &[1]);

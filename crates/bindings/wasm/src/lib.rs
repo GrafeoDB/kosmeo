@@ -26,9 +26,9 @@
 use std::fmt::Write as _;
 
 use kosmeo::{
-    Chosen, Device, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide,
-    LayoutError, LayoutOptions, LevelJob, LevelRun, LevelState, Preset, Switch, TUNING, Term,
-    Tuning, WorkBudget,
+    Chosen, DescentJob, Device, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType,
+    Hide, Job, LayoutError, LayoutOptions, LevelJob, LevelRun, LevelState, Preset, Switch, TUNING,
+    Term, Tuning, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -1163,11 +1163,16 @@ impl Layout {
         self.device_reason = reason;
     }
 
-    /// The level the run is about to start, for the GPU driver, in the words of [`job_words`]; `undefined` when this
-    /// level stays here. A `step` before `giveLevel` starts it again here.
+    /// The level the run is about to start, or the next batches of a descent, for the GPU driver, in the words of
+    /// [`job_words`] or [`descent_words`]; `undefined` when it stays here. A `step` before `giveLevel` starts a level
+    /// again here.
     #[wasm_bindgen(js_name = takeLevel, skip_typescript)]
     pub fn take_level(&mut self, at_least: u32) -> Option<Vec<u32>> {
-        self.run.take_level(at_least).as_ref().map(job_words)
+        let job = self.run.take_level(at_least)?;
+        Some(match &job {
+            Job::Level(job) => job_words(job),
+            Job::Descent(job) => descent_words(job),
+        })
     }
 
     /// Shows a taken level as it stands: a number per axis and node, and the units of each iteration so far (two words each).
@@ -1310,7 +1315,29 @@ fn job_words(job: &LevelJob) -> Vec<u32> {
     words
 }
 
-/// A level that ran elsewhere, from one array: the node count, the iterations, 1 if it settled plus 2 if its state
+/// Batches of a descent as one array: the node count, the lengths of `batches`, `pairs` and `shares`, the axes plus 8,
+/// the unit and the pivots' number, then `batches`, `pivots`, `distances`, `pairs`, `shares` and `start`.
+fn descent_words(job: &DescentJob) -> Vec<u32> {
+    #[allow(clippy::cast_possible_truncation, reason = "indexed by u32")]
+    let mut words = vec![
+        job.start.len() as u32 / job.axes,
+        job.batches.len() as u32,
+        job.pairs.len() as u32,
+        job.shares.len() as u32,
+        job.axes + 8,
+        job.unit,
+        job.pivots.len() as u32,
+    ];
+    words.extend(job.batches.as_flattened());
+    words.extend(&job.pivots);
+    words.extend(&job.distances);
+    words.extend(job.pairs.as_flattened());
+    words.extend(&job.shares);
+    words.extend(job.start.iter().map(|x| x.cast_unsigned()));
+    words
+}
+
+/// A level or batches of a descent that ran elsewhere, from one array: the node count, the iterations, 1 if it settled plus 2 if its state
 /// follows plus 4 times its axes, then as two words each the energy, speed and efficiency and every iteration's units, then per node its
 /// position, and with the state its force (two words per axis), rest and convergence. `None` when the length is wrong.
 fn run_of(words: &[u32]) -> Option<LevelRun> {
@@ -1458,6 +1485,21 @@ mod tests {
         #[rustfmt::skip]
         let want = [2, 2, 0, 2, 2, 20, 21, 0, 1, 2, 1, 0, 1, 2, 3, 4, 5, 6, u32::MAX, 7, 8, 9];
         assert_eq!(job_words(&job), want);
+        let job = DescentJob {
+            axes: 2,
+            unit: 64,
+            batches: vec![[0, 0, 1, 2, 3], [1, 4, 5, 6, 7]],
+            pivots: vec![1],
+            distances: vec![1 << 16],
+            pairs: vec![[0, 1, 0]],
+            shares: vec![9, 10, 11],
+            start: vec![-1, 7, 8, 9],
+        };
+        #[rustfmt::skip]
+        let want = [
+            2, 2, 1, 3, 10, 64, 1, 0, 0, 1, 2, 3, 1, 4, 5, 6, 7, 1, 1 << 16, 0, 1, 0, 9, 10, 11, u32::MAX, 7, 8, 9,
+        ];
+        assert_eq!(descent_words(&job), want);
         // One node after two iterations, with its state
         #[rustfmt::skip]
         let words = [

@@ -4,7 +4,7 @@
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
-use kosmeo_core::engine::{DRAG_UNSUPPORTED, LevelJob, LevelRun, LevelState};
+use kosmeo_core::engine::{DRAG_UNSUPPORTED, Job, LevelRun, LevelState};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
@@ -1807,7 +1807,7 @@ impl<const D: usize> Engine for Run<D> {
 
     /// Every level, unless nodes are held or the start is warm. A framed run without coarser levels stays
     /// here too: it fixes its turn from its positions midway (see [`Run::fix_turn`]).
-    fn take_level(&mut self, at_least: u32) -> Option<LevelJob> {
+    fn take_level(&mut self, at_least: u32) -> Option<Job> {
         if self.done {
             return None;
         }
@@ -1834,7 +1834,7 @@ impl<const D: usize> Engine for Run<D> {
             p: self.p.clone(),
             course: self.course.clone(),
         });
-        Some(job)
+        Some(Job::Level(job))
     }
 
     fn level_frame(&mut self, positions: &[i32], costs: &[u64]) {

@@ -45,7 +45,7 @@
 mod coarse;
 mod hide;
 
-pub use kosmeo_core::engine::{LevelJob, LevelRun, LevelState};
+pub use kosmeo_core::engine::{DescentJob, Job, LevelJob, LevelRun, LevelState};
 pub use kosmeo_core::options::AUTO_UNITS;
 pub use kosmeo_core::options::{AUTO_GRAVITY, AUTO_GRAVITY_3D, TUNING, Tuning};
 pub use kosmeo_core::{
@@ -392,7 +392,7 @@ impl Engine for Drawn {
         self.inner.release(node, unpin)
     }
 
-    fn take_level(&mut self, at_least: u32) -> Option<LevelJob> {
+    fn take_level(&mut self, at_least: u32) -> Option<Job> {
         self.inner.take_level(at_least)
     }
 

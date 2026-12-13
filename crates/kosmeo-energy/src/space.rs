@@ -13,6 +13,7 @@ use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
 
 use kosmeo_core::budget::{Budget, ROOM_BUDGET};
+use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::geometry::phi;
 use kosmeo_core::grid3::{Grid3, point_segment, segment_segment};
 use kosmeo_core::measure3::{self, Point3};
@@ -738,9 +739,18 @@ impl Annealing3 {
         let Some(sgd) = &mut self.descent else {
             return;
         };
-        let done = sgd.batch(&self.scene.prepared.pairs);
+        sgd.batch(&self.scene.prepared.pairs);
+        self.reach(1);
+    }
+
+    /// Past `batches` of the descent, up to the next of its [`stops`](Self::stops) at most.
+    fn reach(&mut self, batches: usize) {
+        let Some(sgd) = &self.descent else {
+            return;
+        };
         self.ran = sgd.spent();
-        self.step += 1;
+        self.step += batches;
+        let done = sgd.done();
         if self.step == self.steps - self.steps / 4 {
             self.place();
             let before = self.floor;
@@ -750,6 +760,20 @@ impl Annealing3 {
         if done {
             self.settle();
         }
+    }
+
+    /// The batches at which the run looks at the descent's positions, which a job may not pass.
+    fn stops(&self) -> [usize; 2] {
+        [self.steps - self.steps / 4, self.steps]
+    }
+
+    /// Takes the descent's job as far as it ran; false for one that isn't out.
+    fn land(&mut self, run: &[i32], costs: &[u64]) -> bool {
+        let batches = self.descent.as_mut().and_then(|sgd| sgd.land(run, costs));
+        if let Some(batches) = batches.filter(|&batches| batches > 0) {
+            self.reach(batches);
+        }
+        batches.is_some()
     }
 
     fn place(&mut self) {
@@ -1200,6 +1224,31 @@ impl Engine for Annealing3 {
             level: 0,
             levels: 1,
         }
+    }
+
+    /// The descent's next batches, up to where the run looks at the positions.
+    fn take_level(&mut self, at_least: u32) -> Option<Job> {
+        let stop = self.stops().into_iter().find(|&stop| stop > self.step)?;
+        let sgd = self.descent.as_mut()?;
+        if self.scene.p.len() < at_least as usize {
+            return None;
+        }
+        let job = sgd.job(&self.scene.prepared.pairs, stop - self.step)?;
+        Some(Job::Descent(job))
+    }
+
+    fn level_frame(&mut self, positions: &[i32], costs: &[u64]) {
+        if self.land(positions, costs) {
+            self.flatten();
+        }
+    }
+
+    fn give_level(&mut self, run: &LevelRun) -> bool {
+        let landed = self.land(&run.positions, &run.costs);
+        if landed {
+            self.flatten();
+        }
+        landed
     }
 
     fn positions(&self) -> &[f32] {

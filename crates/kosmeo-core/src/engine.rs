@@ -43,6 +43,39 @@ impl Progress {
     };
 }
 
+/// A part of a run to lay out elsewhere, on a GPU say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    /// A level of a force run.
+    Level(LevelJob),
+    /// Batches of a gradient descent on stress.
+    Descent(DescentJob),
+}
+
+/// Batches of a gradient descent on stress: pairs of nodes moved towards a distance, in an order drawn ahead. No pair of
+/// a batch touches a node another one of it moves, so a batch's pairs run in any order; its iterations are the batches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DescentJob {
+    /// 2 in the plane, 3 in space.
+    pub axes: u32,
+    /// The length of a hop.
+    pub unit: u32,
+    /// In the order they run: the kind, the first, the pair steps, the place of its shares in `shares`, and the round.
+    /// Kind 0 moves every node at least 2 hops from pivot number `first` by it, with the share at that many hops past
+    /// the place; kind 1 moves both ends of the pairs from `first` on.
+    pub batches: Vec<[u32; 5]>,
+    /// The pivots' nodes.
+    pub pivots: Vec<u32>,
+    /// Each pivot's distance to every node in hops, 0xFFFF for none, two to a word with the first one low.
+    pub distances: Vec<u32>,
+    /// Two nodes and the place of their share past the batch's: at place 0 an edge, a hop apart, at the others 2 hops.
+    pub pairs: Vec<[u32; 3]>,
+    /// The part of what they are off that a pair moves, in Q16.
+    pub shares: Vec<u32>,
+    /// The positions it starts from, `axes` numbers per node.
+    pub start: Vec<i32>,
+}
+
 /// A level of a force run to lay out elsewhere, on a GPU say: everything its iterations read, as whole numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelJob {
@@ -144,10 +177,11 @@ pub trait Engine {
         Err(DRAG_UNSUPPORTED)
     }
 
-    /// Hands out the level the run is about to start, to be run elsewhere with the same bytes; `None` when this run, or
-    /// this level, stays here, when it has fewer than `at_least` nodes, or when it is under way. The level comes back by
-    /// [`Engine::give_level`]; a `step` before that starts it again here.
-    fn take_level(&mut self, _at_least: u32) -> Option<LevelJob> {
+    /// Hands out the level the run is about to start, or the next batches of a descent, to be run elsewhere with the same
+    /// bytes; `None` when this run, or this level, stays here, when it has fewer than `at_least` nodes, or when the level
+    /// is under way. The job comes back by [`Engine::give_level`]; a `step` before that starts a level again here, and
+    /// goes on with a descent from the last [`Engine::level_frame`].
+    fn take_level(&mut self, _at_least: u32) -> Option<Job> {
         None
     }
 

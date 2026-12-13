@@ -1,7 +1,7 @@
 //! The engine's tests: determinism, the corners of section 12, the options, and quality on the lab's seven graphs.
 
 use kosmeo_core::boxes::Boxes;
-use kosmeo_core::engine::{LevelJob, LevelRun, LevelState};
+use kosmeo_core::engine::{Job, LevelJob, LevelRun, LevelState};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::hard_overlaps;
@@ -2112,7 +2112,7 @@ fn listed<const D: usize>(p: &[[f64; D]]) -> Vec<i32> {
 fn elsewhere<const D: usize>(engine: &mut dyn Engine, away: Away) -> u32 {
     let mut levels = 0;
     loop {
-        while let Some(job) = engine.take_level(0) {
+        while let Some(Job::Level(job)) = engine.take_level(0) {
             levels += 1;
             let (mut forces, stop) = Far::<D>::of(&job);
             let mut p = started(&job);
@@ -2326,7 +2326,10 @@ fn a_run_that_is_not_the_level_s_is_refused() {
         state: None,
     };
     assert!(!engine.give_level(&run(1)), "no level is out");
-    let nodes = engine.take_level(0).expect("a level").node.len();
+    let Some(Job::Level(job)) = engine.take_level(0) else {
+        panic!("a level")
+    };
+    let nodes = job.node.len();
     assert!(!engine.give_level(&run(nodes + 1)), "another level's");
     let unfinished = LevelRun {
         settled: false,
@@ -2358,7 +2361,9 @@ fn frames_of_a_level_elsewhere_show_its_positions() {
     let (_, input, options) = takeable().swap_remove(0);
     let mut here = create(&input, &options).expect("built");
     let mut there = create(&input, &options).expect("built");
-    let job = there.take_level(0).expect("hands out its coarsest level");
+    let Some(Job::Level(job)) = there.take_level(0) else {
+        panic!("hands out its coarsest level")
+    };
     let (mut forces, _) = Far::<2>::of(&job);
     let mut p = started(&job);
     let mut costs = Vec::new();

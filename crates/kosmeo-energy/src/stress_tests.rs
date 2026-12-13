@@ -1,11 +1,13 @@
 //! `stress`: the descent as the engine's first phase, in the plane and in space.
 
+use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::{
     Dimensions, Engine, GraphInput, LayoutOptions, LayoutResult, Preset, Term, WorkBudget,
 };
 use kosmeo_test_graphs::clustered;
 
 use crate::create;
+use crate::optimise::sgd::tests::replay;
 
 fn options(dimensions: Dimensions) -> LayoutOptions {
     LayoutOptions {
@@ -226,4 +228,65 @@ fn the_tail_fix_leaves_the_projection_a_budget() {
         let result = run(&hubs(), &options);
         assert_eq!(result.measures.node_overlaps, 0, "in {dimensions:?}");
     }
+}
+
+/// Every job of a run taken and given back, a slice shown midway; gives how many there were.
+fn elsewhere(input: &GraphInput, options: &LayoutOptions) -> (LayoutResult, usize) {
+    let mut run = start(input, options);
+    let mut jobs = 0;
+    run.step(5);
+    while let Some(job) = run.take_level(1_000) {
+        let Job::Descent(job) = job else {
+            panic!("not a descent");
+        };
+        let ran = |batches| match job.axes {
+            2 => replay::<2>(&job, batches),
+            _ => replay::<3>(&job, batches),
+        };
+        let (positions, costs) = ran(job.batches.len() / 2);
+        run.level_frame(&positions, &costs);
+        let (positions, costs) = ran(job.batches.len());
+        let back = LevelRun {
+            positions,
+            costs,
+            energy_q16: 0,
+            settled: false,
+            state: None,
+        };
+        assert!(run.give_level(&back));
+        jobs += 1;
+    }
+    while !run.step(1_000).done {}
+    (run.result(), jobs)
+}
+
+#[test]
+fn a_descent_run_elsewhere_gives_the_same_layout() {
+    let input = GraphInput::new(1_100, clustered(1_100, 2_000).edges);
+    let framed = LayoutOptions {
+        frame: Some([1_380.0, 796.0]),
+        ..options(Dimensions::Two)
+    };
+    let annealed = LayoutOptions {
+        term_weights: vec![(Term::Length, 2_000.0)],
+        budget: WorkBudget::Units(3_000_000),
+        ..options(Dimensions::Two)
+    };
+    // The size is learned at three quarters, a framed run's turn at half
+    for (options, parts) in [
+        (options(Dimensions::Two), 2),
+        (options(Dimensions::Three), 2),
+        (framed, 3),
+        (annealed, 2),
+    ] {
+        let (away, jobs) = elsewhere(&input, &options);
+        assert_eq!(jobs, parts);
+        assert_eq!(away, run(&input, &options));
+    }
+}
+
+#[test]
+fn a_descent_over_every_pair_stays_here() {
+    let mut run = start(&input(), &options(Dimensions::Two));
+    assert_eq!(run.take_level(0), None);
 }

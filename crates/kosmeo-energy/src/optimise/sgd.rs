@@ -1,6 +1,7 @@
 //! Stochastic gradient descent on stress (Zheng, Pawar and Goodman 2018) on integer positions: node pairs moved towards
 //! their hop distance, in batches that move no node twice, so a batch's pairs may run in any order, or all at once.
 
+use kosmeo_core::engine::DescentJob;
 use kosmeo_core::{Graph, math, pairs::Pairs, rng::Rng};
 use kosmeo_fixed::{POS_MAX, part, quantise};
 
@@ -12,9 +13,11 @@ const LAST: f64 = 0.1;
 const PLACES: usize = 5;
 /// The farthest pair and the start's extent, in units: a quarter of [`POS_MAX`], so the moves have room.
 const REACH: f64 = (POS_MAX / 4) as f64;
+/// The most shares a job holds: every round has one per pivot and hop, and a path of 20,000 nodes as many hops.
+const JOB_SHARES: usize = 1 << 22;
 
 /// One run. Distances are in hops outside and in `1 / unit` of a hop inside.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Sgd<const D: usize> {
     q: Vec<[i32; D]>,
     unit: u32,
@@ -32,10 +35,12 @@ pub struct Sgd<const D: usize> {
     full: u64,
     planned: u64,
     spent: u64,
+    /// The batches of the job handed out that are back, and all it has; `None` without one, or when the run went on here.
+    landed: Option<[usize; 2]>,
 }
 
 /// How a round's pairs fall into batches.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Work {
     /// Every pair: the circle method over the nodes in an order shuffled each round.
     Every {
@@ -414,6 +419,7 @@ impl<const D: usize> Sgd<D> {
             full: per_round * u64::from(ROUNDS),
             planned: budget.min(per_round * u64::from(rounds)),
             spent: 0,
+            landed: None,
         };
         run.begin();
         run
@@ -432,20 +438,11 @@ impl<const D: usize> Sgd<D> {
 
     /// Runs the next batch; true once none is left, or the budget won't hold the next.
     pub fn batch(&mut self, pairs: &Pairs) -> bool {
-        if self.round >= self.rounds {
+        self.landed = None;
+        if self.over(pairs) {
             return true;
         }
         let mut count = 0;
-        // Less than one round to spend: only as many batches as fit
-        if self.planned < self.full / u64::from(ROUNDS) {
-            self.work
-                .each(pairs, &self.shares, self.at, |_, _, _, _, _| count += 1);
-            if self.spent + count > self.planned {
-                self.round = self.rounds;
-                return true;
-            }
-            count = 0;
-        }
         let (q, unit, round) = (&mut self.q, self.unit, self.round);
         self.work
             .each(pairs, &self.shares, self.at, |a, b, hop, share, both| {
@@ -463,19 +460,150 @@ impl<const D: usize> Sgd<D> {
                 }
                 count += 1;
             });
+        self.next(count);
+        self.done()
+    }
+
+    /// Whether the run has no batch left, or its budget won't hold the next.
+    fn over(&mut self, pairs: &Pairs) -> bool {
+        // Less than one round to spend: only as many batches as fit
+        if self.round < self.rounds && self.planned < self.full / u64::from(ROUNDS) {
+            let mut count = 0;
+            self.work
+                .each(pairs, &self.shares, self.at, |_, _, _, _, _| count += 1);
+            if self.spent + count > self.planned {
+                self.round = self.rounds;
+            }
+        }
+        self.done()
+    }
+
+    /// Past the batch at hand, which took `count` pair steps.
+    fn next(&mut self, count: u64) {
         self.spent += count;
         self.at += 1;
         if self.at >= self.work.batches() {
             self.round += 1;
             self.begin();
         }
-        self.round >= self.rounds
+    }
+
+    /// Hands out the next batches, at most `most`, to run elsewhere: they come back by [`Sgd::land`], and a
+    /// [`Sgd::batch`] before that goes on here. `None` for a run over every pair, whose batches are small, when none is
+    /// left, or when the job is too large.
+    pub fn job(&mut self, pairs: &Pairs, most: usize) -> Option<DescentJob> {
+        let Pairs::Pivots {
+            n,
+            pivots,
+            distances,
+            ..
+        } = pairs
+        else {
+            return None;
+        };
+        let rounds = (self.rounds - self.round) as usize;
+        if most == 0 || rounds * self.shares.len() > JOB_SHARES {
+            return None;
+        }
+        let mut job = DescentJob {
+            axes: index(D),
+            unit: self.unit,
+            batches: Vec::new(),
+            pivots: pivots.clone(),
+            distances: distances
+                .chunks(2)
+                .map(|two| u32::from(two[0]) | two.get(1).map_or(0, |&h| u32::from(h) << 16))
+                .collect(),
+            pairs: Vec::new(),
+            shares: Vec::new(),
+            start: self.q.as_flattened().to_vec(),
+        };
+        let reached: Vec<u32> = distances
+            .chunks(*n)
+            .map(|hops| index(hops.iter().filter(|&&h| h >= 2 && h != u16::MAX).count()))
+            .collect();
+        // The run itself draws the orders, on a copy
+        let mut ahead = Self {
+            q: Vec::new(),
+            ..self.clone()
+        };
+        // The round whose shares and leaves the job has
+        let (mut round, mut base, mut met) = (None, 0, 0);
+        while job.batches.len() < most && !ahead.over(pairs) {
+            let Work::Pivots {
+                stands_for,
+                edges,
+                colours,
+                leaves,
+                hubs,
+                order,
+                pivots,
+                ..
+            } = &ahead.work
+            else {
+                return None;
+            };
+            if job.pairs.is_empty() {
+                job.pairs.extend(edges.iter().map(|&[a, b]| [a, b, 0]));
+            }
+            if round != Some(ahead.round) {
+                round = Some(ahead.round);
+                base = index(job.shares.len());
+                job.shares.extend(&ahead.shares);
+                met = job.pairs.len();
+                for (place, hub) in (1..).zip(hubs.windows(2)) {
+                    let twos = leaves[hub[0]..hub[1]].as_chunks::<2>().0;
+                    job.pairs.extend(twos.iter().map(|&[a, b]| [a, b, place]));
+                }
+            }
+            let batch = order[ahead.at] as usize;
+            let of_pairs = base + index(stands_for.len());
+            let [kind, first, count, shares] = match batch.checked_sub(*pivots) {
+                None => [0, index(batch), reached[batch], {
+                    base + index(batch * (stands_for.len() / pivots))
+                }],
+                Some(colour) if colour + 1 == colours.len() => {
+                    [1, index(met), index(job.pairs.len() - met), of_pairs]
+                }
+                Some(colour) => {
+                    let [from, to] = [colours[colour], colours[colour + 1]].map(index);
+                    [1, from, to - from, of_pairs]
+                }
+            };
+            job.batches.push([kind, first, count, shares, ahead.round]);
+            ahead.next(u64::from(count));
+        }
+        if job.batches.is_empty() {
+            return None;
+        }
+        self.landed = Some([0, job.batches.len()]);
+        Some(job)
+    }
+
+    /// Takes the job handed out last as far as it ran: the positions, and the pair steps of each of its batches so far.
+    /// Gives how many batches that is further; `None` when no job is out, when the run went on here since, or when the
+    /// numbers don't match.
+    pub fn land(&mut self, positions: &[i32], costs: &[u64]) -> Option<usize> {
+        let [landed, all] = self.landed.filter(|&[landed, all]| {
+            (landed..=all).contains(&costs.len()) && positions.len() == D * self.q.len()
+        })?;
+        self.q = positions.as_chunks().0.to_vec();
+        for &count in &costs[landed..] {
+            self.next(count);
+        }
+        self.landed = Some([costs.len(), all]);
+        Some(costs.len() - landed)
     }
 
     /// The batches of a round, and of the run when its budget holds a round.
     pub fn batches(&self) -> [usize; 2] {
         let round = self.work.batches();
         [round, round * self.rounds as usize]
+    }
+
+    /// Whether every batch has run.
+    pub fn done(&self) -> bool {
+        self.round >= self.rounds
     }
 
     /// The pair steps taken.
@@ -504,8 +632,9 @@ impl<const D: usize> Sgd<D> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use kosmeo_core::GraphInput;
+    use kosmeo_core::engine::DescentJob;
     use kosmeo_test_graphs::{clustered, fnv1a, gnm};
 
     use super::*;
@@ -718,6 +847,95 @@ mod tests {
         );
         assert!(over_pivots < 0.2261 * 1.05, "gnm {over_pivots}");
         assert!(exact < 0.1443 * 1.05, "clustered {exact}");
+    }
+
+    /// A job run from its words alone, as the GPU runs it: the positions and each batch's units after `batches` of it.
+    pub(crate) fn replay<const D: usize>(job: &DescentJob, batches: usize) -> (Vec<i32>, Vec<u64>) {
+        let n = job.start.len() / D;
+        let mut q: Vec<[i32; D]> = job.start.as_chunks::<D>().0.to_vec();
+        for &[kind, first, count, shares, round] in &job.batches[..batches] {
+            let mut pair = |a: usize, b: usize, hop: u32, share: u32, both: bool| {
+                let seed = index(a).wrapping_mul(31).wrapping_add(index(b));
+                let change = part(q[a], q[b], hop * job.unit, share, seed.wrapping_add(round));
+                for k in 0..D {
+                    q[a][k] = (q[a][k] + change[k]).clamp(-POS_MAX, POS_MAX);
+                    if both {
+                        q[b][k] = (q[b][k] - change[k]).clamp(-POS_MAX, POS_MAX);
+                    }
+                }
+            };
+            let (first, shares) = (first as usize, shares as usize);
+            if kind == 0 {
+                for v in 0..n {
+                    let at = first * n + v;
+                    let hop = job.distances[at / 2] >> (16 * (at % 2)) & 0xFFFF;
+                    if hop >= 2 && hop != 0xFFFF {
+                        let share = job.shares[shares + hop as usize];
+                        pair(v, job.pivots[first] as usize, hop, share, false);
+                    }
+                }
+            } else {
+                for &[a, b, place] in &job.pairs[first..first + count as usize] {
+                    let share = job.shares[shares + place as usize];
+                    pair(a as usize, b as usize, 1 + place.min(1), share, true);
+                }
+            }
+        }
+        let costs = job.batches[..batches].iter().map(|b| u64::from(b[2]));
+        (q.as_flattened().to_vec(), costs.collect())
+    }
+
+    fn handed_out<const D: usize>() {
+        // Leaves, hubs, colours and two parts, so every kind of batch is there
+        let mut edges = gnm(1_000, 1_500);
+        edges.extend((1_000..1_200).map(|leaf| [leaf % 7, leaf]));
+        let graph = graph(1_203, edges);
+        let pairs = Pairs::pivots(&graph, 20);
+        let start = scattered::<D>(1_203);
+        let round = Sgd::new(&graph, &pairs, &start, 42, None).full() / u64::from(ROUNDS);
+        for budget in [None, Some(3 * round), Some(round / 2)] {
+            let mut here = Sgd::new(&graph, &pairs, &start, 42, budget);
+            let mut away = Sgd::new(&graph, &pairs, &start, 42, budget);
+            // Begun here, on from the middle of a round, cut short there, a frame shown, then to its end
+            for _ in 0..7 {
+                away.batch(&pairs);
+            }
+            let job = away.job(&pairs, 40).expect("a job");
+            assert!(job.batches.len() <= 40);
+            let half = job.batches.len() / 2;
+            for batches in [half / 2, half] {
+                let (q, costs) = replay::<D>(&job, batches);
+                assert!(away.land(&q, &costs).is_some());
+            }
+            let (q, mut costs) = replay::<D>(&job, job.batches.len());
+            costs.push(0);
+            assert_eq!(away.land(&q, &costs), None, "more than the job has");
+            assert!(!away.batch(&pairs));
+            let (q, costs) = replay::<D>(&job, half + 2);
+            assert_eq!(away.land(&q, &costs), None, "a job the run went past");
+            let job = away.job(&pairs, usize::MAX).expect("a job");
+            let (q, costs) = replay::<D>(&job, job.batches.len());
+            assert_eq!(away.land(&q[1..], &costs), None);
+            assert_eq!(away.land(&q, &costs), Some(costs.len()));
+            assert!(away.batch(&pairs), "the job is the whole run");
+            while !here.batch(&pairs) {}
+            assert_eq!(away.q, here.q, "budget {budget:?}");
+            assert_eq!(away.spent(), here.spent(), "budget {budget:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_handed_out_ends_with_the_same_bytes() {
+        handed_out::<2>();
+        handed_out::<3>();
+    }
+
+    #[test]
+    fn every_pair_stays_here() {
+        let graph = path(50);
+        let pairs = Pairs::all(&graph);
+        let mut sgd = Sgd::new(&graph, &pairs, &scattered::<2>(50), 42, None);
+        assert_eq!(sgd.job(&pairs, usize::MAX), None);
     }
 
     #[test]

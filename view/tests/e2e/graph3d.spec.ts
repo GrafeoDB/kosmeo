@@ -436,6 +436,27 @@ test("the keyboard steps through the nodes: each ringed, named and said, on the 
   await expect.poll(async () => (await named(page)).ring).toBeNull();
 });
 
+test("a name starts past the keyboard cursor's ring, and past the selected node's halo", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(url("theme=dark"));
+  await settled(page);
+  await page.locator(".gu-graph3d-stage").focus();
+  /** How far the name is from the node's centre, less the radius drawn round it: the ring's, or the halo's at 1.45 of the node's. */
+  const gap = (halo: boolean) =>
+    page.evaluate((halo) => {
+      const layer = document.querySelector(".gu-graph3d-names")!;
+      const ring = layer.querySelector(".gu-graph3d-cursor")!.getBoundingClientRect();
+      const name = [...layer.querySelectorAll("span")].find((s) => s.style.visibility !== "hidden" && s.textContent)!.getBoundingClientRect();
+      const [x, y] = [ring.x + ring.width / 2, ring.y + ring.height / 2];
+      const away = Math.max(name.left - x, x - name.right, name.top - y, y - name.bottom);
+      return away - (halo ? (ring.width / 2 - 5) * 1.45 : ring.width / 2);
+    }, halo);
+  await page.keyboard.press("Home");
+  await expect.poll(() => gap(false)).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => gap(true)).toBeGreaterThan(0);
+});
+
 test("the node under the mouse says its name above 300 nodes too, and Escape hides it", async ({ page }, info) => {
   test.skip(info.project.name === "phone", "a finger has no hover");
   await page.emulateMedia({ reducedMotion: "reduce" });

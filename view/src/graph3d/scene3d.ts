@@ -490,7 +490,8 @@ export function createScene3D(
     for (const [i, span] of forced) if (span.textContent !== nodes[i].label) span.textContent = nodes[i].label;
     const inView = projected()
       .map((p, i) => {
-        const r = pixelRadius(i);
+        // With the halo or the ring drawn round it, which would cover a name's first letter
+        const r = Math.max(pixelRadius(i) * (i === selected ? HALO : 1), i === cursor ? pixelRadius(i) + RING_GAP + 1 : 0);
         // A forced caption may wrap, so it is measured as drawn (its line box plus the 3px a one-line caption keeps)
         const name = forced.get(i);
         if (name) return { ...p, i, r, width: name.offsetWidth, height: name.offsetHeight + 3 };

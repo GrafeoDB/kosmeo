@@ -189,14 +189,20 @@ impl Scene3 {
 
     /// Moves the scene to positions `p`: the centre, the unit and the grids follow.
     fn reset(&mut self, p: Vec<Point3>) {
-        self.centre = mean(&p);
-        let spread = p
+        self.p = p;
+        self.renew();
+    }
+
+    /// What the terms read beside the positions, from the positions as they are.
+    fn renew(&mut self) {
+        self.centre = mean(&self.p);
+        let spread = self
+            .p
             .iter()
             .map(|q| math::powi(size(&sub(q, &self.centre)), 2))
             .sum::<f64>()
-            / p.len().max(1) as f64;
+            / self.p.len().max(1) as f64;
         self.ball = (5.0 / 3.0 * spread).sqrt();
-        self.p = p;
         self.unit = self.regress();
         // Cubes as wide as the node query's reach, and twice the edge query's (so it searches one cube around)
         self.nodes = Grid3::new(self.reach[0], self.p.len());
@@ -213,14 +219,18 @@ impl Scene3 {
     /// The scale step: the uniform scale about the middle that brings the volume to `target`, held between `low` and
     /// `high`.
     fn rescale(&mut self, target: f64, low: f64, high: f64) {
-        let mut p = self.p.clone();
+        self.scale(target, low, high);
+        self.renew();
+    }
+
+    /// [`Scene3::rescale`] of the positions alone: no term may be read before [`Scene3::renew`].
+    fn scale(&mut self, target: f64, low: f64, high: f64) {
         let scale = math::powf(
-            target / volume(&p, self.prepared.tuning.outlier_share).max(1e-9),
+            target / volume(&self.p, self.prepared.tuning.outlier_share).max(1e-9),
             1.0 / 3.0,
         )
         .clamp(low, high);
-        scale_about(&mut p, scale);
-        self.reset(p);
+        scale_about(&mut self.p, scale);
     }
 
     /// Node `v` moved from `old` to where it is now, and the move is kept: it and its edges move in the grids.
@@ -778,7 +788,7 @@ impl Annealing3 {
 
     fn place(&mut self) {
         if let Some(sgd) = &self.descent {
-            self.scene.reset(sgd.positions());
+            self.scene.p = sgd.positions();
         }
     }
 
@@ -787,7 +797,7 @@ impl Annealing3 {
         self.place();
         self.descent = None;
         loop {
-            self.scene.rescale(self.floor, 0.0, f64::INFINITY);
+            self.scene.scale(self.floor, 0.0, f64::INFINITY);
             if !self.grow_floor() {
                 break;
             }
@@ -810,7 +820,7 @@ impl Annealing3 {
         let (mut low, mut high) = (0, floors.len() - 1);
         while low < high {
             let middle = usize::midpoint(low, high);
-            self.scene.rescale(floors[middle], 0.0, f64::INFINITY);
+            self.scene.scale(floors[middle], 0.0, f64::INFINITY);
             if self.has_room() {
                 high = middle;
             } else {
@@ -844,7 +854,6 @@ impl Annealing3 {
         {
             return true;
         }
-        let before = self.scene.clutter(&self.scene.p);
         let mut copy = self.scene.p.clone();
         let mut budget = Budget::new(ROOM_BUDGET / ROOM_SHARE);
         separate_spheres(
@@ -854,13 +863,14 @@ impl Annealing3 {
             Spheres::default(),
             &mut budget,
         );
+        // The clutter last: counting it takes far longer than the spheres
         measure3::sphere_overlaps(&copy, radius, &mut budget).is_empty()
             && !budget.ran_out()
-            && before
-                .zip(self.scene.clutter(&copy))
-                .is_some_and(|(before, after)| {
+            && self.scene.clutter(&self.scene.p).is_some_and(|before| {
+                self.scene.clutter(&copy).is_some_and(|after| {
                     f64::from(after.saturating_sub(before)) <= (0.1 * f64::from(before)).max(2.0)
                 })
+            })
     }
 
     /// One move: a node jumps (a leaf sometimes to the far side of its neighbour), kept when the energy falls or by the
@@ -1180,9 +1190,14 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point3]) {
 
 impl Engine for Annealing3 {
     fn energy(&self) -> Option<f64> {
+        // While the descent runs the scene holds its positions alone
+        if self.descent.is_some() {
+            return None;
+        }
+        let scene = &self.scene;
         Some(
-            (0..self.scene.p.len())
-                .filter_map(|v| self.scene.score(v, |_| false))
+            (0..scene.p.len())
+                .filter_map(|v| scene.score(v, |_| false))
                 .sum(),
         )
     }

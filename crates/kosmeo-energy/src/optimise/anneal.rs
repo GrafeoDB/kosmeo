@@ -481,7 +481,7 @@ impl Annealing {
     /// The descent's positions as the scene's.
     fn place(&mut self) {
         if let Some(sgd) = &self.descent {
-            self.scene.reset(sgd.positions());
+            self.scene.p = sgd.positions();
         }
     }
 
@@ -490,7 +490,7 @@ impl Annealing {
         self.place();
         self.descent = None;
         loop {
-            self.scene.rescale(self.floor, 0.0, f64::INFINITY);
+            self.scene.scale(self.floor, 0.0, f64::INFINITY);
             if !self.grow_floor() {
                 break;
             }
@@ -518,7 +518,7 @@ impl Annealing {
         let (mut low, mut high) = (0, floors.len() - 1);
         while low < high {
             let middle = usize::midpoint(low, high);
-            self.scene.rescale(floors[middle], 0.0, f64::INFINITY);
+            self.scene.scale(floors[middle], 0.0, f64::INFINITY);
             if self.has_room() {
                 high = middle;
             } else {
@@ -933,11 +933,12 @@ impl Engine for Annealing {
     }
 
     fn energy(&self) -> Option<f64> {
-        Some(
-            (0..self.scene.prepared.n())
-                .map(|v| self.scene.local(v))
-                .sum(),
-        )
+        // While the descent runs the scene holds its positions alone
+        if self.descent.is_some() {
+            return None;
+        }
+        let scene = &self.scene;
+        Some((0..scene.prepared.n()).map(|v| scene.local(v)).sum())
     }
 
     fn budget(&self) -> Option<BudgetUse> {

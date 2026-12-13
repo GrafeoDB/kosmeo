@@ -220,9 +220,7 @@ impl Scene {
         ];
         self.area = self.shape.area(&p).max(1e-9);
         self.p = p;
-        self.unit = self.regress();
-        self.rebuild();
-        self.refit();
+        self.renew();
     }
 
     /// The ring spacing and the group centres fitted to the positions, after a reset or a scale step.
@@ -238,6 +236,13 @@ impl Scene {
     /// The scale step: the uniform scale about the centre that brings the area the nodes fill to `target`, held between
     /// `low` and `high`. A uniform scale adds no crossing and changes no angle. Returns the scale.
     pub fn rescale(&mut self, target: f64, low: f64, high: f64) -> f64 {
+        let scale = self.scale(target, low, high);
+        self.renew();
+        scale
+    }
+
+    /// [`Scene::rescale`] of the positions alone: no term may be read before [`Scene::renew`].
+    pub fn scale(&mut self, target: f64, low: f64, high: f64) -> f64 {
         let n = self.p.len().max(1) as f64;
         let centre = [
             self.p.iter().map(|q| q[0]).sum::<f64>() / n,
@@ -254,10 +259,14 @@ impl Scene {
         }
         self.centre = centre;
         self.area = target;
+        scale
+    }
+
+    /// What the terms read beside the positions, from the positions as they are.
+    pub fn renew(&mut self) {
         self.unit = self.regress();
         self.rebuild();
         self.refit();
-        scale
     }
 
     /// The distance between nodes `a` and `b`.

@@ -27,6 +27,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { Palette } from "../theme/types.js";
+import { revealTarget, type Rect } from "../graph/fit.js";
 import { ZOOM_DURATION } from "../graph/motion.js";
 import { mixOver } from "../colour/mix.js";
 import {
@@ -88,6 +89,12 @@ export interface Scene3D {
   /** New colours, captions and background in place: no position or camera changes. */
   paint(nodes: SceneNode[], palette: Palette): void;
   select(id: string | null): void;
+  /** Ring the keyboard cursor's node and say its name, or (null) neither. */
+  cursor(id: string | null): void;
+  /** Where each node in front of the camera is, in canvas pixels; one past the stage's edge is past the canvas's. */
+  screen(): Map<string, ScreenPoint>;
+  /** Pan, with the view's direction and distance kept, until a node is on the stage and clear of the floats over it. */
+  reveal(id: string, ease: boolean): void;
   show(options: { edges: boolean; labels: boolean }): void;
   /** Frame every node; `ease` moves the camera there over a moment instead of at once. */
   fit(ease: boolean): void;
@@ -116,6 +123,8 @@ export interface Scene3D {
 export const FOV = 50;
 /** Up to this many nodes get a caption; a larger cloud has none (they would cover it). */
 const LABELS_MAX = 300;
+/** The gap between the keyboard cursor's ring and its node, in pixels. */
+const RING_GAP = 5;
 /** How far beside a hovered name the pointer still counts as on it: across the gap to its node. */
 const NAME_REACH = 6;
 /** The density is measured once the view has drawn nothing new for this long: never during a drag, an ease or a layout. */
@@ -134,12 +143,15 @@ export function createScene3D(
     onPick,
     given,
     clearance,
+    floats,
   }: {
     reducedMotion: boolean;
     onPick(id: string | null): void;
     given?: Map<string, Point3>;
     /** What lies over the stage (the tools, the note, the view switch, the buttons, the meter), which the fit keeps clear. */
     clearance?: () => Clearance;
+    /** Their boxes in stage pixels, which `reveal` keeps a node clear of. */
+    floats?: () => Rect[];
   },
 ): Scene3D {
   // Throws without WebGL; nothing is added to the page before it
@@ -252,10 +264,18 @@ export function createScene3D(
   nameLayer.className = "gu-graph3d-labels gu-graph3d-names";
   nameLayer.setAttribute("aria-hidden", "true");
   labelLayer.after(nameLayer);
-  const hoverName = nameLayer.appendChild(document.createElement("span"));
-  hoverName.toggleAttribute("data-selected", true);
-  hoverName.style.visibility = "hidden";
+  const [hoverName, cursorName] = [0, 1].map(() => {
+    const span = nameLayer.appendChild(document.createElement("span"));
+    span.toggleAttribute("data-selected", true);
+    span.style.visibility = "hidden";
+    return span;
+  });
   let hovered: number | null = null;
+  // The keyboard cursor: a ring over the canvas, so a node behind others shows it too
+  const ring = nameLayer.appendChild(document.createElement("div"));
+  ring.className = "gu-graph3d-cursor";
+  ring.hidden = true;
+  let cursor: number | null = null;
   // Where the hovered name was drawn, in canvas pixels
   let hoverBox: { left: number; top: number; right: number; bottom: number } | null = null;
 
@@ -443,29 +463,36 @@ export function createScene3D(
     });
   }
 
+  /** Node i's drawn radius in canvas pixels. */
+  function pixelRadius(i: number): number {
+    const distance = camera.position.distanceTo(v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
+    return (radiusOf(i) / Math.max(distance, 1e-6)) * (canvas.clientHeight / (2 * Math.tan((FOV * Math.PI) / 360)));
+  }
+
   // Caption widths, measured once per text, and again once the mono face has loaded
   let widths: number[] = [];
   void document.fonts?.ready.then(() => {
     widths = [];
     dirty = true;
   });
-  /** Captions placed by `captionPlaces`: the hovered and the selected node's always, the rest where they fit inside the canvas. */
+  /** Captions placed by `captionPlaces`: the cursor's, the hovered and the selected node's always, the rest where they fit inside the canvas. */
   function placeLabels(): void {
     const captioned = labels.length > 0 && !labelLayer.hidden;
     for (const span of labels) span.style.visibility = "hidden";
-    hoverName.style.visibility = "hidden";
+    for (const span of [hoverName, cursorName]) span.style.visibility = "hidden";
     hoverBox = null;
-    if (!captioned && hovered === null) return;
-    if (hovered !== null && hoverName.textContent !== nodes[hovered].label) hoverName.textContent = nodes[hovered].label;
-    /** The element that says node i's name, when its caption is forced: the selected node's is its own. */
-    const named = (i: number) => (i === hovered ? hoverName : captioned && i === selected ? labels[i] : null);
-    const toPixels = canvas.clientHeight / (2 * Math.tan((FOV * Math.PI) / 360));
+    // Each forced caption's node and the element that says it, the first to place first; the selected node's is its own
+    const forced = new Map<number, HTMLElement>();
+    if (captioned && selected !== null) forced.set(selected, labels[selected]);
+    if (hovered !== null) forced.set(hovered, hoverName);
+    if (cursor !== null) forced.set(cursor, cursorName);
+    if (!captioned && forced.size === 0) return;
+    for (const [i, span] of forced) if (span.textContent !== nodes[i].label) span.textContent = nodes[i].label;
     const inView = projected()
       .map((p, i) => {
-        const distance = camera.position.distanceTo(v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]));
-        const r = (radiusOf(i) / Math.max(distance, 1e-6)) * toPixels;
+        const r = pixelRadius(i);
         // A forced caption may wrap, so it is measured as drawn (its line box plus the 3px a one-line caption keeps)
-        const name = named(i);
+        const name = forced.get(i);
         if (name) return { ...p, i, r, width: name.offsetWidth, height: name.offsetHeight + 3 };
         if (!captioned) return { ...p, i, r };
         widths[i] ||= labels[i].offsetWidth;
@@ -474,9 +501,9 @@ export function createScene3D(
       .filter((p) => p.depth > -1 && p.depth < 1);
     // Nearest first decides which captions show; a forced one alone needs no order
     if (captioned) inView.sort((a, b) => a.depth - b.depth);
-    const forced = [hovered, captioned && selected !== hovered ? selected : null].filter((i) => i !== null);
-    for (const c of captionPlaces(inView, canvas.clientWidth, canvas.clientHeight, forced)) {
-      const span = named(c.i) ?? labels[c.i];
+    const order = [cursor, hovered, selected].filter((i, k, all) => i !== null && forced.has(i) && all.indexOf(i) === k) as number[];
+    for (const c of captionPlaces(inView, canvas.clientWidth, canvas.clientHeight, order)) {
+      const span = forced.get(c.i) ?? labels[c.i];
       if (span === hoverName) {
         const half = span.offsetHeight / 2;
         hoverBox = { left: c.left, top: c.y - half, right: c.left + span.offsetWidth, bottom: c.y + half };
@@ -484,6 +511,16 @@ export function createScene3D(
       span.style.visibility = "";
       span.style.transform = `translate(${c.left.toFixed(1)}px, ${c.y.toFixed(1)}px) translateY(-50%)`;
     }
+  }
+
+  /** The ring round the cursor's node, with the same gap at any size. */
+  function placeRing(): void {
+    const at = cursor === null ? undefined : projected()[cursor];
+    ring.hidden = !at || Math.abs(at.depth) >= 1;
+    if (ring.hidden || !at) return;
+    const size = 2 * (pixelRadius(cursor!) + RING_GAP);
+    ring.style.width = ring.style.height = `${size.toFixed(1)}px`;
+    ring.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -50%)`;
   }
 
   let easing: { from: Vector3; fromTarget: Vector3; to: Vector3; toTarget: Vector3; start: number } | null = null;
@@ -525,6 +562,7 @@ export function createScene3D(
     }
     renderer.render(scene, camera);
     placeLabels();
+    placeRing();
     // What is under a resting pointer may have moved
     hoverDue = true;
   };
@@ -707,6 +745,7 @@ export function createScene3D(
       haloMaterial.color.set(palette.selection);
       labelLayer.style.color = palette.label;
       nameLayer.style.color = palette.label;
+      ring.style.borderColor = palette.highlight;
       // Sizes follow the label styles
       place();
     },
@@ -715,6 +754,36 @@ export function createScene3D(
       labels.forEach((span, i) => span.toggleAttribute("data-selected", i === selected));
       placeHalo();
       colour();
+    },
+    cursor(id) {
+      cursor = id === null ? null : (index.get(id) ?? null);
+      dirty = true;
+    },
+    screen() {
+      camera.updateMatrixWorld();
+      return new Map(projected().flatMap((p) => (p.depth > -1 && p.depth < 1 ? [[p.id, { id: p.id, x: p.x, y: p.y }]] : [])));
+    },
+    reveal(id, ease) {
+      const i = index.get(id);
+      if (i === undefined) return;
+      camera.updateMatrixWorld();
+      const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+      const at = projected()[i];
+      const by = new Vector3();
+      if (at.depth > -1 && at.depth < 1) {
+        const to = revealTarget(at, pixelRadius(i) + RING_GAP, w, h, floats?.() ?? []);
+        if (!to) return;
+        // A pixel at the node's depth, in layout units; the camera goes the other way
+        const away = v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]).sub(camera.position);
+        const unitsPerPixel = (2 * Math.tan((FOV * Math.PI) / 360) * away.dot(camera.getWorldDirection(new Vector3()))) / h;
+        const [right, up] = [0, 1].map((column) => new Vector3().setFromMatrixColumn(camera.matrixWorld, column));
+        by.addScaledVector(right, (at.x - to.x) * unitsPerPixel).addScaledVector(up, (to.y - at.y) * unitsPerPixel);
+      } else {
+        // Behind the camera, after a zoom or a flight into the graph: look at it
+        by.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]).sub(controls.target);
+      }
+      userMoved = true;
+      cameraTo(camera.position.clone().add(by), controls.target.clone().add(by), ease);
     },
     show({ edges, labels: showLabels }) {
       showEdges = edges;

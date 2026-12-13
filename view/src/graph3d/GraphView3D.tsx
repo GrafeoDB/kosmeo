@@ -1,8 +1,10 @@
 import { createPopoverController, Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
 import { Toggle } from "@ui-sdk/react/toggle";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useCategories } from "../colour/CategoryProvider.js";
 import { buildGraph, categorise, paintGraph } from "../graph/model.js";
+import type { Rect } from "../graph/fit.js";
+import { nearestInDirection, type Direction } from "../graph/interaction.js";
 import { prefersReducedMotion } from "../graph/motion.js";
 import { styleSize } from "../graph/shapes.js";
 import { graphData, type EdgeInput, type GraphData, type NodeInput } from "../graph/data.js";
@@ -162,6 +164,7 @@ function FlyToggle({ flying, onFlyingChange, helpKey }: { flying: boolean; onFly
   );
 }
 
+const ARROWS: Record<string, Direction> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 /** A keyboard orbit step, in radians. */
 const ORBIT_STEP = Math.PI / 12;
 const ZOOM_STEP = 0.8;
@@ -263,6 +266,14 @@ function Canvas3D({
   const [ran, setRan] = useState<LayoutRan | null>(null);
   const [own, setOwn] = useState<{ graph: typeof graph | null; id: string | null }>({ graph: null, id: null });
   const selected = selectedId !== undefined ? selectedId : own.graph === graph ? own.id : null;
+  // The keyboard cursor belongs to one graph and is drawn and said only while the stage has focus, as in 2D
+  const [cursorOf, setCursorOf] = useState<{ graph: typeof graph; id: string } | null>(null);
+  const [focused, setFocused] = useState(false);
+  const cursor = cursorOf?.graph === graph ? cursorOf.id : null;
+  const drawnCursor = focused ? cursor : null;
+  const ids = useMemo(() => graph.nodes(), [graph]);
+  const cursorNode = useMemo(() => (drawnCursor === null ? undefined : result.nodes.find((n) => n.id === drawnCursor)), [result, drawnCursor]);
+  const announcement = cursorNode ? `${caption(cursorNode)}, ${categoryOf(cursorNode) ?? "no label"}, ${ids.indexOf(cursorNode.id) + 1} of ${ids.length}` : "";
   // Fly mode, kept across results: a new scene starts in it
   const [flying, setFlying] = useState(false);
   // kosmeo refused the layout and classic drew the graph: never silent, the note says so on the stage
@@ -289,6 +300,7 @@ function Canvas3D({
     layoutCapMs,
     positions,
     selected,
+    cursor: drawnCursor,
     flying,
     density,
     fallbackNote,
@@ -313,6 +325,7 @@ function Canvas3D({
   }, [graph, result, styles, registry, palette, version, categoryOf, caption]);
 
   useEffect(() => sceneRef.current?.select(selected), [selected]);
+  useEffect(() => sceneRef.current?.cursor(drawnCursor), [drawnCursor]);
   useEffect(() => sceneRef.current?.show({ edges: showEdges, labels: showLabels }), [showEdges, showLabels]);
   useEffect(() => sceneRef.current?.fly(flying), [flying]);
   useEffect(() => sceneRef.current?.density(density), [density]);
@@ -344,6 +357,7 @@ function Canvas3D({
             reducedMotion,
             given,
             clearance: () => clearanceOf(stage),
+            floats: () => floatsOver(stage).map(({ box }) => box),
             onPick: (id) => {
               setOwn({ graph, id });
               props.current.onSelect?.(id);
@@ -357,6 +371,7 @@ function Canvas3D({
         sceneRef.current = shown;
         shown.paint(live.current.nodes, live.current.palette);
         shown.select(props.current.selected);
+        shown.cursor(props.current.cursor);
         shown.show(props.current.show);
         shown.fly(props.current.flying);
         shown.density(props.current.density);
@@ -446,6 +461,7 @@ function Canvas3D({
     };
   }, [graph, sized, preset, hideKey]);
 
+  const keysId = useId();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const scene = sceneRef.current;
     // Ctrl, Cmd and Alt chords stay the browser's: Ctrl+0, Ctrl+- and Ctrl+= zoom the page
@@ -464,18 +480,39 @@ function Canvas3D({
       event.preventDefault();
       return;
     }
+    const moveTo = (id: string | null) => {
+      event.preventDefault();
+      if (id === null) return;
+      setCursorOf({ graph, id });
+      scene.reveal(id, !prefersReducedMotion());
+    };
+    const direction = ARROWS[event.key];
+    if (direction && event.shiftKey) {
+      const [azimuth, polar] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[direction];
+      scene.orbit(azimuth * ORBIT_STEP, polar * ORBIT_STEP);
+      event.preventDefault();
+      return;
+    }
+    if (direction) {
+      // The first arrow starts on the selected node, else on the first one
+      if (cursor === null) return moveTo(selected !== null && graph.hasNode(selected) ? selected : ids[0]);
+      const points = scene.screen();
+      // One behind the camera, after a turn or a zoom, comes back into view first
+      return moveTo(points.has(cursor) ? nearestInDirection(cursor, points, direction) : cursor);
+    }
     switch (event.key) {
-      case "ArrowLeft":
-        scene.orbit(-ORBIT_STEP, 0);
+      case "Home":
+        return moveTo(ids[0]);
+      case "End":
+        return moveTo(ids[ids.length - 1]);
+      case "Enter":
+        if (cursor === null) return;
+        setOwn({ graph, id: cursor });
+        onSelect?.(cursor);
         break;
-      case "ArrowRight":
-        scene.orbit(ORBIT_STEP, 0);
-        break;
-      case "ArrowUp":
-        scene.orbit(0, -ORBIT_STEP);
-        break;
-      case "ArrowDown":
-        scene.orbit(0, ORBIT_STEP);
+      case "Escape":
+        if (cursor === null) return;
+        setCursorOf(null);
         break;
       case "+":
       case "=":
@@ -544,16 +581,40 @@ function Canvas3D({
         className="gu-graph3d-stage"
         role="region"
         aria-label="3D graph"
+        aria-roledescription="graph"
+        aria-describedby={keysId}
         tabIndex={0}
         onKeyDown={onKeyDown}
+        onFocus={() => setFocused(true)}
         onKeyUp={(event) => {
           const key = FLY_KEYS[event.key];
           sceneRef.current?.flyKey("fast", event.shiftKey);
           if (key) sceneRef.current?.flyKey(key, false);
         }}
         // Keys held when focus leaves never come up here: let them all go
-        onBlur={() => sceneRef.current?.fly(flying)}
+        onBlur={() => {
+          setFocused(false);
+          sceneRef.current?.fly(flying);
+        }}
       />
+      {/* Read as the stage's description only, out of the reading order */}
+      <ul hidden id={keysId}>
+        {flying ? (
+          <li>{FLY_HELP}.</li>
+        ) : (
+          <>
+            <li>Arrow keys move between nodes.</li>
+            <li>Home and End go to the first and last node.</li>
+            <li>Enter selects the node.</li>
+            <li>Shift with an arrow key turns the view.</li>
+            <li>Plus and minus zoom, 0 fits the graph.</li>
+            <li>Escape clears the cursor.</li>
+          </>
+        )}
+      </ul>
+      <div className="gu-sr-only" role="status" aria-label="Graph cursor">
+        {announcement}
+      </div>
       <div ref={labelsRef} className="gu-graph3d-labels" aria-hidden="true" />
       {meter && !positions ? <Meter run={ran} text={texts.meter} /> : null}
       <div className="gu-graph3d-controls">
@@ -580,30 +641,33 @@ function Canvas3D({
  * view switch an app lays over the stage beside the view; 0 with none over the top half), and Fly, Fit and the meter.
  */
 function clearanceOf(stage: HTMLElement): Clearance {
+  const floats = floatsOver(stage);
+  const tops = floats.filter(({ box, foot }) => !foot && box.top < stage.clientHeight / 2);
+  const feet = floats.filter(({ foot }) => foot).map(({ box }) => ({ left: box.left - 8, top: box.top - 8, right: box.right + 8 }));
+  return { top: Math.max(0, ...tops.map(({ box }) => box.bottom + 8)), feet };
+}
+
+/** The floats over the stage, in its pixels: the tools, the note and the view switch, and at its foot Fly, Fit and the meter. */
+function floatsOver(stage: HTMLElement): { box: Rect; foot: boolean }[] {
   const root = stage.parentElement;
-  const box = stage.getBoundingClientRect();
-  const floats = [
-    ...(root?.querySelectorAll<HTMLElement>(".gu-graph-tools, .gu-graph-note > .gu-float") ?? []),
+  const at = stage.getBoundingClientRect();
+  return [
+    ...(root?.querySelectorAll<HTMLElement>(".gu-graph-tools, .gu-graph-note > .gu-float, .gu-graph3d-controls, .gu-graph-meter") ?? []),
     ...(root?.parentElement?.querySelectorAll<HTMLElement>(".gu-view-switch") ?? []),
-  ];
-  let top = 0;
-  for (const float of floats) {
+  ].flatMap((float) => {
     const b = float.getBoundingClientRect();
-    const over = b.width > 0 && b.bottom > box.top && b.top < box.top + box.height / 2 && b.right > box.left && b.left < box.right;
-    if (over) top = Math.max(top, b.bottom - box.top + 8);
-  }
-  const feet = [...(root?.querySelectorAll<HTMLElement>(".gu-graph3d-controls, .gu-graph-meter") ?? [])]
-    .map((foot) => foot.getBoundingClientRect())
-    .filter((b) => b.width > 0)
-    .map((b) => ({ left: b.left - box.left - 8, top: b.top - box.top - 8, right: b.right - box.left + 8 }));
-  return { top, feet };
+    if (b.width === 0 || b.bottom <= at.top || b.top >= at.bottom || b.right <= at.left || b.left >= at.right) return [];
+    const box = { left: b.left - at.left, top: b.top - at.top, right: b.right - at.left, bottom: b.bottom - at.top };
+    return [{ box, foot: float.matches(".gu-graph3d-controls, .gu-graph-meter") }];
+  });
 }
 
 /**
  * The result graph in 3D (three.js, WebGL): spheres in the 2D view's colours and ink look, laid out by kosmeo in its
  * worker (classic unless `layout` says otherwise), or placed where `positions` says. It loads three.js and starts WebGL and the layout once its box has
- * a size, so a view in a hidden tab costs nothing until the tab shows. Drag orbits, the wheel zooms, Fit frames the graph; on the
- * focused canvas the arrow keys orbit, + and - zoom and 0 fits. Fly switches to first-person: the arrow keys move
+ * a size, so a view in a hidden tab costs nothing until the tab shows. Drag orbits, the wheel zooms, Fit frames the graph, and the node
+ * under the mouse says its name. On the focused canvas the keys are the 2D view's: the arrows step to the nearest node that way, Home and
+ * End to the first and last, Enter selects and Escape clears the cursor; Shift with an arrow turns the view, + and - zoom and 0 fits. Fly switches to first-person: the arrow keys move
  * (Shift faster), the wheel moves forward and back, the mouse looks, Esc leaves. Without a graph it shows a note instead: the app's
  * `placeholder`, or its own (empty, no nodes, no WebGL, failed to load). Without a ThemeProvider or CategoryProvider
  * above, it uses the defaults: the dark theme and a registry of its own.

@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 /** A scene of three nodes and one edge, and the three.js scene it built (caught as it is filled). */
-function setup() {
+function setup(options: { floats?: () => { left: number; top: number; right: number; bottom: number }[] } = {}) {
   const added: Object3D[] = [];
   const add = Scene.prototype.add;
   vi.spyOn(Scene.prototype, "add").mockImplementation(function (this: Scene, ...objects: Object3D[]) {
@@ -47,7 +47,7 @@ function setup() {
     ["b", [10, 0, 0]],
     ["c", [0, 10, 5]],
   ]);
-  const scene = createScene3D(stage, labels, nodes, [["a", "b"]], { reducedMotion: true, onPick: () => {}, given });
+  const scene = createScene3D(stage, labels, nodes, [["a", "b"]], { reducedMotion: true, onPick: () => {}, given, ...options });
   scene.setPositions(given);
   const halo = added.find((o): o is Mesh => o instanceof Mesh && (o.material as Material).side === BackSide)!;
   const lines = added.find((o): o is LineSegments => o instanceof LineSegments)!;
@@ -101,7 +101,7 @@ describe("the 3D scene", () => {
     scene.show({ edges: true, labels: false });
     const canvas = stage.querySelector("canvas")!;
     const names = labels.nextElementSibling!;
-    const shown = () => [...names.children].filter((s) => (s as HTMLElement).style.visibility !== "hidden").map((s) => s.textContent);
+    const shown = () => [...names.querySelectorAll("span")].filter((s) => s.style.visibility !== "hidden").map((s) => s.textContent);
     const move = (x: number, y: number, pointerType = "mouse") =>
       canvas.dispatchEvent(Object.assign(new MouseEvent("pointermove", { clientX: x, clientY: y }), { pointerType }));
     // a is at the target, the middle of the stage
@@ -120,6 +120,35 @@ describe("the 3D scene", () => {
     expect(shown()).toEqual([]);
     scene.dispose();
     expect(names.isConnected).toBe(false);
+  });
+
+  it("rings and names the keyboard cursor's node, and reveals one off the stage or under a float", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+    const over = [{ left: 150, top: 0, right: 250, bottom: 200 }];
+    const { scene, labels } = setup({ floats: () => over });
+    const names = labels.nextElementSibling!;
+    const ring = names.querySelector<HTMLElement>(".gu-graph3d-cursor")!;
+    expect(ring.hidden).toBe(true);
+    scene.cursor("a");
+    await vi.waitFor(() => expect(ring.hidden).toBe(false));
+    expect([...names.querySelectorAll("span")].filter((s) => s.style.visibility !== "hidden").map((s) => s.textContent)).toEqual(["A"]);
+    // a, at the target, is in the middle of the stage: under the float, so the view pans until it is clear
+    const before = scene.camera();
+    scene.reveal("a", false);
+    const at = scene.screen().get("a")!;
+    expect(at.x < 150 || at.x > 250 || at.y > 200).toBe(true);
+    expect(at.x > 0 && at.x < 400 && at.y > 0 && at.y < 300).toBe(true);
+    // A pan: the view's direction and distance stay
+    const way = (c: ReturnType<typeof scene.camera>) => c.position.map((p, i) => p - c.target[i]);
+    way(scene.camera()).forEach((d, i) => expect(d).toBeCloseTo(way(before)[i], 9));
+    // In full view already: nothing moves
+    const now = scene.camera();
+    scene.reveal("a", false);
+    expect(scene.camera()).toEqual(now);
+    scene.cursor(null);
+    await vi.waitFor(() => expect(ring.hidden).toBe(true));
+    scene.dispose();
   });
 
   it("dispose frees every geometry and material in the scene, the renderer and its context, and stops everything it started", () => {

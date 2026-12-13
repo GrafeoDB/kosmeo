@@ -343,7 +343,7 @@ test("a StrictMode mount, an unmount and a remount leave one canvas and one work
   await expect(page.locator("canvas")).toHaveCount(1);
 });
 
-test("the keyboard orbits, zooms and fits; Tab reaches the canvas, then the Fly and Fit buttons", async ({ page }) => {
+test("the keyboard turns the view with Shift, zooms and fits; Tab reaches the canvas, then the Fly and Fit buttons", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(url("theme=dark"));
   await settled(page);
@@ -355,11 +355,11 @@ test("the keyboard orbits, zooms and fits; Tab reaches the canvas, then the Fly 
   expect(await region.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
   const fitted = await camera(page);
 
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
   const orbited = await camera(page);
   expect(orbited.position).not.toEqual(fitted.position);
   expect(distance(orbited)).toBeCloseTo(distance(fitted), 6);
-  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Shift+ArrowUp");
   expect((await camera(page)).position[1]).toBeGreaterThan(orbited.position[1]);
 
   await page.keyboard.press("+");
@@ -378,6 +378,74 @@ test("the keyboard orbits, zooms and fits; Tab reaches the canvas, then the Fly 
   await expect(page.getByRole("button", { name: "Fit" })).toBeFocused();
   await page.keyboard.press("Enter");
   expect(distance(await camera(page))).toBeCloseTo(distance(fitted), 6);
+});
+
+/** What the view's asked-for names say, and the keyboard cursor's ring, in page pixels. */
+function named(page: Page) {
+  return page.evaluate(() => {
+    const layer = document.querySelector(".gu-graph3d-names")!;
+    const ring = layer.querySelector<HTMLElement>(".gu-graph3d-cursor")!;
+    return {
+      names: [...layer.querySelectorAll("span")].filter((s) => s.style.visibility !== "hidden").map((s) => s.textContent),
+      ring: ring.hidden ? null : (ring.getBoundingClientRect().toJSON() as DOMRect),
+    };
+  });
+}
+
+// Short and narrow, so the cursor's node is often off the stage or under a float until the view pans to it
+test("the keyboard steps through the nodes: each ringed, named and said, on the stage and clear of the floats; Enter selects", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 420 });
+  await page.goto(url("theme=dark&tools=1&meter=1"));
+  await settled(page);
+  await page.locator(".gu-graph3d-stage").focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("+");
+  const status = page.getByRole("status", { name: "Graph cursor" });
+  const stage = (await page.locator(".gu-graph3d-stage").boundingBox())!;
+  const said = new Set<string>();
+  for (const key of ["Home", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowUp", "ArrowUp", "ArrowRight", "End", "Home"]) {
+    await page.keyboard.press(key);
+    const text = (await status.textContent())!;
+    said.add(text);
+    await expect.poll(async () => (await named(page)).names).toEqual([text.split(", ")[0]]);
+    const { ring } = await named(page);
+    expect(ring, key).not.toBeNull();
+    expect(ring!.left, key).toBeGreaterThanOrEqual(stage.x);
+    expect(ring!.right, key).toBeLessThanOrEqual(stage.x + stage.width);
+    expect(ring!.top, key).toBeGreaterThanOrEqual(stage.y);
+    expect(ring!.bottom, key).toBeLessThanOrEqual(stage.y + stage.height);
+    const under = await page.evaluate(
+      (r) =>
+        [...document.querySelectorAll<HTMLElement>(".gu-view-switch, .gu-graph-tools, .gu-graph3d-controls, .gu-graph-meter")]
+          .filter((el) => {
+            const b = el.getBoundingClientRect();
+            return r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
+          })
+          .map((el) => el.className),
+      ring!,
+    );
+    expect(under, key).toEqual([]);
+  }
+  expect(said.size).toBeGreaterThan(4);
+  await page.keyboard.press("Enter");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__gu.selected)).not.toBeNull();
+  // Tab leaves the stage, and the ring with it
+  await page.keyboard.press("Tab");
+  await expect(status).toHaveText("");
+  await expect.poll(async () => (await named(page)).ring).toBeNull();
+});
+
+test("the node under the mouse says its name above 300 nodes too, and Escape hides it", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "a finger has no hover");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(url("theme=dark&nodes=400&edges=600"));
+  await settled(page);
+  const nearest = (await projected(page)).sort((a, b) => a.z - b.z)[0];
+  await page.mouse.move(nearest.x, nearest.y);
+  await expect.poll(async () => (await named(page)).names).toHaveLength(1);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await named(page)).names).toEqual([]);
 });
 
 test("without WebGL the view says so", async () => {

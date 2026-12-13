@@ -30,6 +30,10 @@ vi.mock("../../src/graph3d/scene3d.js", async (original) => ({
       fly: vi.fn(),
       flyKey: vi.fn(),
       density: vi.fn(),
+      cursor: vi.fn(),
+      reveal: vi.fn(),
+      // a in the middle, b right of it and c below
+      screen: vi.fn(() => new Map(Object.entries({ a: { x: 100, y: 100 }, b: { x: 180, y: 100 }, c: { x: 100, y: 170 } }))),
       drawing: vi.fn(),
       dispose: vi.fn(),
     };
@@ -109,7 +113,7 @@ describe("GraphView3D tools", () => {
     fireEvent.click(labels);
     expect(onShowEdgesChange.mock.calls[0][0]).toBe(false);
     expect(onShowLabelsChange.mock.calls[0][0]).toBe(true);
-    expect(screen.getByRole("status")).toHaveTextContent("3 nodes have no vector.");
+    expect(document.querySelector(".gu-graph-note")).toHaveTextContent("3 nodes have no vector.");
     await act(async () => {});
   });
 
@@ -227,6 +231,79 @@ describe("GraphView3D with a scene", () => {
     expect(positions).toHaveLength(3);
     expect(new Set(positions.map((p) => p.join(","))).size).toBe(3);
     await act(async () => {});
+  });
+});
+
+describe("GraphView3D's keyboard cursor", () => {
+  async function focused(more: Partial<GraphView3DProps> = {}) {
+    scene.current = null;
+    const result = view(undefined, more);
+    await vi.waitFor(() => expect(document.querySelector(".gu-graph3d")).toHaveAttribute("data-layout", "done"));
+    const region = screen.getByRole("region", { name: "3D graph" });
+    act(() => region.focus());
+    const says = () => screen.getByRole("status", { name: "Graph cursor" }).textContent;
+    return { ...result, region, says, press: (key: string, shiftKey = false) => fireEvent.keyDown(region, { key, shiftKey }) };
+  }
+
+  it("the arrows step to the nearest node that way, Home and End to the first and last, each said and kept in view", async () => {
+    const { press, says } = await focused();
+    expect(says()).toBe("");
+    // The first arrow starts on the first node
+    expect(press("ArrowRight")).toBe(false);
+    expect(says()).toBe("Richard, Person, 1 of 3");
+    expect(scene.current!.cursor).toHaveBeenLastCalledWith("a");
+    press("ArrowRight");
+    expect(says()).toBe("Pied Piper, Company, 2 of 3");
+    // Nothing further right: it stays
+    press("ArrowRight");
+    expect(says()).toBe("Pied Piper, Company, 2 of 3");
+    press("Home");
+    press("ArrowDown");
+    expect(says()).toBe("Dinesh, Person, 3 of 3");
+    press("Home");
+    expect(says()).toBe("Richard, Person, 1 of 3");
+    press("End");
+    expect(says()).toBe("Dinesh, Person, 3 of 3");
+    expect(scene.current!.reveal).toHaveBeenLastCalledWith("c", expect.any(Boolean));
+    expect(scene.current!.orbit).not.toHaveBeenCalled();
+  });
+
+  it("starts on the selected node, Enter selects, Escape clears the cursor and is then the page's", async () => {
+    const onSelect = vi.fn();
+    const { press, says } = await focused({ selectedId: "b", onSelect });
+    press("ArrowLeft");
+    expect(says()).toBe("Pied Piper, Company, 2 of 3");
+    press("ArrowLeft");
+    press("Enter");
+    expect(onSelect).toHaveBeenLastCalledWith("a");
+    expect(press("Escape")).toBe(false);
+    expect(says()).toBe("");
+    expect(scene.current!.cursor).toHaveBeenLastCalledWith(null);
+    expect(press("Escape")).toBe(true);
+    expect(press("Enter")).toBe(true);
+  });
+
+  it("Shift with an arrow turns the view, and the keys are the stage's description", async () => {
+    const { press, region } = await focused();
+    press("ArrowRight", true);
+    expect(scene.current!.orbit).toHaveBeenCalledOnce();
+    expect(scene.current!.cursor).not.toHaveBeenCalledWith("a");
+    expect(region).toHaveAccessibleDescription(/Arrow keys move between nodes.*Shift with an arrow key turns the view/);
+  });
+
+  it("is drawn and said only while the stage has focus, and an arrow brings back one turned out of view", async () => {
+    const { press, says, region } = await focused();
+    press("Home");
+    act(() => region.blur());
+    expect(says()).toBe("");
+    expect(scene.current!.cursor).toHaveBeenLastCalledWith(null);
+    act(() => region.focus());
+    expect(says()).toBe("Richard, Person, 1 of 3");
+    scene.current!.screen.mockReturnValueOnce(new Map([["b", { x: 1, y: 1 }]]));
+    scene.current!.reveal.mockClear();
+    press("ArrowRight");
+    expect(says()).toBe("Richard, Person, 1 of 3");
+    expect(scene.current!.reveal).toHaveBeenCalledWith("a", expect.any(Boolean));
   });
 });
 

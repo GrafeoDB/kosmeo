@@ -83,7 +83,18 @@
   line-height: 1.3;
 }
 
-/* A name asked for, by hover: an edge in the background colour keeps it readable over the lines of a large graph */
+/* The keyboard cursor: a ring in the highlight colour round its node, as in 2D, over whatever stands in front of it */
+.gu-graph3d-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border: 2px solid;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--gu-background);
+}
+
+/* A name asked for, by hover or by keyboard: an edge in the background colour keeps it readable over the lines of a large graph */
 .gu-graph3d-names span {
   text-shadow:
     0 0 2px var(--gu-background),

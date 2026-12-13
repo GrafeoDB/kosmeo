@@ -69,10 +69,11 @@ const GRAPHS: Graph[] = [
     "theta 0": { options: { theta: 0 } },
     "theta 2": { options: { theta: 2 } },
     "smooth motion": { options: { motion: "smooth" } },
-    "cluster separation 1": { options: { clusterSeparation: 1 } },
+    "cluster separation 1": { clustered: true, options: { clusterSeparation: 1 } },
     "weights 1 to 100": { weights: [1, 100] },
     "weights, handed back": { weights: [1, 1e4], back: 8 },
     "every option": {
+      clustered: true,
       weights: [0.1, 1e4],
       options: { motion: "smooth", clusterSeparation: 0.7, gravityGrows: false, hubs: "outside", edgeWeightPower: 2, theta: 0.5 },
     },

@@ -170,6 +170,15 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
             kosmeo.layout(4, EDGES, "classic", **{gone: 1})
 
 
+def test_clear_overlaps_clears_what_is_reported_without_it():
+    def overlapping(**options):
+        missed = kosmeo.layout(4, EDGES, "tree", size=[50.0] * 4, **options)["missed"]
+        return "NodeOverlap" in dict(missed)
+
+    assert overlapping() and overlapping(clear_overlaps=False)
+    assert not overlapping(clear_overlaps=True)
+
+
 def test_focus_and_grouped_report_what_they_chose_and_are_built_from_1000_nodes():
     focus = kosmeo.layout(4, EDGES, "focus", steps_per_node=30, exact_below=3)
     assert focus["drawn_as"] == "focus" and focus["chosen"]["engine"] == "energy"

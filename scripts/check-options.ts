@@ -340,6 +340,17 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   const lifted = new Layout(4, edges, ring);
   while (!lifted.step(1000)) {}
   expect("circleLift lifts and reports it", lifted.result().chosen.circle.lift === true);
+  // Nodes larger than the edge length overlap across the rows; with clearOverlaps the rows part
+  const overlapping = (clear?: boolean): boolean => {
+    const options = new Options();
+    options.preset = "tree";
+    options.size = new Float32Array(4).fill(50);
+    options.clearOverlaps = clear;
+    const run = new Layout(4, edges, options);
+    while (!run.step(1000)) {}
+    return run.result().missed.some((goal) => goal.startsWith("NodeOverlap"));
+  };
+  expect("clearOverlaps clears what is reported without it", overlapping() && overlapping(false) && !overlapping(true));
   const off = new Options();
   off.preset = "tree";
   off.leafStacking = false;
@@ -820,6 +831,9 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     {},
     { frameWidth: 319, frameHeight: 188, pushCap: 0.5 },
     { project: false, measures: false },
+    { clearOverlaps: true, size: "size" },
+    { clearOverlaps: true, size: "size", frameWidth: 319, frameHeight: 188 },
+    { clearOverlaps: true, size: "size", dimensions: 3 },
     { resultBudget: 3 },
     { compactness: 1, edgeLength: 19 },
     { types: ["A", "B"], nodeType: "nodes", edgeType: "edges", hide: "auto" },
@@ -853,6 +867,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
           nodes: new Uint32Array(count).map((_, v) => v % 2),
           edges: new Uint32Array(pairs.length / 2).map((_, e) => e % 2),
           previous: new Float32Array(2 * count).map((_, i) => (i * 19) % 88),
+          size: new Float32Array(count).fill(50),
           pinned: new Uint8Array(count).map((_, v) => (v === 0 ? 1 : 0)),
           edgeWeights: new Float32Array(pairs.length / 2).fill(2),
           edgeLengths: new Float32Array(pairs.length / 2).map((_, e) => 1 + e),

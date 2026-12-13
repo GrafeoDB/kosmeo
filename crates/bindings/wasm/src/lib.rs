@@ -215,6 +215,10 @@ pub struct Options {
     /// without edges is pushed without a cap when unset, and its captions are separated too.
     #[wasm_bindgen(js_name = pushCap)]
     pub push_cap: Option<f32>,
+    /// Clear the node overlaps the finish leaves, on every preset: the layout grows and boxes are pushed apart; `false`
+    /// (the default) reports them in `missed`. With a frame it is an uncapped push, unless `pushCap` is set.
+    #[wasm_bindgen(js_name = clearOverlaps)]
+    pub clear_overlaps: Option<bool>,
     /// Whether `result()` takes the full measures (`crossings`, `clash`, `angularResolution`, `spread`, `missed`): unset,
     /// without a frame yes and with one no, where `result()` has to be quick.
     pub measures: Option<bool>,
@@ -954,6 +958,10 @@ impl Layout {
             result_budget,
             project: given.project.unwrap_or(defaults.project),
             push_cap: given.push_cap,
+            clear_overlaps: match given.clear_overlaps {
+                Some(true) => Switch::On,
+                _ => Switch::Off,
+            },
             measures: given.measures,
             hubs: given
                 .hubs

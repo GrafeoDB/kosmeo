@@ -228,6 +228,8 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// moves on the energy presets (`"auto"` keeps their schedule); the layouts placed at once refuse a number. The
 /// result's `chosen["budget"]` is `{"units", "planned", "auto", "cut"}`, or `None` for those layouts; an energy
 /// run in 2D under `"auto"` adds `chosen["crossing_work"]`, the crossing candidates per move it counted at create.
+/// `clear_overlaps` (`False` by default): the node overlaps the finish leaves are cleared on every preset, the layout
+/// growing and boxes pushed apart; with a `frame` it is an uncapped push, unless `push_cap` is set.
 /// A warm start (`classic`): `previous`
 /// (each node's `(x, y)`, NaN for a new node), `pinned` (per node, `True` keeps its position), `anchor` (the node
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
@@ -259,7 +261,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 #[pyo3(signature = (
     node_count, edges, preset = None, seed = 7, *, engine = None, captions = None, edge_types = None, start = None,
     dials = None, term_weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
-    edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, measures = None,
+    edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, clear_overlaps = None, measures = None,
     previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, layering = None, dimensions = None,
     types = None, node_types = None, group = None, hide = None, derived_cap = None, focus_rings = None,
     leaf_stacking = None, block_width = None, subtree_rows = None, band_width = None, detail = None, exact_below = None, most_hidden_nodes = None,
@@ -297,6 +299,7 @@ fn layout_graph<'py>(
     result_budget: Option<u64>,
     frame: Option<(f32, f32)>,
     push_cap: Option<f32>,
+    clear_overlaps: Option<bool>,
     measures: Option<bool>,
     previous: Option<Vec<(f32, f32)>>,
     pinned: Option<Vec<bool>>,
@@ -395,6 +398,10 @@ fn layout_graph<'py>(
         result_budget: result_budget.unwrap_or(defaults.result_budget),
         frame: frame.map(|(width, height)| [width, height]),
         push_cap,
+        clear_overlaps: match clear_overlaps {
+            Some(true) => Switch::On,
+            _ => Switch::Off,
+        },
         measures,
         hubs: hubs
             .map(str::parse)

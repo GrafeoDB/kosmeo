@@ -128,6 +128,10 @@ window.auto = async (nodes, slow) => {
 window.device = async () => {
   const { sharedGpu } = await import("/pkg/gpu/driver.js");
   const checks = [], expect = (what, ok, got = "") => checks.push([what, !!ok, String(got)]);
+  const { wake } = Object.getPrototypeOf(gpu), { resolveQuerySet } = GPUCommandEncoder.prototype;
+  GPUCommandEncoder.prototype.resolveQuerySet = () => {};
+  expect("timestamps that stay 0 don't make a GPU fast", (await wake.call(gpu, 0)) === false);
+  GPUCommandEncoder.prototype.resolveQuerySet = resolveQuerySet;
   // What auto goes by, whatever this GPU's own is
   let fast = true;
   Object.getPrototypeOf(gpu).wake = async () => fast;

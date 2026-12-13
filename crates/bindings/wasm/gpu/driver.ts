@@ -336,8 +336,9 @@ class Gpu {
       const read = await this.#mapped(staging), took = performance.now() - begun;
       staging.unmap();
       if (hooks.timed) {
-        const [from, to] = stamps ? new BigUint64Array((await this.#read([stamps], [16], buffers)).buffer) : [];
-        this.#took = stamps ? Number(to - from) / 1e6 : took / hooks.timed;
+        const [from, to] = stamps ? new BigUint64Array((await this.#read([stamps], [16], buffers)).buffer) : [0n, 0n];
+        // A pair left at 0 or reset in between says nothing: the clock's time then, which is too long if anything
+        this.#took = to > from ? Number(to - from) / 1e6 : took / hooks.timed;
         querySet?.destroy();
       }
       const now = read[AT.iterations];

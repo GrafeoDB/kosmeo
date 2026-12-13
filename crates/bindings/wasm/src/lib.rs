@@ -27,7 +27,8 @@ use std::fmt::Write as _;
 
 use kosmeo::{
     Chosen, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
-    LayoutOptions, Preset, Switch, TUNING, Term, Tuning, WorkBudget,
+    LayoutOptions, LevelJob, LevelRun, LevelState, Preset, Switch, TUNING, Term, Tuning,
+    WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -1099,6 +1100,29 @@ impl Layout {
         self.done = self.run.step(0).done;
     }
 
+    /// The level the run is about to start, for the GPU driver, in the words of [`job_words`]; `undefined` when this
+    /// level stays here. A `step` before `giveLevel` starts it again here.
+    #[wasm_bindgen(js_name = takeLevel, skip_typescript)]
+    pub fn take_level(&mut self, at_least: u32) -> Option<Vec<u32>> {
+        self.run.take_level(at_least).as_ref().map(job_words)
+    }
+
+    /// Shows a taken level as it stands: `x, y` per node, and the units of each iteration so far (two words each).
+    #[wasm_bindgen(js_name = levelFrame, skip_typescript)]
+    pub fn level_frame(&mut self, positions: &[i32], costs: &[u32]) {
+        self.run
+            .level_frame(positions.as_chunks::<2>().0, &wides(costs));
+    }
+
+    /// Takes a level back, in the words of [`run_of`]; words that aren't a run are ignored, and the next `step` starts
+    /// the level again here. Ask for the next level before the next `step`, which would start it here.
+    #[wasm_bindgen(js_name = giveLevel, skip_typescript)]
+    pub fn give_level(&mut self, words: &[u32]) {
+        if let Some(run) = run_of(words) {
+            self.run.give_level(run);
+        }
+    }
+
     /// How far the run is: `{ fraction, iterations, expectedIterations, level, levels }`. `fraction` climbs from 0 to
     /// exactly 1 once `step` returns `true`: work units done over units planned, never time. `expectedIterations`
     /// follows the plan when the engine knows it, else `null`; `level` and `levels` are the force engine's (the
@@ -1193,6 +1217,76 @@ impl Layout {
     }
 }
 
+/// 64-bit values from two words each, the low one first.
+fn wides(words: &[u32]) -> Vec<u64> {
+    let pairs = words.as_chunks::<2>().0.iter();
+    pairs
+        .map(|w| u64::from(w[0]) | u64::from(w[1]) << 32)
+        .collect()
+}
+
+/// A level as one array, which the GPU driver cuts into its buffers: the node count, the lengths of `neighbours`,
+/// `pulls` and `constants`, then `constants`, `offsets`, `neighbours`, `pulls`, `node` and `start`.
+fn job_words(job: &LevelJob) -> Vec<u32> {
+    #[allow(clippy::cast_possible_truncation, reason = "indexed by u32")]
+    let mut words = vec![
+        job.node.len() as u32,
+        job.neighbours.len() as u32,
+        job.pulls.len() as u32,
+        job.constants.len() as u32,
+    ];
+    words.extend(&job.constants);
+    words.extend(&job.offsets);
+    words.extend(&job.neighbours);
+    words.extend(&job.pulls);
+    words.extend(job.node.as_flattened());
+    words.extend(job.start.as_flattened().iter().map(|x| x.cast_unsigned()));
+    words
+}
+
+/// A level that ran elsewhere, from one array: the node count, the iterations, 1 if it settled plus 2 if its state
+/// follows, then as two words each the energy, speed and efficiency and every iteration's units, then per node its
+/// position, and with the state its force (two words per axis), rest and convergence. `None` when the length is wrong.
+fn run_of(words: &[u32]) -> Option<LevelRun> {
+    fn pairs(words: &[u32]) -> Vec<[i32; 2]> {
+        let pairs = words.as_chunks::<2>().0.iter();
+        pairs.map(|w| w.map(u32::cast_signed)).collect()
+    }
+    let (head, rest) = words.split_at_checked(9)?;
+    let (nodes, iterations) = (head[0] as usize, head[1] as usize);
+    let state = head[2] & 2 == 2;
+    let per_node = if state { 9 } else { 2 };
+    if rest.len() != nodes.checked_mul(per_node)?.checked_add(2 * iterations)? {
+        return None;
+    }
+    let (costs, rest) = rest.split_at(2 * iterations);
+    let (positions, rest) = rest.split_at(2 * nodes);
+    let totals = wides(&head[3..]);
+    Some(LevelRun {
+        positions: pairs(positions),
+        costs: wides(costs),
+        energy_q16: totals[0],
+        settled: head[2] & 1 == 1,
+        state: state.then(|| {
+            let (force, rest) = rest.split_at(4 * nodes);
+            let (left, convergence) = rest.split_at(2 * nodes);
+            let force = wides(force);
+            LevelState {
+                force: force
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|f| f.map(u64::cast_signed))
+                    .collect(),
+                rest: pairs(left),
+                convergence: convergence.to_vec(),
+                speed: totals[1],
+                efficiency: totals[2],
+            }
+        }),
+    })
+}
+
 /// A projected layout.
 #[wasm_bindgen(js_name = "LayoutResult", getter_with_clone)]
 pub struct Finished {
@@ -1285,6 +1379,44 @@ impl Finished {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_level_crosses_as_words() {
+        let job = LevelJob {
+            offsets: vec![0, 1, 2],
+            neighbours: vec![1, 0],
+            pulls: Vec::new(),
+            node: vec![[1, 2, 3], [4, 5, 6]],
+            start: vec![[-1, 7], [8, 9]],
+            constants: vec![20, 21],
+        };
+        #[rustfmt::skip]
+        let want = [2, 2, 0, 2, 20, 21, 0, 1, 2, 1, 0, 1, 2, 3, 4, 5, 6, u32::MAX, 7, 8, 9];
+        assert_eq!(job_words(&job), want);
+        // One node after two iterations, with its state
+        #[rustfmt::skip]
+        let words = [
+            1, 2, 3, 5, 1, 6, 0, 7, 0, 10, 0, 11, 2, u32::MAX, 4, 12, 0, u32::MAX, u32::MAX, 13, 14, 15,
+        ];
+        let run = LevelRun {
+            positions: vec![[-1, 4]],
+            costs: vec![10, 11 + (2 << 32)],
+            energy_q16: 5 + (1 << 32),
+            settled: true,
+            state: Some(LevelState {
+                force: vec![[12, -1]],
+                rest: vec![[13, 14]],
+                convergence: vec![15],
+                speed: 6,
+                efficiency: 7,
+            }),
+        };
+        assert_eq!(run_of(&words), Some(run));
+        for cut in 0..words.len() {
+            assert_eq!(run_of(&words[..cut]), None, "{cut} words");
+        }
+        assert_eq!(run_of(&[u32::MAX; 40]), None);
+    }
 
     /// `kosmeo/entries` (entries.ts, shipped as entries.js) names the engine entry of every preset and 3D name as
     /// `Preset::engine` does: `islands` runs classic 3D, but the energy crate builds it, so `kosmeo/energy` draws it.

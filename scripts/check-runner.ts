@@ -115,6 +115,33 @@ for (const [preset, n] of [["classic", 300], ["multilevel", 300], ["stress", 60]
   }
 }
 
+// A level taken out and given up on: the run lays it out itself, to the same bytes
+{
+  const edges = graph(1000);
+  const o = options("classic");
+  const run = new Layout(1000, edges, o);
+  let levels = 0;
+  let shaped = true;
+  do {
+    const words = run.takeLevel(0);
+    if (words) {
+      levels++;
+      const [nodes, entries, pulls, constants] = words;
+      shaped &&= words.length === 4 + constants + (nodes + 1) + entries + pulls + 5 * nodes && words[4 + constants + nodes] === entries;
+      run.levelFrame(new Int32Array(2 * nodes), new Uint32Array([9, 0]));
+      run.giveLevel(new Uint32Array(5));
+    }
+  } while (!run.step(1));
+  const result = run.result();
+  run.free();
+  expect(`takeLevel hands out classic's levels (${levels}), whole`, levels > 1 && shaped);
+  expect("a level taken and never given back is laid out here, to the same bytes", print(result) === direct(1000, edges, o));
+  result.free();
+  const tree = new Layout(60, graph(60), options("tree"));
+  expect("a placed layout hands out no level", tree.takeLevel(0) === undefined);
+  tree.free();
+}
+
 // b. Abort mid-run: at the frame after 40 iterations
 {
   const controller = new AbortController();

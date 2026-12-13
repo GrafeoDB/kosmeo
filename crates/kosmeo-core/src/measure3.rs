@@ -198,13 +198,13 @@ pub fn thickness(p: &[Point3]) -> f64 {
 pub(crate) fn cubes(p: &[Point3], cell: f64) -> (Vec<[i64; 3]>, Vec<u32>) {
     #[allow(
         clippy::cast_possible_truncation,
-        reason = "a cube index of a bounded point set; NaN maps to 0"
+        reason = "clamped first, with room for a neighbour's index; NaN maps to 0"
     )]
-    let key = |q: &Point3| q.map(|x| (x / cell).floor() as i64);
+    let key = |q: &Point3| q.map(|x| (x / cell).floor().clamp(-1e18, 1e18) as i64);
     let keys: Vec<[i64; 3]> = p.iter().map(key).collect();
     let mut order: Vec<u32> =
         (0..u32::try_from(p.len()).expect("point counts fit in u32")).collect();
-    order.sort_by_key(|&v| keys[v as usize]);
+    order.sort_unstable_by_key(|&v| (keys[v as usize], v));
     (keys, order)
 }
 
@@ -412,6 +412,13 @@ mod tests {
     use super::*;
     use crate::input::GraphInput;
     use crate::measure::crossings;
+
+    #[test]
+    fn spheres_past_any_cube_index_still_overlap() {
+        let p = [[1e300, 0.0, 0.0], [1e300, 0.5, 0.0], [0.0; 3]];
+        let pairs = sphere_overlaps(&p, &[1.0; 3], &mut Budget::unlimited());
+        assert_eq!(pairs, [[0, 1]]);
+    }
 
     #[test]
     fn a_crossing_in_view_counts_and_is_separated_only_when_apart_in_depth() {

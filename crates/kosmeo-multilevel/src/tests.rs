@@ -2167,6 +2167,20 @@ fn frames_of_a_level_elsewhere_show_its_positions() {
 }
 
 #[test]
+fn a_run_finished_with_a_level_out_still_drags() {
+    let (_, input, options) = takeable().swap_remove(0);
+    let mut engine = create(&input, &options).expect("built");
+    engine.take_level(0).expect("its coarsest level");
+    engine.finish();
+    let before = engine.result().positions;
+    engine.drag(3, 10.0, 10.0).expect("drags");
+    while !engine.step(1).done {}
+    let after = engine.result().positions;
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after[6..8], [10.0, 10.0]);
+}
+
+#[test]
 fn runs_that_stay_here_hand_out_no_level() {
     let (_, input, options) = takeable().swap_remove(0);
     let none = |name: &str, options: &LayoutOptions| {

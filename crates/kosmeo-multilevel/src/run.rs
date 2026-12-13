@@ -2161,6 +2161,8 @@ impl<const D: usize> Engine for Run<D> {
         if self.done {
             return;
         }
+        // A level that is out ends where it was last shown
+        self.taken = None;
         self.flat = std::cell::OnceCell::new();
         // A reopened relax ends where it stands; the run itself had finished
         if self.reopen.is_some() {

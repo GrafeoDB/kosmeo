@@ -160,7 +160,7 @@ fn siblings(graph: &Graph, input: &GraphInput) -> Vec<Vec<(u32, f64)>> {
             }
         }
     }
-    pairs.sort_unstable();
+    kosmeo_core::sort::pairs(&mut pairs);
     pairs.dedup();
     let mut siblings = vec![Vec::new(); n];
     for [a, b] in pairs.into_iter().filter(|[a, b]| a != b) {

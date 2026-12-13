@@ -720,7 +720,7 @@ impl<const D: usize> Run<D> {
                 pairs.push([a.min(b), a.max(b)]);
             }
         }
-        pairs.sort_unstable();
+        kosmeo_core::sort::pairs(&mut pairs);
         let mut links: Vec<([u32; 2], u32)> = Vec::new();
         for pair in pairs {
             match links.last_mut() {

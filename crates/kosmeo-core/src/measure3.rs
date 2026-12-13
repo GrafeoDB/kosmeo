@@ -281,7 +281,7 @@ pub fn sphere_overlaps_of(
             break;
         }
     }
-    pairs.sort_unstable();
+    crate::sort::pairs(&mut pairs);
     pairs
 }
 

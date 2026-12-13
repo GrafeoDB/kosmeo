@@ -26,7 +26,7 @@ impl Graph {
             .filter(|[a, b]| a != b)
             .flat_map(|&[a, b]| [[a, b], [b, a]])
             .collect();
-        pairs.sort_unstable();
+        crate::sort::pairs(&mut pairs);
         pairs.dedup();
         let mut offsets = vec![0_u32; n + 1];
         for &[a, _] in &pairs {

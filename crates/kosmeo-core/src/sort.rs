@@ -13,6 +13,12 @@ pub fn ids(list: &mut [u32], compare: &mut dyn FnMut(u32, u32) -> Ordering) {
     list.sort_by(|&a, &b| compare(a, b));
 }
 
+/// Sorts pairs of nodes. Every sort of them goes through here: a second one (`sort_unstable` beside the stable sort the
+/// ordered sets use) is 10 KB of code.
+pub fn pairs(list: &mut [[u32; 2]]) {
+    list.sort_by(Ord::cmp);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

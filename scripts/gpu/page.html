@@ -37,20 +37,22 @@ function finish(run) {
   return out;
 }
 // Each level from positions of our own: `graph.start` says how many nodes of every ten share one spot, the others apart.
-// The CPU takes them as a level handed back after an iteration that cost nothing, so the GPU gets one iteration less
-function placed(job, share) {
-  const [n, ends, pulls, constants] = job, next = random(5), out = job.slice();
-  for (let v = 0, at = out.length - 2 * n; v < n; v++, at += 2) out.set(v % 10 < share ? [5000, -70000] : [next(4e6) - 2e6, next(4e6) - 2e6], at);
-  out[4 + 15]--;
+// `graph.flat` how many axes they spread over. The CPU takes them as a level handed back after an iteration that cost
+// nothing, so the GPU gets one iteration less
+function placed(job, { start, flat }) {
+  const n = job[0], axes = job[4], next = random(5), out = job.slice();
+  for (let v = 0, at = out.length - axes * n; v < n; v++)
+    for (let k = 0; k < axes; k++) out[at++] = k >= (flat ?? axes) ? 900 : v % 10 < start ? [5000, -70000, 800][k] : next(4e6) - 2e6;
+  out[5 + 15]--;
   return out;
 }
 function handedBack(job) {
-  const n = job[0], out = new Uint32Array(9 + 2 + 9 * n);
+  const n = job[0], axes = job[4], out = new Uint32Array(9 + 2 + (4 * axes + 1) * n);
   // Speed and efficiency 1, no force yet, every rest half a unit, every convergence factor 1
-  out.set([n, 1, 2, 0, 0, 0, 1, 1 << 16, 0]);
-  out.set(job.subarray(job.length - 2 * n), 11);
-  out.fill(1 << 23, 11 + 6 * n, 11 + 8 * n);
-  out.fill(1 << 16, 11 + 8 * n);
+  out.set([n, 1, 2 + 4 * axes, 0, 0, 0, 1, 1 << 16, 0]);
+  out.set(job.subarray(job.length - axes * n), 11);
+  out.fill(1 << 23, 11 + 3 * axes * n, 11 + 4 * axes * n);
+  out.fill(1 << 16, 11 + 4 * axes * n);
   return out;
 }
 function oneMore(back) {
@@ -70,16 +72,16 @@ window.quick = () => gpu.wake(1);
 window.run = async (graph) => {
   const cpu = make(graph);
   do {
-    for (let job; graph.start && (job = cpu.takeLevel(graph.from ?? 200)); ) cpu.giveLevel(handedBack(placed(job, graph.start)));
-  } while (!cpu.step(graph.start ? 1 : 1000));
+    for (let job; graph.start !== undefined && (job = cpu.takeLevel(graph.from ?? 200)); ) cpu.giveLevel(handedBack(placed(job, graph)));
+  } while (!cpu.step(graph.start !== undefined ? 1 : 1000));
   const here = finish(cpu), run = make(graph), levels = [];
   for (;;) {
-    const own = run.takeLevel(graph.from ?? 200), job = own && graph.start ? placed(own, graph.start) : own;
+    const own = run.takeLevel(graph.from ?? 200), job = own && graph.start !== undefined ? placed(own, graph) : own;
     if (job) {
       const back = await gpu.run(job, { onSlice: ({ iterations }) => (iterations >= (graph.back ?? Infinity) ? "hand back" : "go") });
       levels.push({ nodes: job[0], iterations: back && back[1], failed: back ? undefined : gpu.failed });
       if (back) {
-        run.giveLevel(graph.start ? oneMore(back) : back);
+        run.giveLevel(graph.start !== undefined ? oneMore(back) : back);
         // The next level starts at once, and a step would start it here
         continue;
       }
@@ -148,7 +150,13 @@ window.device = async () => {
   const clusters = { nodes: 2_500, count: 5_000, clustered: true };
   const [coarse, coarseHere] = [await laid({ preset: "kosmeo", device: "gpu" }, {}, clusters), await laid({ preset: "kosmeo", device: "cpu" }, {}, clusters)];
   expect("kosmeo's coarse path: the same bytes on the GPU", coarse.hash === coarseHere.hash && coarse.ran === "gpu, asked", coarse.error ?? coarse.ran);
-  for (const [what, options, run] of [["layered", { preset: "layered" }], ["resumeFrom", {}, { resumeFrom: cpu.positions }]]) {
+  const space = { dimensions: 3 };
+  const [solid, solidHere] = [await laid({ device: "gpu", ...space }), await laid({ device: "cpu", ...space })];
+  expect("3D: the CPU's bytes", solid.hash === solidHere.hash && solid.ran === "gpu, asked", solid.error ?? solid.ran);
+  same("2D after it", await laid({ device: "gpu" }), "gpu, asked");
+  const [core, coreHere] = [await laid({ preset: "kosmeo", device: "gpu", ...space }, {}, clusters), await laid({ preset: "kosmeo", device: "cpu", ...space }, {}, clusters)];
+  expect("kosmeo's coarse path in 3D: the same bytes on the GPU", core.hash === coreHere.hash && core.ran === "gpu, asked", core.error ?? core.ran);
+  for (const [what, options, run] of [["layered", { preset: "layered" }], ["hide in 3D", { hide: "auto", ...space }], ["resumeFrom", {}, { resumeFrom: cpu.positions }]]) {
     const { error } = await laid({ device: "gpu", ...options }, run);
     expect(`gpu with ${what} is refused`, error?.code === "Unsupported" && error.detail.option === "device", error);
   }
@@ -181,7 +189,7 @@ window.device = async () => {
 
   // A level the kernels refuse: theta past what they hold
   const shared = await sharedGpu(), { run } = shared;
-  shared.run = (job, hooks) => run.call(shared, ((job = job.slice()), (job[5] = 1 << 16), job), hooks);
+  shared.run = (job, hooks) => run.call(shared, ((job = job.slice()), (job[6] = 1 << 16), job), hooks);
   same("a level the GPU refuses", await laid({ device: "gpu" }), "cpu, unavailable");
   shared.run = async (...args) => (await run.apply(shared, args)).slice(0, -1);
   same("a level that comes back cut short", await laid({ device: "gpu" }), "cpu, unavailable");
@@ -196,7 +204,7 @@ window.device = async () => {
     GPUDevice.prototype[name] = function (...args) { scopes[name]++; return real.apply(this, args); };
   }
   // A job's constants over nodes without edges or mass
-  const own = make(small), job = own.takeLevel(0), words = 4 + job[3], wide = new Uint32Array(words + 6 * 700_000 + 1);
+  const own = make(small), job = own.takeLevel(0), words = 5 + job[3], wide = new Uint32Array(words + 6 * 700_000 + 1);
   wide.set(job.subarray(0, words));
   wide.set([700_000, 0, 0], 0);
   own.free();
@@ -226,7 +234,7 @@ window.device = async () => {
   ]) {
     let broken = 0;
     GPUDevice.prototype.createShaderModule = function (made) {
-      const code = made.label === kernel ? made.code.replace(from, to) : made.code;
+      const code = made.label === `${kernel} 2D` ? made.code.replace(from, to) : made.code;
       broken += code !== made.code;
       return createShaderModule.call(this, { ...made, code });
     };

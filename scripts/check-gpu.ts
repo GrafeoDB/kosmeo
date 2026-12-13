@@ -17,8 +17,8 @@ const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javas
 const ROOTS: Record<string, string> = { pkg: value("--pkg") ?? join(ROOT, "crates/bindings/wasm/pkg"), page: join(ROOT, "scripts/gpu") };
 
 // `weights`: from the first to the second, each power of ten as often as the next. `back`: hand each level back after so
-// many iterations. `start`: so many nodes of every ten start on one spot, the others apart
-type Graph = { name: string; nodes: number; count: number; clustered?: boolean; star?: boolean; from?: number; back?: number; start?: number; weights?: [number, number]; options?: object };
+// many iterations. `start`: so many nodes of every ten start on one spot, the others apart, over `flat` axes or all
+type Graph = { flat?: number; name: string; nodes: number; count: number; clustered?: boolean; star?: boolean; from?: number; back?: number; start?: number; weights?: [number, number]; options?: object };
 const GRAPHS: Graph[] = [
   { name: "uniform-1000", nodes: 1_000, count: 4_000 },
   { name: "uniform-1000, levels handed back half-way", nodes: 1_000, count: 4_000, back: 8 },
@@ -60,6 +60,34 @@ const GRAPHS: Graph[] = [
     "every level of 300 nodes": { nodes: 300, count: 900, from: 1 },
     "5 nodes": { nodes: 5, count: 6, from: 1 },
   } as Record<string, Partial<Graph>>).map(([name, graph]) => ({ name: `multilevel: ${name}`, nodes: 1_000, count: 4_000, options: { preset: "multilevel" }, ...graph })),
+  ...Object.entries({
+    "uniform-1000": {},
+    "uniform-1000, levels handed back half-way": { back: 8 },
+    "clustered-9001": { nodes: 9_001, count: 36_004, clustered: true },
+    "uniform-20000": { nodes: 20_000, count: 80_000 },
+    "constant gravity": { options: { gravityGrows: false } },
+    "theta 0": { options: { theta: 0 } },
+    "theta 2": { options: { theta: 2 } },
+    "smooth motion": { options: { motion: "smooth" } },
+    "cluster separation 1": { options: { clusterSeparation: 1 } },
+    "weights 1 to 100": { weights: [1, 100] },
+    "weights, handed back": { weights: [1, 1e4], back: 8 },
+    "every option": {
+      weights: [0.1, 1e4],
+      options: { motion: "smooth", clusterSeparation: 0.7, gravityGrows: false, hubs: "outside", edgeWeightPower: 2, theta: 0.5 },
+    },
+    "a star of 2,000 leaves": { nodes: 2_001, count: 2_000, star: true, from: 1 },
+    "every level of 300 nodes": { nodes: 300, count: 900, from: 1 },
+    "5 nodes": { nodes: 5, count: 6, from: 1 },
+    "every node on one spot": { start: 10 },
+    "half the nodes on one spot": { start: 5 },
+    "a flat start": { start: 0, flat: 2 },
+    "a start on a line": { start: 0, flat: 1 },
+    "multilevel: uniform-1000": { options: { preset: "multilevel" } },
+    "multilevel: uniform-1000, levels handed back half-way": { options: { preset: "multilevel" }, back: 8 },
+    "multilevel: clustered-9001": { nodes: 9_001, count: 36_004, clustered: true, options: { preset: "multilevel" } },
+    "multilevel: a star of 2,000 leaves": { nodes: 2_001, count: 2_000, star: true, from: 1, options: { preset: "multilevel" } },
+  } as Record<string, Partial<Graph>>).map(([name, graph]) => ({ name: `3D: ${name}`, nodes: 1_000, count: 4_000, ...graph, options: { ...graph.options, dimensions: 3 } })),
 ];
 
 const server = createServer((req, res) => {

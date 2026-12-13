@@ -56,7 +56,9 @@ const GRAPHS: Graph[] = [
 const server = createServer((req, res) => {
   const [, root, ...rest] = decodeURIComponent(req.url!.split("?")[0]).split("/");
   try {
-    const body = readFileSync(normalize(join(ROOTS[root], ...rest)));
+    const path = normalize(join(ROOTS[root], ...rest));
+    if (!path.startsWith(normalize(join(ROOTS[root], "/")))) throw new Error("outside");
+    const body = readFileSync(path);
     res.writeHead(200, { "content-type": TYPES[extname(rest.at(-1)!)] ?? "application/octet-stream" }).end(body);
   } catch {
     res.writeHead(404).end();
@@ -73,7 +75,7 @@ const browser = has("--firefox")
       ...(executablePath ? { executablePath } : { channel: "chromium" }),
       args: ["--enable-unsafe-webgpu", ...(has("--software") ? ["--use-webgpu-adapter=swiftshader"] : [])],
     });
-let failed = 0;
+let failed = 0, checked = false;
 try {
   const page = await browser.newPage();
   page.on("pageerror", (e) => console.log(`page: ${e.message}`));
@@ -82,7 +84,12 @@ try {
   await page.waitForFunction("window.ready", undefined, { timeout: 30_000 });
   const adapter = await page.evaluate((low) => (window as any).open_(low ? { adapter: "low-power" } : undefined), has("--low-power"));
   console.log(`adapter: ${adapter ?? "none"}`);
+  checked = !!adapter;
   if (adapter) {
+    for (const name of names.filter((name) => name !== "device" && !GRAPHS.some((g) => g.name.includes(name)))) {
+      failed++;
+      console.log(`FAIL  no graph is named ${name}`);
+    }
     for (const graph of GRAPHS.filter((g) => !names.length || names.some((name) => g.name.includes(name)))) {
       const { here, there, levels } = await page.evaluate((g) => (window as any).run(g), graph);
       // The finest level too
@@ -136,5 +143,5 @@ try {
   await browser.close();
   server.close();
 }
-console.log(failed ? `${failed} failed` : "ok: the same bytes on the GPU");
+console.log(failed ? `${failed} failed` : checked ? "ok: the same bytes on the GPU" : "no WebGPU adapter: nothing checked");
 process.exitCode = failed ? 1 : 0;

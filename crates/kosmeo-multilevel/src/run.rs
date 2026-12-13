@@ -13,7 +13,7 @@ use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::{
     MAX_PASSES, OUTLIER_SHARE, fill_frame, fit_scale, frame_turn, missed, pack_components, project,
-    project_in_frame, pull_outliers, stretch, turn,
+    project_in_frame, project_until, pull_outliers, stretch, turn,
 };
 use kosmeo_core::rng::Rng;
 use kosmeo_core::warm::Warm;
@@ -1710,7 +1710,9 @@ fn pack<const D: usize>(p: &mut [[f64; D]], parts: &[Vec<usize>], gap: f64) {
 /// design section 4.4): by steps of 10 % up to `cap`, until the projection, tried on a copy, clears every overlap it
 /// handles while adding at most max(2, 10 %) crossings. Without edges in `graph` (large graphs), until at most 1 % of
 /// the nodes' boxes clash instead. A uniform scale keeps every crossing and angle. Spends `budget`; once it runs out
-/// the growth stops where it is, without room.
+/// the growth stops where it is, without room. A scale is given up as soon as its projection has added too many
+/// crossings (counted every [`ROOM_EVERY`] passes). With room, the third value is the projection that showed it, if one
+/// ran.
 fn room(
     p: &[Point],
     graph: &Graph,
@@ -1719,35 +1721,42 @@ fn room(
     cap: f64,
     step: f64,
     budget: &mut Budget,
-) -> (f64, bool) {
+) -> (f64, bool, Option<Vec<Point>>) {
     let fixed = vec![false; p.len()];
     let edges = graph.edges();
     let mut grow = 1.0;
     loop {
         let mut q: Vec<Point> = p.iter().map(|q| [q[0] * grow, q[1] * grow]).collect();
         let fits = if graph.edge_count() > 0 {
-            let before = crossings(&q, &edges, budget);
-            project(&mut q, graph, boxes, None, &fixed, budget);
-            let clean = hard_overlaps(&q, graph, boxes, budget) == 0;
-            let after = crossings(&q, &edges, budget);
-            match (before, after) {
-                (Some(before), Some(after)) => {
-                    clean
-                        && f64::from(after.saturating_sub(before))
-                            <= (0.1 * f64::from(before)).max(2.0)
-                }
-                _ => false,
-            }
+            let mut scans = budget.split(SCAN_SHARE);
+            let fits = crossings(&q, &edges, &mut scans).is_some_and(|before| {
+                let line = (0.1 * f64::from(before)).max(2.0);
+                let mut added = |q: &[Point]| {
+                    crossings(q, &edges, &mut scans)
+                        .is_none_or(|after| f64::from(after.saturating_sub(before)) > line)
+                };
+                let (_, tangled) = project_until(
+                    &mut q, graph, boxes, None, &fixed, budget, ROOM_EVERY, &mut added,
+                );
+                !tangled && hard_overlaps(&q, graph, boxes, budget) == 0 && !added(&q)
+            });
+            budget.reclaim(&scans);
+            fits
         } else {
             hard_overlaps(&q, edgeless, boxes, budget) as usize * 100 <= p.len()
         };
         let fits = fits && !budget.ran_out();
         if fits || budget.ran_out() || grow * step > cap {
-            return (grow, fits);
+            return (grow, fits, (fits && graph.edge_count() > 0).then_some(q));
         }
         grow *= step;
     }
 }
+
+/// The share of the budget one scale of [`room`] may spend on counting crossings.
+const SCAN_SHARE: f64 = 0.2;
+/// [`room`] counts the crossings every this many passes, as the energy engine's room check does.
+const ROOM_EVERY: u32 = 4;
 
 fn index(value: usize) -> u32 {
     u32::try_from(value).expect("node counts fit in u32")
@@ -2056,7 +2065,7 @@ impl<const D: usize> Run<D> {
             let edgeless = Graph::new(&GraphInput::new(index(n), Vec::new()));
             let full = self.graph.edge_count() <= FULL_PROJECTION;
             let graph = if full { &self.graph } else { &edgeless };
-            let (grow, fits) = room(
+            let (grow, fits, placed) = room(
                 &p,
                 graph,
                 &edgeless,
@@ -2070,7 +2079,9 @@ impl<const D: usize> Run<D> {
             }
             // Pushing boxes apart in a layout without room tangles it (crossings doubled at 1,000 / 4,000) and still
             // leaves overlaps; those are reported in `missed` instead
-            if full || fits {
+            if let Some(placed) = placed {
+                p = placed;
+            } else if full || fits {
                 project(
                     &mut p,
                     graph,

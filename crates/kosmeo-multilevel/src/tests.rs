@@ -399,6 +399,16 @@ fn karate_with_fast_motion_ends_without_a_node_on_an_edge() {
     assert_eq!(m.node_overlaps + m.node_edge, 0);
 }
 
+/// A scale without room is given up at once, so the result's budget lasts to one where the boxes come apart.
+#[test]
+fn a_tangled_graph_grows_until_its_boxes_are_apart() {
+    let input = GraphInput::new(300, kosmeo_test_graphs::gnm(300, 600));
+    for preset in [Preset::Classic, Preset::Multilevel] {
+        let m = run(&input, &LayoutOptions::preset(preset)).measures;
+        assert_eq!(m.node_overlaps, 0, "{preset:?}");
+    }
+}
+
 #[test]
 fn a_frame_clears_the_box_overlaps_as_drawn() {
     // grafeo-ui's case: sizes in pixels and a stage the layout is fitted to; the result is measured as drawn

@@ -144,6 +144,14 @@ window.device = async () => {
   expect("auto while the GPU opens: the CPU's bytes", cold.hash === cpu.hash, cold.error ?? cold.ran);
   same("gpu", await laid({ device: "gpu" }), "gpu, asked");
   same("auto with the GPU open", await laid({}), "gpu, speed");
+  // The descent of `stress`, but not where a hub cuts its batches small
+  const large = { nodes: 6_000, count: 24_000 }, star = { nodes: 3_001, count: 3_000, star: true }, stress = { preset: "stress" };
+  const [stressed, hub] = [await laid({ device: "cpu", ...stress }, {}, large), await laid({ device: "cpu", ...stress }, {}, star)];
+  expect("gpu takes stress", (await laid({ device: "gpu", ...stress }, {}, large)).ran === "gpu, asked");
+  for (const [what, graph, want, ran] of [["auto on stress", large, stressed, "gpu, speed"], ["auto on stress with one hub", star, hub, "cpu, speed"]]) {
+    const run = await laid(stress, {}, graph);
+    expect(`${what}: the CPU's bytes, ${ran}`, run.hash === want.hash && run.ran === ran, run.error ?? run.ran);
+  }
   // Kernels a level needs first, not compiled before the run is over
   const space = { dimensions: 3 }, solidHere = await laid({ device: "cpu", ...space });
   const { createComputePipelineAsync } = GPUDevice.prototype;

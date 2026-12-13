@@ -538,6 +538,16 @@ fn gives_levels_says_whether_a_run_hands_any_out() {
         };
         cases.push((GraphInput::new(400, grid.clone()), options));
     }
+    // `stress` descends over every pair below `exact_below`, and its restarts are whole runs here
+    for (nodes, restarts) in [(400, 1), (400, 3), (40, 1)] {
+        let options = LayoutOptions {
+            exact_below: 100,
+            restarts,
+            ..quick(Preset::Stress)
+        };
+        let edges = (1..nodes).map(|v| [v / 2, v]).collect();
+        cases.push((GraphInput::new(nodes, edges), options));
+    }
     let mut given = 0;
     for (input, options) in &cases {
         // A layout that doesn't take the dimensions
@@ -553,7 +563,7 @@ fn gives_levels_says_whether_a_run_hands_any_out() {
         given += u32::from(says);
     }
     assert_eq!(
-        given, 6,
-        "classic, multilevel and the coarse path, in 2D and 3D"
+        given, 7,
+        "classic, multilevel and the coarse path, in 2D and 3D, and stress"
     );
 }

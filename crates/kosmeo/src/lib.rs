@@ -235,15 +235,20 @@ pub fn drags(options: &LayoutOptions, n: u32) -> bool {
     route(options, n as usize).0 == Preset::Classic && options.dimensions == Dimensions::Two
 }
 
-/// Whether a run of `options` on `n` nodes hands out levels ([`Engine::take_level`]), so a GPU can run them: `classic`,
-/// `multilevel` and `kosmeo`'s coarse path, in 2D and 3D, without `hide` and from no previous positions. Of a graph
+/// Whether a run of `options` on `n` nodes hands out work ([`Engine::take_level`]), so a GPU can run it: the levels of
+/// `classic`, `multilevel` and `kosmeo`'s coarse path, and from `exact_below` nodes the descent of `stress` without
+/// `restarts`, in 2D and 3D, without `hide` and from no previous positions. Of a graph
 /// placed at create (under 2 nodes, or without edges) the run is done and has none left to hand out.
 pub fn gives_levels(options: &LayoutOptions, n: u32) -> bool {
     let force = matches!(
         route(options, n as usize).0,
         Preset::Classic | Preset::Multilevel
     );
-    (force || coarse_fits(options, n as usize))
+    let descent = options.preset == Preset::Stress
+        && options.restarts <= 1
+        && n >= options.exact_below
+        && route(options, n as usize).0 == Preset::Stress;
+    (force || descent || coarse_fits(options, n as usize))
         && options.hide == Hide::None
         && options.previous.is_none()
 }

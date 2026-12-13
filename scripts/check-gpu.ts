@@ -1,4 +1,4 @@
-// Checks that levels of `classic` and `multilevel` give the same bytes on the GPU as on the CPU: lays out a few graphs both ways in a
+// Checks that levels of `classic` and `multilevel` and the descent of `stress` give the same bytes on the GPU as on the CPU: lays out a few graphs both ways in a
 // browser, every level from 200 nodes on the GPU; then ("device") what `runLayout`'s device option promises. Prints the
 // adapter; without one it fails, unless --allow-none.
 // Run after build-wasm: node scripts/check-gpu.ts [--firefox] [--low-power] [--software] [--allow-none]
@@ -89,6 +89,19 @@ const GRAPHS: Graph[] = [
     "multilevel: clustered-9001": { nodes: 9_001, count: 36_004, clustered: true, options: { preset: "multilevel" } },
     "multilevel: a star of 2,000 leaves": { nodes: 2_001, count: 2_000, star: true, from: 1, options: { preset: "multilevel" } },
   } as Record<string, Partial<Graph>>).map(([name, graph]) => ({ name: `3D: ${name}`, nodes: 1_000, count: 4_000, ...graph, options: { ...graph.options, dimensions: 3 } })),
+  ...[2, 3].flatMap((dimensions) =>
+    Object.entries({
+      "uniform-1000": {},
+      "uniform-1000, handed back on the way": { back: 100 },
+      "clustered-9001": { nodes: 9_001, count: 36_004, clustered: true },
+      "uniform-20000": { nodes: 20_000, count: 80_000 },
+      "a star of 2,000 leaves": { nodes: 2_001, count: 2_000, star: true },
+      // Not in 3D yet
+      ...(dimensions === 2 && { "a budget below one round": { options: { budget: 20_000 } }, "a budget of three rounds": { options: { budget: 200_000 } } }),
+    } as Record<string, Partial<Graph>>).map(([name, graph]) => ({
+      name: `stress in ${dimensions}D: ${name}`, nodes: 1_000, count: 4_000, ...graph, options: { preset: "stress", ...graph.options, dimensions },
+    })),
+  ),
 ];
 
 const server = createServer((req, res) => {

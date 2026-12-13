@@ -1,7 +1,7 @@
-// Where a run's levels go: what `device` asks for, the page's GPU opened in the background, and every level handed over
+// Where a run's levels, or its descent, go: what `device` asks for, the page's GPU opened in the background, and every level handed over
 // and taken back. For `runLayout` and for a caller with a step loop of its own (`kosmeo/gpu`). The package's public
 // types are in levels.d.ts, which build_js.py writes.
-import { sharedGpu } from "./driver.js";
+import { perBatch, sharedGpu } from "./driver.js";
 
 /** The part of a Layout a level goes through. */
 interface Levels {
@@ -19,6 +19,9 @@ type Gpu = NonNullable<Awaited<ReturnType<typeof sharedGpu>>>;
 // iteration on 4,096 nodes. An RTX 4090 takes 0.5 (4 after a few idle seconds) and is the faster one from about 3,000
 // nodes in Chrome and Firefox; a desktop CPU's integrated GPU takes 1.8 and is faster at no size up to 20,000.
 const AUTO_NODES = 3_000, AUTO_PACE = 1;
+// Under "auto", the pair steps a descent needs per batch, each a dispatch: the 4090 wins from about 1,200 (1.2 to 2.3
+// times as fast at 1,200 to 2,500, 3.5 to 6.6 times from 6,500) and loses below 800, where hubs cut the batches small
+const AUTO_STEPS = 2_000;
 
 // The GPU an earlier run opened, until it is lost, and whether it was found too slow for `auto`
 let open: Gpu | undefined;
@@ -40,6 +43,8 @@ export async function gpuLevels(layout: Levels, nodeCount: number, device?: stri
   let gpu: Gpu | null | undefined = null;
   // Set when the GPU asked for wasn't there; said at the next level(), when the layout is sure to live
   let missing = false;
+  // Under `auto`, while the kernels of a job it had compile
+  let compiling = false;
   if (asked) {
     gpu = layout.givesLevels ? (open ?? (await openGpu())) : null;
     if (!gpu) {
@@ -72,10 +77,19 @@ export async function gpuLevels(layout: Levels, nodeCount: number, device?: stri
     async level(next?: Next): Promise<boolean> {
       if (missing) layout.setDeviceReason("unavailable");
       missing = false;
-      const job = gpu ? layout.takeLevel(atLeast) : undefined;
+      const job = gpu && !compiling ? layout.takeLevel(atLeast) : undefined;
       if (!gpu || !job) return false;
-      // Under `auto`, a level whose kernels still compile runs here: the layout starts it at its next step
-      if (!asked && !gpu.ready(job)) return false;
+      if (!asked && perBatch(job) < AUTO_STEPS) {
+        gpu = null;
+        return false;
+      }
+      // Under `auto`, a job whose kernels still compile runs here: the layout starts it at its next step
+      const ready = asked || gpu.ready(job);
+      if (ready !== true) {
+        compiling = true;
+        ready.then(() => (compiling = false));
+        return false;
+      }
       // An error in `next` is the caller's, not a failed level
       let dropped = false, thrown: { error: unknown } | undefined;
       const run = await gpu.run(job, {

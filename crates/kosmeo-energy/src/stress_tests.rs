@@ -196,13 +196,18 @@ fn another_terms_weight_anneals_from_the_descent() {
 
 #[test]
 fn restarts_keep_the_run_of_lowest_energy() {
-    let options = LayoutOptions {
-        restarts: 3,
-        ..options(Dimensions::Two)
-    };
-    let result = run(&input(), &options);
-    assert_eq!(result.chosen.restarts.map(|[runs, _]| runs), Some(3));
-    assert_eq!(result.measures.node_overlaps, 0);
+    for dimensions in [Dimensions::Two, Dimensions::Three] {
+        let options = LayoutOptions {
+            restarts: 3,
+            ..options(dimensions)
+        };
+        let mut run = crate::create(&input(), &options).unwrap();
+        while !run.step(1_000).done {}
+        assert!(run.energy().is_some_and(f64::is_finite), "{dimensions:?}");
+        let result = run.result();
+        assert_eq!(result.chosen.restarts.map(|[runs, _]| runs), Some(3));
+        assert_eq!(result.measures.node_overlaps, 0);
+    }
 }
 
 /// 30 hubs in a ring with 20 leaves each, and a path of 30 nodes hanging off the first.

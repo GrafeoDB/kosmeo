@@ -195,7 +195,7 @@ pub trait Engine {
     }
 
     /// The energy engine: the total of every node's local energy where the run stands, which `restarts` compares;
-    /// `None` on the other engines and while the descent of `stress` runs.
+    /// `None` on the other engines, while the descent of `stress` runs, and after it in 3D without `restarts`.
     fn energy(&self) -> Option<f64> {
         None
     }

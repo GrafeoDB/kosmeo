@@ -153,9 +153,13 @@ struct Scene3 {
     reach: [f64; 3],
     nodes: Grid3,
     lines: Grid3,
+    /// Whether what the terms read follows the positions as they are (see [`Scene3::renew`]).
+    renewed: bool,
 }
 
 impl Scene3 {
+    /// At positions `p` alone: no term may be read before [`Scene3::renew`]. A large layout's edges take hundreds of MB
+    /// in the grid, so a run that only descends never files them.
     fn new(prepared: Prepared, p: Vec<Point3>, w: [f64; 9], edge_length: f64) -> Self {
         let largest = prepared.boxes.radius.iter().copied().fold(0.0, f64::max);
         let reach = [
@@ -163,9 +167,9 @@ impl Scene3 {
             largest + prepared.tuning.delta_node_edge * edge_length,
             prepared.tuning.delta_edge_edge * edge_length,
         ];
-        let mut scene = Self {
+        Self {
             prepared,
-            p: Vec::new(),
+            p,
             w,
             edge_length,
             centre: [0.0; 3],
@@ -174,9 +178,8 @@ impl Scene3 {
             reach,
             nodes: Grid3::new(1.0, 0),
             lines: Grid3::new(1.0, 0),
-        };
-        scene.reset(p);
-        scene
+            renewed: false,
+        }
     }
 
     fn ends(&self, e: usize) -> [Point3; 2] {
@@ -214,6 +217,7 @@ impl Scene3 {
             let [a, b] = self.ends(e);
             self.lines.insert(index(e), &a, &b);
         }
+        self.renewed = true;
     }
 
     /// The scale step: the uniform scale about the middle that brings the volume to `target`, held between `low` and
@@ -231,6 +235,7 @@ impl Scene3 {
         )
         .clamp(low, high);
         scale_about(&mut self.p, scale);
+        self.renewed = false;
     }
 
     /// Node `v` moved from `old` to where it is now, and the move is kept: it and its edges move in the grids.
@@ -466,6 +471,8 @@ struct Annealing3 {
     started: (&'static str, Option<&'static str>),
     result_budget: u64,
     measures: bool,
+    /// Whether `restarts` compares the run's energy with others.
+    compared: bool,
     ran: u64,
     planned: u64,
     energy: f64,
@@ -577,6 +584,7 @@ pub(crate) fn create(
         options.measures.unwrap_or(true),
     );
     run.started = (started, pick.map(|_| "size"));
+    run.compared = options.restarts > 1;
     Ok(Box::new(run))
 }
 
@@ -624,6 +632,7 @@ impl Annealing3 {
             started: ("given", None),
             result_budget,
             measures,
+            compared: false,
             ran: 0,
             planned: 0,
             energy: 0.0,
@@ -789,6 +798,7 @@ impl Annealing3 {
     fn place(&mut self) {
         if let Some(sgd) = &self.descent {
             self.scene.p = sgd.positions();
+            self.scene.renewed = false;
         }
     }
 
@@ -808,7 +818,10 @@ impl Annealing3 {
         } else {
             self.phase = Phase::Main;
             let target = self.target();
-            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.scene.scale(target, 0.0, f64::INFINITY);
+            if self.compared {
+                self.scene.renew();
+            }
             self.phase = Phase::Done;
         }
     }
@@ -1190,16 +1203,8 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point3]) {
 
 impl Engine for Annealing3 {
     fn energy(&self) -> Option<f64> {
-        // While the descent runs the scene holds its positions alone
-        if self.descent.is_some() {
-            return None;
-        }
-        let scene = &self.scene;
-        Some(
-            (0..scene.p.len())
-                .filter_map(|v| scene.score(v, |_| false))
-                .sum(),
-        )
+        let local = |v| self.scene.score(v, |_| false);
+        (self.scene.renewed).then(|| (0..self.scene.p.len()).filter_map(local).sum())
     }
 
     fn step(&mut self, n: u32) -> Step {
@@ -1397,7 +1402,9 @@ mod tests {
         w[NODE] = 1.0;
         w[NODE_EDGE] = 10.0;
         w[EDGE_EDGE] = 100.0;
-        Scene3::new(Prepared::new(&input), p, w, 55.0)
+        let mut scene = Scene3::new(Prepared::new(&input), p, w, 55.0);
+        scene.renew();
+        scene
     }
 
     /// The clearance terms of node `v`, every pair checked.

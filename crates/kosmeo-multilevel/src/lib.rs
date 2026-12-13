@@ -362,7 +362,7 @@ fn start<const D: usize>(
                 cap: options.max_iterations.unwrap_or(MULTILEVEL_CAP),
                 work: None,
             },
-            unit: MULTILEVEL_UNIT * if D == 2 { SPRING } else { 1.0 },
+            unit: MULTILEVEL_UNIT * SPRING,
             space: Space {
                 room_step: options.tuning.room_step,
                 ..Space::default()

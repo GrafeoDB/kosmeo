@@ -26,7 +26,6 @@ use crate::coarsen::{Level, coarsen};
 use crate::forces::classic::Settings;
 use crate::forces::fixed::{FixedClassic, LevelStop};
 use crate::forces::fixed_spring::{FixedSpring, SPRING};
-use crate::forces::spring::Spring;
 use crate::space::{cast, in_ball, length, sub};
 
 /// Each step of the growth for room before the projection.
@@ -176,9 +175,7 @@ impl Default for Space {
 #[derive(Debug, Clone)]
 enum Forces<const D: usize> {
     Fixed(FixedClassic<D>),
-    Spring(Spring<D>),
-    /// The spring-electrical ones on integers, in 2D.
-    FixedSpring(FixedSpring),
+    FixedSpring(FixedSpring<D>),
 }
 
 /// How `result()` finishes a run.
@@ -439,7 +436,11 @@ impl<const D: usize> Run<D> {
             ancestor: Vec::new(),
             framing: std::cell::OnceCell::new(),
             p: Vec::new(),
-            forces: Forces::Spring(Spring::new(0, 0.0)),
+            // Until `begin` sets them
+            forces: Forces::FixedSpring(FixedSpring::new(
+                &Graph::new(&GraphInput::new(0, Vec::new())),
+                0.0,
+            )),
             edge_length,
             boxes: Boxes::new(input, &finish.tuning),
             project: finish.project,
@@ -769,23 +770,16 @@ impl<const D: usize> Run<D> {
                     None => forces,
                 })
             }
-            Model::Spring if D == 2 => {
+            Model::Spring => {
                 let step = step * SPRING;
-                Forces::FixedSpring(if self.settled() {
+                let spring = if self.settled() {
                     FixedSpring::cooling(graph, step)
                 } else {
                     FixedSpring::new(graph, step)
-                })
-            }
-            Model::Spring => {
-                let spring = if self.settled() {
-                    Spring::cooling(graph.node_count(), step)
-                } else {
-                    Spring::new(graph.node_count(), step)
                 };
-                Forces::Spring(match &self.plan.begin {
-                    Begin::Held(held) => spring.fixing(held.pinned.clone()),
-                    _ => spring,
+                Forces::FixedSpring(match self.pinned() {
+                    Some(pinned) => spring.fixing(pinned.clone()),
+                    None => spring,
                 })
             }
         }
@@ -859,9 +853,8 @@ impl<const D: usize> Run<D> {
             return n;
         }
         let under_way = match &self.forces {
-            Forces::Spring(spring) => spring.under_way(),
             Forces::FixedSpring(spring) => spring.under_way(),
-            _ => false,
+            Forces::Fixed(_) => false,
         };
         if !under_way {
             // The allowance is checked between iterations: a level overshoots it by at most the iteration that
@@ -876,53 +869,21 @@ impl<const D: usize> Run<D> {
                 self.hold();
             }
         }
-        let graph = if self.level == 0 {
-            &self.graph
-        } else {
-            &self.levels[self.level - 1].graph
-        };
-        let mut exact = None;
-        let (evaluated, moved, energy, cost) = match &mut self.forces {
-            // Known when compiled, so the 2D run carries none of the f64 loop
-            Forces::Spring(_) if D == 2 => {
-                unreachable!("2D runs on integers")
-            }
-            Forces::Fixed(forces) => {
-                let moved = forces.iterate(&mut self.p);
-                exact = Some(moved);
-                (
-                    n,
-                    0.0,
-                    moved.energy_q16 as f64 / 65_536.0,
-                    forces.evaluations(),
-                )
-            }
-            Forces::Spring(spring) => match spring.iterate_part(&mut self.p, graph, PART) {
-                (evaluated, Some((moved, energy))) => {
-                    (evaluated, moved, energy, spring.evaluations())
-                }
-                (evaluated, None) => return evaluated,
-            },
+        let (evaluated, moved, cost) = match &mut self.forces {
+            Forces::Fixed(forces) => (n, forces.iterate(&mut self.p), forces.evaluations()),
             Forces::FixedSpring(spring) => {
-                let (evaluated, ended) = in_plane(&mut self.p, |p| spring.iterate_part(p, PART));
+                let (evaluated, ended) = spring.iterate_part(&mut self.p, PART);
                 let Some(moved) = ended else {
                     return evaluated;
                 };
-                exact = Some(moved);
-                let energy = moved.energy_q16 as f64 / 65_536.0;
-                (evaluated, 0.0, energy, spring.evaluations())
+                (evaluated, moved, spring.evaluations())
             }
         };
-        self.energy = energy;
+        self.energy = moved.energy_q16 as f64 / 65_536.0;
         self.tally(cost);
         // A warm run's pinned nodes don't move, so the mean is over the ones that do
         let free = if self.warmed.is_some() { self.free } else { n };
-        let settled = if let Some(moved) = exact {
-            self.level_stop().settled(&moved, free)
-        } else {
-            let length = mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit);
-            moved / free as f64 / length < self.plan.stop.tolerance
-        };
+        let settled = self.level_stop().settled(&moved, free);
         self.end_iteration(settled);
         evaluated
     }
@@ -1201,59 +1162,40 @@ impl<const D: usize> Run<D> {
         let mut p = Vec::with_capacity(level.parent.len());
         // On integers: each finer node at its parent times the growth (Q16), plus jitter and its sunflower spot in Q8,
         // from the same draws; the three arrays a GPU run is given
-        if !matches!(self.forces, Forces::Spring(_)) {
-            // A tenth of a unit, or of K
-            let tenths = if matches!(self.forces, Forces::Fixed(_)) {
-                1
-            } else {
-                16
-            };
+        // A tenth of a unit, or of K
+        let tenths = if matches!(self.forces, Forces::Fixed(_)) {
+            1
+        } else {
+            16
+        };
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a growth near 1"
+        )]
+        let grow = (grow * 65_536.0).round() as u32;
+        for &up in &level.parent {
+            let up = up as usize;
             #[allow(
                 clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a growth near 1"
+                clippy::cast_possible_wrap,
+                reason = "the top 8 bits"
             )]
-            let grow = (grow * 65_536.0).round() as u32;
-            for &up in &level.parent {
-                let up = up as usize;
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_possible_wrap,
-                    reason = "the top 8 bits"
-                )]
-                let jitter: [i32; D] = std::array::from_fn(|_| {
-                    ((self.rng.next_u64() >> 56) as i32 - 128) * tenths / 10
-                });
-                let spot = if count[up] > SPREAD_FROM {
-                    rank[up] += 1;
-                    sunflower::<D>(rank[up] - 1, count[up], self.plan.unit)
-                        .map(kosmeo_fixed::quantise)
-                } else {
-                    [0; D]
-                };
-                p.push(std::array::from_fn(|axis| {
-                    let x = kosmeo_fixed::mul_q16(kosmeo_fixed::quantise(self.p[up][axis]), grow)
-                        .saturating_add(jitter[axis])
-                        .saturating_add(spot[axis])
-                        .clamp(-kosmeo_fixed::POS_MAX, kosmeo_fixed::POS_MAX);
-                    kosmeo_fixed::to_f64(x)
-                }));
-            }
-        } else {
-            for &up in &level.parent {
-                let up = up as usize;
-                let at = self.p[up];
-                let jitter: [f64; D] = std::array::from_fn(|_| self.rng.next_f64() - 0.5);
-                let placed: [f64; D] =
-                    std::array::from_fn(|axis| at[axis] * grow + 0.1 * jitter[axis]);
-                if count[up] > SPREAD_FROM {
-                    let spot = sunflower::<D>(rank[up], count[up], self.plan.unit);
-                    rank[up] += 1;
-                    p.push(std::array::from_fn(|axis| placed[axis] + spot[axis]));
-                } else {
-                    p.push(placed);
-                }
-            }
+            let jitter: [i32; D] =
+                std::array::from_fn(|_| ((self.rng.next_u64() >> 56) as i32 - 128) * tenths / 10);
+            let spot = if count[up] > SPREAD_FROM {
+                rank[up] += 1;
+                sunflower::<D>(rank[up] - 1, count[up], self.plan.unit).map(kosmeo_fixed::quantise)
+            } else {
+                [0; D]
+            };
+            p.push(std::array::from_fn(|axis| {
+                let x = kosmeo_fixed::mul_q16(kosmeo_fixed::quantise(self.p[up][axis]), grow)
+                    .saturating_add(jitter[axis])
+                    .saturating_add(spot[axis])
+                    .clamp(-kosmeo_fixed::POS_MAX, kosmeo_fixed::POS_MAX);
+                kosmeo_fixed::to_f64(x)
+            }));
         }
         #[cfg(test)]
         OFF_GRID.with_borrow_mut(|off| {
@@ -1579,7 +1521,7 @@ impl<const D: usize> Run<D> {
         }
         match &mut self.forces {
             Forces::Fixed(forces) => forces.set_fixed(fixed),
-            Forces::Spring(_) | Forces::FixedSpring(_) => {}
+            Forces::FixedSpring(_) => {}
         }
     }
 
@@ -1737,19 +1679,6 @@ thread_local! {
     pub(crate) static FRAME_JUMPS: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Per level change on integers, the coordinates prolongation left off the Q8 grid (none, when it works).
     pub(crate) static OFF_GRID: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// What `iterate`, an integer force model's, gives on a `D`-dimensional run's positions (2D only), through a 2D copy.
-fn in_plane<const D: usize, T>(
-    p: &mut [[f64; D]],
-    iterate: impl FnOnce(&mut [[f64; 2]]) -> T,
-) -> T {
-    let mut flat: Vec<[f64; 2]> = p.iter().map(cast).collect();
-    let out = iterate(&mut flat);
-    for (to, from) in p.iter_mut().zip(&flat) {
-        *to = cast(from);
-    }
-    out
 }
 
 /// How much a layout in space grows before the sphere projection: the least of `cap` divided by the room step (1.1) a
@@ -2067,10 +1996,7 @@ impl<const D: usize> Engine for Run<D> {
         let stop = self.level_stop();
         let job = match &self.forces {
             Forces::Fixed(forces) => forces.job(&self.p, &stop),
-            Forces::FixedSpring(forces) if !forces.under_way() => {
-                let p: Vec<Point> = self.p.iter().map(cast).collect();
-                forces.job(&p, &stop)
-            }
+            Forces::FixedSpring(forces) if !forces.under_way() => forces.job(&self.p, &stop),
             _ => return None,
         };
         self.taken = Some(Taken {

@@ -31,7 +31,7 @@ compact-planar-gnm-60.txt 8b3a599d71bc1e64
 smooth-planar-gnm-60.txt c8c38cf9825da893
 classic-3d-gnm-1000.txt 485a2a867381a030
 classic-3d-clustered-1000.txt bc94789d7c01cf70
-multilevel-3d-clustered-1000.txt f5dff4549ad4cfa0
+multilevel-3d-clustered-1000.txt 921d12aa9ddb325d
 kosmeo-3d-gnm-40.txt 2195ed64c8fda9ae
 kosmeo-3d-gnm-200.txt ad592ae018f6c1c9
 kosmeo-3d-gnm-1000.txt 485a2a867381a030

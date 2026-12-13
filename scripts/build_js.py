@@ -48,9 +48,6 @@ def strip_types(source: Path, out: Path) -> None:
     # The types leave blanks behind: trailing spaces and empty lines, which ship for nothing
     lines = [line.rstrip() for line in out.read_text(encoding="utf-8").splitlines()]
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n") + "\n"
-    # Vite 5 to 7 bundle an app's worker as an IIFE, which refuses to split off a chunk
-    if re.search(r"\bimport\(", text):
-        sys.exit(f"{source}: a dynamic import stops an app that runs kosmeo in its own worker from building")
     out.write_text(text, encoding="utf-8")
 
 
@@ -266,6 +263,10 @@ strip_types(BINDING / "runner.ts", pkg / "runner.js")
 (pkg / "gpu").mkdir(exist_ok=True)
 for module in ("levels", "driver", "kernels"):
     strip_types(BINDING / "gpu" / f"{module}.ts", pkg / "gpu" / f"{module}.js")
+# Every entry imports these. Vite 5 to 7 bundle an app's worker as an IIFE, which refuses to split off a chunk
+for shared in (pkg / "runner.js", *(pkg / "gpu").glob("*.js")):
+    if re.search(r"\bimport\(", shared.read_text(encoding="utf-8")):
+        sys.exit(f"{shared}: a dynamic import stops an app that runs kosmeo in its own worker from building")
 (pkg / "gpu" / "levels.d.ts").write_text(
     """/** The GPU side of one run. */
 export interface GpuLevels {

@@ -815,21 +815,21 @@ fn escape_spot(
     clear: f64,
 ) -> Option<Point> {
     let step = f64::midpoint(clear, GAP);
+    let turns: [Point; 16] = std::array::from_fn(|turn| {
+        let angle = turn as f64 * std::f64::consts::PI / 8.0;
+        [math::cos(angle), math::sin(angle)]
+    });
     for ring in 1..=8_u32 {
         let radius = step * f64::from(ring);
-        for turn in 0..16_u32 {
-            let angle = f64::from(turn) * std::f64::consts::PI / 8.0;
-            let spot = [
-                p[v][0] + radius * math::cos(angle),
-                p[v][1] + radius * math::sin(angle),
-            ];
+        for [cos, sin] in turns {
+            let spot = [p[v][0] + radius * cos, p[v][1] + radius * sin];
             let mut free = true;
             grid.visit(
                 &grow([spot[0], spot[0], spot[1], spot[1]], clear),
                 |e| rects[e as usize],
                 |e| {
                     let [a, b] = edges[e as usize].map(|x| x as usize);
-                    if a != v && b != v && point_segment(spot, p[a], p[b]) < clear {
+                    if free && a != v && b != v && point_segment(spot, p[a], p[b]) < clear {
                         free = false;
                     }
                 },

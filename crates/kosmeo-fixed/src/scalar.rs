@@ -43,7 +43,22 @@ pub fn isqrt(x: u64) -> u32 {
     if x < 1 << 52 {
         // `x` is exact in f64 and its root is below 2^26, so the rounded root never reaches the next whole number
         (x as i64 as f64).sqrt() as i32 as u32
-    } else if x < 1 << 62 {
+    } else {
+        isqrt_wide(x)
+    }
+}
+
+/// [`isqrt`] from 2^52 up. Never inlined: its loops would be unrolled into every caller in the WASM module.
+#[inline(never)]
+fn isqrt_wide(x: u64) -> u32 {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        reason = "each value fits where it is cast"
+    )]
+    if x < 1 << 62 {
         // The root is below 2^31 and off by at most the rounding up to the next whole number: the root of a rounded
         // square is its whole root
         let root = (x as i64 as f64).sqrt() as i64 as u64;

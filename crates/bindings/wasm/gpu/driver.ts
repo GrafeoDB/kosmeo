@@ -1,7 +1,7 @@
 // Runs a level of `classic` on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
 // bytes the CPU would have. Whatever goes wrong (no WebGPU, a limit, a kernel's flag, a lost device) is a null: the
 // level then runs on the CPU. No DOM, so it runs in a Worker too.
-import { AT, DEPTH, GLOBALS, GROUP, KERNELS } from "./kernels.js";
+import { AT, DEEP, GLOBALS, GROUP, KERNELS } from "./kernels.js";
 
 /** What a slice shows: the positions, every iteration's units so far (two words each, as `levelFrame` takes them). */
 interface Slice {
@@ -20,17 +20,18 @@ const SLICE_MS = 30;
 /** The iterations of a level's first slice. */
 const FIRST = 4;
 
-/** What a job needs that the kernels don't have yet, or can't hold; undefined when they can run it. */
-function refused(n: number, pulls: number, c: Uint32Array, node: Uint32Array): string | undefined {
-  const theta = c[1], most = c[19] | c[21] | c[23];
-  if (n < 9) return "a tiny level";
-  // Gravity that grows and fast motion, linear attraction, no weights
-  if (c[0] !== 1 || c[2] !== 0 || pulls > 0 || c[10] !== 0) return "an option";
-  if (theta === 0 || theta > 0xffff) return "theta";
-  let mass = 0;
-  for (let v = 0; v < n; v++) mass += node[3 * v];
-  if (mass > 0xffffffff || most !== 0) return "a size";
-  return undefined;
+/** How deep a tree the kernels first build, and how deep one gets at most: half a position unit a side. */
+const DEPTHS = [16, 30];
+/** The kernels with an `Any` form, for the options the plain one leaves out. */
+const OPTIONS = ["force", "move"];
+
+/** The kernels' flag a level failed with. */
+class Flag extends Error {
+  flag: number;
+  constructor(flag: number) {
+    super(`flag ${flag}`);
+    this.flag = flag;
+  }
 }
 
 class Gpu {
@@ -39,39 +40,69 @@ class Gpu {
   /** Why the last `run` gave null. */
   failed: string | undefined;
   #device: GPUDevice;
-  #pipelines: Map<string, GPUComputePipeline>;
+  #pipelines = new Map<string, Promise<GPUComputePipeline>>();
   #lost = false;
+  /** What reading an idle device back takes, in milliseconds: 1 in Chromium, 100 in Firefox, which polls. */
+  #idle = 0;
 
-  constructor(adapter: string, device: GPUDevice, pipelines: Map<string, GPUComputePipeline>) {
+  constructor(adapter: string, device: GPUDevice) {
     this.adapter = adapter;
     this.#device = device;
-    this.#pipelines = pipelines;
     device.lost.then(() => (this.#lost = true));
+  }
+
+  /** Times two empty round trips. */
+  async warm(): Promise<void> {
+    const buffers: GPUBuffer[] = [], from = this.#device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_SRC });
+    buffers.push(from);
+    for (let i = 0; i < 2; i++) {
+      const begun = performance.now();
+      await this.#read([from], [4], buffers);
+      this.#idle = Math.max(this.#idle, performance.now() - begun);
+    }
+    for (const buffer of buffers) buffer.destroy();
+  }
+
+  /** A kernel, compiled once. */
+  pipeline(name: string): Promise<GPUComputePipeline> {
+    let made = this.#pipelines.get(name);
+    if (!made) {
+      const module = this.#device.createShaderModule({ code: KERNELS[name], label: name });
+      made = this.#device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "main" }, label: name });
+      this.#pipelines.set(name, made);
+    }
+    return made;
   }
 
   /** Runs the level `job` describes to its end, or as far as `hooks` lets it; null when it has to run on the CPU. */
   async run(job: Uint32Array, hooks: Hooks = {}): Promise<Uint32Array | null> {
-    const buffers: GPUBuffer[] = [];
     this.failed = undefined;
-    try {
-      return await this.#run(job, hooks, buffers);
-    } catch (e) {
-      this.failed ??= e instanceof Error ? e.message : String(e);
-      return null;
-    } finally {
-      for (const buffer of buffers) buffer.destroy();
+    for (const depth of DEPTHS) {
+      const buffers: GPUBuffer[] = [];
+      try {
+        return await this.#run(job, hooks, buffers, depth);
+      } catch (e) {
+        this.failed = e instanceof Error ? e.message : String(e);
+        // Only a deeper tree is worth another go
+        if (!(e instanceof Flag && e.flag & DEEP)) return null;
+      } finally {
+        for (const buffer of buffers) buffer.destroy();
+      }
     }
+    return null;
   }
 
-  async #run(job: Uint32Array, hooks: Hooks, buffers: GPUBuffer[]): Promise<Uint32Array | null> {
+  async #run(job: Uint32Array, hooks: Hooks, buffers: GPUBuffer[], depth: number): Promise<Uint32Array | null> {
     const [n, ends, pulls, constants] = job;
     let at = 4;
     const take = (length: number): Uint32Array => job.subarray(at, (at += length));
-    const c = take(constants), offsets = take(n + 1), neighbours = take(ends);
-    take(pulls);
+    const c = take(constants), offsets = take(n + 1), neighbours = take(ends), pull = take(pulls);
     const perNode = take(3 * n), start = take(2 * n);
-    const why = this.#lost ? "the device is lost" : refused(n, pulls, c, perNode);
-    if (why !== undefined) throw new Error(why);
+    if (this.#lost) throw new Error("the device is lost");
+    if (c[1] > 0xffff) throw new Error("a theta past 255");
+    // Gravity that grows, fast motion, linear attraction, no weights: what the plain kernels know
+    const smooth = (c[0] & 2) !== 0;
+    const plain = pulls === 0 && c[0] === 1 && c[2] === 0 && c[10] === 0 && [16, 4, 8, 16].every((bits, i) => c[5 + i] === bits);
 
     const device = this.#device, cells = 4 * n + 1024, cap = c[15];
     const { STORAGE, UNIFORM, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
@@ -91,14 +122,25 @@ class Gpu {
     };
 
     const node = new Uint32Array(4 * n), g = new Uint32Array(GLOBALS);
-    for (let v = 0; v < n; v++) node.set(perNode.subarray(3 * v, 3 * v + 3), 4 * v);
+    let mass = 0;
+    for (let v = 0; v < n; v++) {
+      node.set(perNode.subarray(3 * v, 3 * v + 3), 4 * v);
+      mass += perNode[3 * v];
+    }
     g[AT.lowX] = g[AT.lowY] = 0xffffffff;
     // A level starts at speed and efficiency 1, in Q32 and Q16, and every node half a unit into its rest
     g[AT.speed + 1] = 1;
     g[AT.efficiency] = 1 << 16;
-    const levels = new Uint32Array(64 * (DEPTH + 1));
-    for (let d = 0; d <= DEPTH; d++) levels[64 * d] = d;
-    const prm = new Uint32Array([n, DEPTH, cells, ends / 2, c[20], c[22], c[1] * c[1], cap, c[16], c[17], c[30], c[31]]);
+    const levels = new Uint32Array(64 * (depth + 1));
+    for (let d = 0; d <= depth; d++) levels[64 * d] = d;
+    const prm = new Uint32Array([n, depth, cells, ends / 2, mass.toString(2).length, 0, 0, 0, ...c]);
+    const plan = this.#plan(n, depth, smooth).map(([kernel, count, d]): [string, number, number] => [
+      !plain && OPTIONS.includes(kernel) ? `${kernel}Any` : kernel,
+      count,
+      d,
+    ]);
+    const pipelines = new Map<string, GPUComputePipeline>();
+    for (const [kernel] of plan) if (!pipelines.has(kernel)) pipelines.set(kernel, await this.pipeline(kernel));
 
     // A buffer that can't be had only shows in an error scope
     device.pushErrorScope("out-of-memory");
@@ -112,6 +154,7 @@ class Gpu {
       rest: filled(new Uint32Array(2 * n).fill(1 << 23)),
       off: filled(offsets),
       nb: filled(neighbours),
+      convergence: filled(new Uint32Array(n).fill(1 << 16)),
       costs: storage(2 * cap),
       slot: storage(n),
       cnt: storage(4 * cells),
@@ -123,11 +166,12 @@ class Gpu {
       bodyLeaf: storage(n),
       push: storage(4 * n),
       force: storage(4 * n),
-      swing: storage(2 * n),
+      swing: storage(4 * n),
     };
+    if (!plain) b.pulls = filled(pulls > 0 ? pull : new Uint32Array(ends).fill(1 << 16));
     const groups = new Map<string, GPUBindGroup>();
-    const iteration = this.#plan(n).map(([kernel, count, d]): [GPUComputePipeline, GPUBindGroup, number] => {
-      const pipeline = this.#pipelines.get(kernel)!;
+    const iteration = plan.map(([kernel, count, d]): [GPUComputePipeline, GPUBindGroup, number] => {
+      const pipeline = pipelines.get(kernel)!;
       const key = `${kernel} ${d}`;
       let group = groups.get(key);
       if (!group) {
@@ -147,7 +191,8 @@ class Gpu {
     const most = Math.min(cap, 4096), posAt = 4 * GLOBALS, costsAt = posAt + 8 * n;
     const staging = make(costsAt + 8 * most, MAP_READ | COPY_DST);
     const costs = new Uint32Array(2 * cap);
-    let done = 0, ask = Math.min(FIRST, most);
+    // Under theta 0 an iteration sums every pair, so the first is timed alone
+    let done = 0, ask = c[1] === 0 ? 1 : Math.min(FIRST, most);
     for (;;) {
       const begun = performance.now();
       const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
@@ -167,7 +212,7 @@ class Gpu {
       const read = new Uint32Array(staging.getMappedRange().slice(0));
       staging.unmap();
       const now = read[AT.iterations];
-      if (read[AT.error] !== 0) throw new Error(`flag ${read[AT.error]}`);
+      if (read[AT.error] !== 0) throw new Flag(read[AT.error]);
       if (now <= done || now > done + ask) throw new Error("the device ran nothing");
       costs.set(read.subarray(costsAt / 4, costsAt / 4 + 2 * (now - done)), 2 * done);
       done = now;
@@ -186,39 +231,42 @@ class Gpu {
       const next = (await hooks.onSlice?.(shown)) ?? "go";
       if (next === "drop") return null;
       if (next === "hand back") {
-        const out = words(true), state = await this.#read(b.force, 16 * n, b.rest, 8 * n, buffers);
-        out.set(state, 9 + 2 * done + 2 * n);
-        // The convergence factors are smooth motion's: 1 here
-        out.fill(1 << 16, out.length - n);
+        const out = words(true);
+        out.set(await this.#read([b.force, b.rest, b.convergence], [16 * n, 8 * n, 4 * n], buffers), 9 + 2 * done + 2 * n);
         return out;
       }
       // Towards SLICE_MS, at most twice as many as before
-      const by = Math.min(2, SLICE_MS / Math.max(performance.now() - begun, 0.1));
+      const by = Math.min(2, SLICE_MS / Math.max(performance.now() - begun - this.#idle, 0.1));
       ask = Math.max(1, Math.min(Math.floor(ask * by), most, cap - done));
     }
   }
 
   /** The kernels of one iteration in order: name, workgroups, depth. */
-  #plan(n: number): [string, number, number][] {
+  #plan(n: number, depth: number, smooth: boolean): [string, number, number][] {
     const nodes = Math.ceil(n / GROUP), at = (d: number): number => Math.ceil(Math.min(4 ** d, n) / GROUP);
     const plan: [string, number, number][] = [["bbox", nodes, 0], ["root", 1, 0]];
-    for (let d = 0; d <= DEPTH; d++) {
+    for (let d = 0; d <= depth; d++) {
       plan.push(["split", nodes, d]);
-      if (d < DEPTH) plan.push(["alloc", at(d), d]);
+      if (d < depth) plan.push(["alloc", at(d), d]);
     }
-    for (let d = DEPTH; d >= 0; d--) plan.push(["up", at(d), d]);
+    for (let d = depth; d >= 0; d--) plan.push(["up", at(d), d]);
     for (const kernel of ["walk", "force"]) plan.push([kernel, nodes, 0]);
-    plan.push(["speed", 1, 0], ["move", nodes, 0], ["length", nodes, 0], ["end", 1, 0]);
+    if (!smooth) plan.push(["speed", 1, 0]);
+    plan.push(["move", nodes, 0], ["length", nodes, 0], ["end", 1, 0]);
     return plan;
   }
 
-  /** Two buffers' words, one after the other. */
-  async #read(a: GPUBuffer, aBytes: number, b: GPUBuffer, bBytes: number, buffers: GPUBuffer[]): Promise<Uint32Array> {
-    const size = aBytes + bBytes, to = this.#device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  /** Buffers' first `bytes`, one after the other. */
+  async #read(from: GPUBuffer[], bytes: number[], buffers: GPUBuffer[]): Promise<Uint32Array> {
+    const size = bytes.reduce((a, b) => a + b);
+    const to = this.#device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     buffers.push(to);
     const encoder = this.#device.createCommandEncoder();
-    encoder.copyBufferToBuffer(a, 0, to, 0, aBytes);
-    encoder.copyBufferToBuffer(b, 0, to, aBytes, bBytes);
+    let at = 0;
+    from.forEach((buffer, i) => {
+      encoder.copyBufferToBuffer(buffer, 0, to, at, bytes[i]);
+      at += bytes[i];
+    });
     this.#device.queue.submit([encoder.finish()]);
     await to.mapAsync(GPUMapMode.READ);
     return new Uint32Array(to.getMappedRange().slice(0));
@@ -230,7 +278,7 @@ class Gpu {
   }
 }
 
-/** The GPU with the kernels compiled; null where there is none, or none that can run them. */
+/** The GPU with the plain kernels compiled; null where there is none, or none that can run them. */
 export async function openGpu(options: { adapter?: "high-performance" | "low-power" } = {}): Promise<Gpu | null> {
   try {
     const powerPreference = options.adapter ?? "high-performance";
@@ -241,16 +289,12 @@ export async function openGpu(options: { adapter?: "high-performance" | "low-pow
     const device = await adapter.requestDevice({
       requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage: 9 },
     });
-    const names = Object.keys(KERNELS);
-    const pipelines = await Promise.all(
-      names.map((name) => {
-        const module = device.createShaderModule({ code: KERNELS[name], label: name });
-        return device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "main" }, label: name });
-      }),
-    );
     const { vendor, architecture, description } = adapter.info;
-    const about = [vendor, architecture, description].filter(Boolean).join(" ") || "unnamed";
-    return new Gpu(about, device, new Map(names.map((name, i) => [name, pipelines[i]])));
+    const gpu = new Gpu([vendor, architecture, description].filter(Boolean).join(" ") || "unnamed", device);
+    // The options' kernels when a level first needs them
+    await Promise.all(Object.keys(KERNELS).filter((name) => !name.endsWith("Any")).map((name) => gpu.pipeline(name)));
+    await gpu.warm();
+    return gpu;
   } catch {
     return null;
   }

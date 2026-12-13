@@ -4,10 +4,12 @@
 import init, { Layout, Options } from "/pkg/index.js";
 import { openGpu } from "/pkg/gpu/driver.js";
 await init();
+function random(s) {
+  return (k) => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0), Math.floor((s / 4294967296) * k));
+}
 // Seeded edges: uniform ones, or mostly within clusters of about 50 nodes
 function edges({ nodes, count, clustered }) {
-  let s = 7;
-  const next = (k) => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0), Math.floor((s / 4294967296) * k));
+  const next = random(7);
   const out = new Uint32Array(2 * count);
   for (let e = 0; e < count; e++) {
     const a = next(nodes), near = clustered && next(20) > 0;
@@ -20,6 +22,10 @@ const hash = (f) => { let h = 0xcbf29ce484222325n; for (const b of new Uint8Arra
 function make(graph) {
   const o = new Options();
   Object.assign(o, { preset: "classic" }, graph.options);
+  if (graph.weights) {
+    const [least, most] = graph.weights, next = random(11);
+    o.edgeWeights = Float32Array.from({ length: graph.count }, () => least * (most / least) ** (next(1000) / 1000));
+  }
   return new Layout(graph.nodes, edges(graph), o);
 }
 function finish(run) {
@@ -27,19 +33,45 @@ function finish(run) {
   result.free(); run.free();
   return out;
 }
+// Each level from positions of our own: `graph.start` says how many nodes of every ten share one spot, the others apart.
+// The CPU takes them as a level handed back after an iteration that cost nothing, so the GPU gets one iteration less
+function placed(job, share) {
+  const [n, ends, pulls, constants] = job, next = random(5), out = job.slice();
+  for (let v = 0, at = out.length - 2 * n; v < n; v++, at += 2) out.set(v % 10 < share ? [5000, -70000] : [next(4e6) - 2e6, next(4e6) - 2e6], at);
+  out[4 + 15]--;
+  return out;
+}
+function handedBack(job) {
+  const n = job[0], out = new Uint32Array(9 + 2 + 9 * n);
+  // Speed and efficiency 1, no force yet, every rest half a unit, every convergence factor 1
+  out.set([n, 1, 2, 0, 0, 0, 1, 1 << 16, 0]);
+  out.set(job.subarray(job.length - 2 * n), 11);
+  out.fill(1 << 23, 11 + 6 * n, 11 + 8 * n);
+  out.fill(1 << 16, 11 + 8 * n);
+  return out;
+}
+function oneMore(back) {
+  const out = new Uint32Array(back.length + 2);
+  out.set(back.subarray(0, 9));
+  out.set(back.subarray(9), 11);
+  out[1]++;
+  return out;
+}
 let gpu;
 window.open_ = async (options) => { gpu = await openGpu(options); return gpu && gpu.adapter; };
 window.run = async (graph) => {
   const cpu = make(graph);
-  while (!cpu.step(1000)) {}
+  do {
+    for (let job; graph.start && (job = cpu.takeLevel(graph.from ?? 200)); ) cpu.giveLevel(handedBack(placed(job, graph.start)));
+  } while (!cpu.step(graph.start ? 1 : 1000));
   const here = finish(cpu), run = make(graph), levels = [];
   for (;;) {
-    const job = run.takeLevel(graph.from ?? 200);
+    const own = run.takeLevel(graph.from ?? 200), job = own && graph.start ? placed(own, graph.start) : own;
     if (job) {
       const back = await gpu.run(job, { onSlice: ({ iterations }) => (iterations >= (graph.back ?? Infinity) ? "hand back" : "go") });
       levels.push({ nodes: job[0], iterations: back && back[1], failed: back ? undefined : gpu.failed });
       if (back) {
-        run.giveLevel(back);
+        run.giveLevel(graph.start ? oneMore(back) : back);
         // The next level starts at once, and a step would start it here
         continue;
       }

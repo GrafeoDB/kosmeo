@@ -1,7 +1,7 @@
 // Checks that `classic`'s levels give the same bytes on the GPU as on the CPU: lays out a few graphs both ways in a
 // browser, every level from 200 nodes on the GPU. Prints the adapter; without one it fails, unless --allow-none.
 // Run after build-wasm: node scripts/check-gpu.ts [--firefox] [--low-power] [--software] [--allow-none]
-// [--browser=PATH] [--pkg=DIR] [NAME]
+// [--browser=PATH] [--pkg=DIR] [NAME ...]
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
@@ -10,17 +10,46 @@ import { chromium, firefox } from "playwright";
 const args = process.argv.slice(2);
 const has = (flag: string): boolean => args.includes(flag);
 const value = (flag: string): string | undefined => args.find((a) => a.startsWith(`${flag}=`))?.slice(flag.length + 1);
-const only = args.find((a) => !a.startsWith("--")) ?? "";
+const names = args.filter((a) => !a.startsWith("--"));
 const ROOT = join(import.meta.dirname, "..");
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 const ROOTS: Record<string, string> = { pkg: value("--pkg") ?? join(ROOT, "crates/bindings/wasm/pkg"), page: join(ROOT, "scripts/gpu") };
 
-type Graph = { name: string; nodes: number; count: number; clustered?: boolean; from?: number; back?: number; options?: object };
+// `weights`: from the first to the second, each power of ten as often as the next. `back`: hand each level back after so
+// many iterations. `start`: so many nodes of every ten start on one spot, the others apart
+type Graph = { name: string; nodes: number; count: number; clustered?: boolean; from?: number; back?: number; start?: number; weights?: [number, number]; options?: object };
 const GRAPHS: Graph[] = [
   { name: "uniform-1000", nodes: 1_000, count: 4_000 },
   { name: "uniform-1000, levels handed back half-way", nodes: 1_000, count: 4_000, back: 8 },
   { name: "clustered-9001", nodes: 9_001, count: 36_004, clustered: true },
   { name: "uniform-20000", nodes: 20_000, count: 80_000 },
+  ...Object.entries({
+    "constant gravity": { options: { gravityGrows: false } },
+    "strong gravity": { options: { gravity: 1e5 } },
+    "theta 0": { options: { theta: 0 } },
+    "theta 2": { options: { theta: 2 } },
+    "hubs outside": { options: { hubs: "outside" } },
+    "hubs in the centre": { options: { hubs: "centre" } },
+    "smooth motion": { options: { motion: "smooth" } },
+    "smooth motion, handed back": { options: { motion: "smooth" }, back: 8 },
+    "cluster separation 0.5": { options: { clusterSeparation: 0.5 } },
+    "cluster separation 1": { options: { clusterSeparation: 1 } },
+    "weights 1 to 100": { weights: [1, 100] },
+    "weights 0.001 to 1e6": { weights: [1e-3, 1e6] },
+    "weights all 7": { weights: [7, 7] },
+    "weights squared": { weights: [1, 1e3], options: { edgeWeightPower: 2 } },
+    "weights cubed": { weights: [1, 100], options: { edgeWeightPower: 3 } },
+    "weights, smooth motion": { weights: [1, 1e4], options: { motion: "smooth" } },
+    "weights, handed back": { weights: [1, 1e4], back: 8 },
+    "every option": {
+      weights: [0.1, 1e4],
+      options: { motion: "smooth", clusterSeparation: 0.7, gravityGrows: false, hubs: "outside", edgeWeightPower: 2, theta: 0.5 },
+    },
+  } as Record<string, Partial<Graph>>).map(([name, graph]) => ({ name, nodes: 1_000, count: 4_000, clustered: true, ...graph })),
+  { name: "every level of 300 nodes", nodes: 300, count: 900, from: 1 },
+  { name: "every node on one spot", nodes: 1_000, count: 4_000, start: 10 },
+  { name: "half the nodes on one spot", nodes: 1_000, count: 4_000, start: 5 },
+  { name: "5 nodes", nodes: 5, count: 6, from: 1 },
 ];
 
 const server = createServer((req, res) => {
@@ -53,7 +82,7 @@ try {
   const adapter = await page.evaluate((low) => (window as any).open_(low ? { adapter: "low-power" } : undefined), has("--low-power"));
   console.log(`adapter: ${adapter ?? "none"}`);
   if (adapter) {
-    for (const graph of GRAPHS.filter((g) => g.name.includes(only))) {
+    for (const graph of GRAPHS.filter((g) => !names.length || names.some((name) => g.name.includes(name)))) {
       const { here, there, levels } = await page.evaluate((g) => (window as any).run(g), graph);
       // The finest level too
       const all = levels.at(-1)?.nodes === graph.nodes && levels.every((l: any) => l.iterations > 0);

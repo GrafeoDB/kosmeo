@@ -46,7 +46,7 @@ pub fn project(
     fixed: &[bool],
     budget: &mut Budget,
 ) -> Projection {
-    project_until(p, graph, boxes, push, fixed, budget, 1, |_| false).0
+    project_until(p, graph, boxes, push, fixed, budget, 1, &mut |_| false).0
 }
 
 /// [`project`], asking `stop` after every `every`-th pass: once it says stop, the projection ends there (its box-only
@@ -64,7 +64,7 @@ pub fn project_until(
     fixed: &[bool],
     budget: &mut Budget,
     every: u32,
-    mut stop: impl FnMut(&[Point]) -> bool,
+    stop: &mut dyn FnMut(&[Point]) -> bool,
 ) -> (Projection, bool) {
     let edges = graph.edges();
     let mut done = Projection::default();

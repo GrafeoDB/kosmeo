@@ -623,7 +623,7 @@ impl Annealing {
                 &fixed,
                 &mut budget,
                 ROOM_EVERY,
-                added,
+                &mut |p| added(p),
             );
             !tangled
                 && hard_overlaps(&copy, graph, boxes, &mut budget) == 0

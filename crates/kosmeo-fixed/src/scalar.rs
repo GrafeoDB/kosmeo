@@ -72,10 +72,10 @@ pub fn floor(x: f64) -> f64 {
     if near > x { near - 1.0 } else { near }
 }
 
-/// `d` shifted right by the least `s` that leaves both components with at most `bits` bits of magnitude (sign kept,
+/// `d` shifted right by the least `s` that leaves every component with at most `bits` bits of magnitude (sign kept,
 /// magnitude truncated): a mantissa and an exponent, so products of mantissas stay within 32 bits. `bits` is at most 31.
-pub fn norm_shift(d: [i32; 2], bits: u32) -> ([i32; 2], u32) {
-    let m = d[0].unsigned_abs().max(d[1].unsigned_abs());
+pub fn norm_shift<const D: usize>(d: [i32; D], bits: u32) -> ([i32; D], u32) {
+    let m = d.iter().fold(0, |most: u32, c| most.max(c.unsigned_abs()));
     let s = m.bit_width().saturating_sub(bits);
     let shift = |c: i32| {
         #[allow(
@@ -85,7 +85,7 @@ pub fn norm_shift(d: [i32; 2], bits: u32) -> ([i32; 2], u32) {
         let v = (c.unsigned_abs() >> s) as i32;
         if c < 0 { -v } else { v }
     };
-    ([shift(d[0]), shift(d[1])], s)
+    (d.map(shift), s)
 }
 
 /// `floor(n / d)`, for `d > 0`: the CPU reference for the GPU's reciprocal (an f32 guess with an exact integer fix-up).

@@ -1,8 +1,8 @@
-//! The adaptive integer quadtree: Barnes and Hut's far field on Q8 positions, built the same way on the CPU and the
-//! GPU.
+//! The adaptive integer quadtree, and in space the octree: Barnes and Hut's far field on Q8 positions, built the same
+//! way on the CPU and the GPU.
 //!
-//! The root cell is the square that fits the nodes, and a cell's children are its four quarters with nodes in them (axis
-//! 0 the higher bit of their number), down to [`LEAF`] nodes. A node's key says which quarter it is in at every depth.
+//! The root cell is the square (the cube) that fits the nodes, and a cell's children are its quarters (its eighths) with
+//! nodes in them (axis 0 the highest bit of their number), down to [`LEAF`] nodes. A node's key says which one it is in at every depth.
 //! What a cell holds is the sum of its children, so the GPU builds the same cells level by level, without a sort. Masses
 //! and moments are exact integer sums, so neither the build nor the repulsion depends on the order nodes come in.
 //!
@@ -15,11 +15,11 @@ use crate::scalar::{div_floor, floor, norm_shift};
 const LEAF: usize = 8;
 /// A single body's term is capped at this, per axis, so a node's sum of up to 2^21 terms fits an `i64`.
 const TERM_CAP: i64 = 1 << 40;
-/// A square cell. Cells are stored depth first, so a cell's first child follows it.
+/// A square (or cube) cell. Cells are stored depth first, so a cell's first child follows it.
 #[derive(Debug, Clone, Copy)]
-struct Cell {
+struct Cell<const D: usize> {
     /// The centre of mass, in Q8.
-    centre: [i32; 2],
+    centre: [i32; D],
     /// The total mass inside.
     mass: u64,
     /// The squared distance past which it counts as one body (see [`threshold`]).
@@ -32,10 +32,10 @@ struct Cell {
 
 /// A node as the tree holds it: its position in Q8, its mass and its index.
 #[derive(Debug, Clone, Copy)]
-struct Node {
-    at: [i32; 2],
-    /// Where it is in the root cell, per axis, as a 31-bit fraction of its side: bit `30 - d` is its quarter at depth `d`.
-    key: [u32; 2],
+struct Node<const D: usize> {
+    at: [i32; D],
+    /// Where it is in the root cell, per axis, as a 31-bit fraction of its side: bit `30 - d` is its half at depth `d`.
+    key: [u32; D],
     mass: u32,
     index: u32,
 }
@@ -44,25 +44,32 @@ struct Node {
 /// and the shift that keeps every moment relative to that corner inside a `u64` (0 up to a total mass times side of
 /// 2^64). One shift for the whole tree makes a cell's moment the sum of its children's.
 #[derive(Debug)]
-struct Root {
-    low: [i32; 2],
+struct Root<const D: usize> {
+    low: [i32; D],
     depth: u32,
     shift: u32,
 }
 
 /// What a cell holds: its total mass and its moment relative to the root's corner.
-#[derive(Debug, Clone, Copy, Default)]
-struct Held {
+#[derive(Debug, Clone, Copy)]
+struct Held<const D: usize> {
     mass: u64,
-    moment: [u64; 2],
+    moment: [u64; D],
 }
 
-/// The quadtree over Q8 positions and integer masses.
+impl<const D: usize> Held<D> {
+    const NONE: Self = Self {
+        mass: 0,
+        moment: [0; D],
+    };
+}
+
+/// The quadtree (the octree for three axes) over Q8 positions and integer masses.
 #[derive(Debug, Clone)]
-pub struct Tree {
-    cells: Vec<Cell>,
+pub struct Tree<const D: usize = 2> {
+    cells: Vec<Cell<D>>,
     /// The nodes, each leaf's together.
-    nodes: Vec<Node>,
+    nodes: Vec<Node<D>>,
     /// Per node, the leaf cell that holds it.
     leaf: Vec<u32>,
     /// Whether a term can reach [`TERM_CAP`]: one of mass `m` is at most `2^24 m`.
@@ -75,7 +82,7 @@ fn index(value: usize) -> u32 {
 
 /// The squared distance a cell of `side` in Q8 must exceed to count as one body under `theta_q8` (theta in Q8):
 /// `side^2 * 256^2 < theta^2 * d2`, that is `d2 > floor(side^2 * 2^16 / theta^2)`; never under theta 0. A quarter of
-/// it, floored, is a child's, so each test is one comparison. The side is the square's, as f64's tree has it: by the
+/// it, floored, is a child's whatever the axes, so each test is one comparison. The side is the square's, as f64's tree has it: by the
 /// extent of the cell's nodes a test sums fewer pairs, but moves with every node, and runs took up to 30 % more
 /// iterations.
 fn threshold(side: u64, theta_q8: u32) -> u64 {
@@ -92,12 +99,12 @@ fn threshold(side: u64, theta_q8: u32) -> u64 {
 
 /// The repulsion term of one body of `mass` at `along = p[v] - p[body]` (Q8): `mass * along / d^2` in Q16 of one over a
 /// layout unit, through an 8-bit mantissa of `along` and one 32-bit division; a body on the same spot adds nothing, and each axis is capped at plus or minus 2^40.
-pub fn pair_term(along: [i32; 2], mass: u64) -> [i64; 2] {
-    if along == [0, 0] || mass == 0 {
-        return [0, 0];
+pub fn pair_term<const D: usize>(along: [i32; D], mass: u64) -> [i64; D] {
+    if along == [0; D] || mass == 0 {
+        return [0; D];
     }
     let (v, s) = norm_shift(along, 8);
-    let r2 = (v[0] * v[0] + v[1] * v[1]).unsigned_abs();
+    let r2 = v.iter().map(|c| c * c).sum::<i32>().unsigned_abs();
     // |v| < 2^8 and q = 2^24 / |v|^2, so |v * q| <= 2^24 / |v| <= 2^24
     let q = i64::from(div_floor(1 << 24, r2));
     let me = mass.bit_width().saturating_sub(24);
@@ -126,21 +133,22 @@ const LANES: usize = 8;
 const FLUSH: usize = (1 << 13) / LANES;
 
 /// A leaf's bodies for [`Bodies::repulsion`]: positions and masses as f64, which holds each exactly.
-#[derive(Debug, Clone, Default)]
-struct Bodies {
-    x: Vec<f64>,
-    y: Vec<f64>,
+#[derive(Debug, Clone)]
+struct Bodies<const D: usize> {
+    /// Per axis, every body's coordinate.
+    at: [Vec<f64>; D],
     mass: Vec<f64>,
 }
 
-impl Bodies {
+impl<const D: usize> Bodies<D> {
     #[allow(
         clippy::cast_precision_loss,
         reason = "24 significant bits are exact in f64"
     )]
-    fn push(&mut self, at: [i32; 2], mass: u64) {
-        self.x.push(f64::from(at[0]));
-        self.y.push(f64::from(at[1]));
+    fn push(&mut self, at: [i32; D], mass: u64) {
+        for (to, x) in self.at.iter_mut().zip(at) {
+            to.push(f64::from(x));
+        }
         // The 24 leading bits, as `pair_term` keeps
         let me = mass.bit_width().saturating_sub(24);
         self.mass.push(((mass >> me) << me) as f64);
@@ -148,8 +156,7 @@ impl Bodies {
 
     fn with_capacity(n: usize) -> Self {
         Self {
-            x: Vec::with_capacity(n),
-            y: Vec::with_capacity(n),
+            at: std::array::from_fn(|_| Vec::with_capacity(n)),
             mass: Vec::with_capacity(n),
         }
     }
@@ -158,16 +165,16 @@ impl Bodies {
     fn room(n: usize) -> Self {
         let n = (n + LANES).next_multiple_of(LANES);
         Self {
-            x: vec![0.0; n],
-            y: vec![0.0; n],
+            at: std::array::from_fn(|_| vec![0.0; n]),
             mass: vec![0.0; n],
         }
     }
 
     /// Copies `from`'s body `i` to `at`.
     fn put(&mut self, at: usize, from: &Self, i: usize) {
-        self.x[at] = from.x[i];
-        self.y[at] = from.y[i];
+        for (to, from) in self.at.iter_mut().zip(&from.at) {
+            to[at] = from[i];
+        }
         self.mass[at] = from.mass[i];
     }
 
@@ -178,8 +185,9 @@ impl Bodies {
             let batch: [f64; LANES] = *from[i..].first_chunk().expect("padded");
             *to[at..].first_chunk_mut().expect("room") = batch;
         };
-        copy(&mut self.x, &from.x);
-        copy(&mut self.y, &from.y);
+        for (to, from) in self.at.iter_mut().zip(&from.at) {
+            copy(to, from);
+        }
         copy(&mut self.mass, &from.mass);
     }
 
@@ -193,42 +201,45 @@ impl Bodies {
     /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Every step is `pair_term`'s on whole numbers below
     /// 2^53 or a product with a power of two, so f64 gives the same integers, several bodies at a time. Without
     /// `CAPPED` no term may reach the cap.
-    fn repulsion<const CAPPED: bool>(&self, n: usize, at: [i32; 2]) -> [i64; 2] {
+    fn repulsion<const CAPPED: bool>(&self, n: usize, at: [i32; D]) -> [i64; D] {
         const CAP: f64 = TERM_CAP as f64;
         let at = at.map(f64::from);
         // Per axis and lane; a run of batches' terms sum to at most 2^53 over every lane, so exact in f64, and the whole
         // numbers move to `force` in time
-        let (mut force, mut sums) = ([0_i64; 2], [[0.0_f64; LANES]; 2]);
-        let flush = |sums: &mut [[f64; LANES]; 2], force: &mut [i64; 2]| {
-            for axis in 0..2 {
+        let (mut force, mut sums) = ([0_i64; D], [[0.0_f64; LANES]; D]);
+        let flush = |sums: &mut [[f64; LANES]; D], force: &mut [i64; D]| {
+            for axis in 0..D {
                 #[allow(clippy::cast_possible_truncation, reason = "a whole number")]
                 let whole = sums[axis].iter().sum::<f64>() as i64;
                 force[axis] += whole;
                 sums[axis] = [0.0; LANES];
             }
         };
-        let batches = self.x[..n]
-            .as_chunks::<LANES>()
-            .0
-            .iter()
-            .zip(self.y[..n].as_chunks::<LANES>().0)
-            .zip(self.mass[..n].as_chunks::<LANES>().0);
-        for (batch, ((x, y), mass)) in batches.enumerate() {
+        let places = self.at.each_ref().map(|x| x[..n].as_chunks::<LANES>().0);
+        let masses = self.mass[..n].as_chunks::<LANES>().0;
+        for (batch, mass) in masses.iter().enumerate() {
             if batch % FLUSH == FLUSH - 1 {
                 flush(&mut sums, &mut force);
             }
+            let from = places.map(|axis| &axis[batch]);
             for i in 0..LANES {
-                let along = [at[0] - x[i], at[1] - y[i]];
+                let along: [f64; D] = std::array::from_fn(|axis| at[axis] - from[axis][i]);
                 let size = along.map(f64::abs);
-                let m = if size[0] > size[1] { size[0] } else { size[1] };
-                let m = if m > 128.0 { m } else { 128.0 };
-                // 2^-s of the mantissa's shift: 128 over the power of two at or below m, by their exponents
-                let scale = f64::from_bits(((2 * 1023 + 7) << 52) - (m.to_bits() & (0x7FF << 52)));
+                let mut most = 128.0;
+                for x in size {
+                    most = if x > most { x } else { most };
+                }
+                // 2^-s of the mantissa's shift: 128 over the power of two at or below the largest, by their exponents
+                let scale =
+                    f64::from_bits(((2 * 1023 + 7) << 52) - (f64::to_bits(most) & (0x7FF << 52)));
                 let v = size.map(|c| floor(c * scale));
-                let r2 = v[0] * v[0] + v[1] * v[1];
+                let mut r2 = 0.0;
+                for c in v {
+                    r2 += c * c;
+                }
                 let r2 = if r2 > 1.0 { r2 } else { 1.0 };
                 let weight = floor(16_777_216.0 / r2) * mass[i] * scale;
-                for axis in 0..2 {
+                for axis in 0..D {
                     let t = v[axis] * weight;
                     let t = if !CAPPED || t < CAP { t } else { CAP };
                     sums[axis][i] += floor(t.copysign(along[axis]));
@@ -242,29 +253,29 @@ impl Bodies {
 
 /// What the leaves' walks share, and the next leaf due (see [`Tree::repulsions_part`]).
 #[derive(Debug, Clone)]
-pub struct Lists {
+pub struct Lists<const D: usize = 2> {
     /// Every cell and every node (in tree order) as a body, copied to each leaf's list, `bodies`.
-    cells: Bodies,
-    nodes: Bodies,
-    bodies: Bodies,
+    cells: Bodies<D>,
+    nodes: Bodies<D>,
+    bodies: Bodies<D>,
     next: usize,
 }
 
-impl Lists {
+impl<const D: usize> Lists<D> {
     /// Whether every leaf of `tree` had its walk.
-    pub fn done(&self, tree: &Tree) -> bool {
+    pub fn done(&self, tree: &Tree<D>) -> bool {
         self.next >= tree.cells.len()
     }
 }
 
-impl Tree {
+impl<const D: usize> Tree<D> {
     /// The tree over `p` (Q8), each node weighing `mass`, its cells opened under theta `theta_q8` (theta in Q8; 0
     /// sums every pair).
     ///
     /// # Panics
     ///
     /// If there are more than `u32::MAX` nodes or cells.
-    pub fn new(p: &[[i32; 2]], mass: &[u32], theta_q8: u32) -> Self {
+    pub fn new(p: &[[i32; D]], mass: &[u32], theta_q8: u32) -> Self {
         let n = p.len();
         let mut tree = Self {
             cells: Vec::with_capacity(2 * n),
@@ -274,7 +285,7 @@ impl Tree {
                 .enumerate()
                 .map(|(v, (&at, &mass))| Node {
                     at,
-                    key: [0; 2],
+                    key: [0; D],
                     mass,
                     index: index(v),
                 })
@@ -286,7 +297,7 @@ impl Tree {
             return tree;
         }
         let (low, high) = bounds(&tree.nodes);
-        let extent = (high[0].abs_diff(low[0])).max(high[1].abs_diff(low[1]));
+        let extent = (0..D).fold(0, |most, axis| high[axis].abs_diff(low[axis]).max(most));
         let k = extent.bit_width();
         let total: u64 = mass.iter().map(|&m| u64::from(m)).sum();
         tree.capped = total >= 1 << 16;
@@ -295,7 +306,7 @@ impl Tree {
         let up = side.leading_zeros();
         let one_over = (u64::MAX >> 1) / u64::from(side << up);
         for node in &mut tree.nodes {
-            node.key = [0, 1].map(|axis| {
+            node.key = std::array::from_fn(|axis| {
                 let offset = u64::from(node.at[axis].abs_diff(low[axis]) << up);
                 ((offset * one_over) >> 32) as u32
             });
@@ -321,16 +332,16 @@ impl Tree {
     /// nodes for a leaf.
     fn build(
         &mut self,
-        root: &Root,
-        spare: &mut [Node],
+        root: &Root<D>,
+        spare: &mut [Node<D>],
         [from, to]: [usize; 2],
         depth: u32,
         far_from: u64,
-    ) -> Held {
+    ) -> Held<D> {
         let at = self.cells.len();
         let leaf = to - from <= LEAF || depth == root.depth;
         self.cells.push(Cell {
-            centre: [0; 2],
+            centre: [0; D],
             mass: 0,
             far_from,
             skip: 0,
@@ -342,31 +353,34 @@ impl Tree {
         });
         let nodes = &mut self.nodes[from..to];
         let held = if leaf {
-            let mut held = Held::default();
+            let mut held = Held::NONE;
             for node in nodes {
                 self.leaf[node.index as usize] = index(at);
                 let m = u64::from(node.mass);
                 held.mass += m;
-                for axis in 0..2 {
+                for axis in 0..D {
                     let offset = node.at[axis].abs_diff(root.low[axis]) >> root.shift;
                     held.moment[axis] += m * u64::from(offset);
                 }
             }
             held
         } else {
-            let child = |node: &Node| {
+            let child = |node: &Node<D>| {
                 let bit = |axis: usize| (node.key[axis] >> (30 - depth)) as usize & 1;
-                2 * bit(0) + bit(1)
+                (0..D).fold(0, |c, axis| 2 * c + bit(axis))
             };
             // Where each child's nodes end, then where its next one goes
-            let mut ends = [0; 4];
+            let mut ends = [0; 8];
+            let ends = &mut ends[..1 << D];
             for node in &*nodes {
                 ends[child(node)] += 1;
             }
-            for c in 1..4 {
-                ends[c] += ends[c - 1];
+            let (mut next, mut sum) = ([0; 8], 0);
+            for (end, next) in ends.iter_mut().zip(&mut next) {
+                *next = sum;
+                sum += *end;
+                *end = sum;
             }
-            let mut next = [0, ends[0], ends[1], ends[2]];
             let spared = &mut spare[from..to];
             spared.copy_from_slice(nodes);
             for node in &*spared {
@@ -375,8 +389,8 @@ impl Tree {
                 next[c] += 1;
             }
             let mut start = 0;
-            let mut held = Held::default();
-            for end in ends {
+            let mut held = Held::NONE;
+            for &mut end in ends {
                 if start < end {
                     // Never under theta 0, whatever the depth
                     let far = if far_from == u64::MAX {
@@ -386,7 +400,7 @@ impl Tree {
                     };
                     let child = self.build(root, spare, [from + start, from + end], depth + 1, far);
                     held.mass += child.mass;
-                    for axis in 0..2 {
+                    for axis in 0..D {
                         held.moment[axis] += child.moment[axis];
                     }
                 }
@@ -415,12 +429,12 @@ impl Tree {
     /// walk per leaf as [`Tree`]'s f64 counterpart does: a cell counts as one body for all of a leaf's nodes when its
     /// side over its distance to the leaf's bounding box is below theta , and a
     /// cell holding the leaf never does. Returns the node-body pairs on the leaves' lists (the force budget's units).
-    pub fn repulsions(&self, out: &mut [[i64; 2]]) -> u64 {
+    pub fn repulsions(&self, out: &mut [[i64; D]]) -> u64 {
         self.repulsions_part(&mut self.lists(), usize::MAX, out).1
     }
 
     /// The start of a sum in parts.
-    pub fn lists(&self) -> Lists {
+    pub fn lists(&self) -> Lists<D> {
         let mut cells = Bodies::with_capacity(self.cells.len());
         let mut nodes = Bodies::with_capacity(self.nodes.len() + LANES);
         for cell in &self.cells {
@@ -430,7 +444,7 @@ impl Tree {
             nodes.push(node.at, u64::from(node.mass));
         }
         for _ in 0..LANES {
-            nodes.push([0, 0], 0);
+            nodes.push([0; D], 0);
         }
         Lists {
             cells,
@@ -444,9 +458,9 @@ impl Tree {
     /// Returns how many nodes got theirs, 0 once all have, and the pairs.
     pub fn repulsions_part(
         &self,
-        lists: &mut Lists,
+        lists: &mut Lists<D>,
         most: usize,
-        out: &mut [[i64; 2]],
+        out: &mut [[i64; D]],
     ) -> (usize, u64) {
         let Lists {
             cells,
@@ -469,12 +483,14 @@ impl Tree {
             while i < self.cells.len() {
                 let cell = &self.cells[i];
                 // How far the centre lies outside the box, per axis: below 2^29, so the squares fit
-                let [x, y] = [0, 1].map(|axis| {
+                let mut d2 = 0;
+                for axis in 0..D {
                     let c = cell.centre[axis];
-                    i64::from((low[axis] - c).max(c - high[axis]).max(0))
-                });
+                    let x = i64::from((low[axis] - c).max(c - high[axis]).max(0));
+                    d2 += x * x;
+                }
                 #[allow(clippy::cast_sign_loss, reason = "a sum of squares")]
-                let d2 = (x * x + y * y) as u64;
+                let d2 = d2 as u64;
                 let holds = i <= at && at < cell.skip as usize;
                 if !holds && d2 > cell.far_from {
                     bodies.put(count, cells, i);
@@ -507,13 +523,20 @@ impl Tree {
 
     /// Node `v`'s repulsion by its own walk from `at` (a cell counts as one body when its side over its distance to it is
     /// below theta), adding the bodies it summed to `pairs`: for runs where few nodes move.
-    pub fn repulsion_of(&self, at: [i32; 2], node: usize, pairs: &mut u64) -> [i64; 2] {
+    pub fn repulsion_of(&self, at: [i32; D], node: usize, pairs: &mut u64) -> [i64; D] {
+        let away =
+            |from: [i32; D]| -> [i32; D] { std::array::from_fn(|axis| at[axis] - from[axis]) };
         let own = self.leaf[node] as usize;
-        let mut force = [0_i64; 2];
+        let mut force = [0_i64; D];
+        let add = |force: &mut [i64; D], term: [i64; D]| {
+            for (sum, x) in force.iter_mut().zip(term) {
+                *sum += x;
+            }
+        };
         let mut i = 0;
         while i < self.cells.len() {
             let cell = &self.cells[i];
-            let along = [at[0] - cell.centre[0], at[1] - cell.centre[1]];
+            let along = away(cell.centre);
             let d2 = along
                 .iter()
                 .map(|&a| u64::from(a.unsigned_abs()).pow(2))
@@ -521,19 +544,17 @@ impl Tree {
             let holds = i <= own && own < cell.skip as usize;
             if !holds && d2 > cell.far_from {
                 *pairs += 1;
-                let t = pair_term(along, cell.mass);
-                force = [force[0] + t[0], force[1] + t[1]];
+                add(&mut force, pair_term(along, cell.mass));
                 i = cell.skip as usize;
                 continue;
             }
             let [from, to] = cell.nodes;
             if from < to {
                 for other in &self.nodes[from as usize..to as usize] {
-                    let along = [at[0] - other.at[0], at[1] - other.at[1]];
-                    if other.index as usize != node && along != [0, 0] {
+                    let along = away(other.at);
+                    if other.index as usize != node && along != [0; D] {
                         *pairs += 1;
-                        let t = pair_term(along, u64::from(other.mass));
-                        force = [force[0] + t[0], force[1] + t[1]];
+                        add(&mut force, pair_term(along, u64::from(other.mass)));
                     }
                 }
                 i = cell.skip as usize;
@@ -546,10 +567,10 @@ impl Tree {
 }
 
 /// The least and greatest coordinates of `nodes`.
-fn bounds(nodes: &[Node]) -> ([i32; 2], [i32; 2]) {
-    let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
+fn bounds<const D: usize>(nodes: &[Node<D>]) -> ([i32; D], [i32; D]) {
+    let (mut low, mut high) = ([i32::MAX; D], [i32::MIN; D]);
     for node in nodes {
-        for axis in 0..2 {
+        for axis in 0..D {
             low[axis] = low[axis].min(node.at[axis]);
             high[axis] = high[axis].max(node.at[axis]);
         }
@@ -587,7 +608,7 @@ mod tests {
             };
             let (at, mut from) = (point(), vec![point(), point(), point()]);
             from.push(at);
-            let (mut bodies, mut room) = (Bodies::default(), Bodies::room(4));
+            let (mut bodies, mut room) = (Bodies::with_capacity(0), Bodies::room(4));
             let mut want = [0_i64; 2];
             for from in from {
                 // Up to 2^44, a cell of 2^20 nodes of 2^24
@@ -640,7 +661,7 @@ mod tests {
     fn a_long_run_of_capped_terms_sums_exactly() {
         // Odd bodies at the cap, past two flushes, with one small one on top: a sum past 2^53 would lose it
         let n = 2 * FLUSH * LANES + LANES + 3;
-        let mut bodies = Bodies::default();
+        let mut bodies = Bodies::with_capacity(0);
         let mut want = [0_i64; 2];
         for i in 0..n {
             let (from, mass) = if i % LANES == 1 {
@@ -728,5 +749,135 @@ mod tests {
         let mut out = vec![[1_i64; 2]; p.len()];
         tree.repulsions(&mut out);
         assert!(out.iter().all(|f| *f == [0, 0]));
+    }
+
+    /// `n` nodes over a cube, with masses of 1 to 6.
+    fn scatter3(n: usize, seed: u64) -> (Vec<[i32; 3]>, Vec<u32>) {
+        let mut rng = Rng::new(seed);
+        let p = (0..n)
+            .map(|_| [0; 3].map(|_: i32| crate::quantise(rng.next_f64() * 400.0 - 200.0)))
+            .collect();
+        let mass = (0..n)
+            .map(|_| 1 + u32::try_from(rng.below(6)).expect("small"))
+            .collect();
+        (p, mass)
+    }
+
+    /// Every node's sum over every other one.
+    fn over_pairs(p: &[[i32; 3]], mass: &[u32]) -> Vec<[i64; 3]> {
+        p.iter()
+            .map(|at| {
+                let mut sum = [0; 3];
+                for (from, &mass) in p.iter().zip(mass) {
+                    let along: [i32; 3] = std::array::from_fn(|axis| at[axis] - from[axis]);
+                    let term = pair_term(along, u64::from(mass));
+                    sum = std::array::from_fn(|axis| sum[axis] + term[axis]);
+                }
+                sum
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_octree_under_theta_0_is_the_sum_over_pairs() {
+        let (p, mass) = scatter3(500, 5);
+        let want = over_pairs(&p, &mass);
+        let tree = Tree::new(&p, &mass, 0);
+        let mut out = vec![[0; 3]; p.len()];
+        tree.repulsions(&mut out);
+        assert_eq!(out, want);
+        let mut pairs = 0;
+        for v in 0..p.len() {
+            assert_eq!(tree.repulsion_of(p[v], v, &mut pairs), want[v], "node {v}");
+        }
+        assert_eq!(pairs, 500 * 499);
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss, reason = "a share")]
+    fn the_octree_at_theta_0_9_is_near_it() {
+        let (p, mass) = scatter3(5_000, 6);
+        let want = over_pairs(&p, &mass);
+        let mut out = vec![[0; 3]; p.len()];
+        let pairs = Tree::new(&p, &mass, 230).repulsions(&mut out);
+        let square = |x: i64| (x as f64) * (x as f64);
+        let (mut off, mut all) = (0.0, 0.0);
+        for (got, want) in out.iter().flatten().zip(want.iter().flatten()) {
+            off += square(got - want);
+            all += square(*want);
+        }
+        let error = (off / all).sqrt();
+        // f64 cells are off by 3.4 to 3.7 % here
+        assert!(error < 0.04, "{error}");
+        assert!(pairs < 5_000 * 1_000, "{pairs}");
+    }
+
+    #[test]
+    fn the_octree_doesn_t_read_the_order_of_nodes() {
+        let (p, mass) = scatter3(3_000, 9);
+        // 7 shares no factor with 3,000, so this is a permutation
+        let order: Vec<usize> = (0..p.len()).map(|v| v * 7 % p.len()).collect();
+        let moved: Vec<[i32; 3]> = order.iter().map(|&v| p[v]).collect();
+        let weights: Vec<u32> = order.iter().map(|&v| mass[v]).collect();
+        let (mut first, mut second) = (vec![[0; 3]; p.len()], vec![[0; 3]; p.len()]);
+        assert_eq!(
+            Tree::new(&p, &mass, 230).repulsions(&mut first),
+            Tree::new(&moved, &weights, 230).repulsions(&mut second)
+        );
+        for (i, &v) in order.iter().enumerate() {
+            assert_eq!(second[i], first[v], "node {v}");
+        }
+    }
+
+    #[test]
+    fn the_octree_s_parts_sum_to_the_whole() {
+        let (p, mass) = scatter3(5_000, 9);
+        let tree = Tree::new(&p, &mass, 154);
+        let mut whole = vec![[0; 3]; p.len()];
+        let pairs = tree.repulsions(&mut whole);
+        for most in [1, 7, 2_048] {
+            let mut lists = tree.lists();
+            let (mut out, mut sum) = (vec![[0; 3]; p.len()], (0, 0));
+            while !lists.done(&tree) {
+                let (nodes, pairs) = tree.repulsions_part(&mut lists, most, &mut out);
+                sum = (sum.0 + nodes, sum.1 + pairs);
+            }
+            assert_eq!((sum, &out), ((p.len(), pairs), &whole), "parts of {most}");
+        }
+    }
+
+    #[test]
+    fn a_line_a_plane_and_a_spot_in_space_stay_finite() {
+        let mut rng = Rng::new(3);
+        let mass = vec![1; 1_000];
+        for axes in 0..3 {
+            let p: Vec<[i32; 3]> = (0..1_000)
+                .map(|_| {
+                    let far = [0; 3].map(|_: i32| crate::quantise(rng.next_f64() * 400.0));
+                    std::array::from_fn(|axis| if axis < axes { far[axis] } else { 9 })
+                })
+                .collect();
+            let mut out = vec![[1; 3]; p.len()];
+            Tree::new(&p, &mass, 230).repulsions(&mut out);
+            for force in &out {
+                // Nothing pushes out of the line or the plane
+                assert!(force[axes..].iter().all(|&x| x == 0), "{axes}: {force:?}");
+            }
+            assert_eq!(out.iter().flatten().any(|&x| x != 0), axes > 0);
+        }
+    }
+
+    #[test]
+    fn a_plane_in_space_has_the_quadtree_s_sums() {
+        let (p, mass) = scatter(3_000, 4);
+        let flat: Vec<[i32; 3]> = p.iter().map(|&[x, y]| [x, y, 0]).collect();
+        let (mut plane, mut space) = (vec![[0; 2]; p.len()], vec![[0; 3]; p.len()]);
+        assert_eq!(
+            Tree::new(&p, &mass, 230).repulsions(&mut plane),
+            Tree::new(&flat, &mass, 230).repulsions(&mut space)
+        );
+        for (want, got) in plane.iter().zip(&space) {
+            assert_eq!([want[0], want[1], 0], *got);
+        }
     }
 }

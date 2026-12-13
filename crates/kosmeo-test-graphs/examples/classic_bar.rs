@@ -1,13 +1,13 @@
-//! `classic`, or another preset, in 2D with default options on every graph of a folder: crossings, node overlaps, the work units spent,
-//! the iterations and a hash of the output, one table row per graph. Run it before and after a change to the engine to
-//! compare the two.
+//! `classic`, or another preset, with default options on every graph of a folder: crossings (in 3D as seen from the
+//! default camera), node overlaps (in 3D spheres), the work units spent, the iterations, stress and a hash of the
+//! output, one table row per graph. Run it before and after a change to the engine to compare the two.
 //!
-//! cargo run --release -p kosmeo-test-graphs --example classic_bar -- <dir> [seed] [preset]
+//! cargo run --release -p kosmeo-test-graphs --example classic_bar -- <dir> [seed] [preset] [dimensions]
 //!
 //! Each graph is a `.txt` file of `a b` per edge, then a line `captions` and one `width height` per node (the files
 //! `identical` writes); only the number of captions is read, as the node count.
 
-use kosmeo::{GraphInput, LayoutOptions, Preset};
+use kosmeo::{Dimensions, GraphInput, LayoutOptions, Preset};
 use kosmeo_test_graphs::fnv1a;
 
 fn main() {
@@ -21,14 +21,17 @@ fn main() {
     let preset = std::env::args().nth(3).map_or(Preset::Classic, |name| {
         name.parse().expect("a preset's name")
     });
+    let space = std::env::args().nth(4).is_some_and(|d| d == "3");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .expect("a readable folder")
         .filter_map(|entry| entry.ok().map(|e| e.path()))
         .filter(|path| path.extension().is_some_and(|x| x == "txt"))
         .collect();
     files.sort();
-    println!("| graph | nodes | edges | crossings | overlaps | units | iterations | hash |");
-    println!("|---|---:|---:|---:|---:|---:|---:|---|");
+    println!(
+        "| graph | nodes | edges | crossings | overlaps | units | iterations | stress | hash |"
+    );
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---|");
     for path in files {
         let text = std::fs::read_to_string(&path).expect("a readable graph");
         // The captions are sizes, not edges: the same two-number lines, so the marker has to part them
@@ -51,6 +54,11 @@ fn main() {
             &input,
             &LayoutOptions {
                 seed,
+                dimensions: if space {
+                    Dimensions::Three
+                } else {
+                    Dimensions::Two
+                },
                 ..LayoutOptions::preset(preset)
             },
         )
@@ -64,12 +72,17 @@ fn main() {
             .flat_map(|x| x.to_le_bytes())
             .collect();
         println!(
-            "| {} | {nodes} | {edge_count} | {} | {} | {} | {iterations} | {:016x} |",
+            "| {} | {nodes} | {edge_count} | {} | {} | {} | {iterations} | {} | {:016x} |",
             path.file_stem()
                 .map_or_else(Default::default, |s| s.to_string_lossy()),
-            result.measures.crossings,
+            if space {
+                result.measures.view_crossings
+            } else {
+                result.measures.crossings
+            },
             result.measures.node_overlaps,
             result.chosen.budget.map_or(0, |b| b.units),
+            result.measures.stress,
             fnv1a(&bytes),
         );
     }

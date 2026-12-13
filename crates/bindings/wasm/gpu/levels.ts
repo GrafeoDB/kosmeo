@@ -88,7 +88,7 @@ export async function gpuLevels(layout: Levels, nodeCount: number, device?: stri
       if (thrown) throw thrown.error;
       if (dropped) return false;
       if (run && layout.giveLevel(run)) return true;
-      // A level it couldn't run, a lost device: the rest runs on the CPU
+      // A level it couldn't run or the layout refused, a lost device: the rest runs on the CPU
       gpu = null;
       layout.setDeviceReason("unavailable");
       return false;

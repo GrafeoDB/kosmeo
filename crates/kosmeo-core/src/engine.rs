@@ -152,8 +152,8 @@ pub trait Engine {
     /// Shows a handed-out level as it stands: its positions and the units of each of its iterations so far.
     fn level_frame(&mut self, _positions: &[[i32; 2]], _costs: &[u64]) {}
 
-    /// Takes a handed-out level back, at its end or before it, and the run goes on from there; false when it can't be
-    /// that level's (no level is out, other nodes, cut short without its state), and the next `step` starts it here.
+    /// Takes a handed-out level back, at its end or before it, and the run goes on from there. False when no level
+    /// is out, when the nodes don't match, or when it was cut short without a state: the next `step` starts it here.
     fn give_level(&mut self, _run: LevelRun) -> bool {
         false
     }

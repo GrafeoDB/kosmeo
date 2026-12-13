@@ -218,11 +218,12 @@ for (const [what, n, edges, preset, resumeFrom, code] of [
 for (const preset of ["classic", "layered"]) {
   const o = options(preset);
   o.device = "gpu";
+  const before = freed.size;
   const outcome = await settle(runLayout(30, graph(30), o));
   expect(
-    `b. device "gpu" on ${preset} rejects with the Unsupported KosmeoError, no run left`,
+    `b. device "gpu" on ${preset} rejects with the Unsupported KosmeoError, its run freed`,
     isKosmeoError(outcome.error) && outcome.error.code === "Unsupported" && outcome.error.detail.option === "device" &&
-      outcome.error.detail.layout === preset && live() === 0,
+      outcome.error.detail.layout === preset && freed.size === before + 1,
   );
   expect(`b. device "gpu" on ${preset}: the caller's options are as they came`, o.device === "gpu");
 }
@@ -239,12 +240,12 @@ for (const preset of ["classic", "layered"]) {
 }
 // An abort while the GPU opens is an abort, whatever the GPU said
 {
-  const o = options("classic"), abort = new AbortController();
+  const o = options("classic"), abort = new AbortController(), before = freed.size;
   o.device = "gpu";
   const run = settle(runLayout(30, graph(30), o, { signal: abort.signal }));
   abort.abort();
   const { error } = await run;
-  expect('b. device "gpu" aborted while the GPU opens rejects with AbortError, no run left', error?.name === "AbortError" && live() === 0);
+  expect('b. device "gpu" aborted while the GPU opens rejects with AbortError, its run freed', error?.name === "AbortError" && freed.size === before + 1);
 }
 for (const [preset, n, device, reason] of [
   ["classic", 300, undefined, "size"],

@@ -91,6 +91,7 @@ Only `classic` in 2D drags, an energy preset drawn by it from `exactBelow` inclu
 - **`preset`**: the named preset; the default is `kosmeo`.
 - **`seed`**: deterministic, the same input and seed give the same positions.
 - **`detail`**: `"auto"` (the default), `"fast"` or `"full"`. `"full"` keeps the exact engine at every size; `springs` then refuses with `TooLarge` from the lower of `exactBelow` and 5,000 nodes. `"auto"` switches engine or method by the graph's size: `kosmeo`'s coarse path above the lower of `tuning.coarseTarget` and `exactBelow`, `springs` drawn as `classic` from the lower of `exactBelow` and 5,000 nodes, and `focus` and `grouped` built from 1,000 nodes. `"fast"` builds `focus` and `grouped` from 1,000 nodes too, and draws the energy presets as `classic` from their size (`kosmeo` above `tuning.coarseTarget`). The energy presets' crossing cap follows `budget: "auto"`, not `detail`. `drawnReason` names every switch.
+- **`device`**: `"auto"` (the default), `"cpu"` or `"gpu"`: where `runLayout` and kosmeo-view run a layout. It never changes the result: the GPU gives the CPU's bytes, and a GPU that doesn't is not used. See [GPU](#gpu).
 - **`dimensions`**: `Two` or `Three`, on every preset (each 3D form in [presets](presets.md#3d)); a 3D preset name is the 2D preset with `dimensions: 3`.
 - **`hide`** (2.5D): `"auto"`, or a node type, an edge type or both by name (`types`). The graph is laid out without that type, then `classic` places it underneath, on `layer` -1 at `opacity` 0.25; a hidden part that touches the rest at few nodes (fewer than half of its own) is laid out on its own and centred behind the graph. `"auto"` picks the type that takes out the most nodes plus edges, by default at most half of either (`mostHiddenNodes`, `mostHiddenEdges`). `kosmeo`, `classic`, `multilevel`, `stress` and `springs` take it; the presets that place by structure (`grouped`, `radial`, `focus`, `tree`, `balloon`, `layered`, `circle`) refuse it with `Unsupported`. A numeric `budget` is split between the two passes.
 - **`frame`** (WASM `frameWidth` and `frameHeight`): turns the layout's main axis onto the frame's long side and stretches it at most 1.09 towards the frame's aspect, so layouts fit the view as drawn.
@@ -201,7 +202,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 runLayout(nodeCount, edges, options, run?): Promise<LayoutResult>
 ```
 
-Runs a layout without blocking the thread it is on: the main thread, a Worker or Node, one loop with no DOM use. The first three arguments are the `Layout` constructor's, with the same checks; `run` is `{ sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, resumeFrom, control }`. It resolves to what `result()` gives after a direct create, step to done; the caller owns that result and frees it, as with the direct API. `kosmeo`, `kosmeo/wasm`, `kosmeo/asset` and `kosmeo/js` export it, each bound to its own classes. The main entry's rejects until `init()` has resolved (there is no `Options` to pass before), and `kosmeo/wasm`'s and `kosmeo/asset`'s need `init()` like their classes.
+Runs a layout without blocking the thread it is on: the main thread, a Worker or Node, one loop with no DOM use. The first three arguments are the `Layout` constructor's, with the same checks, and `device` decides where it runs ([GPU](#gpu)); `run` is `{ sliceMs = 6, onFrame, frameMs = 100, frames = true, signal, stop, resumeFrom, control }`. It resolves to what `result()` gives after a direct create, step to done; the caller owns that result and frees it, as with the direct API. `kosmeo`, `kosmeo/wasm`, `kosmeo/asset` and `kosmeo/js` export it, each bound to its own classes. The main entry's rejects until `init()` has resolved (there is no `Options` to pass before), and `kosmeo/wasm`'s and `kosmeo/asset`'s need `init()` like their classes.
 
 | Option | Meaning |
 | --- | --- |
@@ -217,6 +218,33 @@ Runs a layout without blocking the thread it is on: the main thread, a Worker or
 A chunk is the engine's own unit: `step(1)`, one iteration on `classic`, and on `multilevel` one iteration or, on a level past 2,048 nodes, one part of it (the positions are the same to the bit); 16 annealing moves on the energy presets; the layered presets and `circle` are done at create and finish without a loop. A refusal at create rejects with the constructor's `KosmeoError` before any frame. The run is freed on done, abort and error, an error thrown by `onFrame` included.
 
 The slicing never changes the final result: it is byte-identical to the direct run at every `sliceMs`. The frames in between differ with the chunking and the clock, as the positions between `step` calls do (see the budget above); pin hashes on the result, not on a frame.
+
+### GPU
+
+With WebGPU, `runLayout` hands whole levels of 2D `classic` to the GPU, of the energy presets drawn as `classic`, and of `kosmeo`'s coarse path once its energy phase is done. Both compute with integers, so the positions are the same to the byte wherever a level runs. 3D, `hide`, `previous` (so `resumeFrom` too), the energy engine's own phase and every other preset stay on the CPU.
+
+| `device` | Where the run goes |
+| --- | --- |
+| `"auto"` | The GPU for levels of at least 2,000 nodes, the CPU for the rest. The GPU opens in the background at the first run that can use it: that run starts on the CPU and moves over at its next level. Without a GPU the run stays on the CPU |
+| `"cpu"` | The CPU |
+| `"gpu"` | The GPU for levels of any size, waiting for it to open. Rejects with `Unsupported` (option `device`) when there is none or the layout doesn't run there |
+
+Before its first level, a GPU lays out a small graph with a known result, and one that gets it wrong is treated as none. After a level the GPU can't finish (a lost device, a graph past its memory), that level and the rest of the run are the CPU's. A drag takes the run back to the CPU, which holds the node, and a run with `frame` whose graph is too small for coarser levels stays there.
+
+`chosen.device` is `"gpu"` once a level ran there, else `"cpu"`, and `chosen.deviceReason` says why: `"asked"`, `"size"` (too few nodes), `"speed"`, `"unavailable"` (no GPU, or it failed) or `"unsupported"` (the layout doesn't run there). `"speed"` or `"asked"` with `"cpu"` means no level went there: the GPU was still opening, a drag came first, or the run was one of those that stay on the CPU. In Rust and Python, and on a `Layout` stepped directly, every run is on the CPU, and `device: "gpu"` is refused with `Unsupported`.
+
+A caller with a step loop of its own uses `gpuLevels` from `kosmeo/gpu`, on a `Layout` made without `device: "gpu"`:
+
+```ts
+import { gpuLevels } from "kosmeo/gpu";
+
+// Throws `Unsupported` without a GPU
+const gpu = await gpuLevels(run, nodeCount, "gpu");
+// true: a level ran on the GPU, so ask for the next one before stepping
+while ((await gpu.level()) || !run.step(1));
+```
+
+`level(next)` calls `next` after each slice of about 30 ms, with the run showing the level so far: return `"go"` to go on, `"hand back"` to continue on the CPU from there, or `"drop"` to give the level up. With `"auto"` the GPU opens while the run steps, so the loop has to yield to the event loop while `gpu.opening` is true, with a `MessageChannel` message: `scheduler.yield` goes first in line each time and keeps the GPU from opening.
 
 ### graphology
 

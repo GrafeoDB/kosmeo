@@ -23,7 +23,7 @@ use kosmeo_core::{
 };
 
 use crate::coarsen::{Level, coarsen};
-use crate::forces::classic::{ClassicForces, Settings};
+use crate::forces::classic::Settings;
 use crate::forces::fixed::{FixedClassic, LevelStop};
 use crate::forces::fixed_spring::{FixedSpring, SPRING};
 use crate::forces::spring::Spring;
@@ -175,9 +175,7 @@ impl Default for Space {
 /// The forces of a level in progress.
 #[derive(Debug, Clone)]
 enum Forces<const D: usize> {
-    Classic(ClassicForces<D>),
-    /// `classic` on integers, in 2D.
-    Fixed(FixedClassic),
+    Fixed(FixedClassic<D>),
     Spring(Spring<D>),
     /// The spring-electrical ones on integers, in 2D.
     FixedSpring(FixedSpring),
@@ -762,18 +760,11 @@ impl<const D: usize> Run<D> {
                     slow_down: Settings::inferred(graph.node_count()).slow_down,
                     ..settings
                 };
-                if D == 2 {
-                    let forces = FixedClassic::new(graph, weight.as_deref(), settings);
-                    return Forces::Fixed(match self.pinned() {
-                        Some(pinned) if self.origins.is_some() => {
-                            forces.fixing(pinned.clone()).walking_moving()
-                        }
-                        Some(pinned) => forces.fixing(pinned.clone()),
-                        None => forces,
-                    });
-                }
-                let forces = ClassicForces::new(graph, weight.as_deref(), settings);
-                Forces::Classic(match self.pinned() {
+                let forces = FixedClassic::new(graph, weight.as_deref(), settings);
+                Forces::Fixed(match self.pinned() {
+                    Some(pinned) if self.origins.is_some() => {
+                        forces.fixing(pinned.clone()).walking_moving()
+                    }
                     Some(pinned) => forces.fixing(pinned.clone()),
                     None => forces,
                 })
@@ -893,15 +884,11 @@ impl<const D: usize> Run<D> {
         let mut exact = None;
         let (evaluated, moved, energy, cost) = match &mut self.forces {
             // Known when compiled, so the 2D run carries none of the f64 loop
-            Forces::Classic(_) | Forces::Spring(_) if D == 2 => {
+            Forces::Spring(_) if D == 2 => {
                 unreachable!("2D runs on integers")
             }
-            Forces::Classic(forces) => {
-                let (moved, energy) = forces.iterate(&mut self.p);
-                (n, moved, energy, forces.evaluations())
-            }
             Forces::Fixed(forces) => {
-                let moved = in_plane(&mut self.p, |p| forces.iterate(p));
+                let moved = forces.iterate(&mut self.p);
                 exact = Some(moved);
                 (
                     n,
@@ -1029,7 +1016,7 @@ impl<const D: usize> Run<D> {
         let Forces::Fixed(forces) = &mut self.forces else {
             return;
         };
-        let moved = in_plane(&mut self.p, |p| forces.iterate(p));
+        let moved = forces.iterate(&mut self.p);
         let cost = forces.evaluations();
         self.energy = moved.energy_q16 as f64 / 65_536.0;
         let moved = moved.moved_q16 as f64 / 65_536.0;
@@ -1214,7 +1201,7 @@ impl<const D: usize> Run<D> {
         let mut p = Vec::with_capacity(level.parent.len());
         // On integers: each finer node at its parent times the growth (Q16), plus jitter and its sunflower spot in Q8,
         // from the same draws; the three arrays a GPU run is given
-        if D == 2 {
+        if !matches!(self.forces, Forces::Spring(_)) {
             // A tenth of a unit, or of K
             let tenths = if matches!(self.forces, Forces::Fixed(_)) {
                 1
@@ -1591,7 +1578,6 @@ impl<const D: usize> Run<D> {
             }
         }
         match &mut self.forces {
-            Forces::Classic(forces) => forces.set_fixed(fixed),
             Forces::Fixed(forces) => forces.set_fixed(fixed),
             Forces::Spring(_) | Forces::FixedSpring(_) => {}
         }
@@ -2078,10 +2064,13 @@ impl<const D: usize> Engine for Run<D> {
         {
             return None;
         }
-        let (p, stop): (Vec<Point>, _) = (self.p.iter().map(cast).collect(), self.level_stop());
+        let stop = self.level_stop();
         let job = match &self.forces {
-            Forces::Fixed(forces) => forces.job(&p, &stop),
-            Forces::FixedSpring(forces) if !forces.under_way() => forces.job(&p, &stop),
+            Forces::Fixed(forces) => forces.job(&self.p, &stop),
+            Forces::FixedSpring(forces) if !forces.under_way() => {
+                let p: Vec<Point> = self.p.iter().map(cast).collect();
+                forces.job(&p, &stop)
+            }
             _ => return None,
         };
         self.taken = Some(Taken {

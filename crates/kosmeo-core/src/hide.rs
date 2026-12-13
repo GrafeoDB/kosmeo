@@ -144,13 +144,13 @@ pub fn choose(scored: &[HiddenType]) -> Option<HiddenType> {
         .copied()
 }
 
-/// Per node and per edge, whether hiding node type `node` and edge type `edge` hides it: a node of the type, an edge
-/// of the type, and every edge at a hidden node.
-pub fn hides(input: &GraphInput, node: Option<u32>, edge: Option<u32>) -> (Vec<bool>, Vec<bool>) {
-    let n = input.node_count as usize;
-    let hidden_node: Vec<bool> = match (node, input.node_type.as_deref()) {
-        (Some(t), Some(types)) => types.iter().map(|&x| x == t).collect(),
-        _ => vec![false; n],
+/// Per node and per edge, whether hiding the types `hidden` together hides it: a node of one of them, an edge of one
+/// of them, and every edge at a hidden node.
+pub fn hides(input: &GraphInput, hidden: &[HiddenType]) -> (Vec<bool>, Vec<bool>) {
+    let named = |node: bool, t: u32| hidden.iter().any(|k| k.node == node && k.type_index == t);
+    let hidden_node: Vec<bool> = match input.node_type.as_deref() {
+        Some(types) => types.iter().map(|&t| named(true, t)).collect(),
+        None => vec![false; input.node_count as usize],
     };
     let edge_types = input.edge_type.as_deref();
     let hidden_edge = input
@@ -160,7 +160,7 @@ pub fn hides(input: &GraphInput, node: Option<u32>, edge: Option<u32>) -> (Vec<b
         .map(|(e, &[a, b])| {
             hidden_node[a as usize]
                 || hidden_node[b as usize]
-                || edge.is_some_and(|t| edge_types.is_some_and(|types| types[e] == t))
+                || edge_types.is_some_and(|types| named(false, types[e]))
         })
         .collect();
     (hidden_node, hidden_edge)
@@ -438,12 +438,31 @@ mod tests {
             ..GraphInput::new(3, vec![[0, 1], [1, 2], [0, 2]])
         };
         assert_eq!(
-            hides(&input, Some(1), None),
+            hides(&input, &[kind(true, 1, 1)]),
             (vec![false, true, false], vec![true, true, false])
         );
         assert_eq!(
-            hides(&input, None, Some(3)),
+            hides(&input, &[kind(false, 3, 0)]),
             (vec![false; 3], vec![false, false, true])
+        );
+        // Several together: each node type's nodes with their edges, and each edge type's edges
+        let input = GraphInput {
+            node_type: Some(vec![0, 1, 2, 0, 0]),
+            edge_type: Some(vec![0, 0, 1, 2, 0]),
+            ..GraphInput::new(5, vec![[0, 1], [2, 3], [0, 3], [3, 4], [0, 4]])
+        };
+        let kinds = [
+            kind(true, 1, 1),
+            kind(true, 2, 1),
+            kind(false, 1, 0),
+            kind(false, 2, 0),
+        ];
+        assert_eq!(
+            hides(&input, &kinds),
+            (
+                vec![false, true, true, false, false],
+                vec![true, true, true, true, false]
+            )
         );
     }
 
@@ -480,7 +499,7 @@ mod tests {
             ..GraphInput::new(7, edges)
         };
         let graph = Graph::new(&input);
-        let (nodes, edges) = hides(&input, Some(1), None);
+        let (nodes, edges) = hides(&input, &[kind(true, 1, 2)]);
         let all = derived(&input, &graph, &nodes, &edges, 10);
         assert_eq!(
             all,
@@ -500,7 +519,7 @@ mod tests {
         // 6's pairs 1-3 and 1-4 went to 0 already within the whole list, but 0 is capped at two here
         assert_eq!(capped, [[1, 3, 0], [1, 4, 0], [3, 4, 6]]);
         // An edge type hides no node, so nothing is derived
-        let (nodes, edges) = hides(&input, None, Some(0));
+        let (nodes, edges) = hides(&input, &[kind(false, 0, 0)]);
         assert_eq!(
             derived(&input, &graph, &nodes, &edges, 10),
             Vec::<[u32; 3]>::new()

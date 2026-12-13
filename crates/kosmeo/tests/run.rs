@@ -64,7 +64,7 @@ fn trivial_graphs_are_done_at_create_on_every_preset() {
         for (what, input) in &graphs {
             for hide in [Hide::None, Hide::Auto] {
                 let options = LayoutOptions {
-                    hide,
+                    hide: hide.clone(),
                     ..LayoutOptions::preset(preset)
                 };
                 let typed = GraphInput {
@@ -119,7 +119,7 @@ fn progress_climbs_to_exactly_one_on_every_preset() {
     for &preset in Preset::ALL {
         for hide in [Hide::None, Hide::Auto] {
             let options = LayoutOptions {
-                hide,
+                hide: hide.clone(),
                 ..quick(preset)
             };
             let mut run = match kosmeo::create_layout(&input, &options) {
@@ -369,7 +369,7 @@ fn the_chunks_a_run_is_stepped_in_never_change_its_result() {
             for hide in [Hide::None, Hide::Auto] {
                 // In 3D the frame is refused; the run goes without it
                 let options = LayoutOptions {
-                    hide,
+                    hide: hide.clone(),
                     dimensions,
                     frame: frame.filter(|_| dimensions == Dimensions::Two),
                     ..quick(preset)

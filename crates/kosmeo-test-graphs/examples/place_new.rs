@@ -532,7 +532,7 @@ fn main() {
         let placed = run(
             &input,
             &LayoutOptions {
-                hide,
+                hide: hide.clone(),
                 ..new_options(&previous)
             },
             &previous,

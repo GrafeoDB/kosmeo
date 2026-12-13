@@ -554,9 +554,9 @@ impl Dimensions {
     }
 }
 
-/// Which type to hide on a lower layer, the 2.5D mode (design section 8): one option for node and edge types, so
+/// Which types to hide on a lower layer, the 2.5D mode (design section 8): one option for node and edge types, so
 /// `Auto` chooses across both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Hide {
     /// Nothing hidden.
     #[default]
@@ -570,6 +570,14 @@ pub enum Hide {
         node: Option<u32>,
         /// The edge type to hide.
         edge: Option<u32>,
+    },
+    /// Every type listed, by index into the caller's type names, hidden together on the one layer. A type listed
+    /// twice is hidden once; two empty lists hide nothing.
+    Several {
+        /// The node types to hide.
+        node: Vec<u32>,
+        /// The edge types to hide.
+        edge: Vec<u32>,
     },
 }
 
@@ -710,7 +718,7 @@ pub struct LayoutOptions {
     pub preset: Preset,
     /// 2D or 3D.
     pub dimensions: Dimensions,
-    /// The type to hide on a lower layer (2.5D; in 3D one band behind the visible part).
+    /// The types to hide on a lower layer (2.5D; in 3D one band behind the visible part).
     pub hide: Hide,
     /// With `hide`: the most derived edges (A-X-B through a hidden X) per hidden node; the rest are dropped.
     pub derived_cap: u32,

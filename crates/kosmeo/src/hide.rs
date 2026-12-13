@@ -1,4 +1,4 @@
-//! The 2.5D mode around the force presets (design section 8, Steven 2026-12-09): the hidden type given, or under
+//! The 2.5D mode around the force presets (design section 8, Steven 2026-12-09): the hidden types given, or under
 //! `auto` the one that costs the layout the most (its nodes plus edges, counted from the graph), taken out first; the
 //! visible part laid out alone by the preset's own engine with `hide` off; the hidden nodes on layer -1.
 //!
@@ -26,7 +26,7 @@ use kosmeo_core::{
     LayoutResult, MoveKind, Place, Preset, Progress, Result, Start, Step, WorkBudget,
 };
 
-/// A layout with a type on the hidden layer.
+/// A layout with types on the hidden layer.
 pub(crate) struct HideRun {
     /// The engine on the visible part.
     inner: Box<dyn Engine>,
@@ -167,7 +167,7 @@ fn build(input: &GraphInput, options: &LayoutOptions) -> Result<(HideRun, Option
         ..options.clone()
     };
     // `auto` takes out the type that costs the layout the most, counted from the graph (Steven, 2026-12-09)
-    let (chosen, candidates) = match options.hide {
+    let (chosen, candidates) = match &options.hide {
         Hide::Auto => {
             let costed = hide::cost(
                 input,
@@ -179,7 +179,8 @@ fn build(input: &GraphInput, options: &LayoutOptions) -> Result<(HideRun, Option
             );
             (hide::choose(&costed).into_iter().collect(), costed)
         }
-        Hide::Types { node, edge } => (given(input, node, edge), Vec::new()),
+        Hide::Types { node, edge } => (given(input, node.as_slice(), edge.as_slice()), Vec::new()),
+        Hide::Several { node, edge } => (given(input, node, edge), Vec::new()),
         Hide::None => (Vec::new(), Vec::new()),
     };
     // A numeric budget is the whole call's: the visible part gets its share of the nodes plus edges, the underlay
@@ -203,7 +204,7 @@ fn build(input: &GraphInput, options: &LayoutOptions) -> Result<(HideRun, Option
         held,
         ..run
     };
-    // A node type hidden: `classic` lays it under the visible part once that is done (Steven, 2026-12-09)
+    // Node types hidden: `classic` lays them under the visible part once that is done (Steven, 2026-12-09)
     if (0..n).any(|v| run.hidden_node[v] && run.held(v).is_none()) {
         if !cfg!(feature = "multilevel") {
             return Err(LayoutError::EngineNotEnabled {
@@ -253,36 +254,31 @@ fn build(input: &GraphInput, options: &LayoutOptions) -> Result<(HideRun, Option
     Ok((run, drawn_by))
 }
 
-/// The types the caller named, the node type first, each with the nodes it hides; a type that hides nothing (no
-/// node or edge carries it) is left out, so the layout is the plain one.
-fn given(input: &GraphInput, node: Option<u32>, edge: Option<u32>) -> Vec<HiddenType> {
-    let count = |types: Option<&[u32]>, t: u32| {
-        types
-            .unwrap_or_default()
-            .iter()
-            .filter(|&&x| x == t)
-            .count()
-    };
-    let kind = |node: bool, type_index: u32, hidden_nodes: usize| HiddenType {
-        node,
-        type_index,
-        score: 0.0,
-        hidden_nodes: u32::try_from(hidden_nodes).unwrap_or(u32::MAX),
-        // Named by the caller: honoured whatever it hides
-        eligible: true,
-    };
-    let nodes = node.map(|t| (t, count(input.node_type.as_deref(), t)));
-    let edges = edge.map(|t| (t, count(input.edge_type.as_deref(), t)));
-    nodes
-        .filter(|&(_, c)| c > 0)
-        .map(|(t, c)| kind(true, t, c))
-        .into_iter()
-        .chain(
-            edges
-                .filter(|&(_, c)| c > 0)
-                .map(|(t, _)| kind(false, t, 0)),
-        )
-        .collect()
+/// The types the caller named, the node types first, each once, with the nodes it hides; a type that hides nothing
+/// (no node or edge carries it) is left out, so the layout is the plain one.
+fn given(input: &GraphInput, node: &[u32], edge: &[u32]) -> Vec<HiddenType> {
+    let mut all: Vec<HiddenType> = Vec::new();
+    for (is_node, named, types) in [
+        (true, node, input.node_type.as_deref()),
+        (false, edge, input.edge_type.as_deref()),
+    ] {
+        for &t in named {
+            let carried = types.unwrap_or_default().iter().filter(|&&x| x == t);
+            let count = u32::try_from(carried.count()).unwrap_or(u32::MAX);
+            let listed = all.iter().any(|k| k.node == is_node && k.type_index == t);
+            if count > 0 && !listed {
+                all.push(HiddenType {
+                    node: is_node,
+                    type_index: t,
+                    score: 0.0,
+                    hidden_nodes: if is_node { count } else { 0 },
+                    // Named by the caller: honoured whatever it hides
+                    eligible: true,
+                });
+            }
+        }
+    }
+    all
 }
 
 /// The visible part's share of the graph's nodes plus edges, and with a numeric `budget` its units: that share of
@@ -292,10 +288,8 @@ fn visible_share(
     hidden: &[HiddenType],
     budget: WorkBudget,
 ) -> (f32, Option<u64>) {
-    let node = hidden.iter().find(|k| k.node).map(|k| k.type_index);
-    let edge = hidden.iter().find(|k| !k.node).map(|k| k.type_index);
-    let (hidden_node, hidden_edge) = hide::hides(input, node, edge);
-    // An edge type alone leaves no node to lay under: the visible part's run is the whole call
+    let (hidden_node, hidden_edge) = hide::hides(input, hidden);
+    // Edge types alone leave no node to lay under: the visible part's run is the whole call
     if !hidden_node.contains(&true) {
         return (1.0, None);
     }
@@ -382,9 +376,7 @@ fn visible(
     still: bool,
 ) -> Result<HideRun> {
     let n = input.node_count as usize;
-    let node = hidden.iter().find(|k| k.node).map(|k| k.type_index);
-    let edge = hidden.iter().find(|k| !k.node).map(|k| k.type_index);
-    let (hidden_node, hidden_edge) = hide::hides(input, node, edge);
+    let (hidden_node, hidden_edge) = hide::hides(input, &hidden);
     let keep: Vec<usize> = (0..n).filter(|&v| !hidden_node[v]).collect();
     let mut index = vec![None; n];
     for (i, &v) in keep.iter().enumerate() {
@@ -1252,20 +1244,11 @@ mod tests {
             .collect()
     }
 
-    #[cfg(feature = "multilevel")]
-    fn split(kind: HiddenType) -> (Option<u32>, Option<u32>) {
-        if kind.node {
-            (Some(kind.type_index), None)
-        } else {
-            (None, Some(kind.type_index))
-        }
-    }
-
-    /// The input without what `node` and `edge` hide, built independently of the wrapper, and per kept node its
+    /// The input without what `hidden` hides, built independently of the wrapper, and per kept node its
     /// index in `input`.
     #[cfg(feature = "multilevel")]
-    fn part(input: &GraphInput, node: Option<u32>, edge: Option<u32>) -> (GraphInput, Vec<usize>) {
-        let (nodes, edges) = hide::hides(input, node, edge);
+    fn part(input: &GraphInput, hidden: HiddenType) -> (GraphInput, Vec<usize>) {
+        let (nodes, edges) = hide::hides(input, &[hidden]);
         let keep: Vec<usize> = (0..nodes.len()).filter(|&v| !nodes[v]).collect();
         let at =
             |v: u32| u32::try_from(keep.iter().position(|&k| k == v as usize).unwrap()).unwrap();
@@ -1298,7 +1281,9 @@ mod tests {
             node: Some(1),
             edge: None,
         };
-        let plain = crate::layout(&input, &classic(hide)).unwrap().positions;
+        let plain = crate::layout(&input, &classic(hide.clone()))
+            .unwrap()
+            .positions;
         let previous = (0..60)
             .flat_map(|v| {
                 if v % 5 == 0 {
@@ -1515,7 +1500,7 @@ mod tests {
     /// The visible part of `typed()` without node type 1, and per kept node its index.
     #[cfg(feature = "multilevel")]
     fn without_type_1() -> (GraphInput, Vec<usize>) {
-        part(&typed(), Some(1), None)
+        part(&typed(), given(&typed(), &[1], &[])[0])
     }
 
     #[cfg(feature = "multilevel")]
@@ -1625,7 +1610,7 @@ mod tests {
                 &plain_untyped,
             ),
         ] {
-            let result = crate::layout(input, &classic(hide)).unwrap();
+            let result = crate::layout(input, &classic(hide.clone())).unwrap();
             assert_eq!(result.positions, plain.positions, "{hide:?}");
             assert!(result.layer.iter().all(|&l| l == 0), "{hide:?}");
             assert_eq!(result.hidden, [], "{hide:?}");
@@ -1689,7 +1674,7 @@ mod tests {
         };
         let result = crate::layout(&input, &classic(types)).unwrap();
         // Every node is in the visible part, laid out without the type's edges
-        let (part, _) = part(&input, None, Some(1));
+        let (part, _) = part(&input, given(&input, &[], &[1])[0]);
         let alone = crate::layout(&part, &classic(Hide::None)).unwrap();
         assert_eq!(result.positions, alone.positions);
         assert!(result.layer.iter().all(|&l| l == 0));
@@ -1811,8 +1796,7 @@ mod tests {
         let costed = hide::cost(&input, &hide::candidates(&input));
         assert_eq!(result.hide_candidates, costed);
         let chosen = hide::choose(&costed).unwrap();
-        let (node, edge) = split(chosen);
-        let (_, keep) = part(&input, node, edge);
+        let (_, keep) = part(&input, chosen);
         for &v in &keep {
             assert_eq!(
                 result.positions[2 * v..2 * v + 2],
@@ -1840,6 +1824,129 @@ mod tests {
         let typed_none = crate::layout(&input, &budget(empty)).unwrap();
         assert_eq!(typed_none.positions, none.positions);
         assert_eq!(typed_none.chosen.budget, none.chosen.budget);
+    }
+
+    /// [`typed`] with its hidden types told apart: node type 1 on every tenth node and type 2 on the other fifths, the
+    /// chords alternately edge types 1 and 2.
+    #[cfg(feature = "multilevel")]
+    fn typed_apart() -> GraphInput {
+        let one = typed();
+        let apart = |t: &Vec<u32>, by: usize| {
+            let apart = t.iter().enumerate();
+            apart
+                .map(|(i, &t)| if t == 1 && i % (2 * by) != 0 { 2 } else { t })
+                .collect()
+        };
+        GraphInput {
+            node_type: one.node_type.as_ref().map(|t| apart(t, 5)),
+            edge_type: one.edge_type.as_ref().map(|t| apart(t, 1)),
+            ..one
+        }
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn several_types_hide_as_one_type_on_all_their_nodes_and_edges() {
+        // A loose hidden part of two types is one sheet
+        let sheet = GraphInput {
+            node_type: Some(
+                (0..100)
+                    .map(|v| if v < 60 { 0 } else { 1 + v % 2 })
+                    .collect(),
+            ),
+            ..loose()
+        };
+        let whole = GraphInput {
+            node_type: Some(vec![1; 100]),
+            ..loose()
+        };
+        let open = crate::layout(&typed(), &classic(Hide::None))
+            .unwrap()
+            .positions;
+        let flat = LayoutOptions::preset;
+        let space = |preset| LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..flat(preset)
+        };
+        let budget = LayoutOptions {
+            budget: WorkBudget::Units(5_000),
+            ..flat(Preset::Classic)
+        };
+        let previous = LayoutOptions {
+            previous: Some(open),
+            ..flat(Preset::Classic)
+        };
+        let (apart, typed) = (typed_apart(), typed());
+        // The graph, what to hide of it (a type twice is hidden once), and the same graph with those as type 1
+        for (several, node, edge, one, options) in [
+            (&apart, vec![2, 1, 2], vec![], &typed, flat(Preset::Classic)),
+            (
+                &apart,
+                vec![1, 2],
+                vec![1, 2],
+                &typed,
+                flat(Preset::Classic),
+            ),
+            (&apart, vec![], vec![2, 1, 1], &typed, flat(Preset::Classic)),
+            (&apart, vec![1, 2], vec![], &typed, flat(Preset::Multilevel)),
+            (&apart, vec![1, 2], vec![], &typed, space(Preset::Classic)),
+            (&apart, vec![1, 2], vec![1, 2], &typed, budget),
+            (&apart, vec![1, 2], vec![], &typed, previous),
+            (&sheet, vec![1, 2], vec![], &loose(), flat(Preset::Classic)),
+            // Every node hidden
+            (&sheet, vec![0, 1, 2], vec![], &whole, flat(Preset::Classic)),
+        ] {
+            let label = format!("{node:?} {edge:?} {:?}", options.preset);
+            let one_type = Hide::Types {
+                node: (!node.is_empty()).then_some(1),
+                edge: (!edge.is_empty()).then_some(1),
+            };
+            let several_types = Hide::Several { node, edge };
+            let run = |input: &GraphInput, hide: Hide| {
+                let options = LayoutOptions {
+                    hide,
+                    ..options.clone()
+                };
+                let mut run = crate::create_layout(input, &options).unwrap();
+                settle(run.as_mut());
+                let laid = run.result();
+                // A hidden node dragged, then a visible one, whose hidden neighbours follow it
+                if laid.chosen.drag {
+                    run.drag(5, 40.0, -30.0).unwrap();
+                    run.drag(7, 25.0, 90.0).unwrap();
+                    settle(run.as_mut());
+                }
+                (laid, run.result().positions)
+            };
+            let (a, a_dragged) = run(several, several_types);
+            let (b, b_dragged) = run(one, one_type);
+            assert_eq!(a.positions, b.positions, "{label}");
+            assert_eq!(a_dragged, b_dragged, "{label}: dragged");
+            assert_eq!(a.layer, b.layer, "{label}");
+            assert_eq!(a.opacity, b.opacity, "{label}");
+            assert_eq!(a.derived, b.derived, "{label}");
+            assert_eq!(a.drawn_reason, b.drawn_reason, "{label}");
+            assert_eq!(a.chosen.budget, b.chosen.budget, "{label}");
+        }
+    }
+
+    #[cfg(feature = "multilevel")]
+    #[test]
+    fn several_types_are_reported_once_each_in_the_order_given() {
+        let hidden = |node: Vec<u32>, edge: Vec<u32>| {
+            let options = classic(Hide::Several { node, edge });
+            let result = crate::layout(&typed_apart(), &options).unwrap();
+            assert_eq!(result.hide_candidates, []);
+            let of = |k: &HiddenType| (k.node, k.type_index, k.hidden_nodes);
+            result.hidden.iter().map(of).collect::<Vec<_>>()
+        };
+        // Type 7 is on nothing, so it hides nothing
+        assert_eq!(
+            hidden(vec![2, 7, 1, 2], vec![2, 1, 2]),
+            [(true, 2, 6), (true, 1, 6), (false, 2, 0), (false, 1, 0)]
+        );
+        assert_eq!(hidden(vec![1], vec![]), [(true, 1, 6)]);
+        assert_eq!(hidden(vec![], vec![]), []);
     }
 
     #[cfg(feature = "multilevel")]
@@ -1870,7 +1977,7 @@ mod tests {
         for previous in [None, Some(before.positions.clone())] {
             let options = LayoutOptions {
                 previous,
-                ..classic(both)
+                ..classic(both.clone())
             };
             let result = crate::layout(&input, &options).unwrap();
             assert_eq!(result.hidden, given);
@@ -2091,7 +2198,7 @@ mod tests {
             node: Some(1),
             edge: None,
         };
-        let options = space(types, Some(cold.clone()));
+        let options = space(types.clone(), Some(cold.clone()));
         let result = crate::layout(&input, &options).unwrap();
         let (p, q) = (result.positions.as_chunks::<3>().0, cold.as_chunks::<3>().0);
         let hidden = |v: usize| v.is_multiple_of(5);
@@ -2112,7 +2219,7 @@ mod tests {
         // A visible node without a previous position: at its neighbours' centre, at the back of the visible part
         let mut new = cold.clone();
         new[3..6].fill(f32::NAN);
-        let placed = crate::layout(&input, &space(types, Some(new))).unwrap();
+        let placed = crate::layout(&input, &space(types.clone(), Some(new))).unwrap();
         assert!(placed.positions.iter().all(|x| x.is_finite()));
         let back = (0..60)
             .filter(|&v| !hidden(v) && v != 1)
@@ -2124,7 +2231,7 @@ mod tests {
         for v in (0..60).filter(|&v| !hidden(v)) {
             only_hidden[3 * v..3 * v + 3].fill(f32::NAN);
         }
-        let placed = crate::layout(&input, &space(types, Some(only_hidden))).unwrap();
+        let placed = crate::layout(&input, &space(types.clone(), Some(only_hidden))).unwrap();
         assert!(placed.positions.iter().all(|x| x.is_finite()));
         // Three coordinates a node, as the run is drawn
         assert_eq!(
@@ -2408,7 +2515,9 @@ mod tests {
             node: Some(1),
             edge: None,
         };
-        let first = crate::layout(&input, &classic(types)).unwrap().positions;
+        let first = crate::layout(&input, &classic(types.clone()))
+            .unwrap()
+            .positions;
         // Every other hidden node comes back without a position
         let mut previous = first.clone();
         for v in (0..60).filter(|v| v % 10 == 0) {
@@ -2443,7 +2552,7 @@ mod tests {
             node: Some(1),
             edge: Some(1),
         };
-        assert_eq!(bits(both), bits(both));
+        assert_eq!(bits(both.clone()), bits(both));
     }
 
     #[test]

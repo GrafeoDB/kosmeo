@@ -11,7 +11,8 @@ pub struct LayoutResult {
     pub opacity: Vec<f32>,
     /// `[a, b, via]`: a dashed a-b edge through hidden node `via`.
     pub derived: Vec<[u32; 3]>,
-    /// With `hide`: the types hidden, one per layer below the visible one (one in 0.1.0).
+    /// With `hide`: the types hidden, all on the one layer below the visible one: the node types, then the edge types,
+    /// each in the order given.
     pub hidden: Vec<HiddenType>,
     /// With `hide: Auto`: every type scored, the chosen one among them, best first.
     pub hide_candidates: Vec<HiddenType>,

@@ -827,7 +827,7 @@ fn main() {
             ),
             ("classic-place-new-hide-320.txt", hide_b, typed),
         ] {
-            let previous = base(hide);
+            let previous = base(hide.clone());
             write_case(
                 &format!("{dir}/{name}"),
                 &grown,

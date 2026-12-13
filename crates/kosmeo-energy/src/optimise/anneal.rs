@@ -14,7 +14,7 @@ use kosmeo_core::options::Tuning;
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::project::{
     fill_frame, frame_turn, missed, project, project_in_frame, project_until, pull_outliers,
-    pull_tail, room_for_lengths, stretch, turn,
+    pull_tail, room_for_edges, stretch, turn,
 };
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{BudgetUse, Engine, Progress, Step, Switch};
@@ -1022,7 +1022,7 @@ impl Annealing {
             (true, None) => {
                 // Not on rings: there the distance from the focus is what the drawing says
                 if self.scene.rings.is_none() {
-                    let grow = room_for_lengths(p.as_flattened(), 2, graph, boxes);
+                    let grow = room_for_edges(p.as_flattened(), 2, graph, boxes);
                     p.as_flattened_mut().iter_mut().for_each(|x| *x *= grow);
                     let mut tail = moving.split(TAIL_SHARE);
                     pull_tail(&mut p, &prepared.edges, boxes, &prepared.tuning, &mut tail);

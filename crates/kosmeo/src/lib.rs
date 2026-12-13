@@ -1579,6 +1579,29 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "energy")]
+    fn stress_keeps_a_long_path_and_a_long_ring_open() {
+        let n = 900;
+        for close in [false, true] {
+            let edges = (u32::from(!close)..n).map(|v| [(v + n - 1) % n, v]);
+            let graph = GraphInput::new(n, edges.collect());
+            for dimensions in [Dimensions::Two, Dimensions::Three] {
+                let options = LayoutOptions {
+                    dimensions,
+                    ..LayoutOptions::preset(Preset::Stress)
+                };
+                let drawn = layout(&graph, &options).unwrap().measures;
+                assert!(
+                    drawn.stress < 0.05 && drawn.node_overlaps == 0,
+                    "{dimensions:?}, closed {close}: stress {}, {} overlaps",
+                    drawn.stress,
+                    drawn.node_overlaps
+                );
+            }
+        }
+    }
+
+    #[test]
     #[cfg(all(feature = "energy", feature = "multilevel"))]
     fn edge_lengths_keep_kosmeo_exact_past_the_coarse_size() {
         let (input, options) = (long_ring(400), LayoutOptions::preset(Preset::Kosmeo));

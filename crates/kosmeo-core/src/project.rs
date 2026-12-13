@@ -280,12 +280,12 @@ pub fn pull_outliers(p: &mut [Point], tuning: &Tuning) {
     }
 }
 
-/// How much the layout `p` (`axes` coordinates to a node) must grow so that the nodes leave its edges their lengths
-/// ([`Graph::lengths`]): until all but a tenth of the edges, each drawn at its own length, clear the nodes at their
-/// ends. Boxes that meet along an edge are pushed apart after this, which would draw short and long edges alike. 1
-/// without lengths.
-pub fn room_for_lengths(p: &[f64], axes: usize, graph: &Graph, boxes: &Boxes) -> f64 {
-    if !graph.has_lengths() {
+/// How much the layout `p` (`axes` coordinates to a node) must grow so that its nodes leave the edges their lengths:
+/// until all but a tenth of the edges, each drawn at the length it should have ([`Graph::relative_length`]), clear the
+/// nodes at their ends. Boxes that meet along an edge are pushed apart after this, which would fold a long path up, and
+/// draw short and long edges alike. 1 where the nodes have room, as they have on most graphs.
+pub fn room_for_edges(p: &[f64], axes: usize, graph: &Graph, boxes: &Boxes) -> f64 {
+    if graph.edge_count() == 0 {
         return 1.0;
     }
     let (mut drawn, mut meant) = (0.0, 0.0);
@@ -324,7 +324,7 @@ pub fn room_for_lengths(p: &[f64], axes: usize, graph: &Graph, boxes: &Boxes) ->
     grow
 }
 
-/// The most [`room_for_lengths`] grows a layout: past the longest edge's share of the shortest, so a layout on one spot
+/// The most [`room_for_edges`] grows a layout: past the longest edge's share of the shortest, so a layout on one spot
 /// still ends.
 const MOST_ROOM: f64 = 10_000.0;
 

@@ -43,6 +43,41 @@ def test_hide_auto_and_by_name_return_the_hidden_type_and_its_candidates():
     assert named["layer"] == [0] * 5
 
 
+def test_hide_takes_lists_of_names():
+    typed = {
+        "types": ["Person", "Knows", "Likes", "Place", "City"],
+        "node_types": [0, 0, 0, 3, 4],
+        "edge_types": [1 + e % 2 for e in range(10)],
+    }
+
+    def hidden(hide):
+        out = kosmeo.layout(5, K5, "classic", hide=hide, **typed)
+        return out, [(h["kind"], h["type"]) for h in out["hidden_types"]]
+
+    both, names = hidden({"node": ["Place", "City"], "edge": "Likes"})
+    assert names == [("node", "Place"), ("node", "City"), ("edge", "Likes")]
+    assert both["layer"] == [0, 0, 0, -1, -1]
+    assert both["hidden"]["type"] == "Place" and set(both["chosen"]["hide"]) == {"reason"}
+    one, names = hidden({"node": "Place"})
+    assert names == [("node", "Place")]
+    # a list of one name is that name, and a name twice is hidden once
+    for same in (["Place"], ["Place", "Place"], ("Place",)):
+        out, listed = hidden({"node": same})
+        assert (out["positions"], listed) == (one["positions"], names)
+    # empty lists hide nothing, as an absent key
+    assert hidden({"node": [], "edge": []})[0]["hidden"] is None
+    for hide, match in [
+        ({"node": ["Place", "Town"]}, 'hide.node: no type named "Town"'),
+        ({"node": ["Place", "Knows"]}, 'no node has type "Knows"'),
+        ({"edge": ["Knows", "City"]}, 'no edge has type "City"'),
+        ({"node": ["Place", 4]}, "hide is"),
+        ({"node": 4}, "hide is"),
+        ({"nodes": ["Place"]}, "hide is"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            hidden(hide)
+
+
 def test_hide_names_are_checked():
     with pytest.raises(ValueError, match="no type named"):
         kosmeo.layout(4, EDGES, "classic", types=["Person"], hide={"node": "Place"})

@@ -235,12 +235,12 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// `layering` (`layered` and `stack`): `"auto"` (the default: `"breadth"` when more than a tenth of the edges close
 /// cycles, else `"longest-path"`), `"longest-path"` or `"breadth"`, reported in `chosen["layering"]`.
 /// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
-/// into them), `group` (per node, for `grouped`). `hide` (2.5D, on `kosmeo`, `classic`, `multilevel`, `stress` and `springs`: the graph laid out without the type, then `classic` places it underneath; in 3D one band behind, with `previous` too, of three coordinates a node): `None`, `"auto"` or `{"node": name, "edge": name}`; `most_hidden_nodes` and `most_hidden_edges` (shares from 0 to 1, 0.5 by default: the most of the nodes and edges a type `"auto"` picks may hide);
+/// into them), `group` (per node, for `grouped`). `hide` (2.5D, on `kosmeo`, `classic`, `multilevel`, `stress` and `springs`: the graph laid out without the types, then `classic` places them underneath; in 3D one band behind, with `previous` too, of three coordinates a node): `None`, `"auto"` (one type) or `{"node": name, "edge": name}`, each a name or a list of names; `most_hidden_nodes` and `most_hidden_edges` (shares from 0 to 1, 0.5 by default: the most of the nodes and edges a type `"auto"` picks may hide);
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
 /// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `"auto"` by default, always banded past 4:1; `chosen["subtree_rows"]["reason"]` is `"wide"`, `"auto"` or `"on"`) with `band_width`, `detail`
 /// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`; `chosen` reports `focus` (`{"node", "rings"}`) and `grouped` (`{"source": "group", "node_type" or "communities", "groups"}`), or `None`. The dict also holds `layer`,
-/// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the chosen type and its candidates, or `None`) and
-/// `group_bounds`, `hide_candidates` and `hidden_types` (lists of the same dicts), and `drawn_as` with `drawn_reason`
+/// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the first hidden type and the candidates, or `None`) and
+/// `group_bounds`, `hide_candidates` and `hidden_types` (lists of the same dicts; `hidden_types` has every hidden type), and `drawn_as` with `drawn_reason`
 /// (the preset that drew the layout, and why when it isn't the one asked for). `main_node`: the middle of `focus`, the
 /// root of the tree layouts. `ring_weight` (`focus`) and `group_weight` (`grouped`): the weights of the terms that hold
 /// nodes on their ring and groups in their region. `group` in the dict: `grouped`'s group number per node (its box's
@@ -766,7 +766,8 @@ fn hide_of(
     let wrong = || {
         invalid(
             "hide",
-            "hide is None, \"auto\" or {\"node\": name, \"edge\": name}".to_owned(),
+            "hide is None, \"auto\" or {\"node\": name, \"edge\": name}, each a name or a list of names"
+                .to_owned(),
         )
     };
     if let Ok(text) = value.extract::<String>() {
@@ -776,10 +777,18 @@ fn hide_of(
             Err(wrong())
         };
     }
-    let named: BTreeMap<String, String> = value.extract().map_err(|_| wrong())?;
-    let index = |key: &str| -> PyResult<Option<u32>> {
-        named
-            .get(key)
+    let named: BTreeMap<String, Bound<'_, PyAny>> = value.extract().map_err(|_| wrong())?;
+    let indices = |key: &str| -> PyResult<Vec<u32>> {
+        let Some(given) = named.get(key) else {
+            return Ok(Vec::new());
+        };
+        // One name, or a list of them
+        let names = match given.extract::<String>() {
+            Ok(name) => vec![name],
+            Err(_) => given.extract::<Vec<String>>().map_err(|_| wrong())?,
+        };
+        names
+            .iter()
             .map(|name| {
                 types
                     .iter()
@@ -804,15 +813,17 @@ fn hide_of(
                         }
                     })
             })
-            .transpose()
+            .collect()
     };
     if named.keys().any(|k| k != "node" && k != "edge") {
         return Err(wrong());
     }
-    match (index("node")?, index("edge")?) {
-        (None, None) => Ok(Hide::None),
-        (node, edge) => Ok(Hide::Types { node, edge }),
-    }
+    let (node, edge) = (indices("node")?, indices("edge")?);
+    Ok(if node.is_empty() && edge.is_empty() {
+        Hide::None
+    } else {
+        Hide::Several { node, edge }
+    })
 }
 
 /// One hidden type or candidate: `kind`, `type` (its name, or its index without names), `score`, `hidden_nodes`.

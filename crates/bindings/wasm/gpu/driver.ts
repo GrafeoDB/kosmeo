@@ -1,4 +1,4 @@
-// Runs a level of `classic` on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
+// Runs a level of `classic` or `multilevel` on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
 // bytes the CPU would have. Whatever goes wrong (no WebGPU, a limit, a kernel's flag, a lost device) is a null: the
 // level then runs on the CPU. No DOM, so it runs in a Worker too.
 import { AT, DEEP, GLOBALS, GROUP, KERNELS } from "./kernels.js";
@@ -22,38 +22,65 @@ const FIRST = 4, HEAVY = 64;
 
 /** How deep a tree the kernels first build, and how deep one gets at most: half a position unit a side. */
 const DEPTHS = [16, 30];
-/** The kernels with an `Any` form, for the options the plain one leaves out. */
-const OPTIONS = ["force", "move"];
+/** The kernels a plain level has no use for, compiled when a level first needs them. */
+const LATER = /Any$|^spring|^cool$/;
+
+/** The levels that share kernels: `classic` without options, `classic` with any, and `multilevel`. */
+type Kind = "plain" | "options" | "spring";
+
+/** A level on a grid of 16 by 16 nodes with a known end: its constants, a node's three words, and its positions' hash. */
+interface Check {
+  constants: number[];
+  weighted?: boolean;
+  node: (v: number, degree: number) => number[];
+  hash: number;
+}
+
+// Both weighted
+function option(flags: number, separation: number, gravity: number, hash: number): Check {
+  return {
+    constants: [
+      flags, 230, separation, 25, 3, 23, 16, 24, 30, 4294967295, 16, 72733, 8, 92328, 15, 8, 0, 0, 10013, 0, 596022476, 0, 58617, 0, 650, 0,
+      69298, 0, 369314, 0, 4294967295, 4294967295,
+    ],
+    weighted: true,
+    node: (v) => [1, 2_560, gravity].map((by) => by * (65_514 + ((v * 37) % 100) * 4_300)),
+    hash,
+  };
+}
 
 /**
- * A level with a known end, run before a GPU is trusted: a grid of 16 by 16 nodes, 8 iterations. The constants and the
- * hash of its positions are the CPU's, held by a test in kosmeo-multilevel's fixed.rs.
+ * What a GPU has to get right before it runs a kind of level, the plain one before it runs any. The constants and hashes
+ * are the CPU's, held by tests in kosmeo-multilevel's fixed.rs and fixed_spring.rs.
  */
-const SELF_CHECK = {
-  side: 16,
-  constants: [
-    1, 230, 0, 17, 3, 16, 4, 8, 16, 0, 0, 65536, 16, 65536, 16, 8, 0, 0, 10013, 0, 52429, 0, 58617, 0, 65536, 0, 65536, 0, 65536, 0,
-    4294967295, 4294967295,
+const CHECKS: Record<Kind, Check[]> = {
+  plain: [
+    {
+      constants: [
+        1, 230, 0, 17, 3, 16, 4, 8, 16, 0, 0, 65536, 16, 65536, 16, 8, 0, 0, 10013, 0, 52429, 0, 58617, 0, 65536, 0, 65536, 0, 65536, 0,
+        4294967295, 4294967295,
+      ],
+      node: (_, degree) => [16, 2_560, 3_276.8].map((by) => Math.round(by * (1 + degree))),
+      hash: 3213434358,
+    },
   ],
-  hash: 3213434358,
+  // Fast motion with part LinLog, then smooth motion with constant gravity
+  options: [option(1, 32768, 650, 2720384023), option(2, 0, 115, 717139881)],
+  spring: [
+    {
+      constants: [4, 179, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 2147483648, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4294967295, 4294967295],
+      node: () => [1, 13_107, 80_530_637],
+      hash: 3936277002,
+    },
+  ],
 };
-/**
- * The same grid for the options' kernels, run before the first level that needs them: fast motion with part LinLog, then
- * smooth motion with constant gravity, both weighted. Each its first and third constant, gravity over mass, and hash.
- */
-const OPTION_CHECKS = [
-  [1, 32768, 650, 2720384023],
-  [2, 0, 115, 717139881],
-];
-const OPTION_CONSTANTS = [
-  25, 3, 23, 16, 24, 30, 4294967295, 16, 72733, 8, 92328, 15, 8, 0, 0, 10013, 0, 596022476, 0, 58617, 0, 650, 0, 69298, 0, 369314, 0,
-  4294967295, 4294967295,
-];
 
-/** Whether the plain kernels know a level: gravity that grows, fast motion, linear attraction, no weights. */
-function isPlain(job: Uint32Array): boolean {
+/** The kind of a level: a plain one has gravity that grows, fast motion, linear attraction and no weights. */
+function kindOf(job: Uint32Array): Kind {
   const c = job.subarray(4);
-  return job[2] === 0 && c[0] === 1 && c[2] === 0 && c[10] === 0 && [16, 4, 8, 16].every((bits, i) => c[5 + i] === bits);
+  if (c[0] & 4) return "spring";
+  const plain = job[2] === 0 && c[0] === 1 && c[2] === 0 && c[10] === 0 && [16, 4, 8, 16].every((bits, i) => c[5 + i] === bits);
+  return plain ? "plain" : "options";
 }
 
 /** The kernels' flag a level failed with. */
@@ -73,7 +100,7 @@ class Gpu {
   #device: GPUDevice;
   #pipelines = new Map<string, Promise<GPUComputePipeline>>();
   #lost = false;
-  #options: Promise<boolean> | undefined;
+  #checked = new Map<Kind, Promise<boolean>>();
   /** What reading an idle device back takes, in milliseconds: 1 in Chromium, 100 in Firefox, which polls. */
   #idle = 0;
   /** Resolves when the device is lost or given up. */
@@ -85,27 +112,33 @@ class Gpu {
     this.lost = device.lost.then(() => (this.#lost = true));
   }
 
-  /** Whether this GPU gives the CPU's bytes, for a plain level or for one of `OPTION_CHECKS`. */
-  async check(option?: number[]): Promise<boolean> {
-    const { side } = SELF_CHECK, n = side * side, [flags, separation, gravity, optionHash] = option ?? [];
-    const constants = option ? [flags, 230, separation, ...OPTION_CONSTANTS] : SELF_CHECK.constants;
-    const offsets = [0], neighbours: number[] = [], pulls: number[] = [], node: number[] = [], start: number[] = [];
+  /** Whether this GPU gives the CPU's bytes for a kind of level, found out once. */
+  check(kind: Kind): Promise<boolean> {
+    let checked = this.#checked.get(kind);
+    if (!checked) {
+      checked = Promise.all(CHECKS[kind].map((check) => this.#passes(check))).then((ok) => ok.every(Boolean));
+      this.#checked.set(kind, checked);
+    }
+    return checked;
+  }
+
+  async #passes({ constants, weighted, node, hash }: Check): Promise<boolean> {
+    const side = 16, n = side * side;
+    const offsets = [0], neighbours: number[] = [], pulls: number[] = [], nodes: number[] = [], start: number[] = [];
     for (let v = 0; v < n; v++) {
       const x = v % side, around = [x + 1 < side && v + 1, v + side < n && v + side, x > 0 && v - 1, v >= side && v - side];
       for (const u of around) {
         if (u === false) continue;
         neighbours.push(u);
-        if (option) pulls.push(150_000 + ((31 * v + 17 * u) % 100) * 290_000);
+        if (weighted) pulls.push(150_000 + ((31 * v + 17 * u) % 100) * 290_000);
       }
       offsets.push(neighbours.length);
-      const mass = option ? 65_514 + ((v * 37) % 100) * 4_300 : 16 * (1 + offsets[v + 1] - offsets[v]);
-      node.push(mass, (option ? 2_560 : 160) * mass, option ? gravity * mass : Math.round(204.8 * mass));
+      nodes.push(...node(v, offsets[v + 1] - offsets[v]));
       start.push(((v * 1_667) % 4_093 - 2_046) * 97, ((v * 2_741) % 4_093 - 2_046) * 97);
     }
     const head = [n, neighbours.length, pulls.length, constants.length];
-    const back = await this.#tried(new Uint32Array([...head, ...constants, ...offsets, ...neighbours, ...pulls, ...node, ...start]), {});
-    const hash = back?.subarray(back.length - 2 * n).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5);
-    return hash === (option ? optionHash : SELF_CHECK.hash);
+    const back = await this.#tried(new Uint32Array([...head, ...constants, ...offsets, ...neighbours, ...pulls, ...nodes, ...start]), {});
+    return back?.subarray(back.length - 2 * n).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5) === hash;
   }
 
   /** Times two empty round trips. */
@@ -133,17 +166,15 @@ class Gpu {
 
   /** Runs the level `job` describes to its end, or as far as `hooks` lets it; null when it has to run on the CPU. */
   async run(job: Uint32Array, hooks: Hooks = {}): Promise<Uint32Array | null> {
-    if (!isPlain(job)) {
-      this.#options ??= Promise.all(OPTION_CHECKS.map((option) => this.check(option))).then((ok) => ok.every(Boolean));
-      if (!(await this.#options)) {
-        this.failed = "the options' kernels don't give the CPU's bytes";
-        return null;
-      }
+    const kind = kindOf(job);
+    if (!(await this.check(kind))) {
+      this.failed = `its ${kind} kernels don't give the CPU's bytes`;
+      return null;
     }
     return this.#tried(job, hooks);
   }
 
-  /** `run` without the options' check. */
+  /** `run` without the check. */
   async #tried(job: Uint32Array, hooks: Hooks): Promise<Uint32Array | null> {
     this.failed = undefined;
     for (const depth of DEPTHS) {
@@ -169,7 +200,7 @@ class Gpu {
     const perNode = take(3 * n), start = take(2 * n);
     if (this.#lost) throw new Error("the device is lost");
     if (c[1] > 0xffff) throw new Error("a theta past 255");
-    const smooth = (c[0] & 2) !== 0, plain = isPlain(job);
+    const kind = kindOf(job), spring = kind === "spring";
 
     const device = this.#device, cells = 4 * n + 1024, cap = c[15];
     const { STORAGE, UNIFORM, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
@@ -192,17 +223,22 @@ class Gpu {
       mass += perNode[3 * v];
     }
     g[AT.lowX] = g[AT.lowY] = 0xffffffff;
-    // A level starts at speed and efficiency 1, in Q32 and Q16, and every node half a unit into its rest
-    g[AT.speed + 1] = 1;
-    g[AT.efficiency] = 1 << 16;
+    // A spring level starts at its first step, the last energy past any and the centre of its start; another at speed and
+    // efficiency 1, in Q32 and Q16
+    if (spring) {
+      g.set(c.subarray(18, 20), AT.speed);
+      g.fill(0xffffffff, AT.energy, AT.energy + 4);
+      const sum = [0, 0];
+      for (let i = 0; i < 2 * n; i++) sum[i % 2] += start[i] | 0;
+      g.set(sum.map((x) => Math.floor(x / n)), AT.centre);
+    } else {
+      g[AT.speed + 1] = 1;
+      g[AT.efficiency] = 1 << 16;
+    }
     const levels = new Uint32Array(64 * (depth + 1));
     for (let d = 0; d <= depth; d++) levels[64 * d] = d;
     const prm = new Uint32Array([n, depth, cells, ends / 2, mass.toString(2).length, 0, 0, 0, ...c]);
-    const plan = this.#plan(n, depth, smooth).map(([kernel, count, d]): [string, number, number] => [
-      !plain && OPTIONS.includes(kernel) ? `${kernel}Any` : kernel,
-      count,
-      d,
-    ]);
+    const plan = this.#plan(n, depth, kind, (c[0] & 2) !== 0);
     const pipelines = new Map<string, GPUComputePipeline>();
     for (const [kernel] of plan) if (!pipelines.has(kernel)) pipelines.set(kernel, await this.pipeline(kernel));
 
@@ -215,7 +251,8 @@ class Gpu {
       g: filled(g),
       pos: filled(start),
       node: filled(node),
-      rest: filled(new Uint32Array(2 * n).fill(1 << 23)),
+      // Every node half a position unit into its rest, in Q16 or Q24
+      rest: filled(new Uint32Array(2 * n).fill(spring ? 1 << 15 : 1 << 23)),
       off: filled(offsets),
       nb: filled(neighbours),
       convergence: filled(new Uint32Array(n).fill(1 << 16)),
@@ -232,7 +269,7 @@ class Gpu {
       force: storage(4 * n),
       swing: storage(4 * n),
     };
-    if (!plain) b.pulls = filled(pulls > 0 ? pull : new Uint32Array(ends).fill(1 << 16));
+    if (kind === "options") b.pulls = filled(pulls > 0 ? pull : new Uint32Array(ends).fill(1 << 16));
     const groups = new Map<string, GPUBindGroup>();
     const iteration = plan.map(([kernel, count, d]): [GPUComputePipeline, GPUBindGroup, number] => {
       const pipeline = pipelines.get(kernel)!;
@@ -307,7 +344,7 @@ class Gpu {
   }
 
   /** The kernels of one iteration in order: name, workgroups, depth. */
-  #plan(n: number, depth: number, smooth: boolean): [string, number, number][] {
+  #plan(n: number, depth: number, kind: Kind, smooth: boolean): [string, number, number][] {
     const nodes = Math.ceil(n / GROUP), at = (d: number): number => Math.ceil(Math.min(4 ** d, n) / GROUP);
     const plan: [string, number, number][] = [["bbox", nodes, 0], ["root", 1, 0]];
     for (let d = 0; d <= depth; d++) {
@@ -315,9 +352,15 @@ class Gpu {
       if (d < depth) plan.push(["alloc", at(d), d]);
     }
     for (let d = depth; d >= 0; d--) plan.push(["up", at(d), d]);
-    for (const kernel of ["walk", "force"]) plan.push([kernel, nodes, 0]);
-    if (!smooth) plan.push(["speed", 1, 0]);
-    plan.push(["move", nodes, 0], ["length", nodes, 0], ["end", 1, 0]);
+    plan.push(["walk", nodes, 0]);
+    if (kind === "spring") plan.push(["spring", nodes, 0], ["springMove", nodes, 0], ["cool", 1, 0]);
+    else {
+      const any = kind === "options" ? "Any" : "";
+      plan.push([`force${any}`, nodes, 0]);
+      if (!smooth) plan.push(["speed", 1, 0]);
+      plan.push([`move${any}`, nodes, 0]);
+    }
+    plan.push(["length", nodes, 0], ["end", 1, 0]);
     return plan;
   }
 
@@ -356,10 +399,9 @@ export async function openGpu(options: { adapter?: "high-performance" | "low-pow
     });
     const { vendor, architecture, description } = adapter.info;
     const gpu = new Gpu([vendor, architecture, description].filter(Boolean).join(" ") || "unnamed", device);
-    // The options' kernels when a level first needs them
-    await Promise.all(Object.keys(KERNELS).filter((name) => !name.endsWith("Any")).map((name) => gpu.pipeline(name)));
+    await Promise.all(Object.keys(KERNELS).filter((name) => !LATER.test(name)).map((name) => gpu.pipeline(name)));
     await gpu.warm();
-    if (await gpu.check()) return gpu;
+    if (await gpu.check("plain")) return gpu;
     gpu.destroy();
   } catch {
     // As without a GPU

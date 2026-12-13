@@ -1,4 +1,4 @@
-// Checks that `classic`'s levels give the same bytes on the GPU as on the CPU: lays out a few graphs both ways in a
+// Checks that levels of `classic` and `multilevel` give the same bytes on the GPU as on the CPU: lays out a few graphs both ways in a
 // browser, every level from 200 nodes on the GPU; then ("device") what `runLayout`'s device option promises. Prints the
 // adapter; without one it fails, unless --allow-none.
 // Run after build-wasm: node scripts/check-gpu.ts [--firefox] [--low-power] [--software] [--allow-none]
@@ -18,7 +18,7 @@ const ROOTS: Record<string, string> = { pkg: value("--pkg") ?? join(ROOT, "crate
 
 // `weights`: from the first to the second, each power of ten as often as the next. `back`: hand each level back after so
 // many iterations. `start`: so many nodes of every ten start on one spot, the others apart
-type Graph = { name: string; nodes: number; count: number; clustered?: boolean; from?: number; back?: number; start?: number; weights?: [number, number]; options?: object };
+type Graph = { name: string; nodes: number; count: number; clustered?: boolean; star?: boolean; from?: number; back?: number; start?: number; weights?: [number, number]; options?: object };
 const GRAPHS: Graph[] = [
   { name: "uniform-1000", nodes: 1_000, count: 4_000 },
   { name: "uniform-1000, levels handed back half-way", nodes: 1_000, count: 4_000, back: 8 },
@@ -51,6 +51,15 @@ const GRAPHS: Graph[] = [
   { name: "every node on one spot", nodes: 1_000, count: 4_000, start: 10 },
   { name: "half the nodes on one spot", nodes: 1_000, count: 4_000, start: 5 },
   { name: "5 nodes", nodes: 5, count: 6, from: 1 },
+  ...Object.entries({
+    "uniform-1000": {},
+    "uniform-1000, levels handed back half-way": { back: 8 },
+    "clustered-9001": { nodes: 9_001, count: 36_004, clustered: true },
+    "uniform-20000": { nodes: 20_000, count: 80_000 },
+    "a star of 2,000 leaves": { nodes: 2_001, count: 2_000, star: true, from: 1 },
+    "every level of 300 nodes": { nodes: 300, count: 900, from: 1 },
+    "5 nodes": { nodes: 5, count: 6, from: 1 },
+  } as Record<string, Partial<Graph>>).map(([name, graph]) => ({ name: `multilevel: ${name}`, nodes: 1_000, count: 4_000, options: { preset: "multilevel" }, ...graph })),
 ];
 
 const server = createServer((req, res) => {
@@ -90,7 +99,8 @@ try {
       failed++;
       console.log(`FAIL  no graph is named ${name}`);
     }
-    for (const graph of GRAPHS.filter((g) => !names.length || names.some((name) => g.name.includes(name)))) {
+    const springs = await page.evaluate(() => (window as any).springs);
+    for (const graph of GRAPHS.filter((g) => springs || !g.name.startsWith("multilevel")).filter((g) => !names.length || names.some((name) => g.name.includes(name)))) {
       const { here, there, levels } = await page.evaluate((g) => (window as any).run(g), graph);
       // The finest level too
       const all = levels.at(-1)?.nodes === graph.nodes && levels.every((l: any) => l.iterations > 0);

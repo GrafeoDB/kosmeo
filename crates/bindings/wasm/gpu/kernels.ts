@@ -1,5 +1,5 @@
-// `classic`'s iteration on integers in WGSL: the same bytes as `FixedClassic` (crates/kosmeo-multilevel) over the tree of
-// kosmeo-fixed. Every sum is exact, so the order the GPU adds in never shows. 64-bit values are two words, the low one
+// The iterations of `classic` and `multilevel` on integers in WGSL: the same bytes as `FixedClassic` and `FixedSpring`
+// (crates/kosmeo-multilevel) over the tree of kosmeo-fixed. Every sum is exact, so the order the GPU adds in never shows. 64-bit values are two words, the low one
 // first (vec2<u32>), 128-bit ones four (U). What a kernel can't hold raises a flag in ERR; the driver then gives the
 // level up and the CPU runs it. Once ERR or DONE is set every later kernel does nothing.
 
@@ -8,7 +8,7 @@ export const GROUP = 256;
 /** The flag of a tree deeper than the dispatches went. */
 export const DEEP = 2;
 /** The places in `g` (32-bit words) the driver reads or sets. */
-export const AT = { lowX: 0, lowY: 1, error: 7, speed: 20, efficiency: 22, iterations: 80, spent: 82, settled: 84, done: 85 };
+export const AT = { lowX: 0, lowY: 1, error: 7, speed: 20, efficiency: 22, centre: 24, iterations: 80, spent: 82, settled: 84, done: 85, energy: 90 };
 /** The length of `g`. */
 export const GLOBALS = 96;
 
@@ -18,11 +18,14 @@ struct P {
   n: u32, depth: u32, cells: u32, edges: u32, massBits: u32, a: u32, b: u32, c: u32,
   flags: u32, theta: u32, separation: u32, pullBits: u32, degreeBits: u32, pointPull: u32, pointMass: u32, pointRepel: u32, pointGravity: u32,
   lift: i32, fine: u32, tractionBy: u32, tractionShift: i32, convergenceBy: u32, convergenceShift: i32, cap: u32, tolerance: u32, unit: u32,
+  // The first step of a spring level
   slow: vec2<u32>, optimal: vec2<u32>, optimalRoot: vec2<u32>, one: vec2<u32>, root: vec2<u32>, unscale: vec2<u32>, allowance: vec2<u32>,
 };
 @group(0) @binding(0) var<uniform> prm: P;
 const LOX = 0u; const LOY = 1u; const HIX = 2u; const HIY = 3u; const K = 4u; const ROOTX = 5u; const ROOTY = 6u; const ERR = 7u;
 const MOVED = 12u; const LENGTH = 16u; const PAIRS = 18u; const SPEED = 20u; const EFF = 22u;
+// A spring level's step and its better iterations are in SPEED and EFF, its last energy in TRACT
+const CENTRE = 24u; const PLACES = 26u;
 const CURSOR = 32u; const UP = 33u; const OVER = 34u; const FAR = 36u; const DROP = 38u; const COUNT = 40u;
 const ITER = 80u; const SPENT = 82u; const SETTLED = 84u; const DONE = 85u; const SWING = 86u; const TRACT = 90u;
 const NONE = 0xffffffffu; const LEAF = 8u; const ONE = 65536u; const PMAX = 268435456;
@@ -35,6 +38,8 @@ fn sub(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> { return vec2<u32>(a.x - b.x, a.
 fn less(a: vec2<u32>, b: vec2<u32>) -> bool { return a.y < b.y || (a.y == b.y && a.x < b.x); }
 fn minus(a: vec2<u32>) -> bool { return a.y >= 0x80000000u; }
 fn abs64(a: vec2<u32>) -> vec2<u32> { if (minus(a)) { return neg(a); } return a; }
+fn signed(x: vec2<u32>, negative: bool) -> vec2<u32> { if (negative) { return neg(x); } return x; }
+fn within(x: vec2<u32>, end: vec2<u32>) -> vec2<u32> { if (less(end, abs64(x))) { return signed(end, minus(x)); } return x; }
 fn ext(v: i32) -> vec2<u32> { return vec2<u32>(bitcast<u32>(v), bitcast<u32>(v >> 31u)); }
 fn mul(a: u32, b: u32) -> vec2<u32> {
   let al = a & 0xffffu; let ah = a >> 16u; let bl = b & 0xffffu; let bh = b >> 16u;
@@ -115,6 +120,7 @@ fn mulUU(a: U, b: U) -> U {
   if (bitsU(a) + bitsU(b) > 127u) { fail(WIDE); }
   return addU(mulU(a, b.xy), U(0u, 0u, mul64(a.xy, b.zw).xy));
 }
+fn take4(at: u32) -> U { var r: U; for (var i = 0u; i < 4u; i++) { r[i] = atomicExchange(&g[at + i], 0u); } return r; }
 // Saturated to 64 bits
 fn narrow(a: U) -> vec2<u32> { return select(a.xy, vec2<u32>(NONE), (a.z | a.w) != 0u); }
 `;
@@ -462,8 +468,6 @@ fn weighed(x: vec2<u32>, mass: u32) -> vec2<u32> { let p = shrU(mul64(x, vec2<u3
 @group(0) @binding(7) var<storage, read> pulls: array<u32>;
 @group(0) @binding(8) var<storage, read_write> force: array<vec4<u32>>;
 @group(0) @binding(9) var<storage, read_write> swing: array<vec4<u32>>;
-fn signed(x: vec2<u32>, negative: bool) -> vec2<u32> { if (negative) { return neg(x); } return x; }
-fn within(x: vec2<u32>, end: vec2<u32>) -> vec2<u32> { if (less(end, abs64(x))) { return signed(end, minus(x)); } return x; }
 // x by / 2^s, floored, within 2^60 either way
 fn repelled(x: vec2<u32>, by: u32, s: u32) -> vec2<u32> {
   var p = mul64(abs64(x), vec2<u32>(by, 0u)); if (minus(x)) { p = addU(p, subU(shlU(U(1u, 0u, 0u, 0u), s), U(1u, 0u, 0u, 0u))); }
@@ -516,7 +520,6 @@ fn pulled(along: i32, at: vec2<u32>, end: vec2<u32>) -> vec2<u32> {
   speed: HEAD + WIDE + G(1) + /* wgsl */ `
 fn least(a: U, b: U) -> U { if (lessU(b, a)) { return b; } return a; }
 fn most(a: U, b: U) -> U { if (lessU(a, b)) { return b; } return a; }
-fn take4(at: u32) -> U { var r: U; for (var i = 0u; i < 4u; i++) { r[i] = atomicExchange(&g[at + i], 0u); } return r; }
 @compute @workgroup_size(1) fn main() {
   if (nodes() == 0u) { return; }
   let swinging = shrU(take4(SWING), prm.fine); let twice = take4(TRACT); let traction = shrU(twice, 1u);
@@ -570,6 +573,83 @@ fn take4(at: u32) -> U { var r: U; for (var i = 0u; i < 4u; i++) { r[i] = atomic
   }
   workgroupBarrier();
   if (t == 0u) { out(0u, MOVED); }
+}`,
+
+  // A spring level's whole force per node, and the energy: the sum of their squares
+  spring: HEAD + WIDE + G(1) + SUMS + SUMS4 + /* wgsl */ `
+@group(0) @binding(2) var<storage, read> pos: array<vec2<i32>>;
+@group(0) @binding(3) var<storage, read> node: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read> push: array<vec4<u32>>;
+@group(0) @binding(5) var<storage, read> off: array<u32>;
+@group(0) @binding(6) var<storage, read> nb: array<u32>;
+@group(0) @binding(7) var<storage, read_write> force: array<vec4<u32>>;
+fn pushed(x: vec2<u32>, repel: u32, from_: i32, gravity: u32) -> vec2<u32> {
+  return sub(sar(mul32(x, repel), 8u), sar(signed(mul(u32(abs(from_)), gravity), from_ < 0), 24u));
+}
+@compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
+  let i = id.x;
+  if (i < nodes()) {
+    let p = pos[i]; let c = node[i]; let r = push[i]; let o = p - bitcast<vec2<i32>>(load2(CENTRE));
+    var fx = pushed(r.xy, c.y, o.x, c.z); var fy = pushed(r.zw, c.y, o.y, c.z);
+    let end = shl(vec2<u32>(1u, 0u), min(62u - prm.degreeBits, 50u));
+    for (var k = off[i]; k < off[i + 1u]; k++) {
+      let d = pos[nb[k]] - p; let a = vec2<u32>(abs(d)); let length = isqrt(add(mul(a.x, a.x), mul(a.y, a.y)));
+      fx = add(fx, within(signed(shr(mul(a.x, length), 4u), d.x < 0), end)); fy = add(fy, within(signed(shr(mul(a.y, length), 4u), d.y < 0), end));
+    }
+    fx = within(fx, vec2<u32>(0u, 0x40000u)); fy = within(fy, vec2<u32>(0u, 0x40000u));
+    force[i] = vec4<u32>(fx, fy);
+    let ax = abs64(fx); let ay = abs64(fy); add_w4(0u, addU(mul64(ax, ax), mul64(ay, ay)));
+  }
+  workgroupBarrier();
+  if (t == 0u) { out4(0u, SWING); }
+}`,
+
+  // ... each node with a force moved by the step along it, and the places summed for the next centre
+  springMove: HEAD + G(1) + SUMS + /* wgsl */ `
+@group(0) @binding(2) var<storage, read_write> pos: array<vec2<i32>>;
+@group(0) @binding(3) var<storage, read> force: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read_write> rest: array<vec2<u32>>;
+// The part of a step (Q16 of a position unit) along one axis, plus the rest: two's complement
+fn along(way: u32, negative: bool, step: vec2<u32>, length: u32, rest: u32) -> vec2<u32> {
+  return add(signed(div(mul32(step, way), vec2<u32>(length, 0u)), negative), vec2<u32>(rest, 0u));
+}
+@compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
+  let i = id.x;
+  if (i < nodes()) {
+    let f = force[i]; var a = abs64(f.xy); var b = abs64(f.zw); let top = max(bits64(a), bits64(b));
+    if (top > 0u) {
+      // The direction, from the 30 leading bits
+      if (top > 30u) { a = shr(a, top - 30u); b = shr(b, top - 30u); } else { a = shl(a, 30u - top); b = shl(b, 30u - top); }
+      let length = isqrt(add(mul(a.x, a.x), mul(b.x, b.x))); let step = load2(SPEED);
+      let x = along(a.x, minus(f.xy), step, length, rest[i].x); let y = along(b.x, minus(f.zw), step, length, rest[i].y);
+      rest[i] = vec2<u32>(x.x & 0xffffu, y.x & 0xffffu);
+      pos[i] = clamp(pos[i] + bitcast<vec2<i32>>(vec2<u32>(sar(x, 16u).x, sar(y, 16u).x)), vec2<i32>(-PMAX), vec2<i32>(PMAX));
+      add_w(0u, step);
+    }
+    let at = vec2<u32>(pos[i] + vec2<i32>(PMAX)); add_w(2u, vec2<u32>(at.x, 0u)); add_w(4u, vec2<u32>(at.y, 0u));
+  }
+  workgroupBarrier();
+  if (t == 0u) { out(0u, MOVED); out(2u, PLACES); out(4u, PLACES + 2u); }
+}`,
+
+  // ... the next step: longer after five better iterations in a row, shorter after a worse one; and the next centre
+  cool: HEAD + WIDE + G(1) + /* wgsl */ `
+@compute @workgroup_size(1) fn main() {
+  if (nodes() == 0u) { return; }
+  let energy = take4(SWING); let last = take4(TRACT); var by = 58982u; var better = 0u;
+  if ((prm.flags & 8u) == 0u && lessU(energy, last)) {
+    by = ONE; better = atomicLoad(&g[EFF]) + 1u;
+    if (better >= 5u) { better = 0u; by = 72818u; }
+  }
+  var step = shr(mul32(load2(SPEED), by), 16u); if (step.y > 0u) { step = vec2<u32>(0u, 1u); }
+  atomicStore(&g[SPEED], step.x); atomicStore(&g[SPEED + 1u], step.y); atomicStore(&g[EFF], better);
+  for (var i = 0u; i < 4u; i++) { atomicStore(&g[TRACT + i], energy[i]); }
+  // From Q16 of a position unit to Q16
+  let moved = shr(load2(MOVED), 8u); atomicStore(&g[MOVED], moved.x); atomicStore(&g[MOVED + 1u], moved.y);
+  for (var i = 0u; i < 2u; i++) {
+    let sum = vec2<u32>(atomicExchange(&g[PLACES + 2u * i], 0u), atomicExchange(&g[PLACES + 2u * i + 1u], 0u));
+    atomicStore(&g[CENTRE + i], div(sum, vec2<u32>(prm.n, 0u)).x - u32(PMAX));
+  }
 }`,
 
   length: HEAD + G(1) + SUMS + /* wgsl */ `

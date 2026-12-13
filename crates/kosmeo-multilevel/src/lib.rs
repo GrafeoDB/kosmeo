@@ -82,8 +82,6 @@ pub const MULTILEVEL_TOLERANCE: f64 = 0.01;
 pub const MULTILEVEL_CAP: u32 = 500;
 /// The spring-electrical typical edge length, in units of K (1.0 to 1.8 on the lab graphs).
 pub const MULTILEVEL_UNIT: f64 = 1.3;
-/// Whether `multilevel` runs on integers in 2D, K being [`SPRING`] units there.
-const FIXED_SPRING: bool = cfg!(feature = "fixed-spring");
 /// The first step on the coarsest level, in units of K.
 pub const COARSEST_STEP: f64 = 1.0;
 /// The first step on each finer level, in units of K.
@@ -364,7 +362,7 @@ fn start<const D: usize>(
                 cap: options.max_iterations.unwrap_or(MULTILEVEL_CAP),
                 work: None,
             },
-            unit: MULTILEVEL_UNIT * if FIXED_SPRING && D == 2 { SPRING } else { 1.0 },
+            unit: MULTILEVEL_UNIT * if D == 2 { SPRING } else { 1.0 },
             space: Space {
                 room_step: options.tuning.room_step,
                 ..Space::default()

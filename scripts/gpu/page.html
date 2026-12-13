@@ -60,11 +60,6 @@ function oneMore(back) {
   out[1]++;
   return out;
 }
-// Whether `multilevel` runs on integers here.
-// shortcut: until the `fixed-spring` feature is the only form, drop it then
-const springs = { preset: "multilevel" }, probe = make({ nodes: 3, count: 3, options: springs });
-window.springs = probe.givesLevels;
-probe.free();
 let gpu;
 window.open_ = async (options) => {
   const { openGpu } = await import("/pkg/gpu/driver.js");
@@ -206,16 +201,13 @@ window.device = async () => {
   const edgeWeights = Float32Array.from({ length: GRAPH.count }, (_, e) => 1 + (e % 100));
   const weighted = await laid({ device: "cpu", edgeWeights }), weightedThere = await laid({ device: "gpu", edgeWeights });
   expect("weights on the GPU: the CPU's bytes", weighted.hash === weightedThere.hash && weightedThere.ran === "gpu, asked", weightedThere.error ?? weightedThere.ran);
-  const spring = await laid({ device: "cpu", ...springs });
-  if (window.springs) {
-    const there = await laid({ device: "gpu", ...springs });
-    expect("multilevel on the GPU: the CPU's bytes", spring.hash === there.hash && there.ran === "gpu, asked", there.error ?? there.ran);
-  }
+  const springs = { preset: "multilevel" }, spring = await laid({ device: "cpu", ...springs }), springThere = await laid({ device: "gpu", ...springs });
+  expect("multilevel on the GPU: the CPU's bytes", spring.hash === springThere.hash && springThere.ran === "gpu, asked", springThere.error ?? springThere.ran);
   const { createShaderModule } = GPUDevice.prototype;
   for (const [what, options, want, kernel, from, to] of [
     ["weights", { edgeWeights }, weighted, "forceAny", "prm.pointPull - 8u", "prm.pointPull - 7u"],
     ["multilevel", springs, spring, "spring", "length), 4u", "length), 5u"],
-  ].slice(0, window.springs ? 2 : 1)) {
+  ]) {
     let broken = 0;
     GPUDevice.prototype.createShaderModule = function (made) {
       const code = made.label === kernel ? made.code.replace(from, to) : made.code;

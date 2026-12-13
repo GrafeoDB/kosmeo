@@ -226,8 +226,7 @@ pub fn drags(options: &LayoutOptions, n: u32) -> bool {
 /// and `multilevel` in 2D and `kosmeo`'s coarse path, without `hide` and from no previous positions. Of a graph placed at create (under
 /// 2 nodes, or without edges) the run is done and has none left to hand out.
 pub fn gives_levels(options: &LayoutOptions, n: u32) -> bool {
-    let spring =
-        cfg!(feature = "fixed-spring") && route(options, n as usize).0 == Preset::Multilevel;
+    let spring = route(options, n as usize).0 == Preset::Multilevel;
     (drags(options, n) || spring || coarse_fits(options, n as usize))
         && options.dimensions == Dimensions::Two
         && options.hide == Hide::None

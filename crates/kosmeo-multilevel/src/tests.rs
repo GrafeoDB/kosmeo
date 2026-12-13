@@ -1865,7 +1865,6 @@ fn fixed_tree_has_about_barnes_hut_s_pairs() {
     }
 }
 
-#[cfg(feature = "fixed-spring")]
 mod fixed_spring {
     use super::*;
 
@@ -2100,7 +2099,6 @@ fn takeable() -> Vec<(&'static str, GraphInput, LayoutOptions)> {
     };
     let clustered = GraphInput::new(1_000, clustered);
     let gnm = GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 4_000));
-    // Until the swap drops the feature
     let spring = [
         ("multilevel gnm", gnm.clone(), WorkBudget::Auto),
         ("multilevel clustered", clustered.clone(), WorkBudget::Auto),
@@ -2153,9 +2151,7 @@ fn takeable() -> Vec<(&'static str, GraphInput, LayoutOptions)> {
             },
         ),
     ];
-    if crate::FIXED_SPRING {
-        runs.extend(spring);
-    }
+    runs.extend(spring);
     runs
 }
 
@@ -2192,7 +2188,6 @@ fn a_level_dropped_elsewhere_is_done_again_alike() {
     }
 }
 
-#[cfg(feature = "fixed-spring")]
 #[test]
 fn a_settled_start_s_level_run_elsewhere_gives_the_same_bytes() {
     let input = GraphInput::new(1_000, kosmeo_test_graphs::clustered(1_000, 4_000).edges);
@@ -2208,7 +2203,6 @@ fn a_settled_start_s_level_run_elsewhere_gives_the_same_bytes() {
     }
 }
 
-#[cfg(feature = "fixed-spring")]
 #[test]
 fn no_multilevel_level_is_handed_out_between_parts() {
     let input = GraphInput::new(5_000, kosmeo_test_graphs::clustered(5_000, 15_000).edges);
@@ -2300,9 +2294,6 @@ fn runs_that_stay_here_hand_out_no_level() {
         assert!(engine.take_level(0).is_none(), "{name}");
     };
     let start: Vec<f32> = run(&input, &options).positions;
-    if !crate::FIXED_SPRING {
-        none("multilevel", &LayoutOptions::preset(Preset::Multilevel));
-    }
     none(
         "space",
         &LayoutOptions {

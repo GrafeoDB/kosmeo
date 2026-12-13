@@ -16,9 +16,9 @@
 
 use kosmeo_core::Graph;
 use kosmeo_core::engine::{LevelJob, LevelState};
-use kosmeo_fixed::{Lists, Tree, isqrt, quantise, to_f64};
+use kosmeo_fixed::{Lists, Tree, floor, isqrt, quantise, to_f64};
 
-use super::fixed::{LevelStop, Moved, adjacency, reach};
+use super::fixed::{LevelStop, Moved, adjacency, mean_edge, reach};
 use super::spring::GRAVITY;
 
 /// The natural spring length K in layout units.
@@ -46,8 +46,8 @@ const PROGRESS: u32 = 5;
 #[derive(Debug, Clone)]
 pub struct FixedSpring {
     edges: Vec<[u32; 2]>,
-    /// The most an edge pulls, per axis, so that a node's sum of them fits an `i64`.
-    most: i64,
+    /// The bits of the largest degree.
+    degree: u32,
     mass: Vec<u32>,
     /// The centre's pull per unit of distance, in Q32.
     gravity: u32,
@@ -82,7 +82,8 @@ fn lead(v: [i64; 2]) -> [i64; 2] {
     let bits = (v[0].unsigned_abs() | v[1].unsigned_abs()).bit_width();
     if bits > LEAD {
         // Cut towards 0, so opposite forces stay opposite
-        v.map(|x| x / (1 << (bits - LEAD)))
+        #[allow(clippy::cast_possible_wrap, reason = "30 bits")]
+        v.map(|x| ((x.unsigned_abs() >> (bits - LEAD)) as i64) * x.signum())
     } else {
         v.map(|x| x << (LEAD - bits))
     }
@@ -90,8 +91,12 @@ fn lead(v: [i64; 2]) -> [i64; 2] {
 
 /// The sum of a force's squares.
 fn squared(force: [i64; 2]) -> u128 {
-    let square = |x: i64| u128::from(x.unsigned_abs()).pow(2);
-    square(force[0]) + square(force[1])
+    let [x, y] = force.map(i64::unsigned_abs);
+    if (x | y) < 1 << 31 {
+        // WASM multiplies 128 bits in software
+        return u128::from(x * x + y * y);
+    }
+    u128::from(x).pow(2) + u128::from(y).pow(2)
 }
 
 impl FixedSpring {
@@ -115,7 +120,7 @@ impl FixedSpring {
         );
         Self {
             edges,
-            most: 1 << (62 - degree).min(50),
+            degree,
             mass: vec![1; n],
             gravity,
             step: step.min(STEP_CAP),
@@ -201,7 +206,12 @@ impl FixedSpring {
     pub fn iterate_part(&mut self, p: &mut [[f64; 2]], nodes: usize) -> (usize, Option<Moved>) {
         let mut pass = self.pass.take().unwrap_or_else(|| {
             self.q.clear();
-            self.q.extend(p.iter().map(|at| at.map(quantise)));
+            for at in &mut *p {
+                let q = at.map(quantise);
+                self.q.push(q);
+                // Whole Q8 units from here on, so the edge loops can read them in f64
+                *at = q.map(to_f64);
+            }
             let tree = Tree::new(&self.q, &self.mass, THETA);
             Pass {
                 lists: tree.lists(),
@@ -222,7 +232,7 @@ impl FixedSpring {
 
     /// The other forces and the moves that end an iteration once every repulsion is in.
     fn end(&mut self, p: &mut [[f64; 2]], pairs: u64) -> Moved {
-        self.pull();
+        self.pull(p);
         let (moved, energy) = self.step();
         self.cool(energy);
         for (to, from) in p.iter_mut().zip(&self.q) {
@@ -233,36 +243,12 @@ impl FixedSpring {
             // From Q16 of a Q8 unit, and energies in units of K
             moved_q16: moved >> 8,
             energy_q16: u64::try_from(energy >> 24).unwrap_or(u64::MAX),
-            length_q8: self.mean_edge(),
+            length_q8: mean_edge(&self.q, p, &self.edges),
         }
     }
 
-    /// The distance between the ends of `edge`, and its length, floored.
-    fn along(&self, [a, b]: [u32; 2], near: bool) -> ([i64; 2], i64) {
-        let (a, b) = (self.q[a as usize], self.q[b as usize]);
-        let along = [b[0] - a[0], b[1] - a[1]].map(i64::from);
-        let square = along[0] * along[0] + along[1] * along[1];
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "below 2^58, its root below 2^30"
-        )]
-        let length = if near {
-            // Below 2^52, where f64's root floors to `isqrt`'s
-            (square as f64).sqrt() as i64
-        } else {
-            i64::from(isqrt(square as u64))
-        };
-        (along, length)
-    }
-
-    /// Whether every edge's squared length is below 2^52.
-    fn near(&self) -> bool {
-        reach(&self.q) < 25
-    }
-
     /// Scales the tree's sums in `force` to the repulsion, and adds the edges' pulls and the centre's.
-    fn pull(&mut self) {
+    fn pull(&mut self, p: &[[f64; 2]]) {
         let mut centre = [0_i64; 2];
         for at in &self.q {
             centre = [0, 1].map(|axis| centre[axis] + i64::from(at[axis]));
@@ -276,17 +262,57 @@ impl FixedSpring {
                 push - (((i64::from(at[axis]) - centre[axis]) * gravity) >> 24)
             });
         }
-        let near = self.near();
-        for e in 0..self.edges.len() {
-            let [a, b] = self.edges[e];
-            let (along, length) = self.along([a, b], near);
-            let pull = along.map(|x| (x * length / STIFF).clamp(-self.most, self.most));
-            let (a, b) = (a as usize, b as usize);
-            self.force[a] = [self.force[a][0] + pull[0], self.force[a][1] + pull[1]];
-            self.force[b] = [self.force[b][0] - pull[0], self.force[b][1] - pull[1]];
+        if self.exact() {
+            self.pull_exact(p);
+        } else {
+            self.pull_wide();
         }
         for force in &mut self.force {
             *force = force.map(|x| x.clamp(-FORCE_CAP, FORCE_CAP));
+        }
+    }
+
+    /// Whether [`FixedSpring::pull_exact`] may add the edges' pulls: for positions of `r` bits a length is below
+    /// `2^(r + 2)`, its product with a distance below `2^(2r + 3)` and a node's sum of pulls below
+    /// `2^(2r - 1 + degree)`.
+    fn exact(&self) -> bool {
+        let bits = reach(&self.q);
+        bits < 25 && 2 * bits + self.degree <= 54
+    }
+
+    /// Adds the edges' pulls to `force`, in f64: every value is a whole number below 2^53 (or one over 2^8) and no pull
+    /// at its bound, so the result is [`FixedSpring::pull_wide`]'s to the bit.
+    fn pull_exact(&mut self, p: &[[f64; 2]]) {
+        let mut sums = vec![[0.0_f64; 2]; p.len()];
+        for &[a, b] in &self.edges {
+            let (a, b) = (a as usize, b as usize);
+            let along = [p[b][0] - p[a][0], p[b][1] - p[a][1]];
+            let length = floor((along[0] * along[0] + along[1] * along[1]).sqrt() * 256.0);
+            // `along` is in layout units, 2^8 of Q8, and `STIFF` takes 2^4
+            let by = length * 16.0;
+            let pull = along.map(|x| floor(x.abs() * by).copysign(x));
+            sums[a] = [sums[a][0] + pull[0], sums[a][1] + pull[1]];
+            sums[b] = [sums[b][0] - pull[0], sums[b][1] - pull[1]];
+        }
+        for (force, sum) in self.force.iter_mut().zip(&sums) {
+            #[allow(clippy::cast_possible_truncation, reason = "whole numbers below 2^53")]
+            let sum = sum.map(|x| x as i64);
+            *force = [force[0] + sum[0], force[1] + sum[1]];
+        }
+    }
+
+    /// Adds the edges' pulls to `force`, whatever the positions; each bounded so that a node's sum fits an `i64`.
+    fn pull_wide(&mut self) {
+        let most = 1 << (62 - self.degree).min(50);
+        for &[a, b] in &self.edges {
+            let (a, b) = (a as usize, b as usize);
+            let (from, to) = (self.q[a], self.q[b]);
+            let along = [to[0] - from[0], to[1] - from[1]].map(i64::from);
+            #[allow(clippy::cast_sign_loss, reason = "a sum of squares, below 2^60")]
+            let length = isqrt((along[0] * along[0] + along[1] * along[1]) as u64);
+            let pull = along.map(|x| (x * i64::from(length) / STIFF).clamp(-most, most));
+            self.force[a] = [self.force[a][0] + pull[0], self.force[a][1] + pull[1]];
+            self.force[b] = [self.force[b][0] - pull[0], self.force[b][1] - pull[1]];
         }
     }
 
@@ -335,13 +361,6 @@ impl FixedSpring {
         self.step = ((self.step * by) >> 16).min(STEP_CAP);
         self.energy = energy;
     }
-
-    /// The mean edge length in Q8, 0 without edges.
-    fn mean_edge(&self) -> u64 {
-        let near = self.near();
-        let sum: i64 = self.edges.iter().map(|&e| self.along(e, near).1).sum();
-        sum.unsigned_abs() / self.edges.len().max(1) as u64
-    }
 }
 
 #[cfg(test)]
@@ -366,7 +385,7 @@ impl FixedSpring {
         assert!(job.pulls.is_empty() && job.constants[1] == THETA);
         assert!(job.node.iter().all(|x| [x[0], x[1]] == [1, REPEL]));
         let run = Self {
-            most: 1 << (62 - job.constants[4]).min(50),
+            degree: job.constants[4],
             gravity: job.node[0][2],
             step: wide(18),
             adaptive: job.constants[0] & 8 == 0,
@@ -535,6 +554,28 @@ mod tests {
             // The steps sum to 10 times the first, and the rest of a Q8 unit
             let moved = math::hypot(p[0] - q[0], p[1] - q[1]);
             assert!(moved <= 10.0 * first + 0.01, "{moved}");
+        }
+    }
+
+    #[test]
+    fn exact_f64_pulls_are_the_wide_ones_to_the_bit() {
+        let mut rng = kosmeo_core::rng::Rng::new(9);
+        let graph = Graph::new(&GraphInput::new(
+            1_000,
+            kosmeo_test_graphs::clustered(1_000, 4_000).edges,
+        ));
+        // From a few units wide to the widest the exact loop takes
+        for side in [4.0, 900.0, 60_000.0, 130_000.0] {
+            let mut run = FixedSpring::new(&graph, 1.0);
+            run.q = (0..1_000)
+                .map(|_| [0; 2].map(|_: i32| quantise(side * (rng.next_f64() - 0.5))))
+                .collect();
+            let p: Vec<[f64; 2]> = run.q.iter().map(|q| q.map(to_f64)).collect();
+            assert!(run.exact(), "{side}");
+            run.pull_exact(&p);
+            let exact = std::mem::replace(&mut run.force, vec![[0; 2]; 1_000]);
+            run.pull_wide();
+            assert_eq!(exact, run.force, "{side}");
         }
     }
 }

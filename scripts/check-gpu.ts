@@ -99,8 +99,7 @@ try {
       failed++;
       console.log(`FAIL  no graph is named ${name}`);
     }
-    const springs = await page.evaluate(() => (window as any).springs);
-    for (const graph of GRAPHS.filter((g) => springs || !g.name.startsWith("multilevel")).filter((g) => !names.length || names.some((name) => g.name.includes(name)))) {
+    for (const graph of GRAPHS.filter((g) => !names.length || names.some((name) => g.name.includes(name)))) {
       const { here, there, levels } = await page.evaluate((g) => (window as any).run(g), graph);
       // The finest level too
       const all = levels.at(-1)?.nodes === graph.nodes && levels.every((l: any) => l.iterations > 0);

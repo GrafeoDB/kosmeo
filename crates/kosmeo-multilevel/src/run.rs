@@ -782,7 +782,7 @@ impl<const D: usize> Run<D> {
                     None => forces,
                 })
             }
-            Model::Spring if crate::FIXED_SPRING && D == 2 => {
+            Model::Spring if D == 2 => {
                 let step = step * SPRING;
                 Forces::FixedSpring(if self.settled() {
                     FixedSpring::cooling(graph, step)
@@ -902,7 +902,9 @@ impl<const D: usize> Run<D> {
         let mut exact = None;
         let (evaluated, moved, energy, cost) = match &mut self.forces {
             // Known when compiled, so the 2D run carries none of the f64 loop
-            Forces::Classic(_) if D == 2 => unreachable!("2D classic runs on integers"),
+            Forces::Classic(_) | Forces::Spring(_) if D == 2 => {
+                unreachable!("2D runs on integers")
+            }
             Forces::Classic(forces) => {
                 let (moved, energy) = forces.iterate(&mut self.p);
                 (n, moved, energy, forces.evaluations())
@@ -1249,13 +1251,13 @@ impl<const D: usize> Run<D> {
         let mut p = Vec::with_capacity(level.parent.len());
         // On integers: each finer node at its parent times the growth (Q16), plus jitter and its sunflower spot in Q8,
         // from the same draws; the three arrays a GPU run is given
-        let tenths = match &self.forces {
-            Forces::Fixed(_) => 1,
-            // A tenth of K
-            Forces::FixedSpring(_) => 16,
-            _ => 0,
-        };
-        if D == 2 && tenths > 0 {
+        if D == 2 {
+            // A tenth of a unit, or of K
+            let tenths = if matches!(self.forces, Forces::Fixed(_)) {
+                1
+            } else {
+                16
+            };
             #[allow(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -1287,19 +1289,20 @@ impl<const D: usize> Run<D> {
                     kosmeo_fixed::to_f64(x)
                 }));
             }
-        }
-        let float = p.is_empty();
-        for &up in level.parent.iter().filter(|_| float) {
-            let up = up as usize;
-            let at = self.p[up];
-            let jitter: [f64; D] = std::array::from_fn(|_| self.rng.next_f64() - 0.5);
-            let placed: [f64; D] = std::array::from_fn(|axis| at[axis] * grow + 0.1 * jitter[axis]);
-            if count[up] > SPREAD_FROM {
-                let spot = sunflower::<D>(rank[up], count[up], self.plan.unit);
-                rank[up] += 1;
-                p.push(std::array::from_fn(|axis| placed[axis] + spot[axis]));
-            } else {
-                p.push(placed);
+        } else {
+            for &up in &level.parent {
+                let up = up as usize;
+                let at = self.p[up];
+                let jitter: [f64; D] = std::array::from_fn(|_| self.rng.next_f64() - 0.5);
+                let placed: [f64; D] =
+                    std::array::from_fn(|axis| at[axis] * grow + 0.1 * jitter[axis]);
+                if count[up] > SPREAD_FROM {
+                    let spot = sunflower::<D>(rank[up], count[up], self.plan.unit);
+                    rank[up] += 1;
+                    p.push(std::array::from_fn(|axis| placed[axis] + spot[axis]));
+                } else {
+                    p.push(placed);
+                }
             }
         }
         #[cfg(test)]

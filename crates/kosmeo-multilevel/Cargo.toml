@@ -13,10 +13,6 @@ description = "The multilevel force engine of kosmeo: coarsening with Barnes-Hut
 kosmeo-core.workspace = true
 kosmeo-fixed.workspace = true
 
-[features]
-# `multilevel` in 2D on integers, while the two are compared
-fixed-spring = []
-
 [lints]
 workspace = true
 

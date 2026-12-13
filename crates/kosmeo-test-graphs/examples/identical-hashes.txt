@@ -2,7 +2,7 @@ spectral-gnm-60.txt 1f5569a7063bb382
 springs-gnm-200.txt cdc373f3a60a598e
 classic-gnm-1000.txt 34ccbdde2c2949da
 classic-clustered-1000.txt fd673a0b170c3f64
-multilevel-gnm-1000.txt d817ec12d1d8741a
+multilevel-gnm-1000.txt 9a5f80f7e7ea2c8d
 classic-warm-expand-320.txt 289b494209538c53
 classic-warm-slider-300.txt 84ef6842e2754921
 tree-tidy-300.txt c4aa6425b1dcbc32
@@ -44,7 +44,7 @@ islands-200.txt 38dd8d0b94331eac
 orbit-200.txt e9d75d1637b6a3b7
 focus-1200.txt 4554245103a4282a
 grouped-1200.txt e1ea10122904c2a1
-multilevel-budget-auto-1000.txt ed95e08f01ad6638
+multilevel-budget-auto-1000.txt 7dda38395ff97b1b
 classic-budget-cut-1000.txt 35db8ebaf243e68a
 classic-place-new-320.txt 1ac2cfa38f22a8da
 classic-place-new-hide-320.txt c095520ac9718a21

@@ -206,11 +206,13 @@ pub struct Options {
     /// The stage height; see `frameWidth`.
     #[wasm_bindgen(js_name = frameHeight)]
     pub frame_height: Option<f32>,
-    /// Whether `result()` runs the hard projection; `true` when unset. With a frame, it pushes only with `pushCap`.
+    /// Whether `result()` runs the hard projection; `true` when unset. With a frame, it pushes only with `pushCap`
+    /// or without edges.
     pub project: Option<bool>,
     /// With a frame: how far the push that separates node circles as drawn may move a node, in multiples of its
     /// radius (`Infinity` for no cap). Unset (the default): no push, the layout only shaped to fill the frame. 0.5 is
-    /// recommended for callers who care most about overlaps; it costs some crossings on clustered graphs.
+    /// recommended for callers who care most about overlaps; it costs some crossings on clustered graphs. A graph
+    /// without edges is pushed without a cap when unset, and its captions are separated too.
     #[wasm_bindgen(js_name = pushCap)]
     pub push_cap: Option<f32>,
     /// Whether `result()` takes the full measures (`crossings`, `clash`, `missed`): unset, without a frame yes and with

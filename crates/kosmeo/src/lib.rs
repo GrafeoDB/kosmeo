@@ -113,6 +113,19 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
             layout: options.preset.name_in(options.dimensions),
         });
     }
+    // Without edges the push as drawn can tangle nothing, so it runs unasked: the captions stay apart as they do without
+    // a frame
+    let pushed;
+    let options = if input.edges.is_empty() && options.frame.is_some() && options.push_cap.is_none()
+    {
+        pushed = LayoutOptions {
+            push_cap: Some(f32::INFINITY),
+            ..options.clone()
+        };
+        &pushed
+    } else {
+        options
+    };
     let (drawn, _) = route(options, input.node_count as usize);
     // Only `classic`'s warm start keeps nodes still and places the rest (with `hide`, on the visible part)
     if options.place == Place::New && drawn != Preset::Classic {
@@ -1534,6 +1547,62 @@ mod tests {
             (vec!["node"], vec!["node_edge"])
         );
         assert_eq!(goals(LayoutOptions::preset(Preset::Tree)), Goals::default());
+    }
+
+    #[cfg(all(feature = "energy", feature = "multilevel"))]
+    #[test]
+    fn captions_stay_apart_on_a_graph_without_edges() {
+        for preset in [
+            Preset::Classic,
+            Preset::Multilevel,
+            Preset::Kosmeo,
+            Preset::Stress,
+            Preset::Springs,
+            Preset::Focus,
+            Preset::Grouped,
+        ] {
+            for frame in [None, Some([1380.0, 796.0]), Some([390.0, 700.0])] {
+                for n in [5, 20] {
+                    let input = GraphInput {
+                        caption: Some(vec![[80.0, 14.0]; n as usize]),
+                        node_type: Some((0..n).map(|v| v % 5).collect()),
+                        ..GraphInput::new(n, Vec::new())
+                    };
+                    let mut run = create_layout(
+                        &input,
+                        &LayoutOptions {
+                            frame,
+                            ..LayoutOptions::preset(preset)
+                        },
+                    )
+                    .unwrap();
+                    assert!(run.step(0).done);
+                    let p: Vec<[f64; 2]> = run
+                        .result()
+                        .positions
+                        .as_chunks()
+                        .0
+                        .iter()
+                        .map(|q: &[f32; 2]| q.map(f64::from))
+                        .collect();
+                    // As drawn: fitted to the frame, the boxes in its units
+                    let scale = frame.map_or(1.0, |frame| {
+                        kosmeo_core::project::fit_scale(&p, frame.map(f64::from))
+                    });
+                    let drawn: Vec<[f64; 2]> = p.iter().map(|q| q.map(|x| x * scale)).collect();
+                    let overlaps = kosmeo_core::measure::hard_overlaps(
+                        &drawn,
+                        &kosmeo_core::Graph::new(&input),
+                        &kosmeo_core::boxes::Boxes::new(
+                            &input,
+                            &kosmeo_core::options::Tuning::DEFAULT,
+                        ),
+                        &mut kosmeo_core::budget::Budget::unlimited(),
+                    );
+                    assert_eq!(overlaps, 0, "{preset:?}, {n} nodes in {frame:?}");
+                }
+            }
+        }
     }
 
     #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]

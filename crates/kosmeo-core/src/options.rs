@@ -841,7 +841,7 @@ pub struct LayoutOptions {
     pub frame: Option<[f32; 2]>,
     /// With a frame, how far the push that separates node circles as drawn may move a node, in multiples of its
     /// radius: `None` (the default) is no push, the layout only shaped to fill the frame; `f32::INFINITY` an
-    /// uncapped push.
+    /// uncapped push. Without edges an unset cap is an uncapped push, and the push separates the captions too.
     pub push_cap: Option<f32>,
     /// Whether `result()` takes the full measures (crossings, overlaps, stress and the rest); `None` takes them
     /// without a frame and skips them with one, where `result()` has to be quick (design section 2.4).

@@ -137,9 +137,10 @@ pub fn fit_scale(p: &[Point], frame: [f64; 2]) -> f64 {
 
 /// The projection at drawn scale (design section 7, option `frame`): `boxes` are in drawn units (pixels), and the
 /// layout will be fitted into `frame` to be drawn. It fits once, separates the boxes (with `FRAME_SLACK` to spare)
-/// in drawn units with the nodes kept inside the fitted box (circles, not captions), up to `FRAME_ROUNDS` rounds within `budget`, and scales
-/// back. Nodes are not moved off edges here: at drawn density that drags their own edges onto other nodes. No node
-/// moves more than `cap` times its radius (`f64::INFINITY` for no cap).
+/// in drawn units with the nodes kept inside the fitted box, up to `FRAME_ROUNDS` rounds within `budget`, and scales
+/// back. It separates circles, not captions; without edges captions too, in the whole frame, unless that leaves more
+/// of them overlapping. Nodes are not moved off edges here: at drawn density that drags their own edges onto other
+/// nodes. No node moves more than `cap` times its radius (`f64::INFINITY` for no cap).
 ///
 /// # Panics
 ///
@@ -153,14 +154,18 @@ pub fn project_in_frame(
     budget: &mut Budget,
 ) -> Projection {
     let mut done = Projection::default();
-    // Node circles only: captions are wide, and separating them at drawn density moves nodes far enough to more than
-    // double the crossings (clustered 1,000 / 4,000: 146,801 to 401,905)
-    let circles = Boxes {
+    // Node circles only, unless there are no edges: captions are wide, and separating them at drawn density moves nodes
+    // far enough to more than double the crossings (clustered 1,000 / 4,000: 146,801 to 401,905)
+    let kept = Boxes {
         radius: boxes.radius.clone(),
-        caption: vec![[0.0; 2]; boxes.caption.len()],
+        caption: if boxes.edgeless {
+            boxes.caption.clone()
+        } else {
+            vec![[0.0; 2]; boxes.caption.len()]
+        },
         ..*boxes
     };
-    let slack = circles.scaled(FRAME_SLACK);
+    let slack = kept.scaled(FRAME_SLACK);
     // One fit for every round, and the nodes kept inside the box it fills, so pushing nodes outward can't widen the
     // extent and shrink the drawing again
     let scale = fit_scale(p, frame);
@@ -172,6 +177,14 @@ pub fn project_in_frame(
             hi[axis] = hi[axis].max(q[axis]);
         }
     }
+    // Without edges the whole frame is theirs, not only the box the fit fills: nodes on a line have no height to move in
+    if boxes.edgeless {
+        for axis in 0..2 {
+            let middle = f64::midpoint(lo[axis], hi[axis]);
+            lo[axis] = middle - frame[axis] / 2.0;
+            hi[axis] = middle + frame[axis] / 2.0;
+        }
+    }
     // Boxes only: at drawn density, moving nodes off edges drags their own edges onto others (measured: node-edge hits
     // up by a third on a 300-node clustered graph in a 640 by 400 frame), while box overlaps fall
     let edgeless = Graph::new(&crate::input::GraphInput::new(
@@ -179,10 +192,11 @@ pub fn project_in_frame(
         Vec::new(),
     ));
     let start = drawn.clone();
+    let mut first = None;
     for _ in 0..FRAME_ROUNDS {
-        if crate::measure::hard_overlaps(&drawn, &edgeless, &circles, budget) == 0
-            || budget.ran_out()
-        {
+        let clashes = crate::measure::hard_overlaps(&drawn, &edgeless, &kept, budget);
+        first.get_or_insert(clashes);
+        if clashes == 0 || budget.ran_out() {
             break;
         }
         done = project(&mut drawn, &edgeless, &slack, None, fixed, budget);
@@ -197,6 +211,14 @@ pub fn project_in_frame(
                 *q = [start[v][0] + away[0] * keep, start[v][1] + away[1] * keep];
             }
         }
+    }
+    // Captions in a frame with no room for them: pushed against its sides, more may overlap than did
+    if boxes.edgeless
+        && first.is_some_and(|first| {
+            crate::measure::hard_overlaps(&drawn, &edgeless, &kept, budget) > first
+        })
+    {
+        drawn = start;
     }
     for (q, d) in p.iter_mut().zip(&drawn) {
         *q = [d[0] / scale, d[1] / scale];

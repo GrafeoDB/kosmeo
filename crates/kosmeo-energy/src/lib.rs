@@ -282,8 +282,16 @@ pub fn create_with(
             (scaled(focus::start(&prepared.graph, rings)), "rings")
         }
         (Start::Preset, PresetStart::Groups, _, Some((groups, chosen))) => {
-            let pivot = start::pivot_mds::pivot_mds(&prepared.graph, options.seed);
-            (scaled(grouped::start(groups, pivot, chosen)), "groups")
+            // Without edges the pivot start is one line, and no run would spread a region's part of it
+            let start = if edgeless {
+                kosmeo_core::geometry::spiral(n)
+                    .iter()
+                    .map(|q| q.map(|x| x / 10.0))
+                    .collect()
+            } else {
+                start::pivot_mds::pivot_mds(&prepared.graph, options.seed)
+            };
+            (scaled(grouped::start(groups, start, chosen)), "groups")
         }
         // The seed spiral, grown to the target area by the run's last scale step
         _ if edgeless => (scaled(kosmeo_core::geometry::spiral(n)), "spiral"),

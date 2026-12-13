@@ -195,6 +195,65 @@ fn another_terms_weight_anneals_from_the_descent() {
 }
 
 #[test]
+fn one_length_for_every_edge_is_the_layout_without_lengths() {
+    // Over every pair, and from 1,000 nodes over edges and pivots
+    for (nodes, count) in [(300, 1_200), (1_000, 2_000)] {
+        for dimensions in BOTH {
+            let plain = GraphInput::new(nodes, clustered(nodes, count).edges);
+            let even = GraphInput {
+                edge_lengths: Some(vec![1.0; plain.edges.len()]),
+                ..plain.clone()
+            };
+            let options = options(dimensions);
+            assert_eq!(
+                run(&even, &options),
+                run(&plain, &options),
+                "{dimensions:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lengths_are_met_where_the_graph_allows_and_measured_against_them() {
+    // A tree of 1,200 nodes, over edges and pivots, and its first 200 nodes over every pair
+    for nodes in [200, 1_200] {
+        let lengths: Vec<f32> = (1..nodes)
+            .map(|v| [1.0, 2.0, 5.0][v as usize % 3])
+            .collect();
+        let tree = GraphInput {
+            edge_lengths: Some(lengths.clone()),
+            ..GraphInput::new(nodes, (1..nodes).map(|v| [(v - 1) / 3, v]).collect())
+        };
+        for dimensions in BOTH {
+            let result = run(&tree, &options(dimensions));
+            let d = dimensions.count();
+            let drawn = |&[a, b]: &[u32; 2]| {
+                let at = |v: u32, k: usize| f64::from(result.positions[d * v as usize + k]);
+                (0..d)
+                    .map(|k| kosmeo_core::math::powi(at(a, k) - at(b, k), 2))
+                    .sum::<f64>()
+                    .sqrt()
+            };
+            let mean = |length: f32| {
+                let own = tree
+                    .edges
+                    .iter()
+                    .zip(&lengths)
+                    .filter(|(_, l)| **l == length);
+                let (sum, count) = own.fold((0.0, 0.0), |(s, c), (e, _)| (s + drawn(e), c + 1.0));
+                sum / count
+            };
+            let ratios = [mean(2.0) / mean(1.0), mean(5.0) / mean(2.0)];
+            assert!(
+                ratios.iter().all(|r| *r > 1.2),
+                "{nodes}, {dimensions:?}: {ratios:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn restarts_keep_the_run_of_lowest_energy() {
     for dimensions in [Dimensions::Two, Dimensions::Three] {
         let options = LayoutOptions {

@@ -194,7 +194,7 @@ mod tests {
         prepared
             .pairs
             .each(&prepared.graph, 0, |u, hop| found.push((u, hop)));
-        assert_eq!(found, vec![(1, 1)]);
+        assert_eq!(found, vec![(1, 1.0)]);
     }
 
     #[test]

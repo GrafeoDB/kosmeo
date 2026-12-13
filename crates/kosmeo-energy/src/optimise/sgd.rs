@@ -1,5 +1,7 @@
 //! Stochastic gradient descent on stress (Zheng, Pawar and Goodman 2018) on integer positions: node pairs moved towards
 //! their hop distance, in batches that move no node twice, so a batch's pairs may run in any order, or all at once.
+//! Where the edges have lengths a distance is the length of the shortest path, in [`Pairs::unit`]s, and "hops" here
+//! are those.
 
 use kosmeo_core::engine::DescentJob;
 use kosmeo_core::{Graph, math, pairs::Pairs, rng::Rng};
@@ -16,11 +18,40 @@ const REACH: f64 = (POS_MAX / 4) as f64;
 /// The most shares a job holds: every round has one per pivot and hop, and a path of 20,000 nodes as many hops.
 const JOB_SHARES: usize = 1 << 22;
 
+/// From this distance on, where the edges have lengths, shares are kept for this many distances per doubling
+/// ([`bin`]), not for each: a table counts in tens of thousands there.
+const FINE: u32 = 32;
+
+/// Where the share of distance `hop` is kept: each distance has its own, or with lengths the long ones share one with
+/// those a thirty-second longer.
+#[inline]
+fn bin(hop: u32, lengths: bool) -> usize {
+    if !lengths || hop < 2 * FINE {
+        return hop as usize;
+    }
+    let by = hop.ilog2() - FINE.ilog2();
+    (by * FINE + (hop >> by)) as usize
+}
+
+/// The least distance a [`bin`] holds.
+#[inline(never)]
+fn least(bin: usize, lengths: bool) -> usize {
+    let fine = FINE as usize;
+    if !lengths || bin < 2 * fine {
+        return bin;
+    }
+    let by = bin / fine - 1;
+    (bin - by * fine) << by
+}
+
 /// One run. Distances are in hops outside and in `1 / unit` of a hop inside.
 #[derive(Debug, Clone)]
 pub struct Sgd<const D: usize> {
     q: Vec<[i32; D]>,
     unit: u32,
+    /// A hop in mean edges, and whether the edges have lengths.
+    hop: f64,
+    lengths: bool,
     work: Work,
     rng: Rng,
     rounds: u32,
@@ -45,15 +76,15 @@ enum Work {
     /// Every pair: the circle method over the nodes in an order shuffled each round.
     Every {
         order: Vec<u32>,
-        /// The greatest distance.
-        far: usize,
+        /// One past the greatest distance's [`bin`].
+        row: usize,
     },
     /// The edges, every node against a few pivots, and a hub's leaves among themselves: every pivot has them at one
     /// distance, so without meeting each other they would stay on one spot.
     Pivots {
-        /// One past the greatest distance, the length of a pivot's row.
+        /// One past the greatest distance's [`bin`], the length of a pivot's row.
         row: usize,
-        /// Per pivot and distance, the nodes the pivot stands for there (Ortmann, Klimenta and Brandes 2016): those
+        /// Per pivot and distance (by its [`bin`]), the nodes the pivot stands for there (Ortmann, Klimenta and Brandes 2016): those
         /// nearer to it than to the others, within half the distance, at least 1.
         stands_for: Vec<u32>,
         /// The edges by colour (no two of a colour share a node), and where each colour starts.
@@ -62,6 +93,9 @@ enum Work {
         /// The leaves by hub, each hub's shuffled each round and then met two by two, and where each hub's start.
         leaves: Vec<u32>,
         hubs: Vec<usize>,
+        /// Each edge's own length beside it, and per node that of a leaf's edge, in Q16 hops.
+        own: Vec<u32>,
+        stem: Vec<u32>,
         /// The round's batches, shuffled each round: a pivot by its number, a colour by its number past the pivots,
         /// the leaves by the number past the colours.
         order: Vec<u32>,
@@ -149,18 +183,21 @@ fn leaves_of(graph: &Graph) -> (Vec<u32>, Vec<usize>) {
 impl Work {
     /// The batches, the weights of the farthest and the heaviest pair, and the pairs of a round.
     fn new(graph: &Graph, pairs: &Pairs) -> (Self, [f64; 2], u64) {
+        let lengths = graph.has_lengths();
+        let weight = |hop: f64| 1.0 / math::powi(hop, 2);
         let joined = |row: &[u16]| row.iter().copied().filter(|&h| h != u16::MAX).max();
         match pairs {
-            Pairs::All { n, hops } => {
-                let far = usize::from(joined(hops).unwrap_or(0));
+            Pairs::All { n, hops, .. } => {
+                let far = joined(hops).unwrap_or(0);
+                let near = hops.iter().copied().filter(|&h| h != 0).min().unwrap_or(1);
                 let work = Self::Every {
                     order: (0..*n).map(index).collect(),
-                    far,
+                    row: bin(far.into(), lengths) + 1,
                 };
                 // The table holds each pair twice, and each node with itself
                 let count = hops.iter().filter(|&&h| h != u16::MAX).count() - n;
-                let least = 1.0 / math::powi(far.max(1) as f64, 2);
-                (work, [least, 1.0], count as u64 / 2)
+                let weights = [far, near].map(|hop| weight(f64::from(hop.max(1))));
+                (work, weights, count as u64 / 2)
             }
             Pairs::Pivots {
                 n,
@@ -168,14 +205,32 @@ impl Work {
                 distances,
                 ..
             } => {
-                let row = usize::from(joined(distances).unwrap_or(0)) + 1;
+                let (edges, colours) = coloured(graph);
+                // A hop in Q16
+                let part = f64::from(pairs.unit()) / 65_536.0;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "the pairs' unit keeps every length below 2^16 hops"
+                )]
+                let hops = |a: usize, b: u32| (graph.relative_length(a, b as usize) / part) as u32;
+                let own: Vec<u32> = edges.iter().map(|&[a, b]| hops(a as usize, b)).collect();
+                let mut stem = vec![0; *n];
+                let [mut near, mut far] = [u32::MAX, 0];
+                for (&[a, b], &own) in edges.iter().zip(&own) {
+                    (stem[a as usize], stem[b as usize]) = (own, own);
+                    (near, far) = (near.min(own), far.max(own));
+                }
+                let mut weights = [far, near].map(|own| weight(f64::from(own) / 65_536.0));
+                let far = (far >> 16).max(joined(distances).unwrap_or(0).into());
+                let row = bin(far, lengths) + 1;
                 let mut stands_for = vec![0; pivots.len() * row];
                 for v in 0..*n {
                     let nearest = (0..pivots.len())
                         .min_by_key(|j| distances[j * n + v])
                         .map(|j| (j, distances[j * n + v]));
                     if let Some((j, hop)) = nearest.filter(|&(_, hop)| hop != u16::MAX) {
-                        stands_for[j * row + usize::from(hop)] += 1;
+                        stands_for[j * row + bin(hop.into(), lengths)] += 1;
                     }
                 }
                 for counts in stands_for.chunks_mut(row) {
@@ -184,16 +239,16 @@ impl Work {
                         counts[h] += counts[h - 1];
                     }
                     for h in (0..row).rev() {
-                        counts[h] = counts[h / 2].max(1);
+                        let half = u32::try_from(least(h, lengths) / 2).expect("a distance");
+                        counts[h] = counts[bin(half, lengths)].max(1);
                     }
                 }
-                let (edges, colours) = coloured(graph);
                 let (leaves, hubs) = leaves_of(graph);
                 let met: usize = hubs.windows(2).map(|w| (w[1] - w[0]) / 2).sum();
-                let (mut weights, mut count) = ([1.0_f64; 2], (edges.len() + met) as u64);
+                let mut count = (edges.len() + met) as u64;
                 for (j, hops) in distances.chunks(*n).enumerate() {
                     for &hop in hops.iter().filter(|&&h| h >= 2 && h != u16::MAX) {
-                        let weight = f64::from(stands_for[j * row + usize::from(hop)])
+                        let weight = f64::from(stands_for[j * row + bin(hop.into(), lengths)])
                             / math::powi(f64::from(hop), 2);
                         weights = [weights[0].min(weight), weights[1].max(weight)];
                         count += 1;
@@ -207,6 +262,8 @@ impl Work {
                     colours,
                     leaves,
                     hubs,
+                    own,
+                    stem,
                     pivots: pivots.len(),
                 };
                 (work, weights, count)
@@ -215,7 +272,7 @@ impl Work {
     }
 
     /// Draws a round's order, and gives each distance's share for the step size `eta`.
-    fn begin(&mut self, rng: &mut Rng, eta: f64, shares: &mut Vec<u32>) {
+    fn begin(&mut self, lengths: bool, rng: &mut Rng, eta: f64, shares: &mut Vec<u32>) {
         // Of 2^16 for a node that moves alone, of half that for each end of a pair
         let share = |weight: f64, of: f64| {
             #[allow(
@@ -227,12 +284,10 @@ impl Work {
             share
         };
         shares.clear();
-        match self {
-            Self::Every { order, far } => {
+        let row = match self {
+            Self::Every { order, row } => {
                 shuffle(order, rng);
-                shares.extend(
-                    (0..=*far).map(|h| share(1.0 / math::powi(h.max(1) as f64, 2), 32_768.0)),
-                );
+                *row
             }
             Self::Pivots {
                 row,
@@ -242,6 +297,7 @@ impl Work {
                 hubs,
                 order,
                 pivots,
+                stem,
                 ..
             } => {
                 for hub in hubs.windows(2) {
@@ -260,17 +316,25 @@ impl Work {
                     }
                 }
                 shares.extend(stands_for.iter().enumerate().map(|(at, &nodes)| {
-                    let hop = (at % *row).max(1) as f64;
+                    let hop = least(at % *row, lengths).max(1) as f64;
                     share(f64::from(nodes) / (hop * hop), 65_536.0)
                 }));
-                shares.push(share(1.0, 32_768.0));
-                // Past the edges' share one per hub: a leaf stands for the others of its hub, two hops away
-                shares.extend(
-                    hubs.windows(2)
-                        .map(|hub| share((hub[1] - hub[0]) as f64 / 4.0, 32_768.0)),
-                );
+                // One per hub: a leaf stands for the others of its hub, two edges away
+                shares.extend(hubs.windows(2).map(|hub| {
+                    let own = &leaves[hub[0]..hub[1]];
+                    let count = own.len() as f64;
+                    let sum: u64 = own.iter().map(|&v| u64::from(stem[v as usize])).sum();
+                    let apart = 2.0 * (sum as f64 / count / 65_536.0);
+                    share(count / (apart * apart), 32_768.0)
+                }));
+                *row
             }
-        }
+        };
+        // Last those of the pairs moved at both ends, by their distance's bin
+        shares.extend((0..row).map(|h| {
+            let hop = least(h, lengths).max(1) as f64;
+            share(1.0 / math::powi(hop, 2), 32_768.0)
+        }));
     }
 
     /// The batches of a round.
@@ -282,18 +346,19 @@ impl Work {
         }
     }
 
-    /// Calls `pair(a, b, hops, share, both)` for each pair of batch `at`: `a` moves `share` of what they are off, and
-    /// `b` as much the other way if `both`, else it stays.
+    /// Calls `pair(a, b, distance, share, both)` for each pair of batch `at`, its distance in Q16 hops: `a` moves
+    /// `share` of what they are off, and `b` as much the other way if `both`, else it stays.
     #[inline]
     fn each(
         &self,
+        lengths: bool,
         pairs: &Pairs,
         shares: &[u32],
         at: usize,
-        mut pair: impl FnMut(usize, usize, u16, u32, bool),
+        mut pair: impl FnMut(usize, usize, u32, u32, bool),
     ) {
         match (self, pairs) {
-            (Self::Every { order, .. }, Pairs::All { n, hops }) => {
+            (Self::Every { order, .. }, Pairs::All { n, hops, .. }) => {
                 // The last of an even number of seats stays and the others turn around it: each two meet once
                 let turning = n + n % 2 - 1;
                 for k in 0..=turning / 2 {
@@ -303,7 +368,8 @@ impl Work {
                         let (a, b) = (order[a] as usize, order[b] as usize);
                         let hop = hops[a * n + b];
                         if hop != u16::MAX {
-                            pair(a, b, hop, shares[usize::from(hop)], true);
+                            let hop = u32::from(hop);
+                            pair(a, b, hop << 16, shares[bin(hop, lengths)], true);
                         }
                     }
                 }
@@ -317,8 +383,9 @@ impl Work {
                     leaves,
                     hubs,
                     order,
+                    own,
+                    stem,
                     pivots: count,
-                    ..
                 },
                 Pairs::Pivots {
                     n,
@@ -329,17 +396,20 @@ impl Work {
             ) => {
                 let batch = order[at] as usize;
                 if let Some(colour) = batch.checked_sub(*count) {
-                    let share = shares[stands_for.len()];
+                    let (hub, edge) = shares[stands_for.len()..].split_at(hubs.len() - 1);
                     if colour + 1 == colours.len() {
-                        for (hub, &share) in hubs.windows(2).zip(&shares[stands_for.len() + 1..]) {
+                        for (hub, &share) in hubs.windows(2).zip(hub) {
                             for two in leaves[hub[0]..hub[1]].as_chunks::<2>().0 {
-                                pair(two[0] as usize, two[1] as usize, 2, share, true);
+                                let [a, b] = two.map(|v| v as usize);
+                                pair(a, b, stem[a] + stem[b], share, true);
                             }
                         }
                         return;
                     }
-                    for &[a, b] in &edges[colours[colour]..colours[colour + 1]] {
-                        pair(a as usize, b as usize, 1, share, true);
+                    let batch = colours[colour]..colours[colour + 1];
+                    for (&[a, b], &far) in edges[batch.clone()].iter().zip(&own[batch]) {
+                        let share = edge[bin((far >> 16).max(1), lengths)];
+                        pair(a as usize, b as usize, far, share, true);
                     }
                     return;
                 }
@@ -348,7 +418,8 @@ impl Work {
                 for (v, &hop) in distances[batch * n..(batch + 1) * n].iter().enumerate() {
                     // The neighbours are met as edges
                     if hop >= 2 && hop != u16::MAX {
-                        pair(v, pivot, hop, shares[usize::from(hop)], false);
+                        let hop = u32::from(hop);
+                        pair(v, pivot, hop << 16, shares[bin(hop, lengths)], false);
                     }
                 }
             }
@@ -357,8 +428,8 @@ impl Work {
     }
 }
 
-/// `start` centred on the origin, with a mean edge of one hop.
-fn in_hops<const D: usize>(graph: &Graph, start: &[[f64; D]]) -> Vec<[f64; D]> {
+/// `start` centred on the origin, with a mean edge of one hop of `hop` mean edges.
+fn in_hops<const D: usize>(graph: &Graph, start: &[[f64; D]], hop: f64) -> Vec<[f64; D]> {
     let n = start.len().max(1) as f64;
     let centre: [f64; D] = std::array::from_fn(|k| start.iter().map(|p| p[k]).sum::<f64>() / n);
     let edges = graph.edges();
@@ -370,7 +441,7 @@ fn in_hops<const D: usize>(graph: &Graph, start: &[[f64; D]]) -> Vec<[f64; D]> {
             .sqrt()
     };
     let mean = edges.iter().map(|&e| length(e)).sum::<f64>() / edges.len().max(1) as f64;
-    let by = if mean > 0.0 { 1.0 / mean } else { 1.0 };
+    let by = if mean > 0.0 { 1.0 / (mean * hop) } else { 1.0 };
     start
         .iter()
         .map(|p| std::array::from_fn(|k| (p[k] - centre[k]) * by))
@@ -388,7 +459,8 @@ impl<const D: usize> Sgd<D> {
         budget: Option<u64>,
     ) -> Self {
         let (work, [least, most], per_round) = Work::new(graph, pairs);
-        let start = in_hops(graph, start);
+        let hop = f64::from(pairs.unit());
+        let start = in_hops(graph, start, hop);
         let far = 1.0 / least.sqrt();
         let extent = start
             .iter()
@@ -409,6 +481,8 @@ impl<const D: usize> Sgd<D> {
                 .map(|p| p.map(|x| quantise(x * f64::from(unit) / 256.0)))
                 .collect(),
             unit,
+            hop,
+            lengths: graph.has_lengths(),
             work,
             rng: Rng::new(seed),
             rounds,
@@ -432,7 +506,8 @@ impl<const D: usize> Sgd<D> {
             let [first, last] = self.steps;
             let share = f64::from(self.round) / f64::from((self.rounds - 1).max(1));
             let eta = first * math::exp(math::ln(last / first) * share);
-            self.work.begin(&mut self.rng, eta, &mut self.shares);
+            self.work
+                .begin(self.lengths, &mut self.rng, eta, &mut self.shares);
         }
     }
 
@@ -444,13 +519,19 @@ impl<const D: usize> Sgd<D> {
         }
         let mut count = 0;
         let (q, unit, round) = (&mut self.q, self.unit, self.round);
-        self.work
-            .each(pairs, &self.shares, self.at, |a, b, hop, share, both| {
+        self.work.each(
+            self.lengths,
+            pairs,
+            &self.shares,
+            self.at,
+            |a, b, far, share, both| {
                 let seed = index(a)
                     .wrapping_mul(31)
                     .wrapping_add(index(b))
                     .wrapping_add(round);
-                let change = part(q[a], q[b], u32::from(hop) * unit, share, seed);
+                #[allow(clippy::cast_possible_truncation, reason = "below REACH")]
+                let target = ((u64::from(far) * u64::from(unit)) >> 16) as u32;
+                let change = part(q[a], q[b], target, share, seed);
                 for k in 0..D {
                     // Moves end between where the pair is and its target, so this never binds in practice
                     q[a][k] = (q[a][k] + change[k]).clamp(-POS_MAX, POS_MAX);
@@ -459,7 +540,8 @@ impl<const D: usize> Sgd<D> {
                     }
                 }
                 count += 1;
-            });
+            },
+        );
         self.next(count);
         self.done()
     }
@@ -469,8 +551,13 @@ impl<const D: usize> Sgd<D> {
         // Less than one round to spend: only as many batches as fit
         if self.round < self.rounds && self.planned < self.full / u64::from(ROUNDS) {
             let mut count = 0;
-            self.work
-                .each(pairs, &self.shares, self.at, |_, _, _, _, _| count += 1);
+            self.work.each(
+                self.lengths,
+                pairs,
+                &self.shares,
+                self.at,
+                |_, _, _, _, _| count += 1,
+            );
             if self.spent + count > self.planned {
                 self.round = self.rounds;
             }
@@ -489,8 +576,8 @@ impl<const D: usize> Sgd<D> {
     }
 
     /// Hands out the next batches, at most `most`, to run elsewhere: they come back by [`Sgd::land`], and a
-    /// [`Sgd::batch`] before that goes on here. `None` for a run over every pair, whose batches are small, when none is
-    /// left, or when the job is too large.
+    /// [`Sgd::batch`] before that goes on here. `None` for a run over every pair, whose batches are small, or with lengths,
+    /// when none is left, or when the job is too large.
     pub fn job(&mut self, pairs: &Pairs, most: usize) -> Option<DescentJob> {
         let Pairs::Pivots {
             n,
@@ -502,7 +589,7 @@ impl<const D: usize> Sgd<D> {
             return None;
         };
         let rounds = (self.rounds - self.round) as usize;
-        if most == 0 || rounds * self.shares.len() > JOB_SHARES {
+        if most == 0 || self.lengths || rounds * self.shares.len() > JOB_SHARES {
             return None;
         }
         let mut job = DescentJob {
@@ -549,7 +636,12 @@ impl<const D: usize> Sgd<D> {
             if round != Some(ahead.round) {
                 round = Some(ahead.round);
                 base = index(job.shares.len());
-                job.shares.extend(&ahead.shares);
+                // A pivot's by distance, the edges' one (they are one hop), then the hubs'
+                let (by_pivot, rest) = ahead.shares.split_at(stands_for.len());
+                let (by_hub, one) = rest.split_at(hubs.len() - 1);
+                job.shares.extend(by_pivot);
+                job.shares.push(one[1]);
+                job.shares.extend(by_hub);
                 met = job.pairs.len();
                 for (place, hub) in (1..).zip(hubs.windows(2)) {
                     let twos = leaves[hub[0]..hub[1]].as_chunks::<2>().0;
@@ -621,12 +713,12 @@ impl<const D: usize> Sgd<D> {
         self.full
     }
 
-    /// The positions, in hops.
+    /// The positions, in hops or mean edges.
     pub fn positions(&self) -> Vec<[f64; D]> {
         let unit = f64::from(self.unit);
         self.q
             .iter()
-            .map(|p| p.map(|x| f64::from(x) / unit))
+            .map(|p| p.map(|x| f64::from(x) / unit * self.hop))
             .collect()
     }
 }
@@ -699,15 +791,21 @@ pub(crate) mod tests {
         for at in 0..sgd.work.batches() {
             let mut moved = vec![0; graph.node_count()];
             let mut still = None;
-            sgd.work.each(pairs, &sgd.shares, at, |a, b, _, _, both| {
-                moved[a] += 1;
-                if both {
-                    moved[b] += 1;
-                } else {
-                    still = Some(b);
-                }
-                all.push([a.min(b), a.max(b)]);
-            });
+            sgd.work.each(
+                graph.has_lengths(),
+                pairs,
+                &sgd.shares,
+                at,
+                |a, b, _, _, both| {
+                    moved[a] += 1;
+                    if both {
+                        moved[b] += 1;
+                    } else {
+                        still = Some(b);
+                    }
+                    all.push([a.min(b), a.max(b)]);
+                },
+            );
             assert!(moved.iter().all(|&m| m <= 1), "batch {at}");
             assert!(still.is_none_or(|b| moved[b] == 0), "batch {at}");
         }
@@ -780,6 +878,69 @@ pub(crate) mod tests {
         ] {
             assert!((ends - 49.0).abs() < 0.5, "{ends} hops end to end");
             assert!(left < 1e-3, "stress {left}");
+        }
+    }
+
+    #[test]
+    fn a_bin_holds_distances_within_a_thirty_second() {
+        for hop in 0..=65_534_u32 {
+            assert_eq!(least(bin(hop, false), false), hop as usize);
+            let at = least(bin(hop, true), true);
+            assert!(at <= hop as usize && hop as usize - at <= at / 32, "{hop}");
+            assert!(bin(hop, true) <= bin(hop + 1, true), "{hop}");
+        }
+    }
+
+    /// `graph` with a length per edge.
+    fn long(nodes: u32, edges: Vec<[u32; 2]>, lengths: Vec<f32>) -> Graph {
+        Graph::new(&GraphInput {
+            edge_lengths: Some(lengths),
+            ..GraphInput::new(nodes, edges)
+        })
+    }
+
+    /// The edges' mean relative error, drawn against wanted, at the scale the run gives them.
+    fn missed<const D: usize>(graph: &Graph, p: &[[f64; D]]) -> f64 {
+        let edges = graph.edges();
+        let off = |&[a, b]: &[u32; 2]| {
+            let want = graph.relative_length(a as usize, b as usize);
+            (apart(&p[a as usize], &p[b as usize]) / want - 1.0).abs()
+        };
+        edges.iter().map(off).sum::<f64>() / edges.len() as f64
+    }
+
+    #[test]
+    fn edges_that_can_be_their_length_are() {
+        // A path with lengths of 1, 4 and 20, and a star with leaves 1 to 5 long, which push each other outwards:
+        // over every pair and over a few pivots
+        let (mut edges, mut lengths) = (Vec::new(), Vec::new());
+        for v in 1..50_u32 {
+            edges.push([v - 1, v]);
+            lengths.push([1.0, 4.0, 20.0][v as usize % 3]);
+        }
+        let path = long(50, edges, lengths);
+        let star = (1..=60).map(|v| [0, v]).collect();
+        let star = long(61, star, (1..=60).map(|v| (v % 5 + 1) as f32).collect());
+        for (graph, name) in [(path, "path"), (star, "star")] {
+            for pairs in [Pairs::all(&graph), Pairs::pivots(&graph, 10)] {
+                let left = [
+                    missed(&graph, &run::<2>(&graph, &pairs, None).positions()),
+                    missed(&graph, &run::<3>(&graph, &pairs, None).positions()),
+                ];
+                let most = if name == "path" { 0.01 } else { 0.35 };
+                assert!(left.iter().all(|&left| left < most), "{name}: {left:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_length_past_its_detour_pulls_its_edge_longer() {
+        // A triangle of 1, 1 and 5 can't be drawn: the long edge is still the longest, and everything is finite
+        let graph = long(3, vec![[0, 1], [1, 2], [0, 2]], vec![1.0, 1.0, 5.0]);
+        for pairs in [Pairs::all(&graph), Pairs::pivots(&graph, 50)] {
+            let p = run::<2>(&graph, &pairs, None).positions();
+            assert!(p.iter().flatten().all(|x| x.is_finite()));
+            assert!(apart(&p[0], &p[2]) > 1.8 * apart(&p[0], &p[1]), "{p:?}");
         }
     }
 

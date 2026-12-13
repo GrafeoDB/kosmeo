@@ -6,7 +6,7 @@
 //! integer form approximates the f64 formulas:
 //!
 //! - Repulsion is the integer tree's (an 8-bit mantissa per pair, see [`kosmeo_fixed::pair_term`]), a cell opened for a
-//!   leaf's nodes together.
+//!   leaf's nodes together, under a theta of 0.7 for 0.6.
 //! - An edge's length is the floor square root, its pull cut towards 0, so both ends get the same one.
 //! - The centre is floored to a Q8 unit.
 //! - A move's direction comes from the force's 30 leading bits; what a move leaves below a Q8 unit joins the next one.
@@ -24,8 +24,9 @@ use super::spring::GRAVITY;
 pub const SPRING: f64 = 16.0;
 /// `C K²`, the repulsion's strength, in Q8.
 const REPEL: i64 = 13_107;
-/// Theta 0.6 in Q8.
-const THETA: u32 = 154;
+/// Theta 0.7 in Q8. The f64 model's is 0.6, per node; opening cells for a leaf's nodes together sums 1.2 times the pairs
+/// of that at 0.6 and as many at 0.7, for layouts as good.
+const THETA: u32 = 179;
 /// What an edge's length times a distance, both in Q8, is divided by for a pull in Q16: K in Q8, over 2^8.
 const STIFF: i64 = 16;
 /// A node's force bound in Q16, per axis.

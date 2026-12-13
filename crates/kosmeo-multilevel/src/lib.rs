@@ -11,14 +11,12 @@
 //!
 //! - [`cluster`]: the levels for `kosmeo`'s coarse path: leaves folded, nodes without edges bundled, label propagation
 //! - [`coarsen`]: the levels, by matching
-//! - [`barnes_hut`]: the quadtree, and the octree for 3D
-//! - [`forces`]: `classic`'s and the spring-electrical forces
+//! - [`forces`]: `classic`'s and the spring-electrical forces, on integers
 //! - [`run`]: the engine: levels, the convergence test and the result
 //! - [`space`]: points in 2 or 3 dimensions
 
 #![forbid(unsafe_code)]
 
-pub mod barnes_hut;
 pub mod cluster;
 pub mod coarsen;
 pub mod forces;

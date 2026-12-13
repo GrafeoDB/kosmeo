@@ -1845,67 +1845,35 @@ fn a_coarse_start_keeps_its_shape() {
     assert!(mean(true) < mean(false), "{} {}", mean(true), mean(false));
 }
 
-/// The 9,001-node clustered ladder graph's positions after `iterations` of f64 `classic` from its spiral start, on the
-/// Q8 grid, and its masses (1 plus the degree).
-fn fixed_tree_case(n: u32, iterations: usize) -> (Vec<[f64; 2]>, Vec<[i32; 2]>, Vec<u32>) {
+#[test]
+fn the_quadtree_at_classic_s_theta_is_near_the_sum_over_pairs() {
+    let n = 2_000;
     let graph = Graph::new(&GraphInput::new(
         n,
         kosmeo_test_graphs::clustered(n, 4 * n).edges,
     ));
-    let mut run = crate::forces::classic::ClassicForces::<2>::new(
-        &graph,
-        None,
-        crate::forces::classic::Settings::inferred(n as usize),
-    );
+    let settings = crate::forces::classic::Settings::inferred(n as usize);
+    let mut run = FixedClassic::new(&graph, None, settings);
     let mut p = crate::spiral(n as usize);
-    for _ in 0..iterations {
+    for _ in 0..30 {
         run.iterate(&mut p);
     }
     let q: Vec<[i32; 2]> = p.iter().map(|x| x.map(kosmeo_fixed::quantise)).collect();
-    let p = q.iter().map(|x| x.map(kosmeo_fixed::to_f64)).collect();
-    let mass = (0..n as usize)
+    let mass: Vec<u32> = (0..n as usize)
         .map(|v| 1 + u32::try_from(graph.neighbours(v).len()).expect("small"))
         .collect();
-    (p, q, mass)
-}
-
-#[test]
-fn fixed_tree_tracks_f64_barnes_hut() {
-    let (p, q, mass) = fixed_tree_case(2_000, 30);
-    let weight: Vec<f64> = mass.iter().map(|&m| f64::from(m)).collect();
-    let mut want = vec![[0.0; 2]; p.len()];
-    crate::barnes_hut::Tree::new(&p, &weight).repulsions(&p, &weight, 0.9, &mut want);
-    let mut got = vec![[0_i64; 2]; p.len()];
-    kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&mut got);
+    let [want, got] = [0, 230].map(|theta| {
+        let mut out = vec![[0_i64; 2]; p.len()];
+        kosmeo_fixed::Tree::new(&q, &mass, theta).repulsions(&mut out);
+        out
+    });
     let largest = want
         .iter()
-        .map(|f| math::hypot(f[0], f[1]))
+        .map(|f| math::hypot(f[0] as f64, f[1] as f64))
         .fold(0.0, f64::max);
-    for v in 0..p.len() {
-        let miss = math::hypot(
-            got[v][0] as f64 / 65_536.0 - want[v][0],
-            got[v][1] as f64 / 65_536.0 - want[v][1],
-        );
-        assert!(miss <= 0.02 * largest, "node {v}: {miss} against {largest}");
-    }
-}
-
-#[test]
-fn fixed_tree_has_about_barnes_hut_s_pairs() {
-    for iterations in [0, 50] {
-        let (p, q, mass) = fixed_tree_case(9_001, iterations);
-        let weight: Vec<f64> = mass.iter().map(|&m| f64::from(m)).collect();
-        let mut out = vec![[0.0; 2]; p.len()];
-        let today =
-            crate::barnes_hut::Tree::new(&p, &weight).repulsions(&p, &weight, 0.9, &mut out);
-        let mut got = vec![[0_i64; 2]; p.len()];
-        let fixed = kosmeo_fixed::Tree::new(&q, &mass, 230).repulsions(&mut got);
-        println!("fixed tree pairs after {iterations}: {fixed} against {today}");
-        // The same rule on the same cells, as both root squares fit the layout
-        assert!(
-            fixed.abs_diff(today) * 50 <= today,
-            "{fixed} against {today}"
-        );
+    for (v, (got, want)) in got.iter().zip(&want).enumerate() {
+        let miss = math::hypot((got[0] - want[0]) as f64, (got[1] - want[1]) as f64);
+        assert!(miss <= 0.03 * largest, "node {v}: {miss} against {largest}");
     }
 }
 

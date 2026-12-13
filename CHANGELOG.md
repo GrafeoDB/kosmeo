@@ -14,6 +14,8 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 - **`kosmeo/gpu`**: `gpuLevels` does the same for a caller that steps a `Layout` itself.
 - **`hide` takes several types**: `hide: { node: ["City", "Place"], edge: "KNOWS" }` lays the graph out without all of them and places them underneath in one pass; one name works as before, and `hiddenTypes` (Python `hidden_types`) lists every type hidden.
 - **`tuning.coarseTarget`**: the size where the coarse path starts, from 50 to 20,000 (Python `coarse_target`).
+- **Angular resolution is a measure**: `angularResolution` on a JS result (`angular_resolution` in Rust and Python) says how evenly a 2D layout spreads each node's edges, from 0 to 1.
+- **JS results hold the spread of edge lengths**: `spread`, which Rust and Python had, is 0 when all edges are equally long.
 - **A loosely attached hidden type lies behind as its own layer**: a hidden part where fewer than half its nodes link to the rest is laid out on its own, fitted into the graph's extent and centred behind it, instead of hanging off one node as a cluster.
 
 ### Changed
@@ -27,6 +29,7 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 - **`classic` centres a given `start` on the origin first**, in 2D and 3D, so the same start gives the same layout wherever it lies.
 - **Size switches happen only under `detail: "auto"`**: with `detail: "full"`, `focus` and `grouped` stay annealed above 1,000 nodes instead of being built, which takes hours on large graphs.
 - **The WebAssembly build is compiled for speed**: `kosmeo` runs 30 % and `classic` 8 % faster in the browser, and the module grows from 414 KB to 467 KB gzipped.
+- **`result()` is quicker**: with the same output, it takes 30 to 55 % less time in 2D and a tenth to a quarter of it in 3D; a 3D `classic` layout of 4,000 nodes and 16,000 edges is measured in 0.3 s, from 3.0 s.
 - **2.5D lays out the rest of the graph without the hidden type**: `classic` then places the hidden nodes underneath, keeping every visible node still. On a 2,890-node graph `kosmeo`'s exact engine (`detail: "full"`) takes 11.9 s in 2.5D against 22.9 s in 2D, where 0.3.x took 30.9 s in 2.5D; `classic` and `multilevel` stay under half a second.
 - **`hide: "auto"` picks the type that removes the most**: the node or edge type that takes out the most nodes plus edges, by default at most half of either (`mostHiddenNodes`, `mostHiddenEdges`), counted before any layout.
 - **Hidden nodes follow a drag**: each keeps its place relative to its visible neighbours, so the hidden layer moves with them.

@@ -31,6 +31,7 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 - **Hidden nodes follow a drag**: each keeps its place relative to its visible neighbours, so the hidden layer moves with them.
 - **A numeric `budget` is split under `hide`**: the visible part gets its share of the nodes plus edges, the pass underneath the rest.
 - **`Hide` has a `Several` variant** (Rust, breaking): `Hide::Several { node, edge }` takes lists of type indices, and `Hide` is no longer `Copy`.
+- **`classic` levels no longer stop at their second iteration**: with `clusterSeparation` 1 the runs this touched have 13 % fewer crossings for 54 % more work. Layouts with default options are unchanged by it.
 
 ### Removed
 
@@ -40,6 +41,10 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 ### Fixed
 
 - **Far-off nodes no longer leave overlaps on large graphs**: pulling them in could spend the whole `resultBudget` of an energy preset, so no overlap was cleared; it gets at most half.
+- **`bubble` gives binary trees depth**: each level of the tree turns by the golden angle, where a tree with two children per node lay in one plane. Every `bubble` layout changes position; edge lengths stay.
+- **Frames no longer jump on graphs of separate parts**: the level below one without edges starts at that level's scale, where a frame could be up to 25,000 edge lengths too large. Results are unchanged.
+- **Captions stay apart in a frame without edges**: nodes and captions are pushed apart as drawn where the frame has room; `project: false` or a `pushCap` of 0 switches it off.
+- **The spectral start has one orientation**: near-equal largest components count as tied and the first sets the sign, so symmetric graphs such as grids no longer mirror on rounding.
 
 ## [0.3.0] - 2026-12-08
 

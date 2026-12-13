@@ -1,4 +1,4 @@
-// Runs a level of `classic` or `multilevel` on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
+// Runs a level of `classic` or `multilevel`, or the descent of `stress`, on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
 // bytes the CPU would have. Whatever goes wrong (no WebGPU, a limit, a kernel's flag, a lost device) is a null: the
 // level then runs on the CPU. No DOM, so it runs in a Worker too.
 import { AT, type Axes, DEEP, GLOBALS, GROUP, kernels, WORDS } from "./kernels.js";
@@ -28,10 +28,12 @@ const DEPTHS = [16, 30];
 const CONSTANTS = 5;
 const CAP = 15;
 /** The kernels a plain level has no use for, compiled when a level first needs them. */
-const LATER = /Any$|^spring|^cool$/;
+const LATER = /Any$|^spring|^cool$|^pull$|^part$/;
+/** The batches of a descent's first slice. */
+const BATCHES = 64;
 
-/** The levels that share kernels: `classic` without options, `classic` with any, and `multilevel`. */
-type Kind = "plain" | "options" | "spring";
+/** The jobs that share kernels: levels of `classic` without options, with any, and of `multilevel`; `stress`'s descent. */
+type Kind = "plain" | "options" | "spring" | "descent";
 
 /**
  * A level on a grid of 16 by 16 nodes with a known end: its constants, a node's three words, and the hash of its
@@ -43,6 +45,9 @@ interface Check {
   node: (v: number, degree: number) => number[];
   hash: [number, number];
 }
+
+/** Of a descent only the hash: `descent` is its job. */
+type DescentCheck = Pick<Check, "hash">;
 
 // Both weighted
 function option(flags: number, separation: number, gravity: number, hash: [number, number]): Check {
@@ -59,9 +64,10 @@ function option(flags: number, separation: number, gravity: number, hash: [numbe
 
 /**
  * What a GPU has to get right before it runs a kind of level, the plain one before it runs any. The constants and hashes
- * are the CPU's, held by tests in kosmeo-multilevel's fixed.rs and fixed_spring.rs.
+ * are the CPU's, held by tests in kosmeo-multilevel's fixed.rs and fixed_spring.rs and kosmeo-energy's sgd.rs.
  */
-const CHECKS: Record<Kind, Check[]> = {
+const CHECKS: Record<Exclude<Kind, "descent">, Check[]> & { descent: DescentCheck[] } = {
+  descent: [{ hash: [3902947235, 3408947129] }],
   plain: [
     {
       constants: [
@@ -102,8 +108,52 @@ function grid({ constants, weighted, node }: Check, side: number, axes: Axes): U
   return new Uint32Array([...head, ...constants, ...offsets, ...neighbours, ...pulls, ...nodes, ...start]);
 }
 
-/** The kind of a level: a plain one has gravity that grows, fast motion, linear attraction and no weights. */
+/**
+ * The descent its check runs: 3 rounds over the 16 by 16 grid's edges, in 4 batches, 3 pivots and every second pair of a
+ * column's nodes, as leaves two hops apart. Nodes 4 and 5 start on one spot, and some have no path to a pivot.
+ */
+function descent(axes: Axes): Uint32Array {
+  const n = 256, pivots = [0, 101, 255], row = 31, all = Array.from({ length: n }, (_, v) => v);
+  const hops = pivots.flatMap((p) => all.map((v) => (v % 50 === 49 ? 0xffff : Math.abs((v % 16) - (p % 16)) + Math.abs((v >> 4) - (p >> 4)))));
+  const distances = hops.filter((_, i) => i % 2 === 0).map((h, i) => h | (hops[2 * i + 1] << 16));
+  const lists = [
+    ...[0, 1].map((odd) => all.filter((v) => v % 16 < 15 && v % 2 === odd).map((v) => [v, v + 1, 0])),
+    ...[0, 1].map((odd) => all.filter((v) => v < 240 && (v >> 4) % 2 === odd).map((v) => [v, v + 16, 0])),
+    all.filter((v) => (v >> 4) % 4 < 2).map((v) => [v, v + 32, 1 + (v % 2)]),
+  ];
+  const batches: number[] = [], shares: number[] = [];
+  for (let round = 0; round < 3; round++) {
+    const base = shares.length;
+    for (let p = 0; p < 3; p++) for (let h = 0; h < row; h++) shares.push(Math.floor(((p + 1) * 65_536) / Math.max(h * h, p + 1)) >> round);
+    shares.push(32_768 >> round, 9_000 >> round, 30_000 >> round);
+    let first = 0;
+    lists.forEach((list, i) => {
+      if (i < 3) batches.push(0, i, n, base + i * row, round);
+      batches.push(1, first, list.length, base + 3 * row, round);
+      first += list.length;
+    });
+  }
+  const spots = all.map((v) => [1_667, 2_741, 3_559].slice(0, axes).map((by) => (((v === 5 ? 4 : v) * by) % 4_093 - 2_046) * 97));
+  const pairs = lists.flat(2), head = [n, batches.length / 5, pairs.length / 3, shares.length, axes + 8, 60_000, 3];
+  return new Uint32Array([...head, ...batches, ...pivots, ...distances, ...pairs, ...shares, ...spots.flat()]);
+}
+
+/** How many axes a job has. */
+function axesOf(job: Uint32Array): Axes {
+  return (job[4] & 7) as Axes;
+}
+
+/** The pair steps in a batch of a descent, on average; any number for a level, whose dispatches are as large as it is. */
+export function perBatch(job: Uint32Array): number {
+  if (kindOf(job) !== "descent") return Infinity;
+  let steps = 0;
+  for (let i = 0; i < job[1]; i++) steps += job[9 + 5 * i];
+  return steps / job[1];
+}
+
+/** The kind of a job: a plain level has gravity that grows, fast motion, linear attraction and no weights. */
 function kindOf(job: Uint32Array): Kind {
+  if (job[4] & 8) return "descent";
   const c = job.subarray(CONSTANTS);
   if (c[0] & 4) return "spring";
   const plain = job[2] === 0 && c[0] === 1 && c[2] === 0 && c[10] === 0 && [16, 4, 8, 16].every((bits, i) => c[5 + i] === bits);
@@ -126,6 +176,7 @@ class Gpu {
   failed: string | undefined;
   #device: GPUDevice;
   #pipelines = new Map<string, Promise<GPUComputePipeline>>();
+  #layout: GPUBindGroupLayout | undefined;
   #lost = false;
   /** The milliseconds `timed` asks for. */
   #took = 0;
@@ -152,15 +203,14 @@ class Gpu {
     return checked;
   }
 
-  /** Whether the kernels of `job`'s kind are compiled and checked; if not, starts on them. */
-  ready(job: Uint32Array): boolean {
-    const kind = kindOf(job), axes = job[4] as Axes;
-    this.check(kind, axes);
-    return this.#ready.has(kind + axes);
+  /** True when the kernels of `job`'s kind are compiled and checked; if not, starts on them and resolves once they are. */
+  ready(job: Uint32Array): true | Promise<unknown> {
+    const kind = kindOf(job), axes = axesOf(job), checked = this.check(kind, axes);
+    return this.#ready.has(kind + axes) || checked;
   }
 
-  async #passes(check: Check, axes: Axes): Promise<boolean> {
-    const back = await this.#tried(grid(check, 16, axes), {});
+  async #passes(check: Check | DescentCheck, axes: Axes): Promise<boolean> {
+    const back = await this.#tried("node" in check ? grid(check, 16, axes) : descent(axes), {});
     const hash = back?.subarray(back.length - axes * 16 * 16).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5);
     return hash === check.hash[axes - 2];
   }
@@ -189,15 +239,16 @@ class Gpu {
     let made = this.#pipelines.get(label);
     if (!made) {
       const module = this.#device.createShaderModule({ code: kernels(axes)[name], label });
-      made = this.#device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "main" }, label });
+      const layout = name === "pull" || name === "part" ? this.#device.createPipelineLayout({ bindGroupLayouts: [this.#batch()] }) : "auto";
+      made = this.#device.createComputePipelineAsync({ layout, compute: { module, entryPoint: "main" }, label });
       this.#pipelines.set(label, made);
     }
     return made;
   }
 
-  /** Runs the level `job` describes to its end, or as far as `hooks` lets it; null when it has to run on the CPU. */
+  /** Runs the level, or the batches, `job` describes to its end, or as far as `hooks` lets it; null when it has to run on the CPU. */
   async run(job: Uint32Array, hooks: Hooks = {}): Promise<Uint32Array | null> {
-    const kind = kindOf(job), axes = job[4] as Axes;
+    const kind = kindOf(job), axes = axesOf(job);
     if (!(await this.check(kind, axes))) {
       this.failed = `its ${kind} kernels in ${axes}D don't give the CPU's bytes`;
       return null;
@@ -211,7 +262,7 @@ class Gpu {
     for (const depth of DEPTHS) {
       const buffers: GPUBuffer[] = [];
       try {
-        return await this.#run(job, hooks, buffers, depth);
+        return await (kindOf(job) === "descent" ? this.#descend(job, hooks, buffers) : this.#run(job, hooks, buffers, depth));
       } catch (e) {
         this.failed = e instanceof Error ? e.message : String(e);
         // Only a deeper tree is worth another go
@@ -386,6 +437,69 @@ class Gpu {
       // Towards SLICE_MS, at most twice as many as before
       const by = Math.min(2, SLICE_MS / Math.max(took, 0.1));
       ask = Math.max(1, Math.min(Math.floor(ask * by), most, cap - done));
+    }
+  }
+
+  /** What the kernels of a descent read: the batch, at an offset set per dispatch, the job and the positions. */
+  #batch(): GPUBindGroupLayout {
+    const types: GPUBufferBindingLayout[] = [{ type: "uniform", hasDynamicOffset: true }, { type: "read-only-storage" }, { type: "storage" }];
+    return (this.#layout ??= this.#device.createBindGroupLayout({
+      entries: types.map((buffer, binding) => ({ binding, buffer, visibility: GPUShaderStage.COMPUTE })),
+    }));
+  }
+
+  /** The batches of a descent, one dispatch each; handed back it needs no state but the positions. */
+  async #descend(job: Uint32Array, hooks: Hooks, buffers: GPUBuffer[]): Promise<Uint32Array | null> {
+    const [n, batches, pairs, shares, , unit, pivots] = job, axes = axesOf(job), device = this.#device;
+    if (this.#lost) throw new Error("the device is lost");
+    const pivotsAt = 7 + 5 * batches, distancesAt = pivotsAt + pivots, pairsAt = distancesAt + Math.ceil((pivots * n) / 2);
+    const sharesAt = pairsAt + 3 * pairs, startAt = sharesAt + shares, size = 4 * axes * n;
+    // A batch every 256 bytes, the least offset every device takes
+    const list = new Uint32Array(64 * batches), costs = new Uint32Array(2 * batches);
+    for (let i = 0; i < batches; i++) {
+      const [kind, first, count, share, round] = job.subarray(7 + 5 * i);
+      costs[2 * i] = count;
+      const at = kind === 0 ? [distancesAt, first * n, n] : [pairsAt + 3 * first, 0, count];
+      list.set([...at, sharesAt + share, round, unit, kind === 0 ? job[pivotsAt + first] : 0], 64 * i);
+    }
+    const [pull, part] = await Promise.all([this.pipeline("pull", axes), this.pipeline("part", axes)]);
+    device.pushErrorScope("out-of-memory");
+    device.pushErrorScope("validation");
+    const { STORAGE, UNIFORM, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
+    const filled = (data: Uint32Array, usage: number): GPUBuffer => {
+      const buffer = device.createBuffer({ size: data.byteLength, usage: usage | COPY_DST });
+      buffers.push(buffer);
+      device.queue.writeBuffer(buffer, 0, data);
+      return buffer;
+    };
+    const pos = filled(job.subarray(startAt), STORAGE | COPY_SRC);
+    const staging = device.createBuffer({ size, usage: MAP_READ | COPY_DST });
+    buffers.push(staging);
+    const bound = [{ buffer: filled(list, UNIFORM), size: 32 }, { buffer: filled(job, STORAGE) }, { buffer: pos }];
+    const group = device.createBindGroup({ layout: this.#batch(), entries: bound.map((resource, binding) => ({ binding, resource })) });
+    const [invalid, full] = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
+    if (invalid || full) throw new Error((invalid ?? full)!.message);
+
+    let ask = BATCHES;
+    for (let done = 0; ; ) {
+      const begun = performance.now(), encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
+      const end = Math.min(done + ask, batches);
+      for (; done < end; done++) {
+        pass.setPipeline(job[7 + 5 * done] === 0 ? pull : part);
+        pass.setBindGroup(0, group, [256 * done]);
+        pass.dispatchWorkgroups(Math.ceil(list[64 * done + 2] / GROUP));
+      }
+      pass.end();
+      encoder.copyBufferToBuffer(pos, 0, staging, 0, size);
+      device.queue.submit([encoder.finish()]);
+      const positions = await this.#mapped(staging), took = performance.now() - begun;
+      staging.unmap();
+      const spent = costs.slice(0, 2 * done);
+      const next = done < batches ? ((await hooks.onSlice?.({ positions: new Int32Array(positions.buffer), costs: spent, iterations: done })) ?? "go") : "hand back";
+      if (next === "drop") return null;
+      // As a level's words, without a state: the run goes on from any batch
+      if (next === "hand back") return new Uint32Array([n, done, axes << 2, 0, 0, 0, 0, 0, 0, ...spent, ...positions]);
+      ask = Math.max(1, Math.floor(ask * Math.min(2, SLICE_MS / Math.max(took, 0.1))));
     }
   }
 

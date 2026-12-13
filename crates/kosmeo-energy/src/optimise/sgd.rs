@@ -885,6 +885,73 @@ pub(crate) mod tests {
         (q.as_flattened().to_vec(), costs.collect())
     }
 
+    /// The descent the GPU driver's check runs (`descent` in gpu/driver.ts), and the hash it has to end with.
+    fn check<const D: usize>() -> u32 {
+        let pivots = [0_u32, 101, 255];
+        let hops: Vec<u32> = pivots
+            .iter()
+            .flat_map(|&p| {
+                (0..256_u32).map(move |v| match v % 50 {
+                    49 => 0xFFFF,
+                    _ => (v % 16).abs_diff(p % 16) + (v >> 4).abs_diff(p >> 4),
+                })
+            })
+            .collect();
+        let pairs = |by: u32, keep: &dyn Fn(u32) -> bool, place: &dyn Fn(u32) -> u32| {
+            let nodes = (0..256).filter(|&v| keep(v));
+            nodes.map(|v| [v, v + by, place(v)]).collect::<Vec<_>>()
+        };
+        let lists = [
+            pairs(1, &|v| v % 16 < 15 && v % 2 == 0, &|_| 0),
+            pairs(1, &|v| v % 16 < 15 && v % 2 == 1, &|_| 0),
+            pairs(16, &|v| v < 240 && (v >> 4) % 2 == 0, &|_| 0),
+            pairs(16, &|v| v < 240 && (v >> 4) % 2 == 1, &|_| 0),
+            pairs(32, &|v| (v >> 4) % 4 < 2, &|v| 1 + v % 2),
+        ];
+        let (mut batches, mut shares) = (Vec::new(), Vec::new());
+        for round in 0..3 {
+            let base = index(shares.len());
+            for p in 1..=3_u32 {
+                shares.extend((0..31).map(|h| (p * 65_536 / (h * h).max(p)) >> round));
+            }
+            shares.extend([32_768, 9_000, 30_000].map(|share: u32| share >> round));
+            let mut first = 0;
+            for (i, list) in (0..).zip(&lists) {
+                if i < 3 {
+                    batches.push([0, i, 256, base + i * 31, round]);
+                }
+                batches.push([1, first, index(list.len()), base + 93, round]);
+                first += index(list.len());
+            }
+        }
+        let spot = |v: i32, by: i32| ((if v == 5 { 4 } else { v } * by) % 4_093 - 2_046) * 97;
+        let job = DescentJob {
+            axes: index(D),
+            unit: 60_000,
+            batches,
+            pivots: pivots.to_vec(),
+            distances: hops.chunks(2).map(|h| h[0] | h[1] << 16).collect(),
+            pairs: lists.concat(),
+            shares,
+            start: (0..256)
+                .flat_map(|v| {
+                    [1_667, 2_741, 3_559][..D]
+                        .iter()
+                        .map(move |&by| spot(v, by))
+                })
+                .collect(),
+        };
+        let (q, _) = replay::<D>(&job, job.batches.len());
+        q.iter().fold(0x811C_9DC5, |hash, x| {
+            (hash ^ x.cast_unsigned()).wrapping_mul(0x0100_0193)
+        })
+    }
+
+    #[test]
+    fn the_gpus_check_ends_with_these_bytes() {
+        assert_eq!([check::<2>(), check::<3>()], [3_902_947_235, 3_408_947_129]);
+    }
+
     fn handed_out<const D: usize>() {
         // Leaves, hubs, colours and two parts, so every kind of batch is there
         let mut edges = gnm(1_000, 1_500);

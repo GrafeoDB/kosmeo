@@ -1,5 +1,6 @@
-// The iterations of `classic` and `multilevel` on integers in WGSL, in the plane and in space: the same bytes as
-// `FixedClassic` and `FixedSpring` (crates/kosmeo-multilevel) over the tree of kosmeo-fixed. Every sum is exact, so the
+// The iterations of `classic` and `multilevel` and the descent of `stress` on integers in WGSL, in the plane and in
+// space: the same bytes as `FixedClassic` and `FixedSpring` (crates/kosmeo-multilevel) over the tree of kosmeo-fixed, and
+// as `Sgd` (crates/kosmeo-energy). Every sum is exact, so the
 // order the GPU adds in never shows. 64-bit values are two words, the low one first (vec2<u32>), 128-bit ones four (U).
 // What a kernel can't hold raises a flag in ERR; the driver then gives the level up and the CPU runs it. Once ERR or
 // DONE is set every later kernel does nothing.
@@ -250,6 +251,28 @@ struct B { at: V, mass: u32, index: u32 };
 const KIDS = ${KIDS}u;
 `;
 
+  // A batch of a descent over the job's own words, and `kosmeo_fixed::part`: its pairs touch no node twice
+  const BATCH = HEAD + /* wgsl */ `
+// Where the batch's distances or pairs are in the job, the first distance's number, how many nodes or pairs, its shares
+struct Batch { list: u32, first: u32, count: u32, shares: u32, round: u32, unit: u32, pivot: u32, pad: u32 };
+@group(0) @binding(0) var<uniform> batch: Batch;
+@group(0) @binding(1) var<storage, read> job: array<u32>;
+@group(0) @binding(2) var<storage, read_write> pos: array<S>;
+// What brings node a towards hops from node b by the share of what they are off
+fn part(a: u32, b: u32, hops: u32, share: u32) -> V {
+  var along = placeOf(pos[a]) - placeOf(pos[b]); var apart = isqrt(squares(N(abs(along))));
+  let by = i32(hops * batch.unit) - i32(apart);
+  if (apart == 0u) {
+    let turn = (a * 31u + b + batch.round) * 0x9E3779B9u;
+    along = V(${list((k) => `i32((turn >> ${8 * k}u) & 0xffu) * 2 - 255`)}); apart = isqrt(squares(N(abs(along))));
+  }
+  let pull = div(shl(mul(u32(abs(by)), share), 14u), vec2<u32>(apart, 0u)); let way = N(abs(along));
+  let size = V(${list((k) => `i32(shr(mul32(pull, way[${k}]), 30u).x)`)});
+  return select(-size, size, (along < V(0)) == vec${D}<bool>(by < 0));
+}
+fn shift(i: u32, by: V) { pos[i] = stored(clamp(placeOf(pos[i]) + by, V(-PMAX), V(PMAX))); }
+`;
+
   // What the two moves share
   const STRIDE = /* wgsl */ `
 @group(0) @binding(2) var<storage, read_write> pos: array<S>;
@@ -283,6 +306,22 @@ fn stride(i: u32, q32: vec2<u32>) {
 `;
 
   return {
+    // Every node at least two hops from a pivot moves by it; the pivot and its neighbours stay
+    pull: BATCH + /* wgsl */ `
+@compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= batch.count) { return; }
+  let at = batch.first + i; let hops = (job[batch.list + at / 2u] >> (16u * (at & 1u))) & 0xffffu;
+  if (hops >= 2u && hops != 0xffffu) { shift(i, part(i, batch.pivot, hops, job[batch.shares + hops])); }
+}`,
+
+    // Both ends of each pair move: an edge at the batch's first share, the leaves of a hub, two hops apart, at theirs
+    part: BATCH + /* wgsl */ `
+@compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= batch.count) { return; }
+  let at = batch.list + 3u * id.x; let a = job[at]; let b = job[at + 1u]; let place = job[at + 2u];
+  let by = part(a, b, 1u + min(place, 1u), job[batch.shares + place]); shift(a, by); shift(b, -by);
+}`,
+
     // The bounding box, biased to unsigned so one atomic type serves
     bbox: HEAD + G(1) + /* wgsl */ `
 @group(0) @binding(2) var<storage, read> pos: array<S>;

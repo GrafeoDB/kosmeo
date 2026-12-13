@@ -115,9 +115,9 @@ pub fn adjacency(n: usize, edges: &[[u32; 2]]) -> (Vec<u32>, Vec<u32>, Vec<[usiz
     (offsets, neighbours, entries)
 }
 
-/// A `classic` run on integers between iterations, in 2D.
+/// A `classic` run on integers between iterations, in the plane or (`D` = 3) in space.
 #[derive(Debug, Clone)]
-pub struct FixedClassic {
+pub struct FixedClassic<const D: usize = 2> {
     settings: Settings,
     edges: Vec<[u32; 2]>,
     /// Per edge, its pull at its first and second end: the weight to its power, times each end's hub factor. In the
@@ -142,8 +142,8 @@ pub struct FixedClassic {
     theta: u32,
     /// LinLog's share in Q16.
     separation: u32,
-    force: Vec<[i64; 2]>,
-    old: Vec<[i64; 2]>,
+    force: Vec<[i64; D]>,
+    old: Vec<[i64; D]>,
     /// Per node, the convergence factor in Q16 (smooth motion).
     convergence: Vec<u32>,
     /// The global speed in Q32 and efficiency in Q16 (fast motion).
@@ -156,12 +156,12 @@ pub struct FixedClassic {
     walk_moving: bool,
     /// Per node, the share of its step in Q16; empty when every node takes all of it.
     share: Vec<u32>,
-    q: Vec<[i32; 2]>,
+    q: Vec<[i32; D]>,
     /// Per node, what its steps left below a Q8 unit, in Q32 and from 0 up to one unit, carried into its next step: a
     /// floor alone drags every node towards minus infinity, and rounding alone stalls a node whose steps are small. It
     /// starts at half a unit, so a first step rounds to the nearest.
-    rest: Vec<[i32; 2]>,
-    pushes: Vec<[i64; 2]>,
+    rest: Vec<[i32; D]>,
+    pushes: Vec<[i64; D]>,
     evaluations: u64,
 }
 
@@ -208,7 +208,7 @@ fn mul_shift(a: u64, b: u64, shift: u32) -> u64 {
 }
 
 /// The bits of the largest coordinate's magnitude.
-pub(super) fn reach(q: &[[i32; 2]]) -> u32 {
+pub(super) fn reach<const D: usize>(q: &[[i32; D]]) -> u32 {
     q.iter()
         .flatten()
         .fold(0, |most, x| most | x.unsigned_abs())
@@ -353,22 +353,63 @@ fn with_bits(x: f64, bits: u32, cap: f64) -> u32 {
     whole(x * f64::from(1_u32 << bits), cap)
 }
 
-/// The length of `v`, floored: exact while both parts are below 2^31, else both shifted right until they are and the
+/// The length of `v`, floored: exact while every part is below 2^31, else all shifted right until they are and the
 /// root shifted back.
-fn norm(v: [i64; 2]) -> u64 {
-    let (a, b) = (v[0].unsigned_abs(), v[1].unsigned_abs());
-    if (a | b) < 1 << 31 {
-        return u64::from(isqrt(a * a + b * b));
+fn norm<const D: usize>(v: [i64; D]) -> u64 {
+    let v = v.map(i64::unsigned_abs);
+    // Three squares of 31 bits fit 64
+    let root = |v: [u64; D]| u64::from(isqrt(v.iter().map(|x| x * x).sum()));
+    let most = v.iter().fold(0, |most, x| most | x).bit_width();
+    if most <= 31 {
+        return root(v);
     }
-    let shift = a
-        .max(b)
-        .checked_ilog2()
-        .map_or(0, |bits| bits.saturating_sub(30));
-    let (a, b) = (a >> shift, b >> shift);
-    u64::from(isqrt(a * a + b * b)) << shift
+    let shift = most - 31;
+    root(v.map(|x| x >> shift)) << shift
 }
 
-impl FixedClassic {
+/// The mean length of `edges` in Q8 between the positions `q`, which `p` has in layout units; 0 without edges.
+pub(super) fn mean_edge<const D: usize>(q: &[[i32; D]], p: &[[f64; D]], edges: &[[u32; 2]]) -> u64 {
+    let sum = if reach(q) < 25 {
+        // Squared lengths below 2^52 and roots below 2^26: exact in f64, as `isqrt` has it
+        let sum: f64 = edges
+            .iter()
+            .map(|&[a, b]| {
+                let (a, b) = (p[a as usize], p[b as usize]);
+                floor(crate::space::distance2(&a, &b).sqrt() * 256.0)
+            })
+            .sum();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a whole number"
+        )]
+        let sum = sum as u64;
+        sum
+    } else {
+        edges
+            .iter()
+            .map(|&[a, b]| {
+                // Below 2^29 per axis, so the squares fit
+                let (a, b) = (q[a as usize], q[b as usize]);
+                let square = |axis: usize| u64::from(a[axis].abs_diff(b[axis])).pow(2);
+                u64::from(isqrt((0..D).map(square).sum()))
+            })
+            .fold(0_u64, u64::saturating_add)
+    };
+    sum / edges.len().max(1) as u64
+}
+
+/// `a` plus `b`, per axis.
+fn plus<const D: usize>(a: [i64; D], b: [i64; D]) -> [i64; D] {
+    std::array::from_fn(|axis| a[axis] + b[axis])
+}
+
+/// `a` less `b`, per axis.
+fn less<const D: usize>(a: [i64; D], b: [i64; D]) -> [i64; D] {
+    std::array::from_fn(|axis| a[axis] - b[axis])
+}
+
+impl<const D: usize> FixedClassic<D> {
     /// A run over `graph`, each edge weighing `weight` (1 when `None`), one entry per edge of `graph.edges()`.
     pub fn new(graph: &Graph, weight: Option<&[f64]>, settings: Settings) -> Self {
         let n = graph.node_count();
@@ -475,8 +516,8 @@ impl FixedClassic {
             slow: u64::from(q16(1.0 / settings.slow_down, f64::from(u32::MAX))),
             theta: whole(settings.theta * 256.0, f64::from(u32::MAX)),
             separation: q16(settings.cluster_separation, 65_536.0),
-            force: vec![[0; 2]; n],
-            old: vec![[0; 2]; n],
+            force: vec![[0; D]; n],
+            old: vec![[0; D]; n],
             convergence: vec![1 << 16; n],
             speed: ONE << 16,
             efficiency: ONE,
@@ -486,7 +527,7 @@ impl FixedClassic {
             walk_moving: false,
             share: Vec::new(),
             q: Vec::new(),
-            rest: vec![[1 << 23; 2]; n],
+            rest: vec![[1 << 23; D]; n],
             pushes: Vec::new(),
             evaluations: 0,
         }
@@ -524,74 +565,6 @@ impl FixedClassic {
         self.fixed = fixed;
     }
 
-    /// The level starting at `p`, as a job: every constant an iteration reads, then the stop rule. A run that holds
-    /// nodes, shares steps or walks only the moving ones has no job: `Run::take_level` hands out no level of one.
-    pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
-        debug_assert!(!self.walk_moving && self.share.is_empty() && !self.fixed.contains(&true));
-        let n = self.mass.len();
-        let (offsets, neighbours, entries) = adjacency(n, &self.edges);
-        let plain = self.point.pull == 16 && self.pull.iter().flatten().all(|&x| x == 1 << 16);
-        let mut pulls = vec![0; if plain { 0 } else { neighbours.len() }];
-        if !plain {
-            for (entry, &pull) in entries.iter().flatten().zip(self.pull.iter().flatten()) {
-                pulls[*entry] = pull;
-            }
-        }
-        let (point, pace) = (&self.point, &self.pace);
-        let smooth = self.settings.motion == Motion::Smooth;
-        let mut constants = vec![
-            u32::from(self.settings.gravity_grows) | u32::from(smooth) << 1,
-            self.theta,
-            self.separation,
-            self.pull_bits[0],
-            self.pull_bits[1],
-            point.pull,
-            point.mass,
-            point.repel,
-            point.gravity,
-            pace.lift.cast_unsigned(),
-            pace.fine,
-            pace.traction.by,
-            pace.traction.shift.cast_unsigned(),
-            pace.convergence.by,
-            pace.convergence.shift.cast_unsigned(),
-            stop.cap,
-            stop.tolerance,
-            stop.unit,
-        ];
-        for x in [
-            self.slow,
-            self.optimal,
-            self.optimal_root,
-            pace.one,
-            pace.root,
-            self.unscale,
-            stop.allowance,
-        ] {
-            #[allow(clippy::cast_possible_truncation, reason = "its two halves")]
-            constants.extend([x as u32, (x >> 32) as u32]);
-        }
-        LevelJob {
-            offsets,
-            neighbours,
-            pulls,
-            node: (0..n)
-                .map(|v| [self.mass[v], self.repel[v], self.gravity[v]])
-                .collect(),
-            start: p.iter().map(|q| q.map(quantise)).collect(),
-            constants,
-        }
-    }
-
-    /// Goes on from `state`, a level's that ran elsewhere.
-    pub fn resume(&mut self, state: LevelState) {
-        self.force = state.force;
-        self.rest = state.rest;
-        self.convergence = state.convergence;
-        self.speed = state.speed;
-        self.efficiency = state.efficiency;
-    }
-
     /// The run's settings.
     pub fn settings(&self) -> Settings {
         self.settings
@@ -612,7 +585,7 @@ impl FixedClassic {
 
     /// One iteration over every node: `p` quantised to Q8 (exact when it came from the last call), forces, then moves,
     /// and `p` written back.
-    pub fn iterate(&mut self, p: &mut [[f64; 2]]) -> Moved {
+    pub fn iterate(&mut self, p: &mut [[f64; D]]) -> Moved {
         let n = p.len();
         self.q.clear();
         for at in &mut *p {
@@ -623,7 +596,7 @@ impl FixedClassic {
         }
         std::mem::swap(&mut self.old, &mut self.force);
         let tree = Tree::new(&self.q, &self.mass, self.theta);
-        self.pushes.resize(n, [0; 2]);
+        self.pushes.resize(n, [0; D]);
         let pairs = if self.walk_moving {
             let mut pairs = 0;
             for v in 0..n {
@@ -637,7 +610,7 @@ impl FixedClassic {
         };
         self.evaluations = pairs + (n + self.edges.len()) as u64;
         // Per node, the exact sum of its terms, saturated once at the end
-        let mut total = vec![[0_i64; 2]; n];
+        let mut total = vec![[0_i64; D]; n];
         for v in 0..n {
             if self.held(v) {
                 continue;
@@ -663,14 +636,14 @@ impl FixedClassic {
             } else {
                 let d = norm(at);
                 if d == 0 {
-                    [0; 2]
+                    [0; D]
                 } else {
                     // A 64-bit division per node
                     #[allow(clippy::cast_possible_wrap, reason = "d is below 2^30")]
                     at.map(|x| ((x * g) >> (self.point.gravity - 8)) * 256 / d as i64)
                 }
             };
-            total[v] = [0, 1].map(|axis| push[axis] - pull[axis]);
+            total[v] = less(push, pull);
         }
         // The bits of the largest pull times distance, and of a node's sum of them over 2^8
         let [pull, degree] = self.pull_bits;
@@ -690,69 +663,42 @@ impl FixedClassic {
         for (to, from) in p.iter_mut().zip(&self.q) {
             *to = from.map(to_f64);
         }
-        let sum = if reach(&self.q) < 25 {
-            // Squares below 2^52 and roots below 2^26: exact in f64, as `isqrt` has it
-            let sum: f64 = self
-                .edges
-                .iter()
-                .map(|&[a, b]| {
-                    let (a, b) = (p[a as usize], p[b as usize]);
-                    let along = [a[0] - b[0], a[1] - b[1]];
-                    floor((along[0] * along[0] + along[1] * along[1]).sqrt() * 256.0)
-                })
-                .sum();
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a whole number"
-            )]
-            let sum = sum as u64;
-            sum
-        } else {
-            self.edges
-                .iter()
-                .map(|&[a, b]| {
-                    // Below 2^29 per axis, so the squares fit
-                    let (a, b) = (self.q[a as usize], self.q[b as usize]);
-                    let along = [0, 1].map(|axis| u64::from(a[axis].abs_diff(b[axis])));
-                    u64::from(isqrt(along[0] * along[0] + along[1] * along[1]))
-                })
-                .fold(0_u64, u64::saturating_add)
-        };
-        moved.length_q8 = sum / self.edges.len().max(1) as u64;
+        moved.length_q8 = mean_edge(&self.q, p, &self.edges);
         moved
     }
 
     /// Adds the edges' pulls to the moving nodes' `total`, in f64: for linear attraction, and only where every product
     /// is below 2^50 (so below the cap too) and every sum a whole number of at most 2^53, so the result is [`FixedClassic::pull_wide`]'s to the bit.
-    fn pull_exact(&self, p: &[[f64; 2]], total: &mut [[i64; 2]]) {
-        let mut sums = vec![[0.0_f64; 2]; total.len()];
+    fn pull_exact(&self, p: &[[f64; D]], total: &mut [[i64; D]]) {
+        let mut sums = vec![[0.0_f64; D]; total.len()];
         for (&[a, b], pull) in self.edges.iter().zip(&self.pull_f64) {
             let (a, b) = (a as usize, b as usize);
             // `p` is the positions over 2^8, which is the wide loop's shift
-            let along = [p[a][0] - p[b][0], p[a][1] - p[b][1]];
+            let along = crate::space::sub(&p[a], &p[b]);
             let term = |at: f64| along.map(|x| floor(x * at));
-            let pulled = term(pull[0]);
-            sums[a] = [sums[a][0] - pulled[0], sums[a][1] - pulled[1]];
-            let pulled = term(pull[1]);
-            sums[b] = [sums[b][0] + pulled[0], sums[b][1] + pulled[1]];
+            let (at_a, at_b) = (term(pull[0]), term(pull[1]));
+            for axis in 0..D {
+                sums[a][axis] -= at_a[axis];
+            }
+            for axis in 0..D {
+                sums[b][axis] += at_b[axis];
+            }
         }
         for (v, sum) in sums.iter().enumerate() {
             if !self.held(v) {
                 #[allow(clippy::cast_possible_truncation, reason = "whole numbers below 2^53")]
                 let sum = sum.map(|x| x as i64);
-                total[v] = [total[v][0] + sum[0], total[v][1] + sum[1]];
+                total[v] = plus(total[v], sum);
             }
         }
     }
 
     /// Adds the edges' pulls to the moving nodes' `total`, whatever the weights, positions and attraction.
-    fn pull_wide(&self, total: &mut [[i64; 2]]) {
+    fn pull_wide(&self, total: &mut [[i64; D]]) {
         let end = 1 << (62 - self.pull_bits[1]).min(PULL_CAP_BITS);
         for (&[a, b], pull) in self.edges.iter().zip(&self.pull) {
             let (a, b) = (a as usize, b as usize);
-            let (at_a, at_b) = (self.q[a], self.q[b]);
-            let along = [at_a[0] - at_b[0], at_a[1] - at_b[1]].map(i64::from);
+            let along = less(self.q[a].map(i64::from), self.q[b].map(i64::from));
             // Force over distance: 1 for linear attraction, a blend towards ln(1 + d) / d for LinLog, in Q16
             let pull = if self.separation == 0 {
                 pull.map(i64::from)
@@ -770,12 +716,10 @@ impl FixedClassic {
             let term =
                 |at: i64| along.map(|x| ((x * at) >> (self.point.pull - 8)).clamp(-end, end));
             if !self.held(a) {
-                let pulled = term(pull[0]);
-                total[a] = [total[a][0] - pulled[0], total[a][1] - pulled[1]];
+                total[a] = less(total[a], term(pull[0]));
             }
             if !self.held(b) {
-                let pulled = term(pull[1]);
-                total[b] = [total[b][0] + pulled[0], total[b][1] + pulled[1]];
+                total[b] = plus(total[b], term(pull[1]));
             }
         }
     }
@@ -784,7 +728,7 @@ impl FixedClassic {
     /// its last two forces in Q16. With weights the change is at least the forces' own precision.
     fn swing(&self, v: usize) -> (u128, u64) {
         let (force, old) = (self.force[v], self.old[v]);
-        let change = norm([old[0] - force[0], old[1] - force[1]]);
+        let change = norm(less(old, force));
         let mass = u64::from(self.mass[v]);
         let swinging = if self.pace.fine == 0 {
             mul_wide(change, mass, self.point.mass)
@@ -792,7 +736,7 @@ impl FixedClassic {
             // Below 2^91
             ((u128::from(change.max(1)) * u128::from(mass)) << self.pace.fine) >> self.point.mass
         };
-        (swinging, norm([old[0] + force[0], old[1] + force[1]]))
+        (swinging, norm(plus(old, force)))
     }
 
     /// Moves node `v` by `step` (Q32) along its force, of length `f`; returns the distance moved (Q16) and its squared
@@ -807,7 +751,7 @@ impl FixedClassic {
         };
         // In 64 bits where every product fits them, which is all but extreme weights
         let small = f < 1 << 36 && step < 1 << 26;
-        for axis in 0..2 {
+        for axis in 0..D {
             let rest = self.rest[v][axis];
             #[allow(
                 clippy::cast_possible_truncation,
@@ -930,6 +874,76 @@ impl FixedClassic {
             out.energy_q16 = out.energy_q16.saturating_add(f2 >> 16);
         }
         out
+    }
+}
+
+impl FixedClassic {
+    /// The level starting at `p`, as a job: every constant an iteration reads, then the stop rule. A run that holds
+    /// nodes, shares steps or walks only the moving ones has no job: `Run::take_level` hands out no level of one.
+    pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
+        debug_assert!(!self.walk_moving && self.share.is_empty() && !self.fixed.contains(&true));
+        let n = self.mass.len();
+        let (offsets, neighbours, entries) = adjacency(n, &self.edges);
+        let plain = self.point.pull == 16 && self.pull.iter().flatten().all(|&x| x == 1 << 16);
+        let mut pulls = vec![0; if plain { 0 } else { neighbours.len() }];
+        if !plain {
+            for (entry, &pull) in entries.iter().flatten().zip(self.pull.iter().flatten()) {
+                pulls[*entry] = pull;
+            }
+        }
+        let (point, pace) = (&self.point, &self.pace);
+        let smooth = self.settings.motion == Motion::Smooth;
+        let mut constants = vec![
+            u32::from(self.settings.gravity_grows) | u32::from(smooth) << 1,
+            self.theta,
+            self.separation,
+            self.pull_bits[0],
+            self.pull_bits[1],
+            point.pull,
+            point.mass,
+            point.repel,
+            point.gravity,
+            pace.lift.cast_unsigned(),
+            pace.fine,
+            pace.traction.by,
+            pace.traction.shift.cast_unsigned(),
+            pace.convergence.by,
+            pace.convergence.shift.cast_unsigned(),
+            stop.cap,
+            stop.tolerance,
+            stop.unit,
+        ];
+        for x in [
+            self.slow,
+            self.optimal,
+            self.optimal_root,
+            pace.one,
+            pace.root,
+            self.unscale,
+            stop.allowance,
+        ] {
+            #[allow(clippy::cast_possible_truncation, reason = "its two halves")]
+            constants.extend([x as u32, (x >> 32) as u32]);
+        }
+        LevelJob {
+            offsets,
+            neighbours,
+            pulls,
+            node: (0..n)
+                .map(|v| [self.mass[v], self.repel[v], self.gravity[v]])
+                .collect(),
+            start: p.iter().map(|q| q.map(quantise)).collect(),
+            constants,
+        }
+    }
+
+    /// Goes on from `state`, a level's that ran elsewhere.
+    pub fn resume(&mut self, state: LevelState) {
+        self.force = state.force;
+        self.rest = state.rest;
+        self.convergence = state.convergence;
+        self.speed = state.speed;
+        self.efficiency = state.efficiency;
     }
 }
 
@@ -1071,7 +1085,8 @@ pub fn self_check_hash(q: &[[i32; 2]]) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
+/// `classic`'s tests, and the helpers the spring model's share.
+pub mod tests {
     use kosmeo_core::GraphInput;
 
     use super::*;
@@ -1610,5 +1625,99 @@ mod tests {
             }
             assert!((0..1_000).any(|v| !fixed[v] && p[v] != start[v]));
         }
+    }
+
+    /// Both models' first move of the 1,000-node clustered graph from one start in a ball: the root mean square of their
+    /// difference over that of the f64 one's moves.
+    pub fn first_move_apart(
+        one: impl FnOnce(&Graph, &mut [[f64; 3]]),
+        other: impl FnOnce(&Graph, &mut [[f64; 3]]),
+        radius: f64,
+    ) -> f64 {
+        let graph = Graph::new(&GraphInput::new(
+            1_000,
+            kosmeo_test_graphs::clustered(1_000, 4_000).edges,
+        ));
+        let mut rng = kosmeo_core::rng::Rng::new(11);
+        // On the Q8 grid, so both start from the same places
+        let start: Vec<[f64; 3]> = (0..1_000)
+            .map(|_| crate::space::in_ball(&mut rng, radius).map(|x| to_f64(quantise(x))))
+            .collect();
+        let (mut p, mut q) = (start.clone(), start.clone());
+        one(&graph, &mut p);
+        other(&graph, &mut q);
+        let (mut off, mut all) = (0.0, 0.0);
+        for v in 0..1_000 {
+            off += crate::space::distance2(&p[v], &q[v]);
+            all += crate::space::distance2(&p[v], &start[v]);
+        }
+        (off / all).sqrt()
+    }
+
+    #[test]
+    fn the_first_move_in_space_is_the_f64_one() {
+        for motion in [Motion::Smooth, Motion::Fast] {
+            let settings = Settings {
+                motion,
+                ..Settings::inferred(1_000)
+            };
+            let apart = first_move_apart(
+                |graph, p| {
+                    super::super::classic::ClassicForces::new(graph, None, settings).iterate(p);
+                },
+                |graph, p| {
+                    FixedClassic::new(graph, None, settings).iterate(p);
+                },
+                200.0,
+            );
+            assert!(apart < 0.02, "{motion:?}: {apart}");
+        }
+    }
+
+    #[test]
+    fn a_plane_in_space_is_the_plane() {
+        let graph = Graph::new(&GraphInput::new(
+            1_000,
+            kosmeo_test_graphs::clustered(1_000, 4_000).edges,
+        ));
+        for motion in [Motion::Smooth, Motion::Fast] {
+            let settings = Settings {
+                motion,
+                ..Settings::inferred(1_000)
+            };
+            let mut p = crate::spiral(1_000);
+            let mut q: Vec<[f64; 3]> = p.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+            let mut plane = FixedClassic::new(&graph, None, settings);
+            let mut space = FixedClassic::new(&graph, None, settings);
+            for i in 0..50 {
+                assert_eq!(plane.iterate(&mut p), space.iterate(&mut q), "{i}");
+                assert_eq!(plane.evaluations(), space.evaluations());
+            }
+            let flat: Vec<[f64; 3]> = p.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+            assert_eq!(flat, q);
+        }
+    }
+
+    #[test]
+    fn a_huge_hub_in_space_stays_finite() {
+        let leaves = 20_000;
+        let graph = Graph::new(&GraphInput::new(
+            leaves + 1,
+            (1..=leaves).map(|v| [0, v]).collect(),
+        ));
+        let [a, b] = [(); 2].map(|()| {
+            let mut rng = kosmeo_core::rng::Rng::new(2);
+            let mut p: Vec<[f64; 3]> = (0..=leaves)
+                .map(|_| crate::space::in_ball(&mut rng, 600.0))
+                .collect();
+            let mut run = FixedClassic::new(&graph, None, Settings::inferred(20_001));
+            for _ in 0..200 {
+                run.iterate(&mut p);
+            }
+            p
+        });
+        let end = to_f64(kosmeo_fixed::POS_MAX);
+        assert!(a.iter().flatten().all(|x| x.abs() < end));
+        assert_eq!(a, b);
     }
 }

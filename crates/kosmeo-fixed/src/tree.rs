@@ -511,7 +511,8 @@ impl<const D: usize> Tree<D> {
                     i += 1;
                 }
             }
-            pairs += (own.len() * count) as u64;
+            // Widened first: 65,536 nodes on one spot are past 32 bits, and a budget goes by this in WASM too
+            pairs += own.len() as u64 * count as u64;
             summed += own.len();
             let whole = bodies.pad(count);
             for node in own {

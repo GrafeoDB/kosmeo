@@ -147,9 +147,6 @@ export function pause(opening = false): Promise<void> {
 export const gpuOf = async (run: KosmeoLayout, { nodeCount, preset, options }: EngineRequest) =>
   (await import("kosmeo/gpu")).gpuLevels(run, nodeCount, options?.device as string | undefined, (options?.preset as string | undefined) ?? preset);
 
-/** Whether an energy run is past its energy phase, in the levels of kosmeo's coarse path: a step of one starts none midway. */
-export const refining = (run: KosmeoLayout): boolean => (run as { givesLevels?: boolean }).givesLevels === true && run.progress().levels > 1;
-
 /** Whether a level of the layout ran on the GPU, as its result says. */
 export const onGpu = (result: KosmeoResult): boolean => (result as { chosen?: { device?: string } }).chosen?.device === "gpu";
 
@@ -323,12 +320,11 @@ export function serve(init: () => Promise<unknown>, Layout: typeof KosmeoLayout,
         if (energy) {
           const each = (performance.now() - t0) / batch;
           batch = Math.max(1, Math.floor(REPORT_MS / Math.max(each, 0.001)));
-          if (refining(run)) batch = 1;
         }
-        if (!progress || done) continue;
+        if (done) continue;
         show(t0);
-        // A drag sent while the layout runs lands between two batches
-        if (performance.now() - slice >= REPORT_MS) {
+        // A drag sent while the layout runs lands between two batches, and a GPU still opening gets its turn
+        if ((progress || gpu.opening) && performance.now() - slice >= REPORT_MS) {
           await pause(gpu.opening);
           slice = performance.now();
           // A newer request took the worker and freed this layout

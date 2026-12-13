@@ -11,7 +11,6 @@ import {
   onGpu,
   optionsOf,
   pause,
-  refining,
   relax,
   reopens,
   type EngineControl,
@@ -172,7 +171,7 @@ export class MainThreadEngine {
         done = run.step(chunk);
         if (energy) {
           const took = performance.now() - t0;
-          if (took > MAIN_SLICE_MS || refining(run)) chunk = 1;
+          if (took > MAIN_SLICE_MS) chunk = 1;
           else if (took < MAIN_SLICE_MS / 4) chunk = Math.min(chunk * 2, ENERGY_MOVES);
         }
         if (!done) show();

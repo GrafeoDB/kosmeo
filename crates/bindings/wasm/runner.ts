@@ -209,8 +209,7 @@ export function runner(classes: () => LayoutClass) {
         if (layout.step(chunk)) break;
         if (energy) {
           const took = performance.now() - began;
-          // Past the energy phase of a run that gives levels, a step of one iteration starts no level on its way
-          if (took > sliceMs || (layout.givesLevels && layout.progress().levels > 1)) chunk = 1;
+          if (took > sliceMs) chunk = 1;
           else if (took < sliceMs / 4) chunk = Math.min(chunk * 2, ENERGY_MOVES);
         }
         show();

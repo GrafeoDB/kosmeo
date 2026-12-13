@@ -19,9 +19,9 @@ const fake = vi.hoisted(() => ({
   drags: [] as number[][],
   finishedAt: null as number | null,
   freed: 0,
-  // Energy moves before the levels, and how many each step asked for, in that phase and after it
-  energy: 0,
-  asks: { energy: [] as number[], after: [] as number[] },
+  // Not open yet: until the event loop gets a turn
+  late: false,
+  stepMs: 0,
   given: {} as Record<string, unknown>,
 }));
 const ENDS = [4, 11, 19];
@@ -41,25 +41,20 @@ class Layout {
     this.nodes = nodes;
   }
   canDrag = true;
-  engine = fake.energy > 0 ? "energy" : "force";
+  engine = "force";
   givesLevels = true;
   private live() {
     if (this.gone) throw new Error("null pointer passed to rust");
   }
   step(n: number) {
     this.live();
-    // The energy phase ends its last step itself, as kosmeo's does
-    fake.asks[fake.energy > 0 ? "energy" : "after"].push(n);
-    if (fake.energy > 0) {
-      fake.energy = Math.max(0, fake.energy - n);
-      return false;
-    }
     fake.ran.push("cpu");
+    fake.clock += fake.stepMs;
     return (fake.steps += n) >= DONE_AT;
   }
   progress() {
     this.live();
-    return { fraction: fake.steps / DONE_AT, iterations: fake.steps, expectedIterations: DONE_AT, level: levelAt(fake.steps), levels: fake.energy > 0 ? 1 : 3 };
+    return { fraction: fake.steps / DONE_AT, iterations: fake.steps, expectedIterations: DONE_AT, level: levelAt(fake.steps), levels: 3 };
   }
   positions() {
     this.live();
@@ -88,11 +83,21 @@ vi.mock("kosmeo/gpu", () => ({
     const { refusal } = fake;
     await fake.opening;
     if (refusal) throw refusal;
+    if (fake.late) {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        fake.late = false;
+        port1.close();
+      };
+      port2.postMessage(0);
+    }
     return {
-      opening: false,
+      get opening() {
+        return fake.late;
+      },
       async level(next: () => string) {
         // Level 0 is too small for it, and a level starts there or not at all
-        if (!fake.gpu || (fake.steps !== 4 && fake.steps !== 11)) return false;
+        if (!fake.gpu || fake.late || (fake.steps !== 4 && fake.steps !== 11)) return false;
         const end = ENDS[levelAt(fake.steps)];
         for (;;) {
           fake.inSlice?.();
@@ -169,7 +174,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  Object.assign(fake, { clock: 0, steps: 0, ran: [], onGpu: false, gpu: true, refusal: null, opening: null, asked: [], inSlice: null, drags: [], finishedAt: null, freed: 0, energy: 0, asks: { energy: [], after: [] }, given: {} });
+  Object.assign(fake, { clock: 0, steps: 0, ran: [], onGpu: false, gpu: true, refusal: null, opening: null, asked: [], inSlice: null, drags: [], finishedAt: null, freed: 0, late: false, stepMs: 0, given: {} });
 });
 const count = (what: string) => fake.ran.filter((r) => r === what).length;
 
@@ -191,14 +196,11 @@ for (const [where, open, backend] of [
       expect(said.at(-1)).toMatchObject({ done: true, converged: true, chosen: { device: "gpu" }, timing: { backend } });
     });
 
-    it("an energy run that refines in levels batches its moves, then steps one iteration at a time", async () => {
-      fake.energy = 60;
+    it.each([true, false])("a GPU that opens during the run gets the levels after it, with progress %s", async (progress) => {
+      Object.assign(fake, { late: true, stepMs: 20 });
       const { send } = open();
-      await send(request());
-      expect(Math.max(...fake.asks.energy)).toBeGreaterThan(1);
-      expect(new Set(fake.asks.after)).toEqual(new Set([1]));
-      // No step ran into a level: both went there whole
-      expect([count("cpu"), count("gpu")]).toEqual([5, 8]);
+      await send(request({ progress }));
+      expect(count("gpu")).toBeGreaterThan(0);
     });
 
     it("stay here without one: the same messages but for where it ran", async () => {

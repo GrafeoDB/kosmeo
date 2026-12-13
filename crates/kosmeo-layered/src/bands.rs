@@ -113,6 +113,20 @@ impl Shape {
     }
 }
 
+/// The least width any walk can give the subtree under `top`: its widest layer packed side by side, `gap` apart.
+fn least_width(children: &[Vec<u32>], wide: &[f64], top: usize, gap: f64) -> f64 {
+    let (mut layer, mut widest) = (vec![top], 0.0_f64);
+    while !layer.is_empty() {
+        let packed: f64 = layer.iter().map(|&v| 2.0 * wide[v] + gap).sum();
+        widest = widest.max(packed - gap);
+        layer = layer
+            .iter()
+            .flat_map(|&v| children[v].iter().map(|&c| c as usize))
+            .collect();
+    }
+    widest
+}
+
 /// The tree under `root` with its children's subtrees in bands under it, at most `band` wide where the subtrees allow,
 /// the children in order. Each subtree is placed by `walk` from its own root (x per node, only the subtree's relative
 /// positions read, so one walk of the whole tree can serve; `wide` each node's half width), or
@@ -142,11 +156,21 @@ pub fn banded<'a>(
         .iter()
         .map(|&c| {
             let c = c as usize;
+            let bands = || {
+                banded(children, wide, c, walk, block_of, length, gap, band)
+                    .map(|p| Shape::placed(children, wide, c, &p, length))
+            };
+            // A subtree surely wider than the band is banded without a walk of its own, which can cost a whole solve
+            let sure = least_width(children, wide, c, gap) > band + 1.0;
+            if sure && let Some(shape) = bands() {
+                return shape;
+            }
             let shape = Shape::new(children, wide, c, &walk(c));
-            if shape.width() > band
-                && let Some(p) = banded(children, wide, c, walk, block_of, length, gap, band)
+            if !sure
+                && shape.width() > band
+                && let Some(shape) = bands()
             {
-                return Shape::placed(children, wide, c, &p, length);
+                return shape;
             }
             shape
         })
@@ -277,6 +301,26 @@ mod tests {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let t = (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
         math::hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy)
+    }
+
+    #[test]
+    fn a_subtree_surely_wider_than_the_band_gets_no_walk() {
+        // A root over one wide node (12 leaves) and one narrow one (2 leaves)
+        let mut children: Vec<Vec<u32>> = vec![vec![1, 2], (3..15).collect(), vec![15, 16]];
+        children.resize(17, Vec::new());
+        let wide = vec![7.0; children.len()];
+        let (gap, band) = (27.5, 200.0);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let walk = |top: usize| {
+            asked.borrow_mut().push(top);
+            let x = crate::trees::tidy::place(&children, top, &wide, gap);
+            let width = Shape::new(&children, &wide, top, &x).width();
+            assert!(least_width(&children, &wide, top, gap) <= width + 1e-9);
+            std::borrow::Cow::Owned(x)
+        };
+        banded(&children, &wide, 0, &walk, &|_| None, 55.0, gap, band).expect("bands");
+        let asked = asked.into_inner();
+        assert!(asked.contains(&2) && !asked.contains(&1), "{asked:?}");
     }
 
     #[test]

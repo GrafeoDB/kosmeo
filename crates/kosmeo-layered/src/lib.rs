@@ -801,11 +801,11 @@ fn rows_once(
                 compact(&laid, root, &wide, gap, options.x_simplex_up_to as usize)
             }
         };
-        let x = walk(*root);
         let block_of = |v: usize| plan.as_ref().and_then(|(plan, _)| plan.block_of(v));
         // The tidy walk places a subtree the same alone or in the whole tree, so its walk of the part serves every
         // subtree; dot-style coordinates don't, so compact without blocks walks each subtree on its own
         let separable = plan.is_some() || options.tree_style == TreeStyle::Tidy;
+        let x = if separable { walk(*root) } else { Vec::new() };
         let sub = |top: usize| {
             if separable {
                 return std::borrow::Cow::Borrowed(x.as_slice());
@@ -842,6 +842,7 @@ fn rows_once(
         let mut local: Vec<Point> = if let Some(local) = bands {
             local
         } else {
+            let x = sub(*root);
             (0..laid.children.len())
                 .map(|v| [x[v], -f64::from(laid.depth[v]) * length])
                 .collect()

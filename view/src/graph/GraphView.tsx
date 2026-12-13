@@ -378,7 +378,8 @@ export interface GraphViewProps {
    * kosmeo's own options for a kosmeo layout, applied over the ones the view sets (the preset, the frame, the node sizes
    * and captions, the edge length, `hide` and its types), so the app's value wins for any option kosmeo has. Read when
    * a layout starts. An option the installed kosmeo lacks or refuses makes the layout fall back as a refused preset
-   * does: classic with the view's own settings, then a circle, each said to `onLayoutFallback`.
+   * does: classic with the view's own settings, then a circle, each said to `onLayoutFallback`. `device: "gpu"` where
+   * there is no GPU for the layout only moves it to the CPU, with the other options kept: the result is the same.
    */
   layoutOptions?: LayoutEngineOptions;
   /** With it, the legend's lowered type gets a "Show on top" toggle, which calls this with null. */

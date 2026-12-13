@@ -317,6 +317,8 @@ export function startEngineLayout(
   const limit = capMs || Infinity;
   // After a refusal: classic, without the app's options
   let plain = false;
+  // After a refusal of the GPU the app asked for: its other options, wherever it can run
+  let anyDevice = false;
   const called = performance.now();
   let index = new Map<string, number>();
   // The request from the graph and the buffers it hands over; built again for the JS build's worker when the page
@@ -384,7 +386,7 @@ export function startEngineLayout(
       frame: framed,
       ...enginePush,
       ...(layers ? { hide: layers.hide, types: [...types.keys()], nodeType: nodeType!, edgeType: edgeType! } : {}),
-      ...(options && !plain ? { options: options as Record<string, unknown> } : {}),
+      ...(options && !plain ? { options: { ...options, ...(anyDevice ? { device: "auto" } : {}) } as Record<string, unknown> } : {}),
       capMs: limit,
       progress: !detached && graph.order <= engineProgress.maxNodes,
       progressMs: graph.order > engineProgress.fewAbove ? engineProgress.fewMs : graph.order > engineProgress.everyAbove ? engineProgress.everyMs : 0,
@@ -501,9 +503,15 @@ export function startEngineLayout(
   // kosmeo refused the layout: classic with the view's own settings (unless that was the request), then a circle
   const refused = ({ error, code, detail }: EngineFailure) => {
     const asked = sentPreset;
+    const option = code === "Unsupported" ? (detail as { option?: string } | undefined)?.option : undefined;
+    // No GPU here, or none for this preset: the same layout on the CPU, so nothing fell back
+    if (option === "device" && !anyDevice && !plain) {
+      anyDevice = true;
+      return resend();
+    }
     // A preset that takes no frame at this size (focus and grouped from 1,000 nodes) runs again without one: the
     // camera's fit frames it instead, and nothing fell back
-    if (code === "Unsupported" && framed !== null && (detail as { option?: string } | undefined)?.option === "frame") {
+    if (option === "frame" && framed !== null) {
       framed = null;
       return resend();
     }

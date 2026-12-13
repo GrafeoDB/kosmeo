@@ -64,7 +64,7 @@ import { TimelinePart } from "./timeline.tsx";
 //   &tools=1, &note=TEXT   the app's tools float (Find and Layout) and its note float
 //   &meter=1               the line at the stage's foot on how the layout ran
 //   &cover=N               N pixels at the bottom of the stage covered, as by a drawer; window.__gu.cover(n) changes it
-//   &layers=Type|auto      the 2.5D view: that node type (or kosmeo's pick) on the lower layer
+//   &layers=Types|auto     the 2.5D view: those node types, comma-separated (or kosmeo's pick), on the lower layer
 //   &flat=1                the view in a container with no height, as an app that gives it none
 // window.__gu.rerun() shows a fresh copy of the graph, run() does so after a running note, show("one" | "star" |
 // "research") swaps that graph in, expand(id, n) adds n new neighbours around a node, edit(id) adds one without a layout
@@ -285,7 +285,7 @@ function Main() {
   };
   // &flat=1: every view, the dimension switch too, in a container with no height
   const frame = (node: ReactNode) => (flat ? <div className="demo-flat">{node}</div> : node);
-  const hide = params.has("layers") ? (params.get("layers") === "auto" ? ("auto" as const) : { node: params.get("layers")! }) : undefined;
+  const hide = params.has("layers") ? (params.get("layers") === "auto" ? ("auto" as const) : { node: params.get("layers")!.split(",") }) : undefined;
 
   return (
     <div className={`demo-canvas demo-main demo-main-${view}`}>

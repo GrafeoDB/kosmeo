@@ -63,13 +63,19 @@ import { watchPresses } from "../page/press.js";
 import type { Emphasis, Live, Renderer } from "./renderer.js";
 import { ZoomControls } from "./ZoomControls.js";
 import { hideFor } from "../graph3d/names.js";
-import { applyLayers, clearLayers, type HiddenChoice, type LayerData } from "./layers.js";
+import { applyLayers, choiceOf, clearLayers, hiddenTypesOf, hideResult, typesOf, type HiddenType, type HideChoice, type LayerData } from "./layers.js";
 
 /** The canvas's description of the lower layer, for screen readers. */
-export function loweredDescription(hidden: HiddenChoice): string {
-  return hidden.kind === "node"
-    ? `${hidden.type} nodes are on a lower layer, drawn faint; thin, light relationships go through them. Selecting a node brings its ${hidden.type} neighbours up.`
-    : `${hidden.type} relationships are on a lower layer, drawn faint. Selecting a node brings its ${hidden.type} relationships up.`;
+export function loweredDescription(hidden: HiddenType[]): string {
+  // "City, Place and Event"
+  const of = (kind: "node" | "edge") => new Intl.ListFormat("en-GB").format(hidden.filter((h) => h.kind === kind).map((h) => h.type));
+  const [nodes, edges] = [of("node"), of("edge")];
+  return [
+    nodes && `${nodes} nodes are on a lower layer, drawn faint; thin, light relationships go through them. Selecting a node brings its ${nodes} neighbours up.`,
+    edges && `${edges} relationships are on a lower layer, drawn faint. Selecting a node brings its ${edges} relationships up.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** The layouts grafeo-ui runs itself; any other name is a kosmeo preset. */
@@ -151,16 +157,6 @@ export interface InternalGraphViewApi extends GraphViewApi {
    * @internal
    */
   showLayers(data: LayerData | null): void;
-}
-
-/** The 2.5D view's choice: a type kosmeo puts on a lower layer, or kosmeo's own pick ("auto"). */
-export type HideChoice = "auto" | { node?: string; edge?: string };
-
-/** The types a run hid, as a choice for the next run; null when it hid none. */
-function hiddenChoice(data: LayerData): HideChoice | null {
-  const of = (kind: "node" | "edge") => data.hiddenTypes?.find((h) => h.kind === kind)?.type;
-  const [node, edge] = [of("node"), of("edge")];
-  return node === undefined && edge === undefined ? null : { ...(node === undefined ? {} : { node }), ...(edge === undefined ? {} : { edge }) };
 }
 
 /** kosmeo's layout options (its `Options`), each optional: the settings, not the methods. */
@@ -371,7 +367,8 @@ export interface GraphViewProps {
   relayout?: "auto" | "none" | "warm";
   /**
    * The 2.5D view: a node or relationship type on a lower layer, drawn faint under the rest, with the paths through
-   * its nodes as thin, light relationships. kosmeo lays out the rest without that type, then lays it underneath.
+   * its nodes as thin, light relationships. kosmeo lays out the rest without that type, then lays it underneath. Several
+   * at once as lists: `{ node: ["City", "Place"], edge: "NEAR" }`.
    * "auto" lets kosmeo pick the type that takes out the most nodes and relationships; null (default) draws one layer.
    * Only kosmeo's force presets take it (HIDE_PRESETS); any other layout lays out without it. Selecting a node raises its neighbours on the lower layer, which only then take the pointer and
    * the keyboard cursor; the camera fits the upper layer and what is raised.
@@ -385,13 +382,17 @@ export interface GraphViewProps {
    * there is no GPU for the layout only moves it to the CPU, with the other options kept: the result is the same.
    */
   layoutOptions?: LayoutEngineOptions;
-  /** With it, the legend's lowered type gets a "Show on top" toggle, which calls this with null. */
+  /**
+   * With it, each lowered type in the legend gets a "Show on top" toggle, which calls this with the types left on the
+   * lower layer: null when it was the last, and with "auto".
+   */
   onHideChange?(hide: HideChoice | null): void;
   /**
-   * What `hide` did, each time kosmeo has laid out the 2.5D view: the type on the lower layer, or null when nothing was
-   * worth hiding (with "auto", no type removed enough crossings), so the view draws as 2D does.
+   * What `hide` did, each time kosmeo has laid out the 2.5D view: every type on the lower layer, node types first, and
+   * the first of them, or null when nothing was worth hiding (with "auto", no type removed enough crossings), so the
+   * view draws as 2D does.
    */
-  onHideResult?(result: { hidden: { kind: "node" | "edge"; type: string } | null }): void;
+  onHideResult?(result: { hidden: HiddenType | null; hiddenTypes: HiddenType[] }): void;
   /**
    * kosmeo refused the layout (a size or option the preset doesn't take): called with its message, code and detail, and
    * what laid the graph out instead, "classic" with the view's own settings (`layoutOptions` left out), or "circular"
@@ -811,8 +812,7 @@ function GraphCanvas({
   const layers = hide !== null && layersOf?.graph === graph ? layersOf.data : null;
   useEffect(() => {
     if (!layers) return;
-    const hidden = layers.hidden;
-    callbacks.current.onHideResult?.({ hidden: hidden ? { kind: hidden.kind, type: hidden.type } : null });
+    callbacks.current.onHideResult?.(hideResult(layers));
   }, [layers]);
   // The last layout kosmeo refused for this graph, and what ran instead
   const [fallbackOf, setFallbackOf] = useState<{ graph: MultiDirectedGraph; fallback: LayoutFallback } | null>(null);
@@ -1182,7 +1182,7 @@ function GraphCanvas({
       lastSwap = null;
       // An expansion with "auto" keeps the types the last run hid, so growing the graph never flips which layer is lowered
       const last = layersNow();
-      const shownHide = expanding && hideNow() === "auto" && last?.graph === from ? hiddenChoice(last.data) : hideNow();
+      const shownHide = expanding && hideNow() === "auto" && last?.graph === from ? choiceOf(hiddenTypesOf(last.data)) : hideNow();
       ranHide = shownHide !== null;
       // kosmeo's layers for this graph, put in as showLayers does
       const layers = shownHide === null ? null : { hide: shownHide, onLayers: (data: LayerData) => void (!cancelled && setLayersOf({ graph, data })) };
@@ -2028,7 +2028,7 @@ function GraphCanvas({
         {onContextMenu ? <li>Shift+F10 opens its menu.</li> : null}
         <li>Escape goes back to the node, then clears the cursor.</li>
         {walk.length > 0 ? <li>P and Shift+P step along the path between the selected nodes.</li> : null}
-        {layers?.hidden ? <li>{loweredDescription(layers.hidden)}</li> : null}
+        {layers?.hidden ? <li>{loweredDescription(hiddenTypesOf(layers))}</li> : null}
       </ul>
       <div className="gu-graph-box" ref={boxRef} />
       {connecting !== null ? (
@@ -2050,8 +2050,8 @@ function GraphCanvas({
           </div>
           <Legend
             entries={entries}
-            lowered={layers?.hidden?.kind === "node" ? layers.hidden.type : null}
-            onShowLowered={onHideChange ? () => onHideChange(null) : undefined}
+            lowered={hiddenTypesOf(layers).flatMap((h) => (h.kind === "node" ? [h.type] : []))}
+            onShowLowered={onHideChange ? (type) => onHideChange(choiceOf(typesOf(hide).filter((h) => h.kind !== "node" || h.type !== type))) : undefined}
             hidden={hiddenCategories}
             onToggleHidden={onToggleCategory}
             folded={legendFolded}

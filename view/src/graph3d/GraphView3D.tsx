@@ -14,8 +14,7 @@ import { useTheme } from "../theme/ThemeProvider.js";
 import type { Palette } from "../theme/types.js";
 import type { Clearance, Point3 } from "./space.js";
 import type { Faint, Layout3DRun, Scene3D, SceneNode } from "./scene3d.js";
-import type { HideChoice } from "../graph/GraphView.js";
-import { LOWER_OPACITY, type LayerData } from "../graph/layers.js";
+import { hideResult, LOWER_OPACITY, type HiddenType, type HideChoice, type LayerData } from "../graph/layers.js";
 import { isSlotContent } from "../page/slot.js";
 import { Tooltip } from "../page/Tooltip.js";
 import type { FlyKeys } from "./fly.js";
@@ -99,12 +98,12 @@ export interface GraphView3DProps {
   depthCue?: DensityLook["depthCue"];
   /**
    * A node or relationship type kosmeo lays behind the rest, drawn faint: "auto" lets kosmeo pick the type that removes
-   * the most crossings; null (default) draws one layer. Selecting a node draws its neighbours whole. Needs a kosmeo
+   * the most crossings; a list hides several; null (default) draws one layer. Selecting a node draws its neighbours whole. Needs a kosmeo
    * `layout`; a change lays the graph out again from the start.
    */
   hide?: HideChoice | null;
-  /** What `hide` did, each time kosmeo has laid the graph out with it: the type behind, or null when none was. */
-  onHideResult?(result: { hidden: { kind: "node" | "edge"; type: string } | null }): void;
+  /** What `hide` did, each time kosmeo has laid the graph out with it: every type behind, and the first of them, or null when none was. */
+  onHideResult?(result: { hidden: HiddenType | null; hiddenTypes: HiddenType[] }): void;
   /** kosmeo refused `layout`: its message, and for a KosmeoError its code (NotImplemented, TooLarge, …) and detail. */
   onLayoutFallback?(fallback: { preset: string; error: string; code?: string; detail?: unknown }): void;
   /** The localStorage key that remembers the fly help was seen, so it opens on the first press only. Default "kosmeo-view-fly-help". */
@@ -414,7 +413,7 @@ function Canvas3D({
             if (done && hide) {
               const layers = end?.layers;
               if (layers) shown.faint(faintOf(layers, graph.nodes(), edges));
-              props.current.onHideResult?.({ hidden: layers?.hidden ? { kind: layers.hidden.kind, type: layers.hidden.type } : null });
+              props.current.onHideResult?.(hideResult(layers ?? null));
             }
             shown.setPositions(placed);
             // Framed on the first positions at once, then eased onto the final ones unless the user took the camera

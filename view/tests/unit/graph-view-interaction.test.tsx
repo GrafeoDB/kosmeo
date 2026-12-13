@@ -1135,6 +1135,38 @@ describe("GraphView's 2.5D lower layer (hide)", () => {
     expect(onHideChange).toHaveBeenCalledWith(null);
   });
 
+  it("with several types hidden: each is described, marked and reported, and on top brings back only its own", async () => {
+    const onHideChange = vi.fn();
+    const onHideResult = vi.fn();
+    let api: InternalGraphViewApi | null = null;
+    await started({
+      hide: { node: ["Company", "Person"], edge: "FOUNDED" },
+      onHideChange,
+      onHideResult,
+      onReady: (a) => void (api = a as InternalGraphViewApi),
+    });
+    await waitFor(() => expect(api).not.toBeNull());
+    const scored = { score: 1, hiddenNodes: 1 };
+    const hiddenTypes = [
+      { kind: "node" as const, type: "Company", ...scored },
+      { kind: "node" as const, type: "Person", ...scored },
+      { kind: "edge" as const, type: "FOUNDED", ...scored },
+    ];
+    act(() => api!.showLayers({ ...lowerPiedPiper, hiddenTypes }));
+    expect(onHideResult).toHaveBeenLastCalledWith({
+      hidden: { kind: "node", type: "Company" },
+      hiddenTypes: hiddenTypes.map(({ kind, type }) => ({ kind, type })),
+    });
+    const canvas = screen.getByRole("group", { name: "Graph canvas" });
+    expect(canvas).toHaveAccessibleDescription(expect.stringContaining("Company and Person nodes are on a lower layer"));
+    expect(canvas).toHaveAccessibleDescription(expect.stringContaining("FOUNDED relationships are on a lower layer"));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Lower layer Person" }));
+    expect(onHideChange).toHaveBeenLastCalledWith({ node: "Company", edge: "FOUNDED" });
+    await user.click(screen.getByRole("button", { name: "Lower layer Company" }));
+    expect(onHideChange).toHaveBeenLastCalledWith({ node: "Person", edge: "FOUNDED" });
+  });
+
   it("shows nothing of it without `hide`: one layer, as before", async () => {
     let api: InternalGraphViewApi | null = null;
     await started({ onReady: (a) => void (api = a as InternalGraphViewApi) });

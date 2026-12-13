@@ -50,7 +50,8 @@ export type { NodeShape } from "./graph/shapes.js";
 export { GraphView } from "./graph/GraphView.js";
 export type { GraphShown } from "./graph/shown.js";
 export { Timeline, type TimelineProps } from "./timeline/Timeline.js";
-export type { GraphMatch, GraphViewApi, GraphViewProps, HideChoice, LayoutEngineOptions } from "./graph/GraphView.js";
+export type { GraphMatch, GraphViewApi, GraphViewProps, LayoutEngineOptions } from "./graph/GraphView.js";
+export type { HiddenType, HideChoice } from "./graph/layers.js";
 // A derived relationship (2.5D) is told apart by this, for the card an app opens from onSelect
 export { derivedEdgeOf } from "./graph/layers.js";
 export { viewBoxFrame } from "./graph/fit.js";

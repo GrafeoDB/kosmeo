@@ -7,7 +7,7 @@
 // finished layout until the next request, and posts the relax a drag starts as frames, the last one `settled`).
 import type { Layout as KosmeoLayout, Options as KosmeoOptions } from "kosmeo/wasm";
 import type { LayoutResult as KosmeoResult } from "kosmeo";
-import type { LayerData } from "./layers.js";
+import type { HideChoice, LayerData } from "./layers.js";
 
 export interface EngineRequest {
   nodeCount: number;
@@ -31,10 +31,10 @@ export interface EngineRequest {
   project?: boolean;
   pushCap?: number;
   /**
-   * The 2.5D layers: the type kosmeo hides on a lower layer ("auto" for its choice), with the type names and each
+   * The 2.5D layers: the types kosmeo hides on a lower layer ("auto" for its choice), with the type names and each
    * node's and edge's type as indices into them. Undefined lays out on one layer.
    */
-  hide?: "auto" | { node?: string; edge?: string };
+  hide?: HideChoice;
   /** With `previous`: kosmeo's move cap; "hide" for a change of the hidden type. Undefined is kosmeo's ("change"). */
   moveKind?: string;
   /** With `previous`: "new" keeps every node that has a position exactly still and places only the others. */

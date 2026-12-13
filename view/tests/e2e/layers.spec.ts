@@ -94,3 +94,20 @@ test("the lower layer: faint cities, thin solid derived relationships, raised by
   await expect.poll(() => inGraph(page, ({ selected }) => selected ?? null, null)).toBe(neighbour);
   expect(await inGraph(page, ({ sigma }, id) => sigma.getNodeState(id).isRaised === true, city)).toBe(true);
 });
+
+test("two types on the lower layer: the legend marks both, and every node of them is behind", async ({ page }) => {
+  await page.goto("/?part=graph&theme=dark&layout=classic&layers=Lab,Topic");
+  await expect(page.locator(".gu-graph")).toHaveAttribute("data-layout", "done");
+  await expect(page.locator('.gu-legend li[data-lowered="true"] .gu-legend-name')).toHaveText(["Topic", "Lab"]);
+  const behind = await inGraph(
+    page,
+    ({ graph }) =>
+      [
+        ...new Set(
+          graph.filterNodes((_id: string, a: { background?: boolean }) => a.background === true).map((id) => graph.getNodeAttribute(id, "category") as string),
+        ),
+      ].sort(),
+    null,
+  );
+  expect(behind).toEqual(["Lab", "Topic"]);
+});

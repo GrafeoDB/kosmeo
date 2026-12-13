@@ -23,6 +23,41 @@ export interface HiddenChoice {
   candidates: HideCandidate[];
 }
 
+/** The 2.5D view's choice: the types kosmeo puts on a lower layer, one or a list of each kind, or kosmeo's own pick ("auto"). */
+export type HideChoice = "auto" | { node?: string | string[]; edge?: string | string[] };
+
+/** A type on a lower layer. */
+export interface HiddenType {
+  kind: "node" | "edge";
+  type: string;
+}
+
+/** Every type a run hid, node types first. */
+export const hiddenTypesOf = (data: LayerData | null): HiddenType[] =>
+  (data?.hiddenTypes ?? (data?.hidden ? [data.hidden] : [])).map(({ kind, type }) => ({ kind, type }));
+
+/** What a view reports to `onHideResult`. */
+export function hideResult(data: LayerData | null): { hidden: HiddenType | null; hiddenTypes: HiddenType[] } {
+  const hiddenTypes = hiddenTypesOf(data);
+  return { hidden: hiddenTypes[0] ?? null, hiddenTypes };
+}
+
+/** The types a choice names, node types first; "auto" names none. */
+export function typesOf(hide: HideChoice | null): HiddenType[] {
+  if (hide === null || hide === "auto") return [];
+  const of = (kind: "node" | "edge") => [hide[kind] ?? []].flat().map((type) => ({ kind, type }));
+  return [...of("node"), ...of("edge")];
+}
+
+/** These types as a choice, one of a kind as its name; null for none. */
+export function choiceOf(types: HiddenType[]): HideChoice | null {
+  const of = (kind: "node" | "edge") => {
+    const names = types.filter((t) => t.kind === kind).map((t) => t.type);
+    return names.length === 0 ? {} : { [kind]: names.length === 1 ? names[0] : names };
+  };
+  return types.length === 0 ? null : { ...of("node"), ...of("edge") };
+}
+
 /**
  * A layout's layers, as kosmeo returns them with `hide`, in the graph's node and edge order: `layer` 0 is the
  * visible layer and -1, -2 … the lower ones; `opacity` per node (the same within a layer); `derived` as [a, b, via]
@@ -35,7 +70,7 @@ export interface LayerData {
   opacity: Float32Array;
   derived: Uint32Array;
   hidden: HiddenChoice | null;
-  /** Every hidden type (a node type and an edge type when both were asked for); empty when nothing is hidden. */
+  /** Every hidden type, node types first; empty when nothing is hidden. */
   hiddenTypes?: HideCandidate[];
   /** With `hide: "auto"`: every type kosmeo scored, best first, also when it hid none. */
   hideCandidates?: HideCandidate[];

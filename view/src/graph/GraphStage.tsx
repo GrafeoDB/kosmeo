@@ -4,14 +4,13 @@ import { Menu, MenuButton, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup } from
 import { GraphView3D, type GraphView3DProps } from "../graph3d/GraphView3D.js";
 import { twoDName } from "../graph3d/names.js";
 import { DimensionSwitch, type Dimension } from "./DimensionSwitch.js";
-import { GraphView, type GraphViewProps, type HideChoice } from "./GraphView.js";
+import { GraphView, type GraphViewProps } from "./GraphView.js";
+import { typesOf, type HiddenType, type HideChoice } from "./layers.js";
 import { viewNotes } from "./texts.js";
 import { isSlotContent } from "../page/slot.js";
 import type { LayoutName } from "./layouts.js";
 
 const NOTHING = "nothing worth hiding";
-
-type Hidden = { kind: "node" | "edge"; type: string } | null;
 
 export interface GraphStageProps {
   /** The graph's nodes, for whichever view shows; null or absent: nothing to show yet. */
@@ -25,7 +24,7 @@ export interface GraphStageProps {
   /** The layout's 2D name in every dimension; a 3D name ("cone") is read as its 2D one ("tree"). */
   layout?: string;
   /**
-   * The type on the lower layer in 2.5D, or behind in 3D; not read in 2D. Left out, each dimension keeps its own: "auto"
+   * The types on the lower layer in 2.5D, or behind in 3D, as GraphView's; not read in 2D. Left out, each dimension keeps its own: "auto"
    * in 2.5D, off (null) in 3D.
    */
   hide?: HideChoice | null;
@@ -45,8 +44,8 @@ export interface GraphStageProps {
   view3d?: Omit<GraphView3DProps, "nodes" | "edges" | "layout" | "hide">;
 }
 
-const valueOf = (hide: HideChoice | null) =>
-  hide === null ? "off" : hide === "auto" ? "auto" : hide.node !== undefined ? `node:${hide.node}` : `edge:${hide.edge}`;
+/** The first of these types, and how many more: the menu button keeps its width. */
+const named = ([first, ...more]: HiddenType[]) => `${first.type}${more.length > 0 ? ` and ${more.length} more` : ""}`;
 const choiceOf = (value: string): HideChoice | null =>
   value === "auto" ? "auto" : value.startsWith("node:") ? { node: value.slice(5) } : value.startsWith("edge:") ? { edge: value.slice(5) } : null;
 
@@ -85,13 +84,13 @@ export function GraphStage({
     edges: EdgeInput[] | null | undefined;
     dimension: Dimension;
     hide: string;
-    hidden: Hidden;
+    types: HiddenType[];
   } | null>(null);
-  const hidden =
-    hid !== null && hid.nodes === nodes && hid.edges === edges && hid.dimension === dimension && hid.hide === valueOf(hiding) ? hid.hidden : undefined;
-  const nothing = dimension !== "2d" && hiding === "auto" && hidden === null;
-  const onHideResult = (r: { hidden: Hidden }) => {
-    setHid({ nodes, edges, dimension, hide: valueOf(hiding), hidden: r.hidden });
+  const hideKey = JSON.stringify(hiding);
+  const types = hid !== null && hid.nodes === nodes && hid.edges === edges && hid.dimension === dimension && hid.hide === hideKey ? hid.types : undefined;
+  const nothing = dimension !== "2d" && hiding === "auto" && types?.length === 0;
+  const onHideResult = (r: { hidden: HiddenType | null; hiddenTypes: HiddenType[] }) => {
+    setHid({ nodes, edges, dimension, hide: hideKey, types: r.hiddenTypes });
     (dimension === "3d" ? view3d : view)?.onHideResult?.(r);
   };
 
@@ -102,14 +101,15 @@ export function GraphStage({
     onDimensionChange?.(next);
   };
 
-  const types = useMemo(
+  const offered = useMemo(
     () => ({
       node: [...new Set((nodes ?? []).flatMap((n) => (n.labels ?? []).slice(0, 1)))].sort(),
       edge: [...new Set((edges ?? []).flatMap((e) => (e.type ? [e.type] : [])))].sort(),
     }),
     [nodes, edges],
   );
-  const hideName = hiding === null ? "off" : hiding !== "auto" ? (hiding.node ?? hiding.edge) : nothing ? NOTHING : hidden ? `auto, ${hidden.type}` : "auto";
+  const chosen = typesOf(hiding);
+  const hideName = chosen.length > 0 ? named(chosen) : hiding !== "auto" ? "off" : nothing ? NOTHING : types ? `auto, ${named(types)}` : "auto";
 
   const hideMenu =
     dimension !== "2d" ? (
@@ -126,10 +126,10 @@ export function GraphStage({
             auto
           </MenuItem>
           {(["node", "edge"] as const).map((kind) =>
-            types[kind].length > 0 ? (
+            offered[kind].length > 0 ? (
               <MenuGroup key={kind}>
                 <MenuGroupLabel>{kind === "node" ? "Node labels" : "Relationship types"}</MenuGroupLabel>
-                {types[kind].map((t) => (
+                {offered[kind].map((t) => (
                   <MenuItem key={t} value={`${kind}:${t}`} description={hideHint?.(kind, t)}>
                     {t}
                   </MenuItem>

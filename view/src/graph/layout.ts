@@ -16,8 +16,8 @@ import {
   type LayoutRan,
   type LayoutStopped,
 } from "./engine-run.js";
-import type { HideChoice, LayoutEngineOptions } from "./GraphView.js";
-import type { LayerData } from "./layers.js";
+import type { LayoutEngineOptions } from "./GraphView.js";
+import type { HideChoice, LayerData } from "./layers.js";
 import { LABEL_BOX, PLACED_LABELS_MAX } from "./labels.js";
 import { buildGraph } from "./model.js";
 import { prefersReducedMotion } from "./motion.js";
@@ -316,7 +316,7 @@ export function startEngineLayout(
   frame: [number, number] | null = null,
   /** Start from where the nodes are, with ENGINE_WARM_PRESET whatever `preset` says; null lays out from scratch. */
   warm: EngineWarm | null = null,
-  /** The 2.5D layers: the type to hide (by node label or relationship type), and where kosmeo's layers go once done. */
+  /** The 2.5D layers: the types to hide (by node label or relationship type), and where kosmeo's layers go once done. */
   layers: { hide: HideChoice; onLayers(data: LayerData): void } | null = null,
   /** The app's kosmeo options (GraphView's `layoutOptions`), applied over everything above. */
   options: LayoutEngineOptions | null = null,

@@ -117,6 +117,20 @@ describe("captionPlaces", () => {
     expect(captionPlaces([near, chosen], 200, 100, 1)).toEqual([{ i: 1, left: 36, y: 52 }]);
   });
 
+  it("moves the selected caption to the first side that covers no node: right, left, below, above", () => {
+    const chosen = at(0, 100, 50);
+    const [right, left, below, above] = [at(1, 120, 50, 0), at(2, 80, 50, 0), at(3, 100, 63, 0), at(4, 100, 37, 0)];
+    const place = (...others: (typeof chosen)[]) => captionPlaces([...others, chosen], 200, 100, 0).find((p) => p.i === 0);
+    expect(place()).toEqual({ i: 0, left: 106, y: 50 });
+    expect(place(right)).toEqual({ i: 0, left: 54, y: 50 });
+    expect(place(right, left)).toEqual({ i: 0, left: 80, y: 63 });
+    expect(place(right, left, below)).toEqual({ i: 0, left: 80, y: 37 });
+    // All four covered: the one that covers least, here the left one, whose node is the smallest
+    expect(place(right, { ...left, r: 1 }, below, above)).toEqual({ i: 0, left: 54, y: 50 });
+    // A node behind it counts as one in front does
+    expect(captionPlaces([chosen, right], 200, 100, 0)[0]).toEqual({ i: 0, left: 54, y: 50 });
+  });
+
   it("leaves out a caption a nearer node stands in front of", () => {
     expect(captionPlaces([at(0, 30, 50), at(1, 20, 50, 10)], 200, 100, null)).toEqual([{ i: 0, left: 36, y: 50 }]);
   });

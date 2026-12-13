@@ -82,8 +82,8 @@ const CAPTION_GAP = 4;
 /**
  * Where captions go on a `width` by `height` stage, given the nodes in view nearest first: right of their node, a
  * caption that would cross a nearer caption or a nearer node, or leave the stage, left out, so the near side of the cloud
- * reads cleanly. The `selected` node's caption is placed first and always drawn: right of its node, else left, else
- * below it (above at the stage's foot), clear of its node and inside the stage.
+ * reads cleanly. The `selected` node's caption is placed first and always drawn, inside the stage: right of its node,
+ * left, below or above, the first of them that covers no node, else the one that covers least.
  */
 export function captionPlaces(
   points: readonly CaptionPoint[],
@@ -99,22 +99,35 @@ export function captionPlaces(
   const placed: { i: number; left: number; y: number }[] = [];
   const chosen = points.find((p) => p.i === selected);
   if (chosen) {
-    // Right of its node, else left, else below it (above when the stage ends first), centred and held inside the stage
     const { x, y, r, width: w } = chosen;
     const tall = chosen.height ?? CAPTION_HEIGHT;
-    let left = x + r + CAPTION_GAP;
-    let middle = y;
-    if (left + w > width - LABEL_EDGE) left = x - r - CAPTION_GAP - w;
-    // Neither side fits, or the node lies past the stage's right edge so its left side does not either
-    if (left < LABEL_EDGE || left + w > width - LABEL_EDGE) {
-      left = Math.max(LABEL_EDGE, Math.min(x - w / 2, width - LABEL_EDGE - w));
-      const below = y + r + CAPTION_GAP;
-      middle = below + tall <= height ? below + tall / 2 : y - r - CAPTION_GAP - tall / 2;
+    const reach = r + CAPTION_GAP;
+    // The label layer clips: below or above it is centred and held between the stage's sides, beside it between its
+    // top and foot
+    const centred = Math.max(LABEL_EDGE, Math.min(x - w / 2, width - LABEL_EDGE - w));
+    const beside = Math.min(Math.max(y, tall / 2), height - tall / 2);
+    const above = { left: centred, y: y - reach - tall / 2 };
+    const sides = [{ left: x + reach, y: beside }, { left: x - reach - w, y: beside }, { left: centred, y: y + reach + tall / 2 }, above].filter(
+      (s) => s.left >= LABEL_EDGE && s.left + w <= width - LABEL_EDGE && s.y >= tall / 2 && s.y <= height - tall / 2,
+    );
+    /** The pixels of the other nodes a caption there lies over. */
+    const covers = (s: { left: number; y: number }) =>
+      points.reduce((sum, q) => {
+        if (q === chosen) return sum;
+        const across = Math.min(s.left + w, q.x + q.r) - Math.max(s.left, q.x - q.r);
+        const down = Math.min(s.y + tall / 2, q.y + q.r) - Math.max(s.y - tall / 2, q.y - q.r);
+        return sum + Math.max(across, 0) * Math.max(down, 0);
+      }, 0);
+    // No room anywhere (a node past the foot, a caption wider than the stage): above, held inside
+    let best = { left: above.left, y: Math.min(Math.max(above.y, tall / 2), height - tall / 2) };
+    let least = Infinity;
+    for (const s of sides) {
+      const over = covers(s);
+      if (over < least) [best, least] = [s, over];
+      if (over === 0) break;
     }
-    // The label layer clips: a node at the stage's top or foot keeps its caption inside
-    middle = Math.min(Math.max(middle, tall / 2), height - tall / 2);
-    taken.push([left, middle - tall / 2, left + w, middle + tall / 2]);
-    placed.push({ i: chosen.i, left, y: middle });
+    taken.push([best.left, best.y - tall / 2, best.left + w, best.y + tall / 2]);
+    placed.push({ i: chosen.i, ...best });
   }
   points.forEach((p, k) => {
     if (p === chosen) return;

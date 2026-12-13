@@ -91,6 +91,41 @@ const [shown, setShown] = useState<GraphShown | null>(null);
 - **Undated items** stay shown; `undated="hide"` hides them. An undated edge shows when both its ends do.
 - **Keyboard**: the handles are sliders that say their dates. The arrow keys move the focused handle a bin, up to the other one, Home and End take it to its end, and Shift with an arrow moves the whole range. The count of shown nodes is a live region.
 
+## Types on a lower layer
+
+`hide` on `GraphView` draws types on a lower layer, faint under the rest (2.5D); on `GraphView3D` they go behind. `"auto"` lets kosmeo pick one type, and a choice names one or several of each kind:
+
+```tsx
+<GraphView nodes={nodes} edges={edges} layout="classic" hide={{ node: ["City", "Place"], edge: "NEAR" }} />
+```
+
+`onHideResult` says which types were hidden. The legend marks each one, and with `onHideChange` it can bring one back on its own.
+
+## Keyboard
+
+The canvas is one Tab stop, in 2D and in 3D, with the same keys. Each step rings the node, shows its name and says it to a screen reader.
+
+| Key                 | Does                                                                         |
+| ------------------- | ---------------------------------------------------------------------------- |
+| Arrow keys          | Step to the nearest node that way; the first one starts on the selected node |
+| Home, End           | Go to the first and the last node                                            |
+| Enter               | Select the node                                                              |
+| Escape              | Clear the cursor                                                             |
+| R, Shift+R          | 2D: step through the node's relationships                                    |
+| P, Shift+P          | 2D: step along a lit path                                                    |
+| Shift with an arrow | 3D: turn the view                                                            |
+| +, -, 0             | 3D: zoom and fit                                                             |
+
+In 3D the node under the mouse says its name too, at any size and with the captions off.
+
+## How a layout ran
+
+`meter` on `GraphView` and `GraphView3D` adds one line at the stage's foot, such as `classic · GPU · 412 ms`: the preset that drew the graph, the device, and the time from the call to the graph on screen. It ends in "stopped early" when a limit cut the run short. `notes.meter` writes the line in an app's own words, and `drawing().run` from `onReady` has the same facts without it, with the reason for the device.
+
+## Positions in a viewBox
+
+With `layout="given"` and a `viewBox`, the graph draws in an app's own coordinates, as an SVG with that `viewBox` does. The box shrinks, its aspect kept, where a float or a caption needs the room. `viewBoxFrame(stage, viewBox, floats, captions)` gives the scale and the corner the view will use, for an app that draws its own first frame under it.
+
 ## Styles
 
 The views need their stylesheet, loaded once per page.

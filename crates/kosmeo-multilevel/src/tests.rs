@@ -2285,6 +2285,19 @@ fn a_run_that_is_not_the_level_s_is_refused() {
         "cut short, without a state"
     );
     assert!(engine.take_level(0).is_some(), "it starts again here");
+    for (force, rest, convergence) in [(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
+        let short = LevelRun {
+            state: Some(LevelState {
+                force: vec![0; 2 * nodes - force],
+                rest: vec![0; 2 * nodes - rest],
+                convergence: vec![65_536; nodes - convergence],
+                speed: 65_536,
+                efficiency: 65_536,
+            }),
+            ..unfinished.clone()
+        };
+        assert!(!engine.give_level(&short), "a state of other nodes");
+    }
     assert!(engine.give_level(&run(nodes)));
 }
 

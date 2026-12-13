@@ -4,7 +4,7 @@
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
-use kosmeo_core::engine::{DRAG_UNSUPPORTED, LevelJob, LevelRun};
+use kosmeo_core::engine::{DRAG_UNSUPPORTED, LevelJob, LevelRun, LevelState};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
@@ -992,6 +992,14 @@ impl<const D: usize> Run<D> {
         });
     }
 
+    /// Whether a state handed back is one of this level's nodes.
+    fn fits(&self, state: &LevelState) -> bool {
+        let n = self.p.len();
+        state.force.len() == D * n
+            && state.rest.len() == D * n
+            && (matches!(self.forces, Forces::FixedSpring(_)) || state.convergence.len() == n)
+    }
+
     /// On the finest level, the candidate is done; otherwise the positions are carried down a level, each node of
     /// the finer level at its parent's spot, spread by the growth in nodes, plus a little jitter so merged pairs come
     /// apart.
@@ -1822,6 +1830,7 @@ impl<const D: usize> Engine for Run<D> {
             || self.taken.is_none()
             || run.costs.is_empty()
             || run.positions.len() != D * self.p.len()
+            || run.state.as_ref().is_some_and(|state| !self.fits(state))
         {
             return false;
         }

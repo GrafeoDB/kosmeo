@@ -13,6 +13,7 @@ use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
 
 use kosmeo_core::budget::{Budget, ROOM_BUDGET};
+use kosmeo_core::clear::{Room, SHARE, clear_overlaps};
 use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::geometry::phi;
 use kosmeo_core::grid3::{Grid3, point_segment, segment_segment};
@@ -23,7 +24,7 @@ use kosmeo_core::rng::Rng;
 use kosmeo_core::sphere;
 use kosmeo_core::{
     BudgetUse, Chosen, Engine, GraphInput, LayoutOptions, Preset, Progress, Result, Start, Step,
-    Term, math,
+    Switch, Term, math,
 };
 use kosmeo_multilevel::run::{Space as Spheres, separate_spheres};
 
@@ -481,6 +482,8 @@ struct Annealing3 {
     sized: bool,
     area: Area,
     started: (&'static str, Option<&'static str>),
+    /// Whether a last pass clears the overlaps left.
+    clear: Switch,
     result_budget: u64,
     measures: bool,
     /// Whether `restarts` compares the run's energy with others.
@@ -597,6 +600,7 @@ pub(crate) fn create(
     );
     run.started = (started, pick.map(|_| "size"));
     run.compared = options.restarts > 1;
+    run.clear = options.clear_overlaps;
     Ok(Box::new(run))
 }
 
@@ -642,6 +646,7 @@ impl Annealing3 {
             sized,
             area,
             started: ("given", None),
+            clear: Switch::Auto,
             result_budget,
             measures,
             compared: false,
@@ -1024,6 +1029,16 @@ impl Annealing3 {
             &mut moving,
         );
         budget.reclaim(&moving);
+        if self.clear == Switch::On {
+            let fixed = vec![false; n];
+            clear_overlaps(
+                &mut p,
+                &prepared.boxes,
+                &fixed,
+                Room::Share(SHARE),
+                &mut budget,
+            );
+        }
         let length = self.scene.edge_length;
         let mut m = if self.measures {
             let mut m = measure3::measure(

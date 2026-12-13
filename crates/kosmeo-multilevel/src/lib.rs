@@ -388,10 +388,11 @@ fn start<const D: usize>(
                     })
                     .sqrt()
             }),
+            clear: options.clear_overlaps,
             result_budget: options.result_budget,
             tuning: options.tuning,
             frame: options.frame.map(|frame| frame.map(f64::from)),
-            push_cap: options.push_cap.map(f64::from),
+            push_cap: options.frame_push().map(f64::from),
             measures: options.measures.unwrap_or(options.frame.is_none()),
             // The force options are `classic`'s; `multilevel` always packs at the default gap
             pack: match options.preset {

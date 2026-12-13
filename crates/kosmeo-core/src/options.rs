@@ -816,6 +816,11 @@ pub struct LayoutOptions {
     pub floor_cap: f32,
     /// Whether the hard projection (design section 7) runs on the result.
     pub project: bool,
+    /// `On`: a last pass clears the overlaps between node boxes the finish leaves, on every preset
+    /// ([`crate::clear::clear_overlaps`]). The layout grows as far as that takes, past `floor_cap` and `compactness`
+    /// too; with pinned nodes it doesn't grow. With a frame it is [`LayoutOptions::frame_push`] instead. `Auto` (the
+    /// default) leaves them, as `Off` does.
+    pub clear_overlaps: Switch,
     /// How a force layout sets its steps; `None` is `fast`.
     pub motion: Option<Motion>,
     /// `classic`: where hubs go ([`Hubs::Outside`] pushes them outward); the other presets ignore it.
@@ -906,6 +911,7 @@ impl Default for LayoutOptions {
             steps_per_node: 1000,
             floor_cap: 8.0,
             project: true,
+            clear_overlaps: Switch::Auto,
             motion: None,
             hubs: Hubs::Neutral,
             cluster_separation: 0.0,
@@ -1238,6 +1244,14 @@ impl Tuning {
 }
 
 impl LayoutOptions {
+    /// With a frame, how far the push may move a node, in radii, if it pushes: `push_cap`, or with `clear_overlaps`
+    /// alone as far as it must.
+    #[must_use]
+    pub fn frame_push(&self) -> Option<f32> {
+        self.push_cap
+            .or((self.clear_overlaps == Switch::On).then_some(f32::INFINITY))
+    }
+
     /// The default options with this preset.
     pub fn preset(preset: Preset) -> Self {
         Self {

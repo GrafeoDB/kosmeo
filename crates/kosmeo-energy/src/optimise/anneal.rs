@@ -6,6 +6,7 @@ use kosmeo_core::math;
 use std::f64::consts::TAU;
 
 use kosmeo_core::budget::{Budget, ROOM_BUDGET};
+use kosmeo_core::clear::{Room, SHARE, clear_overlaps};
 use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
@@ -16,7 +17,7 @@ use kosmeo_core::project::{
     pull_tail, stretch, turn,
 };
 use kosmeo_core::rng::Rng;
-use kosmeo_core::{BudgetUse, Engine, Progress, Step};
+use kosmeo_core::{BudgetUse, Engine, Progress, Step, Switch};
 
 use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
@@ -100,6 +101,8 @@ fn narrow(value: f64) -> f32 {
 pub struct Finish {
     /// Whether the hard projection runs.
     pub project: bool,
+    /// Whether a last pass clears the overlaps left ([`clear_overlaps`]).
+    pub clear: Switch,
     /// The candidate checks the projection and the measures may spend.
     pub result_budget: u64,
     /// The stage the layout will be fitted to, in drawn units, if any.
@@ -152,6 +155,7 @@ pub struct Annealing {
     /// The start the run began from, and why `start: Auto` picked it (see [`kosmeo_core::Chosen::start`]).
     started: (&'static str, Option<&'static str>),
     project: bool,
+    clear: Switch,
     result_budget: u64,
     frame: Option<[f64; 2]>,
     push_cap: Option<f64>,
@@ -249,6 +253,7 @@ impl Annealing {
             result_budget: finish.result_budget,
             frame: finish.frame,
             push_cap: finish.push_cap,
+            clear: finish.clear,
             measures: finish.measures,
             ran: 0,
             planned: 0,
@@ -1026,6 +1031,15 @@ impl Annealing {
             (false, None) => {}
         }
         budget.reclaim(&moving);
+        if self.clear == Switch::On && self.frame.is_none() {
+            clear_overlaps(
+                &mut p,
+                boxes,
+                &vec![false; n],
+                Room::Share(SHARE),
+                &mut budget,
+            );
+        }
         let unit2 = math::powi(self.scene.edge_length, 2);
         let mut m = if self.measures {
             let mut m = measure(

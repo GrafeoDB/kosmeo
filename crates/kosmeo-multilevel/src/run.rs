@@ -4,6 +4,7 @@
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
+use kosmeo_core::clear::{Room, SHARE, clear_overlaps};
 use kosmeo_core::engine::{DRAG_UNSUPPORTED, Job, LevelRun, LevelState};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
@@ -19,7 +20,7 @@ use kosmeo_core::rng::Rng;
 use kosmeo_core::warm::Warm;
 use kosmeo_core::{
     BudgetUse, Engine, Graph, GraphInput, LayoutError, Place, Progress, Result, Shape, Step,
-    WorkBudget,
+    Switch, WorkBudget,
 };
 
 use crate::coarsen::{Level, coarsen};
@@ -184,6 +185,8 @@ enum Forces<const D: usize> {
 pub struct Finish {
     /// With the projection, how far the layout may grow for room, in multiples of its length.
     pub project: Option<f64>,
+    /// Whether a last pass clears the overlaps left ([`clear_overlaps`]).
+    pub clear: Switch,
     /// The candidate checks the room check, the projection and the measures may spend.
     pub result_budget: u64,
     /// The stage the layout will be fitted to, in drawn units, if any.
@@ -220,6 +223,8 @@ pub struct Run<const D: usize> {
     boxes: Boxes,
     /// With the projection, how far the layout may grow for room, in multiples of its length.
     project: Option<f64>,
+    /// Whether a last pass clears the overlaps left.
+    clear: Switch,
     /// The candidate checks `result()` may spend on the room check, the projection and the measures.
     result_budget: u64,
     /// The stage the layout will be fitted to, in drawn units, if the caller gave it.
@@ -424,6 +429,7 @@ impl<const D: usize> Run<D> {
             edge_length,
             boxes: Boxes::new(input, &finish.tuning),
             project: finish.project,
+            clear: finish.clear,
             result_budget: finish.result_budget,
             frame: finish.frame,
             push_cap: finish.push_cap,
@@ -1476,6 +1482,12 @@ impl<const D: usize> Run<D> {
             );
         }
         measuring.reclaim(&budget);
+        if self.clear == Switch::On {
+            let free = vec![false; n];
+            let fixed = self.pinned().unwrap_or(&free);
+            let room = room_to_clear(self.warmed.is_none());
+            clear_overlaps(&mut p, &self.boxes, fixed, room, &mut measuring);
+        }
         let mut m = if self.measures {
             measure3::measure(
                 &p,
@@ -1757,6 +1769,10 @@ fn room(
 const SCAN_SHARE: f64 = 0.2;
 /// [`room`] counts the crossings every this many passes, as the energy engine's room check does.
 const ROOM_EVERY: u32 = 4;
+/// The growth `clear_overlaps` may use: a layout that continues another keeps its scale.
+fn room_to_clear(cold: bool) -> Room {
+    if cold { Room::Share(SHARE) } else { Room::Held }
+}
 
 fn index(value: usize) -> u32 {
     u32::try_from(value).expect("node counts fit in u32")
@@ -2097,6 +2113,21 @@ impl<const D: usize> Run<D> {
             if let Some(target) = target {
                 *q = cast(target);
             }
+        }
+        // With a frame the push has done what the drawing's fit leaves room for
+        if self.clear == Switch::On && self.frame.is_none() {
+            let mut fixed = self.pinned().map_or_else(|| vec![false; n], Vec::clone);
+            for (v, fixed) in fixed.iter_mut().enumerate() {
+                *fixed |= self.held(v) || self.reopen.as_ref().is_some_and(|r| r.share[v] == 0.0);
+            }
+            let cold = self.reopen.is_none() && self.pinned().is_none();
+            clear_overlaps(
+                &mut p,
+                &self.boxes,
+                &fixed,
+                room_to_clear(cold),
+                &mut measuring,
+            );
         }
         // With a frame, measured as drawn: positions at the fit's scale, boxes in drawn units
         let scale = self.frame.map_or(1.0, |frame| fit_scale(&p, frame));

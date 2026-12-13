@@ -22,6 +22,7 @@
 
 pub mod boxes;
 pub mod budget;
+pub mod clear;
 pub mod engine;
 pub mod error;
 pub mod geometry;

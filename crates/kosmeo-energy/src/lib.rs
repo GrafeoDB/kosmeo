@@ -375,9 +375,10 @@ pub fn create_with(
             options.seed,
             Finish {
                 project: options.project,
+                clear: options.clear_overlaps,
                 result_budget: options.result_budget,
                 frame: options.frame.map(|frame| frame.map(f64::from)),
-                push_cap: options.push_cap.map(f64::from),
+                push_cap: options.frame_push().map(f64::from),
                 measures: options.measures.unwrap_or(options.frame.is_none()),
             },
             numeric.map(|units| {

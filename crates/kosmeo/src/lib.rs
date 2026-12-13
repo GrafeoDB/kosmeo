@@ -657,7 +657,7 @@ fn goals_of(options: &LayoutOptions, drawn: Preset, input: &GraphInput) -> Goals
     };
     // A framed force run projects only with a push cap, and then pushes boxes apart but moves no node off an edge
     let framed = options.frame.is_some();
-    let project = options.project && (!framed || options.push_cap.is_some());
+    let project = options.project && (!framed || options.frame_push().is_some());
     // The built 2D `focus` and `grouped` treat the goals as their 3D forms do
     let dimensions = if matches!(drawn, Preset::Focus | Preset::Grouped)
         && built(options, input.node_count as usize)

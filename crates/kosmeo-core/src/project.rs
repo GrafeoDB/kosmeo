@@ -15,7 +15,7 @@ use crate::output::{Goal, Measures, MissedGoal};
 use crate::shape::Shape;
 
 /// How far past touching the projection moves a node, so the measures' strict tests pass.
-const GAP: f64 = 1.0;
+pub(crate) const GAP: f64 = 1.0;
 /// From this pass on the projection is cycling (a converging one is done long before): a node near several edges then
 /// moves by the sum of their pushes at once, which takes it out of a wedge between two edges instead of from one edge
 /// onto the other.
@@ -566,7 +566,7 @@ pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64, tuning: &Tuning) ->
 }
 
 /// A grid over `rects` with cells their mean width or height, whichever is larger (at least 1).
-fn grid_over(rects: &[Rect]) -> Grid {
+pub(crate) fn grid_over(rects: &[Rect]) -> Grid {
     let n = rects.len().max(1) as f64;
     let cell = rects
         .iter()
@@ -576,7 +576,7 @@ fn grid_over(rects: &[Rect]) -> Grid {
     Grid::new(rects, cell.max(1.0))
 }
 
-fn id(index: usize) -> u32 {
+pub(crate) fn id(index: usize) -> u32 {
     u32::try_from(index).expect("indices come from a u32 node count")
 }
 
@@ -634,26 +634,8 @@ fn push_apart(p: &mut [Point], boxes: &Boxes, fixed: &[bool], v: usize, u: usize
     if fixed[v] && fixed[u] {
         return false;
     }
-    let [left_v, right_v, top_v, bottom_v] = boxes.extent(v, p[v]);
-    let [left_u, right_u, top_u, bottom_u] = boxes.extent(u, p[u]);
-    let across = right_v.min(right_u) - left_v.max(left_u);
-    let down = (bottom_v - top_v + bottom_u - top_u) / 2.0 - (p[u][1] - p[v][1]).abs();
-    if across <= 0.0 || down <= 0.0 {
+    let Some((axis, push)) = apart(boxes, [v, u], [p[v], p[u]]) else {
         return false;
-    }
-    // Ties send u right or down, the same way every time
-    let (axis, need, side) = if across <= down {
-        (
-            0,
-            across + GAP,
-            if left_u + right_u >= left_v + right_v {
-                1.0
-            } else {
-                -1.0
-            },
-        )
-    } else {
-        (1, down + GAP, if p[u][1] >= p[v][1] { 1.0 } else { -1.0 })
     };
     let share_u = if fixed[v] {
         1.0
@@ -662,9 +644,33 @@ fn push_apart(p: &mut [Point], boxes: &Boxes, fixed: &[bool], v: usize, u: usize
     } else {
         0.5
     };
-    p[u][axis] += side * need * share_u;
-    p[v][axis] -= side * need * (1.0 - share_u);
+    p[u][axis] += push * share_u;
+    p[v][axis] -= push * (1.0 - share_u);
     true
+}
+
+/// The shorter move, as an axis and how far along it, that takes the box of `u` at `pu` off the box of `v` at `pv`
+/// with [`GAP`] to spare; `None` when they don't overlap.
+pub(crate) fn apart(
+    boxes: &Boxes,
+    [v, u]: [usize; 2],
+    [pv, pu]: [Point; 2],
+) -> Option<(usize, f64)> {
+    let [left_v, right_v, top_v, bottom_v] = boxes.extent(v, pv);
+    let [left_u, right_u, top_u, bottom_u] = boxes.extent(u, pu);
+    let across = right_v.min(right_u) - left_v.max(left_u);
+    let down = (bottom_v - top_v + bottom_u - top_u) / 2.0 - (pu[1] - pv[1]).abs();
+    if across <= 0.0 || down <= 0.0 {
+        return None;
+    }
+    // Ties send u right or down, the same way every time
+    let (axis, need, ahead) = if across <= down {
+        (0, across, left_u + right_u >= left_v + right_v)
+    } else {
+        (1, down, pu[1] >= pv[1])
+    };
+    let need = need + GAP;
+    Some((axis, if ahead { need } else { -need }))
 }
 
 /// One pass: every free node closer than its radius plus the edge clearance to an edge it doesn't touch is moved

@@ -74,6 +74,8 @@ export async function gpuLevels(layout: Levels, nodeCount: number, device?: stri
       missing = false;
       const job = gpu ? layout.takeLevel(atLeast) : undefined;
       if (!gpu || !job) return false;
+      // Under `auto`, a level whose kernels still compile runs here: the layout starts it at its next step
+      if (!asked && !gpu.ready(job)) return false;
       // An error in `next` is the caller's, not a failed level
       let dropped = false, thrown: { error: unknown } | undefined;
       const run = await gpu.run(job, {

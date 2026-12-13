@@ -130,6 +130,8 @@ class Gpu {
   /** The milliseconds `timed` asks for. */
   #took = 0;
   #checked = new Map<string, Promise<boolean>>();
+  /** The checks that are through. */
+  #ready = new Set<string>();
   /** Resolves when the device is lost or given up. */
   readonly lost: Promise<unknown>;
 
@@ -144,9 +146,17 @@ class Gpu {
     let checked = this.#checked.get(kind + axes);
     if (!checked) {
       checked = Promise.all(CHECKS[kind].map((check) => this.#passes(check, axes))).then((ok) => ok.every(Boolean));
+      checked.then(() => this.#ready.add(kind + axes));
       this.#checked.set(kind + axes, checked);
     }
     return checked;
+  }
+
+  /** Whether the kernels of `job`'s kind are compiled and checked; if not, starts on them. */
+  ready(job: Uint32Array): boolean {
+    const kind = kindOf(job), axes = job[4] as Axes;
+    this.check(kind, axes);
+    return this.#ready.has(kind + axes);
   }
 
   async #passes(check: Check, axes: Axes): Promise<boolean> {

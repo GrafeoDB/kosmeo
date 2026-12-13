@@ -144,11 +144,20 @@ impl Grid {
 
     /// Calls `found` once for every item whose rectangle, `rect_of(id)`, meets `query`. An item whose rectangle
     /// changed since it was inserted may be missed or repeated; callers skip those items (the node being moved).
-    pub fn visit(&self, query: &Rect, rect_of: impl Fn(u32) -> Rect, mut found: impl FnMut(u32)) {
+    /// Returns how many listings it looked at, the work of the query.
+    pub fn visit(
+        &self,
+        query: &Rect,
+        rect_of: impl Fn(u32) -> Rect,
+        mut found: impl FnMut(u32),
+    ) -> usize {
         let [x0, x1, y0, y1] = self.cover(query);
+        let mut looked = 0;
         for y in y0..=y1 {
             for x in x0..=x1 {
-                for &id in &self.cells[y * self.columns + x] {
+                let cell = &self.cells[y * self.columns + x];
+                looked += cell.len();
+                for &id in cell {
                     let item = rect_of(id);
                     if !meets(query, &item) {
                         continue;
@@ -163,6 +172,7 @@ impl Grid {
                 }
             }
         }
+        looked
     }
 }
 
@@ -382,6 +392,7 @@ impl Segments {
 
     /// Calls `found`, in id order and once each, for every segment that may come within `reach` of the segment
     /// `a`-`b`: every one that does, and others whose bounding box, `rect_of(id)`, meets the query's grown by `reach`.
+    /// Returns the listings it looked at, as [`Grid::visit`].
     pub fn near_segment(
         &self,
         a: [f64; 2],
@@ -389,15 +400,21 @@ impl Segments {
         reach: f64,
         rect_of: impl Fn(u32) -> Rect,
         found: impl FnMut(u32),
-    ) {
+    ) -> usize {
         let mut ids = Vec::new();
         self.strip(a, b, reach, |c| ids.extend_from_slice(&self.grid.cells[c]));
-        Self::hand_over(ids, &grow(segment_rect(a, b), reach), rect_of, found);
+        Self::hand_over(ids, &grow(segment_rect(a, b), reach), rect_of, found)
     }
 
     /// Calls `found`, in id order and once each, for every segment whose path meets `query`, and others whose
     /// bounding box, `rect_of(id)`, meets it.
-    pub fn near_rect(&self, query: &Rect, rect_of: impl Fn(u32) -> Rect, found: impl FnMut(u32)) {
+    /// Returns the listings it looked at, as [`Grid::visit`].
+    pub fn near_rect(
+        &self,
+        query: &Rect,
+        rect_of: impl Fn(u32) -> Rect,
+        found: impl FnMut(u32),
+    ) -> usize {
         let [x0, x1, y0, y1] = self.grid.cover(query);
         let mut ids = Vec::new();
         for y in y0..=y1 {
@@ -405,7 +422,7 @@ impl Segments {
                 ids.extend_from_slice(&self.grid.cells[y * self.grid.columns + x]);
             }
         }
-        Self::hand_over(ids, query, rect_of, found);
+        Self::hand_over(ids, query, rect_of, found)
     }
 
     fn hand_over(
@@ -413,12 +430,14 @@ impl Segments {
         query: &Rect,
         rect_of: impl Fn(u32) -> Rect,
         mut found: impl FnMut(u32),
-    ) {
+    ) -> usize {
+        let looked = ids.len();
         in_order_once(ids, |id| {
             if meets(query, &rect_of(id)) {
                 found(id);
             }
         });
+        looked
     }
 }
 

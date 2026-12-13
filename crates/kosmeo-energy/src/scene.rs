@@ -2,6 +2,8 @@
 //! shape term measures against; and the local energy, every term node `v`'s place changes, weighted and normalised
 //! (design sections 4.1 and 4.2). Ported from `Scene` in `lab/energy.py`.
 
+use std::cell::Cell;
+
 use kosmeo_core::geometry::Point;
 use kosmeo_core::grid::{Grid, Rect, Segments, segment_rect};
 use kosmeo_core::math;
@@ -51,6 +53,21 @@ pub struct Scene {
     pub groups: Option<GroupTerm>,
     /// Whether a move's crossings are counted even with their terms off, for a run that keeps no move adding one.
     pub held: bool,
+    /// The work done so far: the listings the grid queries looked at and the node pairs compared, one unit each.
+    pub work: Cell<u64>,
+    /// How far the grids and sums follow the positions.
+    built: Built,
+}
+
+/// How far a scene's grids and sums follow its positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Built {
+    /// Not at all: no term may be read.
+    Stale,
+    /// The grids do, the sums up to this item (the nodes, then the edges).
+    Part(usize),
+    /// Both do.
+    Current,
 }
 
 impl Scene {
@@ -63,11 +80,11 @@ impl Scene {
         edge_length: f64,
     ) -> Self {
         let mut scene = Self::unbuilt(prepared, p, weights, shape, edge_length);
-        scene.rebuild();
+        scene.renew();
         scene
     }
 
-    /// [`Scene::new`] without its grids and sums: the caller builds them once, with [`Scene::rebuild`].
+    /// [`Scene::new`] without its grids and sums: no term may be read before [`Scene::renew`].
     pub(crate) fn unbuilt(
         prepared: Prepared,
         p: Vec<Point>,
@@ -105,9 +122,16 @@ impl Scene {
             rings: None,
             groups: None,
             held: false,
+            work: Cell::new(0),
+            built: Built::Stale,
         };
         scene.unit = scene.regress();
         scene
+    }
+
+    /// Adds `looked` units to the work done.
+    pub(crate) fn spend(&self, looked: usize) {
+        self.work.set(self.work.get() + looked as u64);
     }
 
     /// Node `u`'s box where it is now.
@@ -170,15 +194,37 @@ impl Scene {
         total
     }
 
-    /// Both grids from the current positions, cells one edge length wide.
-    pub(crate) fn rebuild(&mut self) {
+    /// Both grids from the current positions, cells one edge length wide, and the sums ready to be filled.
+    fn rebuild(&mut self) {
         let nodes: Vec<Rect> = (0..self.p.len()).map(|u| self.node_rect(u)).collect();
         let edges: Vec<[Point; 2]> = (0..self.prepared.edges.len())
             .map(|e| self.edge_ends(e))
             .collect();
         self.node_grid = Grid::new(&nodes, self.edge_length);
         self.edge_grid = Segments::new(&edges, self.edge_length);
-        self.sums = Sums::build(self);
+        self.sums = Sums::empty(self);
+        self.built = Built::Part(0);
+    }
+
+    /// Whether the sums are being filled: [`Scene::build`] has work left.
+    pub(crate) fn building(&self) -> bool {
+        matches!(self.built, Built::Part(_))
+    }
+
+    /// Whether the grids are behind the positions: no term may be read, not even without the sums.
+    pub(crate) fn stale(&self) -> bool {
+        self.built == Built::Stale
+    }
+
+    /// Fills the sums with at most `units` of work, and the one item that crosses them; true once they are complete.
+    pub(crate) fn build(&mut self, units: u64) -> bool {
+        if let Built::Part(from) = self.built {
+            let mut sums = std::mem::take(&mut self.sums);
+            let next = sums.fill(self, from, self.work.get().saturating_add(units));
+            self.sums = sums;
+            self.built = next.map_or(Built::Current, Built::Part);
+        }
+        self.built == Built::Current
     }
 
     /// Node `v` moved from `old` to where it is now, and the move is kept: the sums follow, and its box and its edges
@@ -211,7 +257,7 @@ impl Scene {
         }
     }
 
-    /// Moves the scene to positions `p`: the centre, the unit and the area follow.
+    /// Moves the scene to positions `p`: the centre and the area follow. No term may be read before [`Scene::renew`].
     pub fn reset(&mut self, p: Vec<Point>) {
         let n = p.len().max(1) as f64;
         self.centre = [
@@ -220,7 +266,7 @@ impl Scene {
         ];
         self.area = self.shape.area(&p).max(1e-9);
         self.p = p;
-        self.renew();
+        self.built = Built::Stale;
     }
 
     /// The ring spacing and the group centres fitted to the positions, after a reset or a scale step.
@@ -259,14 +305,21 @@ impl Scene {
         }
         self.centre = centre;
         self.area = target;
+        self.built = Built::Stale;
         scale
     }
 
     /// What the terms read beside the positions, from the positions as they are.
     pub fn renew(&mut self) {
+        self.start_renew();
+        self.build(u64::MAX);
+    }
+
+    /// [`Scene::renew`] without the sums, which [`Scene::build`] then fills.
+    pub(crate) fn start_renew(&mut self) {
         self.unit = self.regress();
-        self.rebuild();
         self.refit();
+        self.rebuild();
     }
 
     /// The distance between nodes `a` and `b`.
@@ -289,6 +342,12 @@ impl Scene {
                 }
             });
         }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a pair count, far below 2^52"
+        )]
+        self.spend(below as usize);
         let unit = above / below;
         if below > 0.0 && unit > 0.0 {
             unit
@@ -344,6 +403,7 @@ impl Scene {
             add!(w.get(Term::Stability) * terms::stability::stability(self, v) / norm.nodes);
         }
         if on(Term::Sibling) {
+            self.spend(self.prepared.siblings[v].len());
             add!(w.get(Term::Sibling) * terms::sibling::sibling(self, v) / norm.sibling);
         }
         if let Some(rings) = &self.rings
@@ -354,6 +414,7 @@ impl Scene {
         if let Some(groups) = &self.groups
             && groups.weight != 0.0
         {
+            self.spend(groups.centre.len());
             add!(groups.weight * terms::group::group(self, groups, v) / norm.nodes);
         }
         if on(Term::Stress) {
@@ -373,6 +434,7 @@ impl Scene {
             add!(w.get(Term::NodeEdge) * (pairs(sums::NODE_EDGE) as f64 / sums::Q) / norm.nodes);
         }
         if on(Term::Repel) {
+            self.spend(self.prepared.n());
             add!(w.get(Term::Repel) * terms::stress::repel(self, v) / norm.all_pairs);
         }
         let mut crossings = 0;
@@ -571,6 +633,32 @@ mod tests {
         assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
         shuffle(&mut scene, 4, 200);
         assert_eq!(Sums::build(&scene), Sums::build_by_touch(&scene));
+    }
+
+    #[test]
+    fn sums_filled_in_slices_are_the_sums_filled_at_once_and_no_slice_runs_long() {
+        let mut scene = crowded(5, 80, 400, 300.0);
+        let whole = scene.sums.clone();
+        // The costliest item a slice may overrun by
+        let most = (0..scene.p.len() + scene.prepared.edges.len()).fold(0, |most, item| {
+            let before = scene.work.get();
+            Sums::empty(&scene).fill(&scene, item, before + 1);
+            most.max(scene.work.get() - before)
+        });
+        scene.start_renew();
+        let mut slices = 0;
+        loop {
+            let before = scene.work.get();
+            let done = scene.build(2_000);
+            assert!(scene.work.get() - before < 2_000 + most);
+            slices += 1;
+            assert_eq!(done, !scene.building());
+            if done {
+                break;
+            }
+        }
+        assert!(slices > 10, "{slices}");
+        assert_eq!(scene.sums, whole);
     }
 
     #[test]

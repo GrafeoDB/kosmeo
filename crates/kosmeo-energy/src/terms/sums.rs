@@ -62,7 +62,7 @@ pub fn edge_pairs(scene: &Scene, e: u32, mut each: impl FnMut(u32, [i64; 3])) ->
     // Indexed, not `ends.map(..)`: under opt-level s the map stays a call, 8 to 15 % of a dense run in WASM
     let [pa, pb] = [scene.p[ends[0] as usize], scene.p[ends[1] as usize]];
     let mut sums = [0_i64; 3];
-    scene.edge_grid.near_segment(
+    let looked = scene.edge_grid.near_segment(
         pa,
         pb,
         delta,
@@ -86,6 +86,7 @@ pub fn edge_pairs(scene: &Scene, e: u32, mut each: impl FnMut(u32, [i64; 3])) ->
             }
         },
     );
+    scene.spend(looked);
     sums
 }
 
@@ -115,7 +116,7 @@ pub fn node(scene: &Scene, v: usize, mut each: impl FnMut(usize, i64)) -> i64 {
     let delta = scene.prepared.tuning.delta_node * scene.edge_length;
     let [left_v, right_v, top_v, bottom_v] = boxes.extent(v, scene.p[v]);
     let mut sum = 0;
-    scene.node_grid.visit(
+    let looked = scene.node_grid.visit(
         &grow([left_v, right_v, top_v, bottom_v], delta),
         |u| scene.node_rect(u as usize),
         |u| {
@@ -134,6 +135,7 @@ pub fn node(scene: &Scene, v: usize, mut each: impl FnMut(usize, i64)) -> i64 {
             }
         },
     );
+    scene.spend(looked);
     sum
 }
 
@@ -152,7 +154,7 @@ pub fn node_edge_node(scene: &Scene, v: usize, mut each: impl FnMut(u32, i64)) -
     let delta = scene.prepared.tuning.delta_node_edge * scene.edge_length;
     let at = scene.p[v];
     let mut sum = 0;
-    scene.edge_grid.near_rect(
+    let looked = scene.edge_grid.near_rect(
         &grow(
             [at[0], at[0], at[1], at[1]],
             prepared.boxes.radius[v] + delta,
@@ -169,6 +171,7 @@ pub fn node_edge_node(scene: &Scene, v: usize, mut each: impl FnMut(u32, i64)) -
             }
         },
     );
+    scene.spend(looked);
     sum
 }
 
@@ -177,7 +180,7 @@ pub fn node_edge_edge(scene: &Scene, e: u32, mut each: impl FnMut(usize, i64)) -
     let delta = scene.prepared.tuning.delta_node_edge * scene.edge_length;
     let [a, b] = scene.prepared.edges[e as usize].map(|x| x as usize);
     let mut sum = 0;
-    scene.node_grid.visit(
+    let looked = scene.node_grid.visit(
         &grow(segment_rect(scene.p[a], scene.p[b]), scene.reach[0] + delta),
         |u| scene.node_rect(u as usize),
         |u| {
@@ -191,6 +194,7 @@ pub fn node_edge_edge(scene: &Scene, e: u32, mut each: impl FnMut(usize, i64)) -
             }
         },
     );
+    scene.spend(looked);
     sum
 }
 
@@ -221,7 +225,7 @@ pub fn label_caption(scene: &Scene, v: usize, mut each: impl FnMut(u32, i64)) ->
     let delta = scene.prepared.tuning.delta_label * scene.edge_length;
     let mut sum = 0;
     if let Some(own) = caption(scene, v) {
-        scene.edge_grid.near_rect(
+        let looked = scene.edge_grid.near_rect(
             &grow(segment_rect(own.0, own.1), own.2 + delta),
             |e| scene.edge_rect(e as usize),
             |e| {
@@ -235,6 +239,7 @@ pub fn label_caption(scene: &Scene, v: usize, mut each: impl FnMut(u32, i64)) ->
                 }
             },
         );
+        scene.spend(looked);
     }
     sum
 }
@@ -249,7 +254,7 @@ pub fn label_edge(scene: &Scene, e: u32, mut each: impl FnMut(usize, i64)) -> i6
     let delta = scene.prepared.tuning.delta_label * scene.edge_length;
     let [a, b] = scene.prepared.edges[e as usize].map(|x| x as usize);
     let mut sum = 0;
-    scene.node_grid.visit(
+    let looked = scene.node_grid.visit(
         &grow(segment_rect(scene.p[a], scene.p[b]), scene.reach[1] + delta),
         |u| scene.node_rect(u as usize),
         |u| {
@@ -266,6 +271,7 @@ pub fn label_edge(scene: &Scene, e: u32, mut each: impl FnMut(usize, i64)) -> i6
             }
         },
     );
+    scene.spend(looked);
     for (end, far) in [(a, b), (b, a)] {
         let (near, far) = (scene.p[end], scene.p[far]);
         let length = math::hypot(far[0] - near[0], far[1] - near[1]);
@@ -288,13 +294,15 @@ pub fn label_edge(scene: &Scene, e: u32, mut each: impl FnMut(usize, i64)) -> i6
 /// kept move updates its partners by the same amounts.
 pub fn stress(scene: &Scene, v: usize, mut each: impl FnMut(usize, i64)) -> i64 {
     let prepared = &scene.prepared;
-    let mut sum = 0;
+    let (mut sum, mut looked) = (0, 0);
     prepared.pairs.each(&prepared.graph, v, |u, hop| {
         let want = scene.unit * f64::from(hop);
         let c = qs(math::powi((scene.distance(v, u) - want) / want, 2));
         sum += c;
+        looked += 1;
         each(u, c);
     });
+    scene.spend(looked);
     sum
 }
 
@@ -447,21 +455,39 @@ impl Touch {
 }
 
 impl Sums {
-    /// Every sum from scratch, each node's as a kept move would give it.
-    pub fn build(scene: &Scene) -> Self {
-        let mut sums = Self {
+    /// A zero per node and per edge of `scene`, for [`Sums::fill`].
+    pub(crate) fn empty(scene: &Scene) -> Self {
+        Self {
             nodes: vec![[0; 4]; scene.p.len()],
             edges: vec![[0; 5]; scene.prepared.edges.len()],
-        };
+        }
+    }
+
+    /// Every sum from scratch, each node's as a kept move would give it.
+    pub fn build(scene: &Scene) -> Self {
+        let mut sums = Self::empty(scene);
+        sums.fill(scene, 0, u64::MAX);
+        sums
+    }
+
+    /// Part of [`Sums::build`]: from item `from` (the nodes, then the edges) until `scene` has done `until` units of
+    /// work. Returns the next item, `None` once every sum is in.
+    pub(crate) fn fill(&mut self, scene: &Scene, from: usize, until: u64) -> Option<usize> {
         // Each node's sums and each edge's once: a node's touch would compute every edge at both its ends
         let on = Counted::of(scene);
-        for (v, own) in sums.nodes.iter_mut().enumerate() {
-            *own = node_own(scene, v, on, |_, _, _| {}, |_, _, _| {});
+        let nodes = self.nodes.len();
+        for item in from..nodes + self.edges.len() {
+            if scene.work.get() >= until {
+                return Some(item);
+            }
+            if item < nodes {
+                self.nodes[item] = node_own(scene, item, on, |_, _, _| {}, |_, _, _| {});
+            } else {
+                let e = u32::try_from(item - nodes).expect("edge indices come from a u32 count");
+                self.edges[item - nodes] = edge_own(scene, e, on, |_, _, _| {}, |_, _, _| {});
+            }
         }
-        for (e, own) in (0_u32..).zip(&mut sums.edges) {
-            *own = edge_own(scene, e, on, |_, _, _| {}, |_, _, _| {});
-        }
-        sums
+        None
     }
 
     /// Every sum from scratch, a node's touch at a time: the slow form [`Sums::build`] must match.

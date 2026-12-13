@@ -117,6 +117,10 @@ pub struct Finish {
 /// what its preset's run on them spends.
 pub const REFERENCE_NODES: u64 = 999;
 
+/// The most work one call of [`Annealing::anneal_one`] spends on filling the sums after a scale step, in the scene's
+/// units (about 20 ms natively): below it, the sums are filled and the move made in one call.
+const SLICE: u64 = 1_000_000;
+
 /// Where a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -216,12 +220,8 @@ impl Annealing {
         budget: Option<u64>,
         work_cap: Option<crate::presets::WorkCap>,
     ) -> Self {
-        let counted = scene.counts_crossings();
-        scene.held = crossings == Crossings::Held;
         // Held crossings count even with no crossing term on: the sums must hold them
-        if scene.counts_crossings() != counted {
-            scene.rebuild();
-        }
+        scene.held = crossings == Crossings::Held;
         let estimate = min_area(&scene.prepared, scene.edge_length);
         let sized = scene.p.len() > 1;
         let start = scene.p.clone();
@@ -510,7 +510,7 @@ impl Annealing {
         } else {
             self.phase = Phase::Main;
             let target = self.target();
-            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.scene.scale(target, 0.0, f64::INFINITY);
             self.phase = Phase::Done;
         }
     }
@@ -563,7 +563,7 @@ impl Annealing {
         if self.sized {
             self.grow_floor();
             let target = self.target();
-            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.scene.scale(target, 0.0, f64::INFINITY);
         }
         match self.phase {
             Phase::Floor if self.area == Area::Floor => {
@@ -571,7 +571,7 @@ impl Annealing {
                 self.phase = Phase::Main;
                 if self.sized {
                     let target = self.target();
-                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                    self.scene.scale(target, 0.0, f64::INFINITY);
                 }
                 self.phase = Phase::Done;
             }
@@ -638,17 +638,24 @@ impl Annealing {
     }
 
     /// One move: a node jumps (a leaf sometimes into its neighbour's widest gap), kept when the energy falls or by the
-    /// Metropolis rule; a scale step every `every` moves.
+    /// Metropolis rule; a scale step every `every` moves. After a scale step the sums are filled first, in slices of
+    /// [`SLICE`]: a call that leaves some for the next makes no move.
     fn anneal_one(&mut self) {
-        if self.sized && self.step > 0 && self.step.is_multiple_of(self.check_every) {
-            let before = self.floor;
-            if self.grow_floor() {
-                self.grew = Some((before, self.step));
+        if self.sized && !self.scene.building() {
+            if self.step > 0 && self.step.is_multiple_of(self.check_every) {
+                let before = self.floor;
+                if self.grow_floor() {
+                    self.grew = Some((before, self.step));
+                }
+            }
+            if self.step.is_multiple_of(self.every) {
+                let target = self.target();
+                self.scene.scale(target, 0.8, 1.25);
+                self.scene.start_renew();
             }
         }
-        if self.sized && self.step.is_multiple_of(self.every) {
-            let target = self.target();
-            self.scene.rescale(target, 0.8, 1.25);
+        if !self.scene.build(SLICE) {
+            return;
         }
         let v = self.rng.below(self.scene.p.len());
         let progress = self.step as f64 / self.steps as f64;
@@ -936,12 +943,17 @@ impl Engine for Annealing {
     }
 
     fn energy(&self) -> Option<f64> {
-        // While the descent runs the scene holds its positions alone
-        if self.descent.is_some() {
-            return None;
+        let total = |scene: &Scene| (0..scene.prepared.n()).map(|v| scene.local(v)).sum();
+        if !self.scene.stale() {
+            return Some(total(&self.scene));
         }
-        let scene = &self.scene;
-        Some((0..scene.prepared.n()).map(|v| scene.local(v)).sum())
+        // While the descent runs, and before the first move, the scene holds positions alone; a done run's last scale
+        // step leaves the grids to whoever asks
+        (self.phase == Phase::Done).then(|| {
+            let mut scene = self.scene.clone();
+            scene.start_renew();
+            total(&scene)
+        })
     }
 
     fn budget(&self) -> Option<BudgetUse> {
@@ -979,7 +991,7 @@ impl Engine for Annealing {
             self.grow_floor();
             self.phase = Phase::Main;
             let target = self.target();
-            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.scene.scale(target, 0.0, f64::INFINITY);
         }
         self.phase = Phase::Done;
         if self.started.0 == "classic" {
@@ -989,7 +1001,7 @@ impl Engine for Annealing {
                 self.scene.reset(self.start.clone());
                 if self.sized {
                     let target = self.target();
-                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                    self.scene.scale(target, 0.0, f64::INFINITY);
                 }
             }
         }

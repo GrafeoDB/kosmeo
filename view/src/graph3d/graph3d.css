@@ -83,6 +83,16 @@
   line-height: 1.3;
 }
 
+/* A name asked for, by hover: an edge in the background colour keeps it readable over the lines of a large graph */
+.gu-graph3d-names span {
+  text-shadow:
+    0 0 2px var(--gu-background),
+    0 0 2px var(--gu-background),
+    0 0 3px var(--gu-background),
+    0 0 5px var(--gu-background),
+    0 0 7px var(--gu-background);
+}
+
 /* Fly and Fit, side by side at the bottom right */
 .gu-graph3d-controls {
   position: absolute;

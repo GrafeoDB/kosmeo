@@ -65,13 +65,13 @@ export function fitBand(width: number, height: number, top: number, feet: Cleara
   return { share: (to - from) / height, lowered: (from + to) / 2 / height - 1 / 2 };
 }
 
-/** A node as the camera sees it: its centre and radius in canvas pixels, and its caption's size (one line unless given). */
+/** A node as the camera sees it: its centre and radius in canvas pixels, and its caption's size (one line unless given; no width, no caption). */
 export interface CaptionPoint {
   i: number;
   x: number;
   y: number;
   r: number;
-  width: number;
+  width?: number;
   height?: number;
 }
 
@@ -82,24 +82,26 @@ const CAPTION_GAP = 4;
 /**
  * Where captions go on a `width` by `height` stage, given the nodes in view nearest first: right of their node, a
  * caption that would cross a nearer caption or a nearer node, or leave the stage, left out, so the near side of the cloud
- * reads cleanly. The `selected` node's caption is placed first and always drawn, inside the stage: right of its node,
- * left, below or above, the first of them that covers no node, else the one that covers least.
+ * reads cleanly. The `forced` nodes' captions are placed first, in their order, and always drawn, inside the stage: right
+ * of the node, left, below or above, the first of them that covers no node and no forced caption before it, else the
+ * one that covers least.
  */
 export function captionPlaces(
   points: readonly CaptionPoint[],
   width: number,
   height: number,
-  selected: number | null,
+  forced: readonly number[],
 ): { i: number; left: number; y: number }[] {
-  const boxOf = (p: CaptionPoint) => {
+  const boxOf = (p: CaptionPoint, w: number) => {
     const half = (p.height ?? CAPTION_HEIGHT) / 2;
-    return [p.x + p.r + CAPTION_GAP, p.y - half, p.x + p.r + CAPTION_GAP + p.width, p.y + half];
+    return [p.x + p.r + CAPTION_GAP, p.y - half, p.x + p.r + CAPTION_GAP + w, p.y + half];
   };
   const taken: number[][] = [];
   const placed: { i: number; left: number; y: number }[] = [];
-  const chosen = points.find((p) => p.i === selected);
-  if (chosen) {
-    const { x, y, r, width: w } = chosen;
+  for (const i of forced) {
+    const chosen = points.find((p) => p.i === i);
+    if (!chosen) continue;
+    const { x, y, r, width: w = 0 } = chosen;
     const tall = chosen.height ?? CAPTION_HEIGHT;
     const reach = r + CAPTION_GAP;
     // The label layer clips: below or above it is centred and held between the stage's sides, beside it between its
@@ -110,14 +112,14 @@ export function captionPlaces(
     const sides = [{ left: x + reach, y: beside }, { left: x - reach - w, y: beside }, { left: centred, y: y + reach + tall / 2 }, above].filter(
       (s) => s.left >= LABEL_EDGE && s.left + w <= width - LABEL_EDGE && s.y >= tall / 2 && s.y <= height - tall / 2,
     );
-    /** The pixels of the other nodes a caption there lies over. */
-    const covers = (s: { left: number; y: number }) =>
-      points.reduce((sum, q) => {
-        if (q === chosen) return sum;
-        const across = Math.min(s.left + w, q.x + q.r) - Math.max(s.left, q.x - q.r);
-        const down = Math.min(s.y + tall / 2, q.y + q.r) - Math.max(s.y - tall / 2, q.y - q.r);
-        return sum + Math.max(across, 0) * Math.max(down, 0);
-      }, 0);
+    // The other nodes, and the captions placed before
+    const boxes = [...taken, ...points.flatMap((q) => (q === chosen ? [] : [[q.x - q.r, q.y - q.r, q.x + q.r, q.y + q.r]]))];
+    /** The pixels of them a caption there lies over. */
+    const covers = (s: { left: number; y: number }) => {
+      const over = (b: number[]) =>
+        Math.max(Math.min(s.left + w, b[2]) - Math.max(s.left, b[0]), 0) * Math.max(Math.min(s.y + tall / 2, b[3]) - Math.max(s.y - tall / 2, b[1]), 0);
+      return boxes.reduce((sum, b) => sum + over(b), 0);
+    };
     // No room anywhere (a node past the foot, a caption wider than the stage): above, held inside
     let best = { left: above.left, y: Math.min(Math.max(above.y, tall / 2), height - tall / 2) };
     let least = Infinity;
@@ -130,8 +132,8 @@ export function captionPlaces(
     placed.push({ i: chosen.i, ...best });
   }
   points.forEach((p, k) => {
-    if (p === chosen) return;
-    const box = boxOf(p);
+    if (p.width === undefined || forced.includes(p.i)) return;
+    const box = boxOf(p, p.width);
     if (box[0] < LABEL_EDGE || box[2] > width - LABEL_EDGE || box[1] < 0 || box[3] > height) return;
     const crosses = (b: number[]) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3];
     if (taken.some(crosses)) return;

@@ -93,6 +93,35 @@ describe("the 3D scene", () => {
     scene.dispose();
   });
 
+  it("names the node under a mouse, also with the captions off, until the pointer leaves or Escape hides it", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 300));
+    const { scene, stage, labels } = setup();
+    scene.show({ edges: true, labels: false });
+    const canvas = stage.querySelector("canvas")!;
+    const names = labels.nextElementSibling!;
+    const shown = () => [...names.children].filter((s) => (s as HTMLElement).style.visibility !== "hidden").map((s) => s.textContent);
+    const move = (x: number, y: number, pointerType = "mouse") =>
+      canvas.dispatchEvent(Object.assign(new MouseEvent("pointermove", { clientX: x, clientY: y }), { pointerType }));
+    // a is at the target, the middle of the stage
+    scene.orbit(0, 0);
+    move(200, 150);
+    await vi.waitFor(() => expect(shown()).toEqual(["A"]));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await vi.waitFor(() => expect(shown()).toEqual([]));
+    move(200, 151);
+    await vi.waitFor(() => expect(shown()).toEqual(["A"]));
+    move(5, 5);
+    await vi.waitFor(() => expect(shown()).toEqual([]));
+    // A finger has no hover
+    move(200, 150, "touch");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(shown()).toEqual([]);
+    scene.dispose();
+    expect(names.isConnected).toBe(false);
+  });
+
   it("dispose frees every geometry and material in the scene, the renderer and its context, and stops everything it started", () => {
     const frames = vi.fn();
     vi.stubGlobal("cancelAnimationFrame", frames);

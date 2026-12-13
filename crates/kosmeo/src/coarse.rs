@@ -2,6 +2,7 @@
 //! [`kosmeo_multilevel::cluster::cluster`], the energy engine lays out the coarsest level, and `classic`'s forces
 //! refine it down level by level ([`kosmeo_multilevel::create_coarse`]).
 
+use kosmeo_core::engine::{LevelJob, LevelRun};
 use kosmeo_core::options::Detail;
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{
@@ -266,6 +267,23 @@ impl<const D: usize> Engine for Coarse<D> {
         }
     }
 
+    // The refinement's levels are `classic`'s
+    fn take_level(&mut self, at_least: u32) -> Option<LevelJob> {
+        self.force.as_mut()?.take_level(at_least)
+    }
+
+    fn level_frame(&mut self, positions: &[[i32; 2]], costs: &[u64]) {
+        if let Some(force) = &mut self.force {
+            force.level_frame(positions, costs);
+        }
+    }
+
+    fn give_level(&mut self, run: LevelRun) {
+        if let Some(force) = &mut self.force {
+            force.give_level(run);
+        }
+    }
+
     fn finish(&mut self) {
         // Done only once the force phase is: classic reports 1 then
         let done = self
@@ -364,6 +382,27 @@ mod tests {
         assert_eq!(result.drawn_reason, COARSE);
         assert_eq!(result.positions.len(), 2 * 2_000);
         assert!(result.positions.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn the_refinement_hands_out_its_levels() {
+        let (input, options) = (grid(2_000), small_target());
+        let mut run = create_layout(&input, &options).expect("creates");
+        assert!(run.take_level(0).is_none(), "the energy phase stays here");
+        let mut taken = 0;
+        loop {
+            if let Some(job) = run.take_level(0) {
+                taken += 1;
+                // Shown elsewhere, then given up on: the next step starts the level again here
+                run.level_frame(&vec![[0; 2]; job.start.len()], &[1]);
+                assert!(run.positions().iter().all(|x| x.is_finite()));
+            }
+            if run.step(1).done {
+                break;
+            }
+        }
+        assert!(taken > 1, "{taken} levels");
+        assert_eq!(run.result(), layout(&input, &options).expect("lays out"));
     }
 
     #[test]

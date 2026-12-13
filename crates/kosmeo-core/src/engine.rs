@@ -43,6 +43,54 @@ impl Progress {
     };
 }
 
+/// A level of a force run to lay out elsewhere, on a GPU say: everything its iterations read, as whole numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelJob {
+    /// Per node, where its neighbours start in `neighbours`, then their count.
+    pub offsets: Vec<u32>,
+    /// Each node's neighbours.
+    pub neighbours: Vec<u32>,
+    /// Per entry of `neighbours`, how hard that edge pulls the node whose entry it is; empty when every pull is 1.
+    pub pulls: Vec<u32>,
+    /// Per node, its mass, and its repulsion and gravity times that mass.
+    pub node: Vec<[u32; 3]>,
+    /// The positions the level starts from.
+    pub start: Vec<[i32; 2]>,
+    /// The level's settings and stop rule, in the order the kernels' uniform block has them; a 64-bit value is two
+    /// words, the low one first.
+    pub constants: Vec<u32>,
+}
+
+/// What a level did elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelRun {
+    /// Where it left each node.
+    pub positions: Vec<[i32; 2]>,
+    /// The units each iteration took, first to last.
+    pub costs: Vec<u64>,
+    /// The energy after the last iteration, in Q16.
+    pub energy_q16: u64,
+    /// Whether the last iteration met the convergence test.
+    pub settled: bool,
+    /// What the next iteration needs, for a level handed back before its end.
+    pub state: Option<LevelState>,
+}
+
+/// A level's state between two iterations, beside its positions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelState {
+    /// Per node, its last force.
+    pub force: Vec<[i64; 2]>,
+    /// Per node, what its steps left below a unit of position.
+    pub rest: Vec<[i32; 2]>,
+    /// Per node, its convergence factor (smooth motion).
+    pub convergence: Vec<u32>,
+    /// The global speed and efficiency (fast motion).
+    pub speed: u64,
+    /// See `speed`.
+    pub efficiency: u64,
+}
+
 /// A layout in progress.
 pub trait Engine {
     /// Runs up to `n` optimiser steps.
@@ -92,6 +140,19 @@ pub trait Engine {
     fn release(&mut self, _node: u32, _unpin: bool) -> Result<()> {
         Err(DRAG_UNSUPPORTED)
     }
+
+    /// Hands out the level the run is about to start, to be run elsewhere with the same bytes; `None` when this run, or
+    /// this level, stays here, when it has fewer than `at_least` nodes, or when it is under way. The level comes back by
+    /// [`Engine::give_level`]; a `step` before that starts it again here.
+    fn take_level(&mut self, _at_least: u32) -> Option<LevelJob> {
+        None
+    }
+
+    /// Shows a handed-out level as it stands: its positions and the units of each of its iterations so far.
+    fn level_frame(&mut self, _positions: &[[i32; 2]], _costs: &[u64]) {}
+
+    /// Takes a handed-out level back, at its end or before it; the run goes on from there.
+    fn give_level(&mut self, _run: LevelRun) {}
 
     /// The energy engine: the total of every node's local energy where the run stands, which `restarts` compares;
     /// `None` on the other engines.

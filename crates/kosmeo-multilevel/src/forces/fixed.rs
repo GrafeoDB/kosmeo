@@ -17,6 +17,7 @@
 //! node's terms are summed in 128 bits, and a force meets a step in 128 bits.
 
 use kosmeo_core::Graph;
+use kosmeo_core::engine::{LevelJob, LevelState};
 use kosmeo_core::math;
 use kosmeo_fixed::{Tree, floor, isqrt, ln_1p_q16, quantise, to_f64};
 
@@ -60,6 +61,32 @@ impl Point {
         repel: 8,
         gravity: 16,
     };
+}
+
+/// When a level is done, on integers.
+#[derive(Debug, Clone, Copy)]
+pub struct LevelStop {
+    /// The most iterations.
+    pub cap: u32,
+    /// The mean move that counts as settled, in Q16 edge lengths.
+    pub tolerance: u32,
+    /// The length the test measures in, in Q8, where the edges have none.
+    pub unit: u32,
+    /// The units the level may spend; it ends after the iteration that reaches them.
+    pub allowance: u64,
+}
+
+impl LevelStop {
+    /// Whether an iteration that moved `free` nodes by `moved` has settled.
+    pub fn settled(&self, moved: &Moved, free: usize) -> bool {
+        let length = if moved.length_q8 > 0 {
+            u128::from(moved.length_q8)
+        } else {
+            u128::from(self.unit)
+        };
+        // moved / free / length < tolerance, all in Q8 and Q16
+        u128::from(moved.moved_q16) << 8 < u128::from(self.tolerance) * free as u128 * length
+    }
 }
 
 /// A `classic` run on integers between iterations, in 2D.
@@ -471,6 +498,85 @@ impl FixedClassic {
         self.fixed = fixed;
     }
 
+    /// The level starting at `p`, as a job: every constant an iteration reads, then the stop rule.
+    pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
+        let n = self.mass.len();
+        let mut offsets = vec![0_u32; n + 1];
+        for &end in self.edges.iter().flatten() {
+            offsets[end as usize + 1] += 1;
+        }
+        for v in 0..n {
+            offsets[v + 1] += offsets[v];
+        }
+        let mut next = offsets.clone();
+        let mut neighbours = vec![0; 2 * self.edges.len()];
+        let plain = self.point.pull == 16 && self.pull.iter().flatten().all(|&x| x == 1 << 16);
+        let mut pulls = vec![0; if plain { 0 } else { neighbours.len() }];
+        for (&[a, b], pull) in self.edges.iter().zip(&self.pull) {
+            for (v, u, at) in [(a, b, pull[0]), (b, a, pull[1])] {
+                let entry = next[v as usize] as usize;
+                next[v as usize] += 1;
+                neighbours[entry] = u;
+                if let Some(pull) = pulls.get_mut(entry) {
+                    *pull = at;
+                }
+            }
+        }
+        let (point, pace) = (&self.point, &self.pace);
+        let smooth = self.settings.motion == Motion::Smooth;
+        let mut constants = vec![
+            u32::from(self.settings.gravity_grows) | u32::from(smooth) << 1,
+            self.theta,
+            self.separation,
+            self.pull_bits[0],
+            self.pull_bits[1],
+            point.pull,
+            point.mass,
+            point.repel,
+            point.gravity,
+            pace.lift.cast_unsigned(),
+            pace.fine,
+            pace.traction.by,
+            pace.traction.shift.cast_unsigned(),
+            pace.convergence.by,
+            pace.convergence.shift.cast_unsigned(),
+            stop.cap,
+            stop.tolerance,
+            stop.unit,
+        ];
+        for x in [
+            self.slow,
+            self.optimal,
+            self.optimal_root,
+            pace.one,
+            pace.root,
+            self.unscale,
+            stop.allowance,
+        ] {
+            #[allow(clippy::cast_possible_truncation, reason = "its two halves")]
+            constants.extend([x as u32, (x >> 32) as u32]);
+        }
+        LevelJob {
+            offsets,
+            neighbours,
+            pulls,
+            node: (0..n)
+                .map(|v| [self.mass[v], self.repel[v], self.gravity[v]])
+                .collect(),
+            start: p.iter().map(|q| q.map(quantise)).collect(),
+            constants,
+        }
+    }
+
+    /// Goes on from `state`, a level's that ran elsewhere.
+    pub fn resume(&mut self, state: LevelState) {
+        self.force = state.force;
+        self.rest = state.rest;
+        self.convergence = state.convergence;
+        self.speed = state.speed;
+        self.efficiency = state.efficiency;
+    }
+
     /// The run's settings.
     pub fn settings(&self) -> Settings {
         self.settings
@@ -809,6 +915,107 @@ impl FixedClassic {
             out.energy_q16 = out.energy_q16.saturating_add(f2 >> 16);
         }
         out
+    }
+}
+
+#[cfg(test)]
+impl FixedClassic {
+    /// The run a job describes, built from the job alone, and its stop rule.
+    ///
+    /// # Panics
+    ///
+    /// If the job's neighbours don't go both ways.
+    pub fn from_job(job: &LevelJob) -> (Self, LevelStop) {
+        let n = job.node.len();
+        let (mut edges, mut pull) = (Vec::new(), Vec::new());
+        let at = |v: usize| job.offsets[v] as usize..job.offsets[v + 1] as usize;
+        let pull_of = |entry: usize| job.pulls.get(entry).copied().unwrap_or(1 << 16);
+        for v in 0..n {
+            for entry in at(v) {
+                let u = job.neighbours[entry] as usize;
+                if u > v {
+                    let back = at(u).find(|&e| job.neighbours[e] as usize == v);
+                    edges.push([v, u].map(|v| u32::try_from(v).expect("a node")));
+                    pull.push([pull_of(entry), pull_of(back.expect("both ways"))]);
+                }
+            }
+        }
+        let graph = Graph::new(&kosmeo_core::GraphInput::new(
+            u32::try_from(n).expect("a node count"),
+            edges,
+        ));
+        let words = |i: usize| job.constants[i];
+        let wide = |i: usize| u64::from(words(18 + 2 * i)) | u64::from(words(19 + 2 * i)) << 32;
+        let signed = |i: usize| words(i).cast_signed();
+        let point = Point {
+            pull: words(5),
+            mass: words(6),
+            repel: words(7),
+            gravity: words(8),
+        };
+        let factor = |i: usize| Factor {
+            by: words(i),
+            shift: signed(i + 1),
+        };
+        let run = Self {
+            settings: Settings {
+                gravity_grows: words(0) & 1 == 1,
+                motion: if words(0) & 2 == 2 {
+                    Motion::Smooth
+                } else {
+                    Motion::Fast
+                },
+                // Read from their own fields below, never from here
+                theta: f64::NAN,
+                scaling: f64::NAN,
+                gravity: f64::NAN,
+                slow_down: f64::NAN,
+                ..Settings::inferred(n)
+            },
+            theta: words(1),
+            separation: words(2),
+            pull_bits: [words(3), words(4)],
+            pull_f64: pull
+                .iter()
+                .map(|ends| ends.map(|x| f64::from(x) / f64::from(1_u32 << (point.pull - 16))))
+                .collect(),
+            pull,
+            mass: job.node.iter().map(|x| x[0]).collect(),
+            repel: job.node.iter().map(|x| x[1]).collect(),
+            gravity: job.node.iter().map(|x| x[2]).collect(),
+            point,
+            pace: Pace {
+                one: wide(3),
+                root: wide(4),
+                lift: signed(9),
+                fine: words(10),
+                traction: factor(11),
+                convergence: factor(13),
+            },
+            slow: wide(0),
+            optimal: wide(1),
+            optimal_root: wide(2),
+            unscale: wide(5),
+            ..Self::new(&graph, None, Settings::inferred(n))
+        };
+        let stop = LevelStop {
+            cap: words(15),
+            tolerance: words(16),
+            unit: words(17),
+            allowance: wide(6),
+        };
+        (run, stop)
+    }
+
+    /// What the next iteration needs, to hand a level back.
+    pub fn state(&self) -> LevelState {
+        LevelState {
+            force: self.force.clone(),
+            rest: self.rest.clone(),
+            convergence: self.convergence.clone(),
+            speed: self.speed,
+            efficiency: self.efficiency,
+        }
     }
 }
 

@@ -45,6 +45,7 @@
 mod coarse;
 mod hide;
 
+pub use kosmeo_core::engine::{LevelJob, LevelRun, LevelState};
 pub use kosmeo_core::options::AUTO_UNITS;
 pub use kosmeo_core::options::{AUTO_GRAVITY, AUTO_GRAVITY_3D, TUNING, Tuning};
 pub use kosmeo_core::{
@@ -355,6 +356,18 @@ impl Engine for Drawn {
     fn release(&mut self, node: u32, unpin: bool) -> Result<()> {
         self.refused()?;
         self.inner.release(node, unpin)
+    }
+
+    fn take_level(&mut self, at_least: u32) -> Option<LevelJob> {
+        self.inner.take_level(at_least)
+    }
+
+    fn level_frame(&mut self, positions: &[[i32; 2]], costs: &[u64]) {
+        self.inner.level_frame(positions, costs);
+    }
+
+    fn give_level(&mut self, run: LevelRun) {
+        self.inner.give_level(run);
     }
 
     fn energy(&self) -> Option<f64> {

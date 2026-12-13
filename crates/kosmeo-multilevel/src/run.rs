@@ -4,7 +4,7 @@
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
-use kosmeo_core::engine::DRAG_UNSUPPORTED;
+use kosmeo_core::engine::{DRAG_UNSUPPORTED, LevelJob, LevelRun};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
@@ -24,7 +24,7 @@ use kosmeo_core::{
 
 use crate::coarsen::{Level, coarsen};
 use crate::forces::classic::{ClassicForces, Settings};
-use crate::forces::fixed::{FixedClassic, Moved};
+use crate::forces::fixed::{FixedClassic, LevelStop, Moved};
 use crate::forces::spring::Spring;
 use crate::space::{cast, in_ball, length, sub};
 
@@ -298,6 +298,19 @@ pub struct Run<const D: usize> {
     reopen: Option<Reopen<D>>,
     /// The finished run's own mean edge length, internal: the scale every reopen relaxes at.
     done_unit: Option<f64>,
+    /// While the current level is handed out ([`Engine::take_level`]): the run as the level started.
+    taken: Option<Taken<D>>,
+}
+
+/// What a level handed out may change before it comes back: the run as it was when the level started.
+#[derive(Debug, Clone)]
+struct Taken<const D: usize> {
+    p: Vec<[f64; D]>,
+    total_iterations: u32,
+    ran: u64,
+    spent: u64,
+    spent_here: u64,
+    estimate: u64,
 }
 
 /// A relax reopened after done around the nodes dragged or unpinned since (T4): those within [`DRAG_HOPS`] hops move,
@@ -482,6 +495,7 @@ impl<const D: usize> Run<D> {
             targets: Vec::new(),
             reopen: None,
             done_unit: None,
+            taken: None,
         };
         run.begin();
         run
@@ -869,7 +883,7 @@ impl<const D: usize> Run<D> {
         } else {
             &self.levels[self.level - 1].graph
         };
-        let mut exact: Option<Moved> = None;
+        let mut exact = None;
         let (evaluated, moved, energy, cost) = match &mut self.forces {
             // Known when compiled, so the 2D run carries none of the f64 loop
             Forces::Classic(_) if D == 2 => unreachable!("2D classic runs on integers"),
@@ -895,38 +909,96 @@ impl<const D: usize> Run<D> {
             },
         };
         self.energy = energy;
-        self.iterations += 1;
-        self.total_iterations = self.total_iterations.saturating_add(1);
-        self.ran += n as u64;
-        self.spent = self.spent.saturating_add(cost);
-        self.spent_here = self.spent_here.saturating_add(cost);
-        self.spent_level = self.spent_level.saturating_add(cost);
-        self.last = cost;
+        self.tally(cost);
         // A warm run's pinned nodes don't move, so the mean is over the ones that do
         let free = if self.warmed.is_some() { self.free } else { n };
         let settled = if let Some(moved) = exact {
-            // On integers the test is integer too: moved / free / length < tolerance, all in Q8 and Q16
-            let length = if moved.length_q8 > 0 {
-                u128::from(moved.length_q8)
-            } else {
-                u128::from(kosmeo_fixed::quantise(self.plan.unit).unsigned_abs())
-            };
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a small positive tolerance"
-            )]
-            let tolerance = (self.plan.stop.tolerance * 65_536.0).round().max(0.0) as u128;
-            u128::from(moved.moved_q16) << 8 < tolerance * free as u128 * length
+            self.level_stop().settled(&moved, free)
         } else {
             let length = mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit);
             moved / free as f64 / length < self.plan.stop.tolerance
         };
+        self.end_iteration(settled);
+        evaluated
+    }
+
+    /// Counts an iteration of the current level that took `cost` units.
+    fn tally(&mut self, cost: u64) {
+        self.iterations += 1;
+        self.total_iterations = self.total_iterations.saturating_add(1);
+        self.ran += self.p.len() as u64;
+        self.spent = self.spent.saturating_add(cost);
+        self.spent_here = self.spent_here.saturating_add(cost);
+        self.spent_level = self.spent_level.saturating_add(cost);
+        self.last = cost;
+    }
+
+    /// After an iteration: ends the level if it `settled` or is at its cap.
+    fn end_iteration(&mut self, settled: bool) {
         if settled || self.iterations >= self.full(self.level) {
             self.finish_level();
         }
         self.update_progress();
-        evaluated
+    }
+
+    /// The current level's stop rule, on integers.
+    fn level_stop(&self) -> LevelStop {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a small positive tolerance"
+        )]
+        let tolerance = (self.plan.stop.tolerance * 65_536.0).round().max(0.0) as u32;
+        LevelStop {
+            cap: self.full(self.level),
+            tolerance,
+            unit: kosmeo_fixed::quantise(self.plan.unit).unsigned_abs(),
+            allowance: self.allowance,
+        }
+    }
+
+    /// Puts a handed-out level's counts back to its start.
+    fn rewind(&mut self) {
+        if let Some(taken) = &self.taken {
+            self.total_iterations = taken.total_iterations;
+            self.ran = taken.ran;
+            self.spent = taken.spent;
+            self.spent_here = taken.spent_here;
+            self.estimate = taken.estimate;
+            self.iterations = 0;
+            self.spent_level = 0;
+            self.last = 0;
+        }
+    }
+
+    /// Starts a handed-out level again here.
+    fn put_back(&mut self) {
+        self.rewind();
+        if let Some(taken) = self.taken.take() {
+            self.p = taken.p;
+            self.flat = std::cell::OnceCell::new();
+        }
+    }
+
+    /// Counts the iterations a handed-out level has run, as they would have been counted here one by one, short of
+    /// what follows the last.
+    fn replay(&mut self, costs: &[u64]) {
+        self.rewind();
+        for (i, &cost) in costs.iter().enumerate() {
+            if i > 0 {
+                self.update_progress();
+            }
+            self.tally(cost);
+        }
+    }
+
+    /// Positions that came back from elsewhere, as the run has them.
+    fn land(&mut self, positions: &[[i32; 2]]) {
+        self.p = positions
+            .iter()
+            .map(|q| cast(&q.map(kosmeo_fixed::to_f64)))
+            .collect();
+        self.flat = std::cell::OnceCell::new();
     }
 
     /// One iteration of a reopened relax: the region moves, the rest is fixed; it ends at [`DRAG_CAP`] iterations or
@@ -1941,6 +2013,9 @@ fn index(value: usize) -> u32 {
 
 impl<const D: usize> Engine for Run<D> {
     fn step(&mut self, n: u32) -> Step {
+        if D == 2 && !self.done {
+            self.put_back();
+        }
         let mut units = 0;
         while !self.done {
             units += self.iterate();
@@ -1983,6 +2058,80 @@ impl<const D: usize> Engine for Run<D> {
             level: u32::try_from(self.levels.len() - self.level).unwrap_or(u32::MAX),
             levels: u32::try_from(levels).unwrap_or(u32::MAX),
         }
+    }
+
+    /// Levels of 2D `classic`, unless nodes are held or the start is warm. A framed run without coarser levels stays
+    /// here too: it fixes its turn from its positions midway (see [`Run::fix_turn`]).
+    fn take_level(&mut self, at_least: u32) -> Option<LevelJob> {
+        // `D` is known when compiled, so the 3D run carries none of this
+        if D != 2 || self.done {
+            return None;
+        }
+        self.put_back();
+        let turns = self.frame.is_some() && self.turned.is_none() && self.levels.is_empty();
+        let held = self.warmed.is_some()
+            || self.reopen.is_some()
+            || self.targets.iter().any(Option::is_some);
+        let Forces::Fixed(forces) = &self.forces else {
+            return None;
+        };
+        if turns
+            || held
+            || self.iterations > 0
+            || self.allowance == 0
+            || self.p.len() < at_least as usize
+        {
+            return None;
+        }
+        let p: Vec<Point> = self.p.iter().map(cast).collect();
+        let job = forces.job(&p, &self.level_stop());
+        self.taken = Some(Taken {
+            p: self.p.clone(),
+            total_iterations: self.total_iterations,
+            ran: self.ran,
+            spent: self.spent,
+            spent_here: self.spent_here,
+            estimate: self.estimate,
+        });
+        Some(job)
+    }
+
+    fn level_frame(&mut self, positions: &[[i32; 2]], costs: &[u64]) {
+        if D != 2 || self.done || self.taken.is_none() || positions.len() != self.p.len() {
+            return;
+        }
+        self.replay(costs);
+        self.land(positions);
+        self.update_progress();
+    }
+
+    /// A level handed back before its end without its state starts again here.
+    fn give_level(&mut self, run: LevelRun) {
+        if D != 2
+            || self.done
+            || self.taken.is_none()
+            || run.costs.is_empty()
+            || run.positions.len() != self.p.len()
+        {
+            return;
+        }
+        self.replay(&run.costs);
+        let ended = run.settled
+            || self.iterations >= self.full(self.level)
+            || self.spent_level >= self.allowance;
+        match (&mut self.forces, run.state) {
+            (Forces::Fixed(forces), Some(state)) => forces.resume(state),
+            _ if ended => {}
+            _ => {
+                self.put_back();
+                return;
+            }
+        }
+        self.taken = None;
+        self.land(&run.positions);
+        self.energy = run.energy_q16 as f64 / 65_536.0;
+        self.end_iteration(run.settled);
+        self.fix_turn();
     }
 
     /// Units spent (exact), the progress denominators summed as `planned`, and whether the budget ended a level.

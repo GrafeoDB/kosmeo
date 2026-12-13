@@ -1,10 +1,11 @@
 //! The engine's tests: determinism, the corners of section 12, the options, and quality on the lab's seven graphs.
 
 use kosmeo_core::boxes::Boxes;
+use kosmeo_core::engine::LevelRun;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::hard_overlaps;
-use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult};
+use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult, WorkBudget};
 
 use super::*;
 use crate::run::{DRAG_CAP, DRAG_HOPS};
@@ -1959,4 +1960,219 @@ mod fixed_classic {
         assert_eq!(spots.len(), 900);
         assert_eq!(near, far);
     }
+}
+
+/// What [`elsewhere`] does with each level it takes.
+#[derive(Clone, Copy)]
+enum Away {
+    /// Runs it to its end.
+    Whole,
+    /// Hands it back after this many iterations.
+    Back(usize),
+    /// Shows a frame after this many iterations, then gives up on it.
+    Dropped(usize),
+}
+
+/// Runs `engine` to the end, with every level it hands out run by forces built from the job alone, as a GPU's are;
+/// returns the levels it handed out.
+fn elsewhere(engine: &mut dyn Engine, away: Away) -> u32 {
+    let mut levels = 0;
+    loop {
+        while let Some(job) = engine.take_level(0) {
+            levels += 1;
+            let (mut forces, stop) = crate::forces::fixed::FixedClassic::from_job(&job);
+            let mut p: Vec<Point> = job
+                .start
+                .iter()
+                .map(|q| q.map(kosmeo_fixed::to_f64))
+                .collect();
+            let mut costs = Vec::new();
+            loop {
+                let moved = forces.iterate(&mut p);
+                costs.push(forces.evaluations());
+                let settled = stop.settled(&moved, p.len());
+                let ended = settled
+                    || costs.len() >= stop.cap as usize
+                    || costs.iter().sum::<u64>() >= stop.allowance;
+                let positions: Vec<[i32; 2]> =
+                    p.iter().map(|q| q.map(kosmeo_fixed::quantise)).collect();
+                let back = match away {
+                    Away::Whole => false,
+                    Away::Back(after) => costs.len() == after,
+                    Away::Dropped(after) => costs.len() == after,
+                };
+                if matches!(away, Away::Dropped(_)) && (back || ended) {
+                    engine.level_frame(&positions, &costs);
+                    break;
+                }
+                if back || ended {
+                    engine.give_level(LevelRun {
+                        positions,
+                        energy_q16: moved.energy_q16,
+                        settled,
+                        state: (!ended).then(|| forces.state()),
+                        costs,
+                    });
+                    break;
+                }
+            }
+            if matches!(away, Away::Dropped(_)) {
+                break;
+            }
+        }
+        if engine.step(1).done {
+            return levels;
+        }
+    }
+}
+
+/// The runs whose levels can go elsewhere, by name.
+fn takeable() -> Vec<(&'static str, GraphInput, LayoutOptions)> {
+    let classic = LayoutOptions::preset(Preset::Classic);
+    let clustered = kosmeo_test_graphs::clustered(1_000, 4_000).edges;
+    let weighted = GraphInput {
+        edge_weights: Some(
+            (0..clustered.len())
+                .map(|e| 0.01 * (1 + e % 700) as f32)
+                .collect(),
+        ),
+        ..GraphInput::new(1_000, clustered.clone())
+    };
+    let gnm = GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 4_000));
+    vec![
+        ("gnm", gnm.clone(), classic.clone()),
+        (
+            "clustered",
+            GraphInput::new(1_000, clustered),
+            classic.clone(),
+        ),
+        ("weighted", weighted.clone(), classic.clone()),
+        (
+            "every option",
+            weighted,
+            LayoutOptions {
+                motion: Some(kosmeo_core::Motion::Smooth),
+                hubs: Hubs::Outside,
+                cluster_separation: 0.5,
+                gravity: Some(3.0),
+                gravity_grows: false,
+                edge_weight_power: 2.0,
+                theta: 0.7,
+                max_iterations: Some(60),
+                ..classic.clone()
+            },
+        ),
+        (
+            "a budget that cuts levels",
+            gnm.clone(),
+            LayoutOptions {
+                budget: WorkBudget::Units(2_000_000),
+                ..classic.clone()
+            },
+        ),
+        (
+            "framed",
+            gnm,
+            LayoutOptions {
+                frame: Some([1_200.0, 500.0]),
+                ..classic
+            },
+        ),
+    ]
+}
+
+/// Each of [`takeable`] with its levels run as `away` says ends exactly as it does here.
+fn same_elsewhere(away: Away) {
+    for (name, input, options) in takeable() {
+        let mut here = create(&input, &options).expect("built");
+        while !here.step(1).done {}
+        let mut there = create(&input, &options).expect("built");
+        let levels = elsewhere(&mut *there, away);
+        assert!(levels > 1, "{name}: {levels} levels handed out");
+        assert_eq!(there.budget(), here.budget(), "{name}");
+        assert_eq!(there.progress(), here.progress(), "{name}");
+        assert_eq!(there.result(), here.result(), "{name}");
+    }
+}
+
+#[test]
+fn a_level_run_elsewhere_gives_the_same_bytes() {
+    same_elsewhere(Away::Whole);
+}
+
+#[test]
+fn a_level_run_elsewhere_and_handed_back_half_way_goes_on_alike() {
+    for after in [1, 7, 50] {
+        same_elsewhere(Away::Back(after));
+    }
+}
+
+#[test]
+fn a_level_dropped_elsewhere_is_done_again_alike() {
+    for after in [1, 7] {
+        same_elsewhere(Away::Dropped(after));
+    }
+}
+
+#[test]
+fn frames_of_a_level_elsewhere_show_its_positions() {
+    let (_, input, options) = takeable().swap_remove(0);
+    let mut here = create(&input, &options).expect("built");
+    let mut there = create(&input, &options).expect("built");
+    let job = there.take_level(0).expect("hands out its coarsest level");
+    let (mut forces, _) = crate::forces::fixed::FixedClassic::from_job(&job);
+    let mut p: Vec<Point> = job
+        .start
+        .iter()
+        .map(|q| q.map(kosmeo_fixed::to_f64))
+        .collect();
+    let mut costs = Vec::new();
+    for _ in 0..5 {
+        forces.iterate(&mut p);
+        costs.push(forces.evaluations());
+        here.step(1);
+        let q: Vec<[i32; 2]> = p.iter().map(|q| q.map(kosmeo_fixed::quantise)).collect();
+        there.level_frame(&q, &costs);
+        assert_eq!(there.positions(), here.positions());
+        assert_eq!(there.progress(), here.progress());
+    }
+    // A stop takes the last frame as it stands
+    here.finish();
+    there.finish();
+    assert_eq!(there.result(), here.result());
+}
+
+#[test]
+fn runs_that_stay_here_hand_out_no_level() {
+    let (_, input, options) = takeable().swap_remove(0);
+    let none = |name: &str, options: &LayoutOptions| {
+        let mut engine = create(&input, options).expect("built");
+        assert!(engine.take_level(0).is_none(), "{name}");
+    };
+    let start: Vec<f32> = run(&input, &options).positions;
+    none("multilevel", &LayoutOptions::preset(Preset::Multilevel));
+    none(
+        "space",
+        &LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..options.clone()
+        },
+    );
+    none(
+        "warm",
+        &LayoutOptions {
+            previous: Some(start),
+            ..options.clone()
+        },
+    );
+    let mut engine = create(&input, &options).expect("built");
+    assert!(
+        engine.take_level(1_000).is_none(),
+        "the coarsest level has fewer nodes"
+    );
+    engine.step(1);
+    assert!(engine.take_level(0).is_none(), "a level under way");
+    let mut engine = create(&input, &options).expect("built");
+    engine.drag(3, 10.0, 10.0).expect("drags");
+    assert!(engine.take_level(0).is_none(), "a held node");
 }

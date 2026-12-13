@@ -272,13 +272,13 @@ impl<const D: usize> Engine for Coarse<D> {
         self.force.as_mut()?.take_level(at_least)
     }
 
-    fn level_frame(&mut self, positions: &[[i32; 2]], costs: &[u64]) {
+    fn level_frame(&mut self, positions: &[i32], costs: &[u64]) {
         if let Some(force) = &mut self.force {
             force.level_frame(positions, costs);
         }
     }
 
-    fn give_level(&mut self, run: LevelRun) -> bool {
+    fn give_level(&mut self, run: &LevelRun) -> bool {
         self.force
             .as_mut()
             .is_some_and(|force| force.give_level(run))
@@ -394,7 +394,7 @@ mod tests {
             if let Some(job) = run.take_level(0) {
                 taken += 1;
                 // Shown elsewhere, then given up on: the next step starts the level again here
-                run.level_frame(&vec![[0; 2]; job.start.len()], &[1]);
+                run.level_frame(&vec![0; job.start.len()], &[1]);
                 assert!(run.positions().iter().all(|x| x.is_finite()));
             }
             if run.step(1).done {

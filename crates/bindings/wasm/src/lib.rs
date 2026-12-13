@@ -1149,18 +1149,17 @@ impl Layout {
         self.run.take_level(at_least).as_ref().map(job_words)
     }
 
-    /// Shows a taken level as it stands: `x, y` per node, and the units of each iteration so far (two words each).
+    /// Shows a taken level as it stands: a number per axis and node, and the units of each iteration so far (two words each).
     #[wasm_bindgen(js_name = levelFrame, skip_typescript)]
     pub fn level_frame(&mut self, positions: &[i32], costs: &[u32]) {
-        self.run
-            .level_frame(positions.as_chunks::<2>().0, &wides(costs));
+        self.run.level_frame(positions, &wides(costs));
     }
 
     /// Takes a level back, in the words of [`run_of`]; false for words that aren't a run of it, and the next `step`
     /// starts the level again here. Ask for the next level before the next `step`, which would start it here.
     #[wasm_bindgen(js_name = giveLevel, skip_typescript)]
     pub fn give_level(&mut self, words: &[u32]) -> bool {
-        let taken = run_of(words).is_some_and(|run| self.run.give_level(run));
+        let taken = run_of(words).is_some_and(|run| self.run.give_level(&run));
         if taken {
             self.device = "gpu";
         }
@@ -1271,7 +1270,7 @@ fn wides(words: &[u32]) -> Vec<u64> {
 }
 
 /// A level as one array, which the GPU driver cuts into its buffers: the node count, the lengths of `neighbours`,
-/// `pulls` and `constants`, then `constants`, `offsets`, `neighbours`, `pulls`, `node` and `start`.
+/// `pulls` and `constants`, the axes, then `constants`, `offsets`, `neighbours`, `pulls`, `node` and `start`.
 fn job_words(job: &LevelJob) -> Vec<u32> {
     #[allow(clippy::cast_possible_truncation, reason = "indexed by u32")]
     let mut words = vec![
@@ -1279,52 +1278,49 @@ fn job_words(job: &LevelJob) -> Vec<u32> {
         job.neighbours.len() as u32,
         job.pulls.len() as u32,
         job.constants.len() as u32,
+        job.axes,
     ];
     words.extend(&job.constants);
     words.extend(&job.offsets);
     words.extend(&job.neighbours);
     words.extend(&job.pulls);
     words.extend(job.node.as_flattened());
-    words.extend(job.start.as_flattened().iter().map(|x| x.cast_unsigned()));
+    words.extend(job.start.iter().map(|x| x.cast_unsigned()));
     words
 }
 
 /// A level that ran elsewhere, from one array: the node count, the iterations, 1 if it settled plus 2 if its state
-/// follows, then as two words each the energy, speed and efficiency and every iteration's units, then per node its
+/// follows plus 4 times its axes, then as two words each the energy, speed and efficiency and every iteration's units, then per node its
 /// position, and with the state its force (two words per axis), rest and convergence. `None` when the length is wrong.
 fn run_of(words: &[u32]) -> Option<LevelRun> {
-    fn pairs(words: &[u32]) -> Vec<[i32; 2]> {
-        let pairs = words.as_chunks::<2>().0.iter();
-        pairs.map(|w| w.map(u32::cast_signed)).collect()
+    fn signed(words: &[u32]) -> Vec<i32> {
+        words.iter().map(|w| w.cast_signed()).collect()
     }
     let (head, rest) = words.split_at_checked(9)?;
     let (nodes, iterations) = (head[0] as usize, head[1] as usize);
-    let state = head[2] & 2 == 2;
-    let per_node = if state { 9 } else { 2 };
+    let (state, axes) = (head[2] & 2 == 2, (head[2] >> 2) as usize);
+    if !(2..=3).contains(&axes) {
+        return None;
+    }
+    let per_node = if state { 4 * axes + 1 } else { axes };
     let costs = iterations.checked_mul(2)?;
     if rest.len() != nodes.checked_mul(per_node)?.checked_add(costs)? {
         return None;
     }
     let (costs, rest) = rest.split_at(costs);
-    let (positions, rest) = rest.split_at(2 * nodes);
+    let (positions, rest) = rest.split_at(axes * nodes);
     let totals = wides(&head[3..]);
     Some(LevelRun {
-        positions: pairs(positions),
+        positions: signed(positions),
         costs: wides(costs),
         energy_q16: totals[0],
         settled: head[2] & 1 == 1,
         state: state.then(|| {
-            let (force, rest) = rest.split_at(4 * nodes);
-            let (left, convergence) = rest.split_at(2 * nodes);
-            let force = wides(force);
+            let (force, rest) = rest.split_at(2 * axes * nodes);
+            let (left, convergence) = rest.split_at(axes * nodes);
             LevelState {
-                force: force
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|f| f.map(u64::cast_signed))
-                    .collect(),
-                rest: pairs(left),
+                force: wides(force).iter().map(|f| f.cast_signed()).collect(),
+                rest: signed(left),
                 convergence: convergence.to_vec(),
                 speed: totals[1],
                 efficiency: totals[2],
@@ -1430,29 +1426,30 @@ mod tests {
     #[test]
     fn a_level_crosses_as_words() {
         let job = LevelJob {
+            axes: 2,
             offsets: vec![0, 1, 2],
             neighbours: vec![1, 0],
             pulls: Vec::new(),
             node: vec![[1, 2, 3], [4, 5, 6]],
-            start: vec![[-1, 7], [8, 9]],
+            start: vec![-1, 7, 8, 9],
             constants: vec![20, 21],
         };
         #[rustfmt::skip]
-        let want = [2, 2, 0, 2, 20, 21, 0, 1, 2, 1, 0, 1, 2, 3, 4, 5, 6, u32::MAX, 7, 8, 9];
+        let want = [2, 2, 0, 2, 2, 20, 21, 0, 1, 2, 1, 0, 1, 2, 3, 4, 5, 6, u32::MAX, 7, 8, 9];
         assert_eq!(job_words(&job), want);
         // One node after two iterations, with its state
         #[rustfmt::skip]
         let words = [
-            1, 2, 3, 5, 1, 6, 0, 7, 0, 10, 0, 11, 2, u32::MAX, 4, 12, 0, u32::MAX, u32::MAX, 13, 14, 15,
+            1, 2, 11, 5, 1, 6, 0, 7, 0, 10, 0, 11, 2, u32::MAX, 4, 12, 0, u32::MAX, u32::MAX, 13, 14, 15,
         ];
         let run = LevelRun {
-            positions: vec![[-1, 4]],
+            positions: vec![-1, 4],
             costs: vec![10, 11 + (2 << 32)],
             energy_q16: 5 + (1 << 32),
             settled: true,
             state: Some(LevelState {
-                force: vec![[12, -1]],
-                rest: vec![[13, 14]],
+                force: vec![12, -1],
+                rest: vec![13, 14],
                 convergence: vec![15],
                 speed: 6,
                 efficiency: 7,
@@ -1463,6 +1460,29 @@ mod tests {
             assert_eq!(run_of(&words[..cut]), None, "{cut} words");
         }
         assert_eq!(run_of(&[u32::MAX; 40]), None);
+        // The same in space, at its end and with a state; the words of a plane's run are none of one
+        let mut words = words.to_vec();
+        words[2] = 1 | 3 << 2;
+        assert_eq!(run_of(&words), None);
+        let ended = run_of(&words[..16]).expect("three numbers for its node");
+        assert_eq!((ended.positions, ended.state), (vec![-1, 4, 12], None));
+        words[2] |= 2;
+        words.extend([16, 17, 18, 19]);
+        let run = run_of(&words).expect("13 words for its node");
+        let state = run.state.expect("with its state");
+        assert_eq!(run.positions, [-1, 4, 12]);
+        assert_eq!(
+            state.force,
+            [
+                i64::from(u32::MAX) << 32,
+                (13 << 32) + i64::from(u32::MAX),
+                (15 << 32) + 14
+            ]
+        );
+        assert_eq!(
+            (state.rest, state.convergence),
+            (vec![16, 17, 18], vec![19])
+        );
     }
 
     /// `kosmeo/entries` (entries.ts, shipped as entries.js) names the engine entry of every preset and 3D name as

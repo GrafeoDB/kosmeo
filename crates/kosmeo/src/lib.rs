@@ -222,13 +222,15 @@ pub fn drags(options: &LayoutOptions, n: u32) -> bool {
     route(options, n as usize).0 == Preset::Classic && options.dimensions == Dimensions::Two
 }
 
-/// Whether a run of `options` on `n` nodes hands out levels ([`Engine::take_level`]), so a GPU can run them: `classic`
-/// and `multilevel` in 2D and `kosmeo`'s coarse path, without `hide` and from no previous positions. Of a graph placed at create (under
-/// 2 nodes, or without edges) the run is done and has none left to hand out.
+/// Whether a run of `options` on `n` nodes hands out levels ([`Engine::take_level`]), so a GPU can run them: `classic`,
+/// `multilevel` and `kosmeo`'s coarse path, in 2D and 3D, without `hide` and from no previous positions. Of a graph
+/// placed at create (under 2 nodes, or without edges) the run is done and has none left to hand out.
 pub fn gives_levels(options: &LayoutOptions, n: u32) -> bool {
-    let spring = route(options, n as usize).0 == Preset::Multilevel;
-    (drags(options, n) || spring || coarse_fits(options, n as usize))
-        && options.dimensions == Dimensions::Two
+    let force = matches!(
+        route(options, n as usize).0,
+        Preset::Classic | Preset::Multilevel
+    );
+    (force || coarse_fits(options, n as usize))
         && options.hide == Hide::None
         && options.previous.is_none()
 }
@@ -381,11 +383,11 @@ impl Engine for Drawn {
         self.inner.take_level(at_least)
     }
 
-    fn level_frame(&mut self, positions: &[[i32; 2]], costs: &[u64]) {
+    fn level_frame(&mut self, positions: &[i32], costs: &[u64]) {
         self.inner.level_frame(positions, costs);
     }
 
-    fn give_level(&mut self, run: LevelRun) -> bool {
+    fn give_level(&mut self, run: &LevelRun) -> bool {
         self.inner.give_level(run)
     }
 

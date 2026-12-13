@@ -959,11 +959,9 @@ impl<const D: usize> Run<D> {
     }
 
     /// Positions that came back from elsewhere, as the run has them.
-    fn land(&mut self, positions: &[[i32; 2]]) {
-        self.p = positions
-            .iter()
-            .map(|q| cast(&q.map(kosmeo_fixed::to_f64)))
-            .collect();
+    fn land(&mut self, positions: &[i32]) {
+        let places = positions.as_chunks().0.iter();
+        self.p = places.map(|q| q.map(kosmeo_fixed::to_f64)).collect();
         self.flat = std::cell::OnceCell::new();
     }
 
@@ -1926,7 +1924,7 @@ fn index(value: usize) -> u32 {
 
 impl<const D: usize> Engine for Run<D> {
     fn step(&mut self, n: u32) -> Step {
-        if D == 2 && !self.done {
+        if !self.done {
             self.put_back();
         }
         let mut units = 0;
@@ -1973,11 +1971,10 @@ impl<const D: usize> Engine for Run<D> {
         }
     }
 
-    /// Levels in 2D, unless nodes are held or the start is warm. A framed run without coarser levels stays
+    /// Every level, unless nodes are held or the start is warm. A framed run without coarser levels stays
     /// here too: it fixes its turn from its positions midway (see [`Run::fix_turn`]).
     fn take_level(&mut self, at_least: u32) -> Option<LevelJob> {
-        // `D` is known when compiled, so the 3D run carries none of this
-        if D != 2 || self.done {
+        if self.done {
             return None;
         }
         self.put_back();
@@ -2010,8 +2007,8 @@ impl<const D: usize> Engine for Run<D> {
         Some(job)
     }
 
-    fn level_frame(&mut self, positions: &[[i32; 2]], costs: &[u64]) {
-        if D != 2 || self.done || self.taken.is_none() || positions.len() != self.p.len() {
+    fn level_frame(&mut self, positions: &[i32], costs: &[u64]) {
+        if self.done || self.taken.is_none() || positions.len() != D * self.p.len() {
             return;
         }
         self.replay(costs);
@@ -2019,12 +2016,11 @@ impl<const D: usize> Engine for Run<D> {
         self.update_progress();
     }
 
-    fn give_level(&mut self, run: LevelRun) -> bool {
-        if D != 2
-            || self.done
+    fn give_level(&mut self, run: &LevelRun) -> bool {
+        if self.done
             || self.taken.is_none()
             || run.costs.is_empty()
-            || run.positions.len() != self.p.len()
+            || run.positions.len() != D * self.p.len()
         {
             return false;
         }
@@ -2032,7 +2028,7 @@ impl<const D: usize> Engine for Run<D> {
         let ended = run.settled
             || self.iterations >= self.full(self.level)
             || self.spent_level >= self.allowance;
-        match (&mut self.forces, run.state) {
+        match (&mut self.forces, &run.state) {
             (Forces::Fixed(forces), Some(state)) => forces.resume(state),
             (Forces::FixedSpring(forces), Some(state)) => forces.resume(state),
             _ if ended => {}

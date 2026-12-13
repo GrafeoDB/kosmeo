@@ -1,18 +1,23 @@
-// The iterations of `classic` and `multilevel` on integers in WGSL: the same bytes as `FixedClassic` and `FixedSpring`
-// (crates/kosmeo-multilevel) over the tree of kosmeo-fixed. Every sum is exact, so the order the GPU adds in never shows. 64-bit values are two words, the low one
-// first (vec2<u32>), 128-bit ones four (U). What a kernel can't hold raises a flag in ERR; the driver then gives the
-// level up and the CPU runs it. Once ERR or DONE is set every later kernel does nothing.
+// The iterations of `classic` and `multilevel` on integers in WGSL, in the plane and in space: the same bytes as
+// `FixedClassic` and `FixedSpring` (crates/kosmeo-multilevel) over the tree of kosmeo-fixed. Every sum is exact, so the
+// order the GPU adds in never shows. 64-bit values are two words, the low one first (vec2<u32>), 128-bit ones four (U).
+// What a kernel can't hold raises a flag in ERR; the driver then gives the level up and the CPU runs it. Once ERR or
+// DONE is set every later kernel does nothing.
 
+/** How many axes a level has. */
+export type Axes = 2 | 3;
 /** Invocations per workgroup of the kernels that run once per node or cell. */
 export const GROUP = 256;
 /** The flag of a tree deeper than the dispatches went. */
 export const DEEP = 2;
-/** The places in `g` (32-bit words) the driver reads or sets. */
-export const AT = { lowX: 0, lowY: 1, error: 7, speed: 20, efficiency: 22, centre: 24, iterations: 80, spent: 82, settled: 84, done: 85, energy: 90 };
+/** The places in `g` (32-bit words) the driver reads or sets; `low` and `centre` have one per axis. */
+export const AT = { low: 0, error: 7, speed: 20, efficiency: 22, centre: 24, iterations: 80, spent: 82, settled: 84, done: 85, energy: 90 };
 /** The length of `g`. */
-export const GLOBALS = 96;
+export const GLOBALS = 104;
+/** The words of a cell in each of its buffers, and of a body: the structs in `CELL`. */
+export const WORDS = { 2: { cells: 8, held: 10, walk: 12, bodies: 4 }, 3: { cells: 12, held: 16, walk: 16, bodies: 8 } };
 
-const HEAD = /* wgsl */ `
+const SCALARS = /* wgsl */ `
 // The driver's own eight words, then the job's constants in their order (FixedClassic::job)
 struct P {
   n: u32, depth: u32, cells: u32, edges: u32, massBits: u32, a: u32, b: u32, c: u32,
@@ -22,10 +27,11 @@ struct P {
   slow: vec2<u32>, optimal: vec2<u32>, optimalRoot: vec2<u32>, one: vec2<u32>, root: vec2<u32>, unscale: vec2<u32>, allowance: vec2<u32>,
 };
 @group(0) @binding(0) var<uniform> prm: P;
-const LOX = 0u; const LOY = 1u; const HIX = 2u; const HIY = 3u; const K = 4u; const ROOTX = 5u; const ROOTY = 6u; const ERR = 7u;
+// One word per axis from LOW, HIGH, ROOT and CENTRE, two from PLACES
+const LOW = 0u; const K = 3u; const HIGH = 4u; const ERR = 7u; const ROOT = 8u;
 const MOVED = 12u; const LENGTH = 16u; const PAIRS = 18u; const SPEED = 20u; const EFF = 22u;
 // A spring level's step and its better iterations are in SPEED and EFF, its last energy in TRACT
-const CENTRE = 24u; const PLACES = 26u;
+const CENTRE = 24u; const PLACES = 96u;
 const CURSOR = 32u; const UP = 33u; const OVER = 34u; const FAR = 36u; const DROP = 38u; const COUNT = 40u;
 const ITER = 80u; const SPENT = 82u; const SETTLED = 84u; const DONE = 85u; const SWING = 86u; const TRACT = 90u;
 const NONE = 0xffffffffu; const LEAF = 8u; const ONE = 65536u; const PMAX = 268435456;
@@ -83,11 +89,6 @@ fn isqrt(x: vec2<u32>) -> u32 {
   for (var i = 0u; i < 4u && r != NONE && !less(x, mul(r + 1u, r + 1u)); i++) { r += 1u; }
   return r;
 }
-fn norm(x: vec2<u32>, y: vec2<u32>) -> vec2<u32> {
-  var a = abs64(x); var b = abs64(y); var s = 0u;
-  if ((a.y | b.y) != 0u || ((a.x | b.x) >> 31u) != 0u) { s = max(bits64(a), bits64(b)) - 31u; a = shr(a, s); b = shr(b, s); }
-  return shl(vec2<u32>(isqrt(add(mul(a.x, a.x), mul(b.x, b.x))), 0u), s);
-}
 `;
 
 // 128-bit arithmetic, for the kernels that need it
@@ -125,18 +126,6 @@ fn take4(at: u32) -> U { var r: U; for (var i = 0u; i < 4u; i++) { r[i] = atomic
 fn narrow(a: U) -> vec2<u32> { return select(a.xy, vec2<u32>(NONE), (a.z | a.w) != 0u); }
 `;
 
-const G = (binding: number) => /* wgsl */ `@group(0) @binding(${binding}) var<storage, read_write> g: array<atomic<u32>>;
-fn fail(code: u32) { atomicOr(&g[ERR], code); }
-fn load2(at: u32) -> vec2<u32> { return vec2<u32>(atomicLoad(&g[at]), atomicLoad(&g[at + 1u])); }
-// How many nodes this dispatch is over: none once the level ended or failed
-fn nodes() -> u32 { return select(prm.n, 0u, (atomicLoad(&g[DONE]) | atomicLoad(&g[ERR])) != 0u); }
-// A node's place in the root cell, 31 bits of a fraction of its side per axis: bit 30 - d is its quarter at depth d
-fn keyOf(at: vec2<i32>) -> vec2<u32> {
-  let o = (bitcast<vec2<u32>>(at) - vec2<u32>(atomicLoad(&g[ROOTX]), atomicLoad(&g[ROOTY]))) << vec2<u32>(atomicLoad(&g[UP]));
-  let by = atomicLoad(&g[OVER]); return vec2<u32>(mul(o.x, by).y, mul(o.y, by).y);
-}
-`;
-
 // Exact 64-bit sums: first over a workgroup, then that into `g`. A sum past 64 bits fails the level
 const SUMS = /* wgsl */ `
 var<workgroup> acc: array<atomic<u32>, 8>;
@@ -160,50 +149,10 @@ fn out4(at: u32, to: u32) {
 }
 `;
 
-// A cell while the tree is built (top down), what it holds (bottom up), and as the walk reads it: its mass there is the
-// 24 leading bits, `lead` the bits below them
-const CELL = /* wgsl */ `
-struct C { path: vec2<u32>, count: u32, depth: u32, first: u32, kids: u32, rope: u32, start: u32 };
-struct H { moment: vec4<u32>, low: vec2<i32>, high: vec2<i32>, mass: vec2<u32>, x: u32, y: u32 };
-struct W { centre: vec2<i32>, farFrom: vec2<u32>, path: vec2<u32>, mass: u32, rope: u32, first: u32, count: u32, shift: u32, lead: u32 };
-struct B { at: vec2<i32>, mass: u32, index: u32 };
-`;
 
 const LEVEL = (binding: number) => /* wgsl */ `
 struct L { d: u32, a: u32, b: u32, c: u32 }; @group(0) @binding(${binding}) var<uniform> lv: L;
 fn levelStart(d: u32) -> u32 { var s = 0u; for (var i = 0u; i < d; i++) { s += atomicLoad(&g[COUNT + i]); } return s; }
-`;
-
-// What the two moves share
-const STRIDE = /* wgsl */ `
-@group(0) @binding(2) var<storage, read_write> pos: array<vec2<i32>>;
-@group(0) @binding(3) var<storage, read> force: array<vec4<u32>>;
-@group(0) @binding(4) var<storage, read_write> rest: array<vec2<u32>>;
-// A speed (Q32) over a damping (Q16)
-fn over(speed: vec2<u32>, damp: vec2<u32>) -> vec2<u32> { if (speed.y < 0x10000u) { return div(shl(speed, 16u), damp); } return narrow(divU(shlU(u(speed), 16u), u(damp))); }
-// f times a step (Q32, or Q16 when not fine) in Q32 of a position unit, plus the rest: two's complement
-fn by(f: vec2<u32>, step: vec2<u32>, fine: bool, rest: u32) -> U {
-  var p = mul64(abs64(f), step); if (minus(f)) { p = subU(U(0u), p); }
-  if (fine) { p = U((p.x >> 16u) | (p.y << 16u), (p.y >> 16u) | (p.z << 16u), (p.z >> 16u) | (p.w << 16u), bitcast<u32>(bitcast<i32>(p.w) >> 16u)); }
-  return addU(p, U(rest, 0u, 0u, 0u));
-}
-// The whole units of it, within 2^29 either way: past that a position is at its end
-fn units(p: U) -> i32 {
-  let x = bitcast<i32>((p.x >> 24u) | (p.y << 8u)); let sign = bitcast<u32>(x >> 31u);
-  let fits = ((p.y >> 24u) | (p.z << 8u)) == sign && ((p.z >> 24u) | (p.w << 8u)) == sign;
-  return clamp(select(select(536870912, -536870912, p.w >= 0x80000000u), x, fits), -536870912, 536870912);
-}
-// Moves node i by a step (Q32) along its force
-fn stride(i: u32, q32: vec2<u32>) {
-  let f = force[i]; var step = q32;
-  // All 32 fraction bits for a step below 2^-6, the upper 16 for a longer one
-  let fine = step.y == 0u && step.x < 0x4000000u;
-  if (!fine) { step = shr(step, 16u); if (step.y >= 256u) { step = vec2<u32>(0u, 256u); } }
-  let x = by(f.xy, step, fine, rest[i].x); let y = by(f.zw, step, fine, rest[i].y);
-  rest[i] = vec2<u32>(x.x & 0xffffffu, y.x & 0xffffffu);
-  pos[i] = clamp(pos[i] + vec2<i32>(units(x), units(y)), vec2<i32>(-PMAX), vec2<i32>(PMAX));
-  add_w(0u, narrow(shrU(mul64(norm(f.xy, f.zw), step), select(16u, 32u, fine))));
-}
 `;
 
 // `Pace` and `Factor`: what keeps a node's speed whatever the weights' scales
@@ -246,35 +195,123 @@ fn ln1p(x: vec2<u32>) -> u32 {
 }
 `;
 
-/** Each kernel's WGSL, its entry point `main`, its variables named as the driver's buffers. */
-export const KERNELS: Record<string, string> = {
-  // The bounding box, biased to unsigned so one atomic type serves
-  bbox: HEAD + G(1) + /* wgsl */ `
-@group(0) @binding(2) var<storage, read> pos: array<vec2<i32>>;
-var<workgroup> box: array<atomic<u32>, 4>;
+
+/** Each kernel's WGSL for a level of so many axes, its entry point `main`, its variables named as the driver's buffers. */
+export function kernels(axes: Axes): Record<string, string> {
+  return (written[axes] ??= write(axes));
+}
+const written: { [axes in Axes]?: Record<string, string> } = {};
+
+function write(D: Axes): Record<string, string> {
+  // One line per axis, or a list of one expression each
+  const each = (text: (k: number) => string, between = "\n    "): string => Array.from({ length: D }, (_, k) => text(k)).join(between);
+  const list = (text: (k: number) => string): string => each(text, ", ");
+  const KIDS = 2 ** D;
+
+  const HEAD = SCALARS + /* wgsl */ `
+alias V = vec${D}<i32>; alias N = vec${D}<u32>; alias F = array<vec2<u32>, ${D}>; alias R = array<u32, ${D}>;
+// A place as the buffers hold it: a vec3 there would take four words
+alias S = ${D === 2 ? "vec2<i32>" : "array<i32, 3>"};
+fn placeOf(s: S) -> V { return V(${list((k) => `s[${k}]`)}); }
+fn stored(p: V) -> S { return S(${list((k) => `p[${k}]`)}); }
+fn both(a: F, b: F) -> F { return F(${list((k) => `add(a[${k}], b[${k}])`)}); }
+fn change(a: F, b: F) -> F { return F(${list((k) => `sub(a[${k}], b[${k}])`)}); }
+fn wide(v: V) -> F { return F(${list((k) => `ext(v[${k}])`)}); }
+fn largest(a: N) -> u32 { return ${D === 2 ? "max(a.x, a.y)" : "max(max(a.x, a.y), a.z)"}; }
+// Exact for axes below 2^31
+fn squares(a: N) -> vec2<u32> { var s = mul(a.x, a.x); ${each((k) => (k ? `s = add(s, mul(a[${k}], a[${k}]));` : ""), " ")} return s; }
+fn norm(f: F) -> vec2<u32> {
+  var a = F(${list((k) => `abs64(f[${k}])`)}); let s = max(bits64(${each((k) => `a[${k}]`, " | ")}), 31u) - 31u;
+  if (s > 0u) { ${each((k) => `a[${k}] = shr(a[${k}], s);`, " ")} }
+  return shl(vec2<u32>(isqrt(squares(N(${list((k) => `a[${k}].x`)}))), 0u), s);
+}
+`;
+
+  const G = (binding: number) => /* wgsl */ `@group(0) @binding(${binding}) var<storage, read_write> g: array<atomic<u32>>;
+fn fail(code: u32) { atomicOr(&g[ERR], code); }
+fn load2(at: u32) -> vec2<u32> { return vec2<u32>(atomicLoad(&g[at]), atomicLoad(&g[at + 1u])); }
+fn loadN(at: u32) -> N { return N(${list((k) => `atomicLoad(&g[at + ${k}u])`)}); }
+// How many nodes this dispatch is over: none once the level ended or failed
+fn nodes() -> u32 { return select(prm.n, 0u, (atomicLoad(&g[DONE]) | atomicLoad(&g[ERR])) != 0u); }
+// A node's place in the root cell, 31 bits of a fraction of its side per axis: bit 30 - d is its half at depth d
+fn keyOf(at: V) -> N {
+  let o = (bitcast<N>(at) - loadN(ROOT)) << N(atomicLoad(&g[UP]));
+  let by = atomicLoad(&g[OVER]); return N(${list((k) => `mul(o[${k}], by).y`)});
+}
+`;
+
+  // A cell while the tree is built (top down), what it holds (bottom up), and as the walk reads it: its mass there is
+  // the 24 leading bits, `lead` the bits below them. Ordered so that a vec3 leaves few gaps; `WORDS` has their sizes
+  const CELL = /* wgsl */ `
+struct C { path: N, count: u32, depth: u32, first: u32, kids: u32, rope: u32, start: u32 };
+struct H { moment: F, mass: vec2<u32>, low: V, high: V };
+struct W { centre: V, path: N, mass: u32, rope: u32, farFrom: vec2<u32>, first: u32, count: u32, shift: u32, lead: u32 };
+struct B { at: V, mass: u32, index: u32 };
+const KIDS = ${KIDS}u;
+`;
+
+  // What the two moves share
+  const STRIDE = /* wgsl */ `
+@group(0) @binding(2) var<storage, read_write> pos: array<S>;
+@group(0) @binding(3) var<storage, read> force: array<F>;
+@group(0) @binding(4) var<storage, read_write> rest: array<R>;
+// A speed (Q32) over a damping (Q16)
+fn over(speed: vec2<u32>, damp: vec2<u32>) -> vec2<u32> { if (speed.y < 0x10000u) { return div(shl(speed, 16u), damp); } return narrow(divU(shlU(u(speed), 16u), u(damp))); }
+// f times a step (Q32, or Q16 when not fine) in Q32 of a position unit, plus the rest: two's complement
+fn by(f: vec2<u32>, step: vec2<u32>, fine: bool, rest: u32) -> U {
+  var p = mul64(abs64(f), step); if (minus(f)) { p = subU(U(0u), p); }
+  if (fine) { p = U((p.x >> 16u) | (p.y << 16u), (p.y >> 16u) | (p.z << 16u), (p.z >> 16u) | (p.w << 16u), bitcast<u32>(bitcast<i32>(p.w) >> 16u)); }
+  return addU(p, U(rest, 0u, 0u, 0u));
+}
+// The whole units of it, within 2^29 either way: past that a position is at its end
+fn units(p: U) -> i32 {
+  let x = bitcast<i32>((p.x >> 24u) | (p.y << 8u)); let sign = bitcast<u32>(x >> 31u);
+  let fits = ((p.y >> 24u) | (p.z << 8u)) == sign && ((p.z >> 24u) | (p.w << 8u)) == sign;
+  return clamp(select(select(536870912, -536870912, p.w >= 0x80000000u), x, fits), -536870912, 536870912);
+}
+// Moves node i by a step (Q32) along its force
+fn stride(i: u32, q32: vec2<u32>) {
+  let f = force[i]; var step = q32;
+  // All 32 fraction bits for a step below 2^-6, the upper 16 for a longer one
+  let fine = step.y == 0u && step.x < 0x4000000u;
+  if (!fine) { step = shr(step, 16u); if (step.y >= 256u) { step = vec2<u32>(0u, 256u); } }
+  var p = placeOf(pos[i]); var r = rest[i];
+  ${each((k) => `let x${k} = by(f[${k}], step, fine, r[${k}]); p[${k}] += units(x${k}); r[${k}] = x${k}.x & 0xffffffu;`, "\n  ")}
+  rest[i] = r; pos[i] = stored(clamp(p, V(-PMAX), V(PMAX)));
+  add_w(0u, narrow(shrU(mul64(norm(f), step), select(16u, 32u, fine))));
+}
+`;
+
+  return {
+    // The bounding box, biased to unsigned so one atomic type serves
+    bbox: HEAD + G(1) + /* wgsl */ `
+@group(0) @binding(2) var<storage, read> pos: array<S>;
+var<workgroup> box: array<atomic<u32>, ${2 * D}>;
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
-  if (t == 0u) { atomicStore(&box[0], NONE); atomicStore(&box[1], NONE); }
+  if (t == 0u) { ${each((k) => `atomicStore(&box[${k}], NONE);`, " ")} }
   workgroupBarrier();
   if (id.x < nodes()) {
-    let p = bitcast<vec2<u32>>(pos[id.x]) ^ vec2<u32>(0x80000000u);
-    atomicMin(&box[0], p.x); atomicMin(&box[1], p.y); atomicMax(&box[2], p.x); atomicMax(&box[3], p.y);
+    let p = bitcast<N>(placeOf(pos[id.x])) ^ N(0x80000000u);
+    ${each((k) => `atomicMin(&box[${k}], p[${k}]); atomicMax(&box[${D + k}], p[${k}]);`)}
   }
   workgroupBarrier();
-  if (t == 0u) { atomicMin(&g[LOX], atomicLoad(&box[0])); atomicMin(&g[LOY], atomicLoad(&box[1])); atomicMax(&g[HIX], atomicLoad(&box[2])); atomicMax(&g[HIY], atomicLoad(&box[3])); }
+  if (t == 0u) {
+    ${each((k) => `atomicMin(&g[LOW + ${k}u], atomicLoad(&box[${k}])); atomicMax(&g[HIGH + ${k}u], atomicLoad(&box[${D + k}]));`)}
+  }
 }`,
 
-  // The root cell; resets the box, the cell counts and the bodies' cursor
-  root: HEAD + CELL + G(1) + /* wgsl */ `
+    // The root cell; resets the box, the cell counts and the bodies' cursor
+    root: HEAD + CELL + G(1) + /* wgsl */ `
 @group(0) @binding(2) var<storage, read_write> cells: array<C>;
 @compute @workgroup_size(1) fn main() {
   if (nodes() == 0u) { return; }
-  let x0 = atomicLoad(&g[LOX]); let y0 = atomicLoad(&g[LOY]); let x1 = atomicLoad(&g[HIX]); let y1 = atomicLoad(&g[HIY]);
-  let k = bits(max(x1 - x0, y1 - y0)); let low = vec2<u32>(x0, y0) ^ vec2<u32>(0x80000000u);
-  atomicStore(&g[K], k); atomicStore(&g[ROOTX], low.x); atomicStore(&g[ROOTY], low.y);
-  atomicStore(&g[LOX], NONE); atomicStore(&g[LOY], NONE); atomicStore(&g[HIX], 0u); atomicStore(&g[HIY], 0u);
+  let low = loadN(LOW); let extent = largest(loadN(HIGH) - low); let k = bits(extent);
+  let corner = low ^ N(0x80000000u);
+  atomicStore(&g[K], k);
+  ${each((k) => `atomicStore(&g[ROOT + ${k}u], corner[${k}]); atomicStore(&g[LOW + ${k}u], NONE); atomicStore(&g[HIGH + ${k}u], 0u);`, "\n  ")}
   atomicStore(&g[COUNT], 1u); for (var i = 1u; i < ITER - COUNT; i++) { atomicStore(&g[COUNT + i], 0u); }
   atomicStore(&g[CURSOR], 0u);
-  let side = max(x1 - x0, y1 - y0) + 1u; let up = countLeadingZeros(side);
+  let side = extent + 1u; let up = countLeadingZeros(side);
   atomicStore(&g[UP], up); atomicStore(&g[OVER], div(vec2<u32>(NONE, 0x7fffffffu), vec2<u32>(side << up, 0u)).x);
   // What keeps a moment in 64 bits
   atomicStore(&g[DROP], max(prm.massBits + k, 64u) - 64u);
@@ -286,12 +323,12 @@ var<workgroup> box: array<atomic<u32>, 4>;
   }
   atomicStore(&g[FAR], far.x); atomicStore(&g[FAR + 1u], far.y);
   let leaf = prm.n <= LEAF || k == 0u;
-  cells[0] = C(vec2<u32>(0u), prm.n, 0u, 0u, 0u, NONE, select(NONE, 0u, leaf));
+  cells[0] = C(N(0u), prm.n, 0u, 0u, 0u, NONE, select(NONE, 0u, leaf));
 }`,
 
-  // Each node moves to its cell of depth d: into the leaf's bodies, or its quarter is counted
-  split: HEAD + CELL + G(2) + LEVEL(1) + /* wgsl */ `
-@group(0) @binding(3) var<storage, read> pos: array<vec2<i32>>;
+    // Each node moves to its cell of depth d: into the leaf's bodies, or its child of it is counted
+    split: HEAD + CELL + G(2) + LEVEL(1) + /* wgsl */ `
+@group(0) @binding(3) var<storage, read> pos: array<S>;
 @group(0) @binding(4) var<storage, read> cells: array<C>;
 @group(0) @binding(5) var<storage, read_write> slot: array<u32>;
 @group(0) @binding(6) var<storage, read_write> cnt: array<atomic<u32>>;
@@ -303,19 +340,19 @@ var<workgroup> box: array<atomic<u32>, 4>;
   let i = id.x; if (i >= nodes()) { return; }
   var c = 0u;
   if (lv.d > 0u) { let s = slot[i]; if (s == NONE) { return; } c = kid[s]; }
-  let cell = cells[c];
+  let cell = cells[c]; let p = placeOf(pos[i]);
   if (cell.start != NONE) {
-    let at = cell.start + atomicAdd(&cnt[4u * c], 1u);
-    bodies[at] = B(pos[i], node[i].x, i); bodyLeaf[at] = c; slot[i] = NONE; return;
+    let at = cell.start + atomicAdd(&cnt[KIDS * c], 1u);
+    bodies[at] = B(p, node[i].x, i); bodyLeaf[at] = c; slot[i] = NONE; return;
   }
   if (lv.d == prm.depth) { fail(DEEP); slot[i] = NONE; return; }
-  let q = (keyOf(pos[i]) >> vec2<u32>(30u - lv.d)) & vec2<u32>(1u);
-  let s = 4u * c + 2u * q.x + q.y;
+  let q = (keyOf(p) >> N(30u - lv.d)) & N(1u);
+  let s = KIDS * c + ${each((k) => `${2 ** (D - 1 - k)}u * q[${k}]`, " + ")};
   atomicAdd(&cnt[s], 1u); slot[i] = s;
 }`,
 
-  // The children of depth d's cells
-  alloc: HEAD + CELL + G(2) + LEVEL(1) + /* wgsl */ `
+    // The children of depth d's cells
+    alloc: HEAD + CELL + G(2) + LEVEL(1) + /* wgsl */ `
 @group(0) @binding(3) var<storage, read_write> cells: array<C>;
 @group(0) @binding(4) var<storage, read_write> cnt: array<u32>;
 @group(0) @binding(5) var<storage, read_write> kid: array<u32>;
@@ -323,25 +360,25 @@ var<workgroup> box: array<atomic<u32>, 4>;
   let count = atomicLoad(&g[COUNT + lv.d]); if (id.x >= count || nodes() == 0u) { return; }
   let base = levelStart(lv.d); let c = base + id.x; let cell = cells[c];
   if (cell.start != NONE) { return; }
-  var n: array<u32, 4>; var m = 0u;
-  for (var q = 0u; q < 4u; q++) { n[q] = cnt[4u * c + q]; cnt[4u * c + q] = 0u; m += select(0u, 1u, n[q] > 0u); }
+  var n: array<u32, KIDS>; var m = 0u;
+  for (var q = 0u; q < KIDS; q++) { n[q] = cnt[KIDS * c + q]; cnt[KIDS * c + q] = 0u; m += select(0u, 1u, n[q] > 0u); }
   let first = base + count + atomicAdd(&g[COUNT + lv.d + 1u], m);
   if (first + m > prm.cells) { fail(FULL); return; }
   cells[c].first = first; cells[c].kids = m;
   let k = atomicLoad(&g[K]) - lv.d - 1u; var at = first;
-  for (var q = 0u; q < 4u; q++) {
+  for (var q = 0u; q < KIDS; q++) {
     if (n[q] == 0u) { continue; }
     var start = NONE;
     if (n[q] <= LEAF || k == 0u) { start = atomicAdd(&g[CURSOR], n[q]); }
-    kid[4u * c + q] = at;
-    cells[at] = C(2u * cell.path + vec2<u32>(q >> 1u, q & 1u), n[q], lv.d + 1u, 0u, 0u,
+    kid[KIDS * c + q] = at;
+    cells[at] = C(2u * cell.path + N(${list((k) => `(q >> ${D - 1 - k}u) & 1u`)}), n[q], lv.d + 1u, 0u, 0u,
       select(at + 1u, cell.rope, at + 1u == first + m), start);
     at++;
   }
 }`,
 
-  // What depth d's cells hold, from their bodies or their children, and their form for the walk
-  up: HEAD + CELL + G(2) + LEVEL(1) + /* wgsl */ `
+    // What depth d's cells hold, from their bodies or their children, and their form for the walk
+    up: HEAD + CELL + G(2) + LEVEL(1) + /* wgsl */ `
 @group(0) @binding(3) var<storage, read> cells: array<C>;
 @group(0) @binding(4) var<storage, read_write> cnt: array<u32>;
 @group(0) @binding(5) var<storage, read> bodies: array<B>;
@@ -350,37 +387,37 @@ var<workgroup> box: array<atomic<u32>, 4>;
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u) {
   let count = atomicLoad(&g[COUNT + lv.d]); if (id.x >= count || nodes() == 0u) { return; }
   let c = levelStart(lv.d) + id.x; let cell = cells[c];
-  let root = vec2<i32>(i32(atomicLoad(&g[ROOTX])), i32(atomicLoad(&g[ROOTY])));
-  var h = H(vec4<u32>(0u), vec2<i32>(2147483647), vec2<i32>(-2147483647), vec2<u32>(0u), 0u, 0u);
+  let root = bitcast<V>(loadN(ROOT));
+  var h = H(F(), vec2<u32>(0u), V(2147483647), V(-2147483647));
   let drop = atomicLoad(&g[DROP]);
   if (cell.start != NONE) {
-    cnt[4u * c] = 0u;
+    cnt[KIDS * c] = 0u;
     for (var i = 0u; i < cell.count; i++) {
-      let b = bodies[cell.start + i]; let o = bitcast<vec2<u32>>(b.at - root) >> vec2<u32>(drop);
-      h.moment = vec4<u32>(add(h.moment.xy, mul(b.mass, o.x)), add(h.moment.zw, mul(b.mass, o.y)));
+      let b = bodies[cell.start + i]; let o = bitcast<N>(b.at - root) >> N(drop);
+      h.moment = both(h.moment, F(${list((k) => `mul(b.mass, o[${k}])`)}));
       h.low = min(h.low, b.at); h.high = max(h.high, b.at); h.mass = add(h.mass, vec2<u32>(b.mass, 0u));
     }
   } else {
     for (var i = 0u; i < cell.kids; i++) {
       let b = held[cell.first + i];
-      h.moment = vec4<u32>(add(h.moment.xy, b.moment.xy), add(h.moment.zw, b.moment.zw));
+      h.moment = both(h.moment, b.moment);
       h.low = min(h.low, b.low); h.high = max(h.high, b.high); h.mass = add(h.mass, b.mass);
     }
   }
   held[c] = h;
-  let centre = root + bitcast<vec2<i32>>(vec2<u32>(div(h.moment.xy, h.mass).x, div(h.moment.zw, h.mass).x) << vec2<u32>(drop));
+  let centre = root + bitcast<V>(N(${list((k) => `div(h.moment[${k}], h.mass).x`)}) << N(drop));
   let lead = max(bits64(h.mass), 24u) - 24u; let far = load2(FAR);
-  walk[c] = W(centre, select(shr(far, 2u * cell.depth), far, all(far == vec2<u32>(NONE))), cell.path, shr(h.mass, lead).x, cell.rope, select(cell.start, cell.first, cell.start == NONE),
-    select(cell.count, 0u, cell.start == NONE), 31u - cell.depth, lead);
+  walk[c] = W(centre, cell.path, shr(h.mass, lead).x, cell.rope, select(shr(far, 2u * cell.depth), far, all(far == vec2<u32>(NONE))),
+    select(cell.start, cell.first, cell.start == NONE), select(cell.count, 0u, cell.start == NONE), 31u - cell.depth, lead);
 }`,
 
-  // Each body's repulsion: a walk along the ropes, a cell far from its leaf's box as one body
-  walk: HEAD + CELL + G(1) + SUMS + /* wgsl */ `
+    // Each body's repulsion: a walk along the ropes, a cell far from its leaf's box as one body
+    walk: HEAD + CELL + G(1) + SUMS + /* wgsl */ `
 @group(0) @binding(2) var<storage, read> walk: array<W>;
 @group(0) @binding(3) var<storage, read> bodies: array<B>;
 @group(0) @binding(4) var<storage, read> bodyLeaf: array<u32>;
 @group(0) @binding(5) var<storage, read> held: array<H>;
-@group(0) @binding(6) var<storage, read_write> push: array<vec4<u32>>;
+@group(0) @binding(6) var<storage, read_write> push: array<F>;
 // m v q shifted, floored and capped at 2^40
 fn axis(v: u32, sign: bool, q: u32, mm: u32, right: u32, left: u32) -> vec2<u32> {
   var t = mul(v * q, mm);
@@ -391,45 +428,45 @@ fn axis(v: u32, sign: bool, q: u32, mm: u32, right: u32, left: u32) -> vec2<u32>
   return neg(t);
 }
 // The pull of a body of mm 2^me, mm below 2^24
-fn term(d: vec2<i32>, mm: u32, me: u32) -> vec4<u32> {
-  let a = vec2<u32>(abs(d)); let m = max(a.x, a.y);
-  if (m == 0u) { return vec4<u32>(0u); }
-  let s = u32(max(i32(bits(m)) - 8, 0)); let v = a >> vec2<u32>(s);
-  let q = 16777216u / (v.x * v.x + v.y * v.y);
+fn term(d: V, mm: u32, me: u32) -> F {
+  let a = N(abs(d)); let m = largest(a);
+  if (m == 0u) { return F(); }
+  let s = u32(max(i32(bits(m)) - 8, 0)); let v = a >> N(s);
+  let q = 16777216u / dot(v, v);
   let right = u32(max(i32(s) - i32(me), 0)); let left = u32(max(i32(me) - i32(s), 0));
-  return vec4<u32>(axis(v.x, d.x < 0, q, mm, right, left), axis(v.y, d.y < 0, q, mm, right, left));
+  return F(${list((k) => `axis(v[${k}], d[${k}] < 0, q, mm, right, left)`)});
 }
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
   if (id.x < nodes()) {
-    let b = bodies[id.x]; let own = held[bodyLeaf[id.x]]; let low = own.low; let high = own.high; let key = keyOf(b.at);
-    var fx = vec2<u32>(0u); var fy = vec2<u32>(0u); var pairs = 0u; var i = 0u; var steps = 0u;
+    let b = bodies[id.x]; let own = bodyLeaf[id.x]; let low = held[own].low; let high = held[own].high; let key = keyOf(b.at);
+    var f = F(); var pairs = 0u; var i = 0u; var steps = 0u;
     while (i != NONE) {
       steps++; if (steps > prm.cells) { fail(LOST); break; }
       let c = walk[i];
-      let o = vec2<u32>(max(max(low - c.centre, c.centre - high), vec2<i32>(0)));
-      let holds = all((key >> vec2<u32>(c.shift)) == c.path);
-      if (!holds && less(c.farFrom, add(mul(o.x, o.x), mul(o.y, o.y)))) {
-        let f = term(b.at - c.centre, c.mass, c.lead); fx = add(fx, f.xy); fy = add(fy, f.zw); pairs++; i = c.rope;
+      let o = N(max(max(low - c.centre, c.centre - high), V(0)));
+      let holds = all((key >> N(c.shift)) == c.path);
+      if (!holds && less(c.farFrom, squares(o))) {
+        f = both(f, term(b.at - c.centre, c.mass, c.lead)); pairs++; i = c.rope;
       } else if (c.count > 0u) {
-        for (var j = 0u; j < c.count; j++) { let o = bodies[c.first + j]; let f = term(b.at - o.at, o.mass, 0u); fx = add(fx, f.xy); fy = add(fy, f.zw); }
+        for (var j = 0u; j < c.count; j++) { let o = bodies[c.first + j]; f = both(f, term(b.at - o.at, o.mass, 0u)); }
         pairs += c.count; i = c.rope;
       } else { i = c.first; }
     }
-    push[b.index] = vec4<u32>(fx, fy);
+    push[b.index] = f;
     add_w(0u, vec2<u32>(pairs, 0u));
   }
   workgroupBarrier();
   if (t == 0u) { out(0u, PAIRS); }
 }`,
 
-  // A node's whole force, and its swinging and twice its traction into the sums
-  force: HEAD + WIDE + G(1) + SUMS + /* wgsl */ `
-@group(0) @binding(2) var<storage, read> pos: array<vec2<i32>>;
+    // A node's whole force, and its swinging and twice its traction into the sums
+    force: HEAD + WIDE + G(1) + SUMS + /* wgsl */ `
+@group(0) @binding(2) var<storage, read> pos: array<S>;
 @group(0) @binding(3) var<storage, read> node: array<vec4<u32>>;
-@group(0) @binding(4) var<storage, read> push: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read> push: array<F>;
 @group(0) @binding(5) var<storage, read> off: array<u32>;
 @group(0) @binding(6) var<storage, read> nb: array<u32>;
-@group(0) @binding(7) var<storage, read_write> force: array<vec4<u32>>;
+@group(0) @binding(7) var<storage, read_write> force: array<F>;
 @group(0) @binding(8) var<storage, read_write> swing: array<vec2<u32>>;
 // x by / 2^12, floored, within 2^60 either way
 fn repelled(x: vec2<u32>, by: u32) -> vec2<u32> {
@@ -445,28 +482,30 @@ fn weighed(x: vec2<u32>, mass: u32) -> vec2<u32> { let p = shrU(mul64(x, vec2<u3
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
   let i = id.x;
   if (i < nodes()) {
-    let p = pos[i]; let c = node[i]; let r = push[i];
-    var sx = vec2<u32>(0u); var sy = vec2<u32>(0u);
-    for (var k = off[i]; k < off[i + 1u]; k++) { let d = pos[nb[k]] - p; sx = add(sx, ext(d.x)); sy = add(sy, ext(d.y)); }
+    let p = placeOf(pos[i]); let c = node[i]; let r = push[i];
+    var sum = F();
+    for (var k = off[i]; k < off[i + 1u]; k++) { sum = both(sum, wide(placeOf(pos[nb[k]]) - p)); }
     // Weight 1: the pull is the distance, Q8 to Q16
-    let fx = capped(add(sub(repelled(r.xy, c.y), gravity(p.x, c.z)), shl(sx, 8u))); let fy = capped(add(sub(repelled(r.zw, c.y), gravity(p.y, c.z)), shl(sy, 8u)));
-    let o = force[i]; force[i] = vec4<u32>(fx, fy);
-    let s = weighed(norm(sub(o.xy, fx), sub(o.zw, fy)), c.x);
-    swing[i] = s; add_w(0u, s); add_w(2u, weighed(norm(add(o.xy, fx), add(o.zw, fy)), c.x));
+    let f = F(
+      ${each((k) => `capped(add(sub(repelled(r[${k}], c.y), gravity(p[${k}], c.z)), shl(sum[${k}], 8u)))`, ",\n      ")}
+    );
+    let old = force[i]; force[i] = f;
+    let s = weighed(norm(change(old, f)), c.x);
+    swing[i] = s; add_w(0u, s); add_w(2u, weighed(norm(both(old, f)), c.x));
   }
   workgroupBarrier();
   if (t == 0u) { out(0u, SWING); out(2u, TRACT); }
 }`,
 
-  // ... under any of the options. For smooth motion the node's damping and traction go to `swing` instead
-  forceAny: HEAD + WIDE + G(1) + SUMS + SUMS4 + PACE + LOG + /* wgsl */ `
-@group(0) @binding(2) var<storage, read> pos: array<vec2<i32>>;
+    // ... under any of the options. For smooth motion the node's damping and traction go to `swing` instead
+    forceAny: HEAD + WIDE + G(1) + SUMS + SUMS4 + PACE + LOG + /* wgsl */ `
+@group(0) @binding(2) var<storage, read> pos: array<S>;
 @group(0) @binding(3) var<storage, read> node: array<vec4<u32>>;
-@group(0) @binding(4) var<storage, read> push: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read> push: array<F>;
 @group(0) @binding(5) var<storage, read> off: array<u32>;
 @group(0) @binding(6) var<storage, read> nb: array<u32>;
 @group(0) @binding(7) var<storage, read> pulls: array<u32>;
-@group(0) @binding(8) var<storage, read_write> force: array<vec4<u32>>;
+@group(0) @binding(8) var<storage, read_write> force: array<F>;
 @group(0) @binding(9) var<storage, read_write> swing: array<vec4<u32>>;
 // x by / 2^s, floored, within 2^60 either way
 fn repelled(x: vec2<u32>, by: u32, s: u32) -> vec2<u32> {
@@ -474,18 +513,19 @@ fn repelled(x: vec2<u32>, by: u32, s: u32) -> vec2<u32> {
   return signed(min64(narrow(shrU(p, s)), vec2<u32>(0u, 0x10000000u)), minus(x));
 }
 fn min64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> { if (less(b, a)) { return b; } return a; }
-fn gravity(p: vec2<i32>, by: u32) -> vec4<u32> {
+fn gravity(p: V, by: u32) -> F {
   let s = prm.pointGravity - 8u;
-  let x = sar(signed(mul(u32(abs(p.x)), by), p.x < 0), s); let y = sar(signed(mul(u32(abs(p.y)), by), p.y < 0), s);
-  if ((prm.flags & 1u) != 0u) { return vec4<u32>(x, y); }
+  var f = F(${list((k) => `sar(signed(mul(u32(abs(p[${k}])), by), p[${k}] < 0), s)`)});
+  if ((prm.flags & 1u) != 0u) { return f; }
   // The same whatever the distance
-  let d = norm(ext(p.x), ext(p.y)); if (all(d == vec2<u32>(0u))) { return vec4<u32>(0u); }
-  return vec4<u32>(signed(div(shl(abs64(x), 8u), d), minus(x)), signed(div(shl(abs64(y), 8u), d), minus(y)));
+  let d = norm(wide(p)); if (all(d == vec2<u32>(0u))) { return F(); }
+  ${each((k) => `f[${k}] = signed(div(shl(abs64(f[${k}]), 8u), d), minus(f[${k}]));`, "\n  ")}
+  return f;
 }
 // A pull (Q16) over the distance, for LinLog: a blend towards ln(1 + d) / d
-fn blended(pull: u32, along: vec2<i32>) -> vec2<u32> {
+fn blended(pull: u32, along: V) -> vec2<u32> {
   if (prm.separation == 0u) { return vec2<u32>(pull, 0u); }
-  let length = max(norm(ext(along.x), ext(along.y)).x, 1u);
+  let length = max(norm(wide(along)).x, 1u);
   var apart = shr(mul(length, prm.unscale.x), 8u); if (all(apart == vec2<u32>(0u))) { apart = vec2<u32>(1u, 0u); }
   let ratio = div(shl(vec2<u32>(ln1p(apart), 0u), 16u), apart).x;
   let blend = shr(add(mul(ONE - prm.separation, ONE), mul(prm.separation, ratio)), 16u).x;
@@ -497,18 +537,18 @@ fn pulled(along: i32, at: vec2<u32>, end: vec2<u32>) -> vec2<u32> {
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
   let i = id.x;
   if (i < nodes()) {
-    let p = pos[i]; let c = node[i]; let r = push[i]; let mass = vec2<u32>(c.x, 0u); let s = prm.pointMass + prm.pointRepel;
-    let g0 = gravity(p, c.z); var fx = sub(repelled(r.xy, c.y, s), g0.xy); var fy = sub(repelled(r.zw, c.y, s), g0.zw);
+    let p = placeOf(pos[i]); let c = node[i]; let r = push[i]; let mass = vec2<u32>(c.x, 0u); let s = prm.pointMass + prm.pointRepel;
+    var f = change(F(${list((k) => `repelled(r[${k}], c.y, s)`)}), gravity(p, c.z));
     let end = shl(vec2<u32>(1u, 0u), min(62u - prm.degreeBits, 42u));
     for (var k = off[i]; k < off[i + 1u]; k++) {
       // From the edge's second end to its first, the lower one, as the CPU floors it
-      let j = nb[k]; let first = i < j; let d = select(pos[j] - p, p - pos[j], first); let at = blended(pulls[k], d);
-      fx = add(fx, signed(pulled(d.x, at, end), first)); fy = add(fy, signed(pulled(d.y, at, end), first));
+      let j = nb[k]; let first = i < j; let q = placeOf(pos[j]); let d = select(q - p, p - q, first); let at = blended(pulls[k], d);
+      f = both(f, F(${list((k) => `signed(pulled(d[${k}], at, end), first)`)}));
     }
-    fx = within(fx, vec2<u32>(0u, 0x40000u)); fy = within(fy, vec2<u32>(0u, 0x40000u));
-    let o = force[i]; force[i] = vec4<u32>(fx, fy);
-    var change = norm(sub(o.xy, fx), sub(o.zw, fy)); if (prm.fine > 0u && all(change == vec2<u32>(0u))) { change = vec2<u32>(1u, 0u); }
-    let swinging = shrU(shlU(mul64(change, mass), prm.fine), prm.pointMass); let twice = norm(add(o.xy, fx), add(o.zw, fy));
+    ${each((k) => `f[${k}] = within(f[${k}], vec2<u32>(0u, 0x40000u));`)}
+    let old = force[i]; force[i] = f;
+    var changed = norm(change(old, f)); if (prm.fine > 0u && all(changed == vec2<u32>(0u))) { changed = vec2<u32>(1u, 0u); }
+    let swinging = shrU(shlU(mul64(changed, mass), prm.fine), prm.pointMass); let twice = norm(both(old, f));
     if ((prm.flags & 2u) != 0u) { swing[i] = vec4<u32>(damped(swinging), shifted(mul64(shr(twice, 1u), vec2<u32>(prm.tractionBy, 0u)), prm.tractionShift)); }
     else { swing[i] = U(narrow(swinging), 0u, 0u); add_w4(0u, swinging); add_w4(4u, shrU(mul64(twice, mass), prm.pointMass)); }
   }
@@ -516,8 +556,8 @@ fn pulled(along: i32, at: vec2<u32>, end: vec2<u32>) -> vec2<u32> {
   if (t == 0u) { out4(0u, SWING); out4(4u, TRACT); }
 }`,
 
-  // Fast motion's global speed and efficiency, in 128 bits
-  speed: HEAD + WIDE + G(1) + /* wgsl */ `
+    // Fast motion's global speed and efficiency, in 128 bits
+    speed: HEAD + WIDE + G(1) + /* wgsl */ `
 fn least(a: U, b: U) -> U { if (lessU(b, a)) { return b; } return a; }
 fn most(a: U, b: U) -> U { if (lessU(a, b)) { return b; } return a; }
 @compute @workgroup_size(1) fn main() {
@@ -540,7 +580,7 @@ fn most(a: U, b: U) -> U { if (lessU(a, b)) { return b; } return a; }
   atomicStore(&g[SPEED], speed.x); atomicStore(&g[SPEED + 1u], speed.y); atomicStore(&g[EFF], eff.x); atomicStore(&g[EFF + 1u], eff.y);
 }`,
 
-  move: HEAD + WIDE + G(1) + SUMS + STRIDE + /* wgsl */ `
+    move: HEAD + WIDE + G(1) + SUMS + STRIDE + /* wgsl */ `
 @group(0) @binding(5) var<storage, read> swing: array<vec2<u32>>;
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
   if (id.x < nodes()) {
@@ -552,8 +592,8 @@ fn most(a: U, b: U) -> U { if (lessU(a, b)) { return b; } return a; }
   if (t == 0u) { out(0u, MOVED); }
 }`,
 
-  // ... with weights and smooth motion
-  moveAny: HEAD + WIDE + G(1) + SUMS + STRIDE + PACE + LOG + /* wgsl */ `
+    // ... with weights and smooth motion
+    moveAny: HEAD + WIDE + G(1) + SUMS + STRIDE + PACE + LOG + /* wgsl */ `
 @group(0) @binding(5) var<storage, read> swing: array<vec4<u32>>;
 @group(0) @binding(6) var<storage, read_write> convergence: array<u32>;
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
@@ -564,7 +604,7 @@ fn most(a: U, b: U) -> U { if (lessU(a, b)) { return b; } return a; }
     else {
       let damp = s.xy; let speed = div(shl(mul(convergence[i], ln1p(s.zw)), 16u), damp);
       // sqrt(speed f^2 / damp) = |f| sqrt(speed / damp)
-      let ratio = narrow(divU(shlU(u(speed), 16u), u(damp))); let f = norm(force[i].xy, force[i].zw);
+      let ratio = narrow(divU(shlU(u(speed), 16u), u(damp))); let f = norm(force[i]);
       let c = shifted(mul64(narrow(shrU(mul64(f, vec2<u32>(isqrt(ratio), 0u)), 16u)), vec2<u32>(prm.convergenceBy, 0u)), prm.convergenceShift);
       convergence[i] = clamp(select(c.x, ONE, c.y != 0u), 1u, ONE);
       step = narrow(shrU(mul64(speed, prm.slow), 16u));
@@ -575,65 +615,68 @@ fn most(a: U, b: U) -> U { if (lessU(a, b)) { return b; } return a; }
   if (t == 0u) { out(0u, MOVED); }
 }`,
 
-  // A spring level's whole force per node, and the energy: the sum of their squares
-  spring: HEAD + WIDE + G(1) + SUMS + SUMS4 + /* wgsl */ `
-@group(0) @binding(2) var<storage, read> pos: array<vec2<i32>>;
+    // A spring level's whole force per node, and the energy: the sum of their squares
+    spring: HEAD + WIDE + G(1) + SUMS + SUMS4 + /* wgsl */ `
+@group(0) @binding(2) var<storage, read> pos: array<S>;
 @group(0) @binding(3) var<storage, read> node: array<vec4<u32>>;
-@group(0) @binding(4) var<storage, read> push: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read> push: array<F>;
 @group(0) @binding(5) var<storage, read> off: array<u32>;
 @group(0) @binding(6) var<storage, read> nb: array<u32>;
-@group(0) @binding(7) var<storage, read_write> force: array<vec4<u32>>;
+@group(0) @binding(7) var<storage, read_write> force: array<F>;
 fn pushed(x: vec2<u32>, repel: u32, from_: i32, gravity: u32) -> vec2<u32> {
   return sub(sar(mul32(x, repel), 8u), sar(signed(mul(u32(abs(from_)), gravity), from_ < 0), 24u));
 }
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
   let i = id.x;
   if (i < nodes()) {
-    let p = pos[i]; let c = node[i]; let r = push[i]; let o = p - bitcast<vec2<i32>>(load2(CENTRE));
-    var fx = pushed(r.xy, c.y, o.x, c.z); var fy = pushed(r.zw, c.y, o.y, c.z);
+    let p = placeOf(pos[i]); let c = node[i]; let r = push[i]; let o = p - bitcast<V>(loadN(CENTRE));
+    var f = F(${list((k) => `pushed(r[${k}], c.y, o[${k}], c.z)`)});
     let end = shl(vec2<u32>(1u, 0u), min(62u - prm.degreeBits, 50u));
     for (var k = off[i]; k < off[i + 1u]; k++) {
-      let d = pos[nb[k]] - p; let a = vec2<u32>(abs(d)); let length = isqrt(add(mul(a.x, a.x), mul(a.y, a.y)));
-      fx = add(fx, within(signed(shr(mul(a.x, length), 4u), d.x < 0), end)); fy = add(fy, within(signed(shr(mul(a.y, length), 4u), d.y < 0), end));
+      let d = placeOf(pos[nb[k]]) - p; let a = N(abs(d)); let length = isqrt(squares(a));
+      f = both(f, F(${list((k) => `within(signed(shr(mul(a[${k}], length), 4u), d[${k}] < 0), end)`)}));
     }
-    fx = within(fx, vec2<u32>(0u, 0x40000u)); fy = within(fy, vec2<u32>(0u, 0x40000u));
-    force[i] = vec4<u32>(fx, fy);
-    let ax = abs64(fx); let ay = abs64(fy); add_w4(0u, addU(mul64(ax, ax), mul64(ay, ay)));
+    ${each((k) => `f[${k}] = within(f[${k}], vec2<u32>(0u, 0x40000u));`)}
+    force[i] = f;
+    var energy = U(0u);
+    ${each((k) => `let a${k} = abs64(f[${k}]); energy = addU(energy, mul64(a${k}, a${k}));`)}
+    add_w4(0u, energy);
   }
   workgroupBarrier();
   if (t == 0u) { out4(0u, SWING); }
 }`,
 
-  // ... each node with a force moved by the step along it, and the places summed for the next centre
-  springMove: HEAD + G(1) + SUMS + /* wgsl */ `
-@group(0) @binding(2) var<storage, read_write> pos: array<vec2<i32>>;
-@group(0) @binding(3) var<storage, read> force: array<vec4<u32>>;
-@group(0) @binding(4) var<storage, read_write> rest: array<vec2<u32>>;
+    // ... each node with a force moved by the step along it, and the places summed for the next centre
+    springMove: HEAD + G(1) + SUMS + /* wgsl */ `
+@group(0) @binding(2) var<storage, read_write> pos: array<S>;
+@group(0) @binding(3) var<storage, read> force: array<F>;
+@group(0) @binding(4) var<storage, read_write> rest: array<R>;
 // The part of a step (Q16 of a position unit) along one axis, plus the rest: two's complement
 fn along(way: u32, negative: bool, step: vec2<u32>, length: u32, rest: u32) -> vec2<u32> {
   return add(signed(div(mul32(step, way), vec2<u32>(length, 0u)), negative), vec2<u32>(rest, 0u));
 }
+// The 30 leading bits, by the largest axis's
+fn lead(a: vec2<u32>, top: u32) -> u32 { if (top > 30u) { return shr(a, top - 30u).x; } return shl(a, 30u - top).x; }
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
   let i = id.x;
   if (i < nodes()) {
-    let f = force[i]; var a = abs64(f.xy); var b = abs64(f.zw); let top = max(bits64(a), bits64(b));
+    let f = force[i]; var p = placeOf(pos[i]);
+    let a = F(${list((k) => `abs64(f[${k}])`)}); let top = bits64(${each((k) => `a[${k}]`, " | ")});
     if (top > 0u) {
-      // The direction, from the 30 leading bits
-      if (top > 30u) { a = shr(a, top - 30u); b = shr(b, top - 30u); } else { a = shl(a, 30u - top); b = shl(b, 30u - top); }
-      let length = isqrt(add(mul(a.x, a.x), mul(b.x, b.x))); let step = load2(SPEED);
-      let x = along(a.x, minus(f.xy), step, length, rest[i].x); let y = along(b.x, minus(f.zw), step, length, rest[i].y);
-      rest[i] = vec2<u32>(x.x & 0xffffu, y.x & 0xffffu);
-      pos[i] = clamp(pos[i] + bitcast<vec2<i32>>(vec2<u32>(sar(x, 16u).x, sar(y, 16u).x)), vec2<i32>(-PMAX), vec2<i32>(PMAX));
+      let way = N(${list((k) => `lead(a[${k}], top)`)});
+      let length = isqrt(squares(way)); let step = load2(SPEED); var r = rest[i];
+      ${each((k) => `let x${k} = along(way[${k}], minus(f[${k}]), step, length, r[${k}]); r[${k}] = x${k}.x & 0xffffu; p[${k}] += bitcast<i32>(sar(x${k}, 16u).x);`, "\n      ")}
+      p = clamp(p, V(-PMAX), V(PMAX)); rest[i] = r; pos[i] = stored(p);
       add_w(0u, step);
     }
-    let at = vec2<u32>(pos[i] + vec2<i32>(PMAX)); add_w(2u, vec2<u32>(at.x, 0u)); add_w(4u, vec2<u32>(at.y, 0u));
+    let at = N(p + V(PMAX)); ${each((k) => `add_w(${2 + 2 * k}u, vec2<u32>(at[${k}], 0u));`, " ")}
   }
   workgroupBarrier();
-  if (t == 0u) { out(0u, MOVED); out(2u, PLACES); out(4u, PLACES + 2u); }
+  if (t == 0u) { out(0u, MOVED); ${each((k) => `out(${2 + 2 * k}u, PLACES + ${2 * k}u);`, " ")} }
 }`,
 
-  // ... the next step: longer after five better iterations in a row, shorter after a worse one; and the next centre
-  cool: HEAD + WIDE + G(1) + /* wgsl */ `
+    // ... the next step: longer after five better iterations in a row, shorter after a worse one; and the next centre
+    cool: HEAD + WIDE + G(1) + /* wgsl */ `
 @compute @workgroup_size(1) fn main() {
   if (nodes() == 0u) { return; }
   let energy = take4(SWING); let last = take4(TRACT); var by = 58982u; var better = 0u;
@@ -646,29 +689,29 @@ fn along(way: u32, negative: bool, step: vec2<u32>, length: u32, rest: u32) -> v
   for (var i = 0u; i < 4u; i++) { atomicStore(&g[TRACT + i], energy[i]); }
   // From Q16 of a position unit to Q16
   let moved = shr(load2(MOVED), 8u); atomicStore(&g[MOVED], moved.x); atomicStore(&g[MOVED + 1u], moved.y);
-  for (var i = 0u; i < 2u; i++) {
+  for (var i = 0u; i < ${D}u; i++) {
     let sum = vec2<u32>(atomicExchange(&g[PLACES + 2u * i], 0u), atomicExchange(&g[PLACES + 2u * i + 1u], 0u));
     atomicStore(&g[CENTRE + i], div(sum, vec2<u32>(prm.n, 0u)).x - u32(PMAX));
   }
 }`,
 
-  length: HEAD + G(1) + SUMS + /* wgsl */ `
-@group(0) @binding(2) var<storage, read> pos: array<vec2<i32>>;
+    length: HEAD + G(1) + SUMS + /* wgsl */ `
+@group(0) @binding(2) var<storage, read> pos: array<S>;
 @group(0) @binding(3) var<storage, read> off: array<u32>;
 @group(0) @binding(4) var<storage, read> nb: array<u32>;
 @compute @workgroup_size(${GROUP}) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) t: u32) {
   let i = id.x;
   if (i < nodes()) {
-    let p = pos[i]; var s = vec2<u32>(0u);
-    for (var k = off[i]; k < off[i + 1u]; k++) { let j = nb[k]; if (j > i) { let d = vec2<u32>(abs(pos[j] - p)); s = add(s, vec2<u32>(isqrt(add(mul(d.x, d.x), mul(d.y, d.y))), 0u)); } }
+    let p = placeOf(pos[i]); var s = vec2<u32>(0u);
+    for (var k = off[i]; k < off[i + 1u]; k++) { let j = nb[k]; if (j > i) { s = add(s, vec2<u32>(isqrt(squares(N(abs(placeOf(pos[j]) - p)))), 0u)); } }
     add_w(0u, s);
   }
   workgroupBarrier();
   if (t == 0u) { out(0u, LENGTH); }
 }`,
 
-  // The iteration's units into `costs`, then `LevelStop`'s test, the cap and the allowance
-  end: HEAD + WIDE + G(1) + /* wgsl */ `
+    // The iteration's units into `costs`, then `LevelStop`'s test, the cap and the allowance
+    end: HEAD + WIDE + G(1) + /* wgsl */ `
 @group(0) @binding(2) var<storage, read_write> costs: array<vec2<u32>>;
 fn take(at: u32) -> vec2<u32> { return vec2<u32>(atomicExchange(&g[at], 0u), atomicExchange(&g[at + 1u], 0u)); }
 @compute @workgroup_size(1) fn main() {
@@ -681,4 +724,5 @@ fn take(at: u32) -> vec2<u32> { return vec2<u32>(atomicExchange(&g[at], 0u), ato
   if (settled) { atomicStore(&g[SETTLED], 1u); }
   if (settled || iteration + 1u >= prm.cap || !less(spent, prm.allowance)) { atomicStore(&g[DONE], 1u); }
 }`,
-};
+  };
+}

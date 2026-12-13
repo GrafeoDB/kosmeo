@@ -20,7 +20,7 @@ use kosmeo_core::Graph;
 use kosmeo_core::engine::{LevelJob, LevelState};
 use kosmeo_fixed::{Lists, Tree, floor, isqrt, quantise, to_f64};
 
-use super::fixed::{LevelStop, Moved, adjacency, flat, less, mean_edge, plus, raised, reach};
+use super::fixed::{LevelStop, Moved, adjacency, less, listed, mean_edge, plus, reach, vectors};
 
 /// The natural spring length K in layout units.
 pub const SPRING: f64 = 16.0;
@@ -350,51 +350,74 @@ impl<const D: usize> FixedSpring<D> {
     }
 }
 
+/// The level starting at `start`, `axes` numbers per node, as a job in the words [`super::fixed::FixedClassic::job`]
+/// has, marked by its first constant: each node has mass 1, the one repulsion and the one gravity (Q32), the first wide
+/// constant is the step.
+fn job_of(
+    axes: u32,
+    start: Vec<i32>,
+    edges: &[[u32; 2]],
+    [gravity, adaptive]: [u32; 2],
+    step: u64,
+    stop: &LevelStop,
+) -> LevelJob {
+    let n = start.len() / axes as usize;
+    let (offsets, neighbours, _) = adjacency(n, edges);
+    let degree = offsets.windows(2).map(|at| at[1] - at[0]).max();
+    let mut constants = vec![0; 32];
+    constants[0] = SPRING_LEVEL | (1 - adaptive) << 3;
+    constants[1] = THETA;
+    constants[4] = degree.unwrap_or(0).bit_width();
+    constants[15..18].copy_from_slice(&[stop.cap, stop.tolerance, stop.unit]);
+    for (at, x) in [(18, step), (30, stop.allowance)] {
+        #[allow(clippy::cast_possible_truncation, reason = "its two halves")]
+        constants[at..at + 2].copy_from_slice(&[x as u32, (x >> 32) as u32]);
+    }
+    LevelJob {
+        axes,
+        offsets,
+        neighbours,
+        pulls: Vec::new(),
+        node: vec![[1, REPEL, gravity]; n],
+        start,
+        constants,
+    }
+}
+
 impl<const D: usize> FixedSpring<D> {
-    /// The level starting at `p`, as a job in the words [`super::fixed::FixedClassic::job`] has, marked by its first
-    /// constant: each node has mass 1, the one repulsion and the one gravity (Q32), the first wide constant is the step. A run that holds nodes has no job.
+    /// The level starting at `p`, as a job. A run that holds nodes has none.
     pub fn job(&self, p: &[[f64; D]], stop: &LevelStop) -> LevelJob {
-        debug_assert!(D == 2 && !self.under_way() && !self.fixed.contains(&true));
-        let n = self.mass.len();
-        let (offsets, neighbours, _) = adjacency(n, &self.edges);
-        let degree = offsets.windows(2).map(|at| at[1] - at[0]).max();
-        let mut constants = vec![0; 32];
-        constants[0] = SPRING_LEVEL | u32::from(!self.adaptive) << 3;
-        constants[1] = THETA;
-        constants[4] = degree.unwrap_or(0).bit_width();
-        constants[15..18].copy_from_slice(&[stop.cap, stop.tolerance, stop.unit]);
-        for (at, x) in [(18, self.step), (30, stop.allowance)] {
-            #[allow(clippy::cast_possible_truncation, reason = "its two halves")]
-            constants[at..at + 2].copy_from_slice(&[x as u32, (x >> 32) as u32]);
-        }
-        LevelJob {
-            offsets,
-            neighbours,
-            pulls: Vec::new(),
-            node: vec![[1, REPEL, self.gravity]; n],
-            start: p.iter().map(|&q| flat(q).map(quantise)).collect(),
-            constants,
-        }
+        debug_assert!(!self.under_way() && !self.fixed.contains(&true));
+        let by = [self.gravity, u32::from(self.adaptive)];
+        job_of(
+            if D == 3 { 3 } else { 2 },
+            listed(p),
+            &self.edges,
+            by,
+            self.step,
+            stop,
+        )
     }
 
     /// Goes on from `state`, a level's that ran elsewhere.
-    pub fn resume(&mut self, state: LevelState) {
-        self.energy = state.force.iter().map(|&force| squared(force)).sum();
-        self.force = state.force.into_iter().map(raised).collect();
-        self.rest = state.rest.into_iter().map(raised).collect();
+    pub fn resume(&mut self, state: &LevelState) {
+        self.force = vectors(&state.force);
+        self.rest = vectors(&state.rest);
+        self.energy = self.force.iter().map(|&force| squared(force)).sum();
         self.step = state.speed;
         self.progress = u32::try_from(state.efficiency).unwrap_or(0);
     }
 }
 
 #[cfg(test)]
-impl FixedSpring {
+impl<const D: usize> FixedSpring<D> {
     /// The run a job describes, built from the job alone, and its stop rule.
     ///
     /// # Panics
     ///
-    /// If the job isn't a spring level's.
+    /// If the job isn't a spring level's of these axes.
     pub fn from_job(job: &LevelJob) -> (Self, LevelStop) {
+        assert_eq!(job.axes as usize, D);
         let n = job.node.len();
         let node = |v: usize| u32::try_from(v).expect("a node");
         let edges = (0..n)
@@ -421,8 +444,8 @@ impl FixedSpring {
     /// What the next iteration needs, to hand a level back.
     pub fn state(&self) -> LevelState {
         LevelState {
-            force: self.force.clone(),
-            rest: self.rest.clone(),
+            force: self.force.as_flattened().to_vec(),
+            rest: self.rest.as_flattened().to_vec(),
             convergence: Vec::new(),
             speed: self.step,
             efficiency: u64::from(self.progress),
@@ -584,7 +607,15 @@ mod tests {
     /// `crates/bindings/wasm/gpu/driver.ts` takes the ones printed here.
     #[test]
     fn the_gpu_self_check_s_level_is_the_one_its_driver_knows() {
-        let (graph, start) = self_check_grid();
+        assert_eq!(
+            [self_check::<2>(), self_check::<3>()],
+            [3_936_277_002, 3_892_725_280]
+        );
+    }
+
+    /// The hash the level ends at.
+    fn self_check<const D: usize>() -> u32 {
+        let (graph, start) = self_check_grid::<D>();
         let stop = LevelStop {
             cap: 40,
             tolerance: 0,
@@ -592,10 +623,10 @@ mod tests {
             allowance: u64::MAX,
         };
         // Long enough to overshoot: the step both shrinks and grows
-        let job = FixedSpring::new(&graph, 8.0 * SPRING).job(&start, &stop);
+        let job = FixedSpring::<D>::new(&graph, 8.0 * SPRING).job(&start, &stop);
         println!("constants {:?}", job.constants);
         println!("node {:?}", job.node[0]);
-        let (mut run, stop) = FixedSpring::from_job(&job);
+        let (mut run, stop) = FixedSpring::<D>::from_job(&job);
         let mut p = start;
         let (mut grew, mut shrank) = (0, 0);
         for _ in 0..stop.cap {
@@ -605,7 +636,7 @@ mod tests {
             shrank += u32::from(run.step < before);
         }
         assert!(grew > 0 && shrank > 0, "{grew}, {shrank}");
-        assert_eq!(self_check_hash(&run.q), 3_936_277_002);
+        self_check_hash(&run.q)
     }
 
     #[test]

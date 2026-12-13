@@ -2011,12 +2011,12 @@ enum Away {
 }
 
 /// Forces built from a job alone, as a GPU's are.
-enum Far {
-    Classic(Box<FixedClassic>),
-    Spring(FixedSpring),
+enum Far<const D: usize> {
+    Classic(Box<FixedClassic<D>>),
+    Spring(FixedSpring<D>),
 }
 
-impl Far {
+impl<const D: usize> Far<D> {
     fn of(job: &LevelJob) -> (Self, LevelStop) {
         if job.constants[0] & SPRING_LEVEL != 0 {
             let (forces, stop) = FixedSpring::from_job(job);
@@ -2028,7 +2028,7 @@ impl Far {
     }
 
     /// One iteration: what it did and the units it took.
-    fn iterate(&mut self, p: &mut [Point]) -> (Moved, u64) {
+    fn iterate(&mut self, p: &mut [[f64; D]]) -> (Moved, u64) {
         match self {
             Self::Classic(forces) => (forces.iterate(p), forces.evaluations()),
             Self::Spring(forces) => (forces.iterate(p), forces.evaluations()),
@@ -2043,19 +2043,27 @@ impl Far {
     }
 }
 
+/// A job's start in layout units.
+fn started<const D: usize>(job: &LevelJob) -> Vec<[f64; D]> {
+    let places = job.start.as_chunks().0.iter();
+    places.map(|q| q.map(kosmeo_fixed::to_f64)).collect()
+}
+
+/// Positions as a level's run lists them.
+fn listed<const D: usize>(p: &[[f64; D]]) -> Vec<i32> {
+    let list = p.as_flattened().iter();
+    list.map(|&x| kosmeo_fixed::quantise(x)).collect()
+}
+
 /// Runs `engine` to the end, with every level it hands out run by forces built from the job alone, as a GPU's are;
 /// returns the levels it handed out.
-fn elsewhere(engine: &mut dyn Engine, away: Away) -> u32 {
+fn elsewhere<const D: usize>(engine: &mut dyn Engine, away: Away) -> u32 {
     let mut levels = 0;
     loop {
         while let Some(job) = engine.take_level(0) {
             levels += 1;
-            let (mut forces, stop) = Far::of(&job);
-            let mut p: Vec<Point> = job
-                .start
-                .iter()
-                .map(|q| q.map(kosmeo_fixed::to_f64))
-                .collect();
+            let (mut forces, stop) = Far::<D>::of(&job);
+            let mut p = started(&job);
             let mut costs = Vec::new();
             loop {
                 let (moved, cost) = forces.iterate(&mut p);
@@ -2064,8 +2072,7 @@ fn elsewhere(engine: &mut dyn Engine, away: Away) -> u32 {
                 let ended = settled
                     || costs.len() >= stop.cap as usize
                     || costs.iter().sum::<u64>() >= stop.allowance;
-                let positions: Vec<[i32; 2]> =
-                    p.iter().map(|q| q.map(kosmeo_fixed::quantise)).collect();
+                let positions = listed(&p);
                 let back = match away {
                     Away::Whole => false,
                     Away::Back(after) => costs.len() == after,
@@ -2076,7 +2083,7 @@ fn elsewhere(engine: &mut dyn Engine, away: Away) -> u32 {
                     break;
                 }
                 if back || ended {
-                    let taken = engine.give_level(LevelRun {
+                    let taken = engine.give_level(&LevelRun {
                         positions,
                         energy_q16: moved.energy_q16,
                         settled,
@@ -2170,14 +2177,35 @@ fn takeable() -> Vec<(&'static str, GraphInput, LayoutOptions)> {
 /// Each of [`takeable`] with its levels run as `away` says ends exactly as it does here.
 fn same_elsewhere(away: Away) {
     for (name, input, options) in takeable() {
-        let mut here = create(&input, &options).expect("built");
-        while !here.step(1).done {}
-        let mut there = create(&input, &options).expect("built");
-        let levels = elsewhere(&mut *there, away);
-        assert!(levels > 1, "{name}: {levels} levels handed out");
-        assert_eq!(there.budget(), here.budget(), "{name}");
-        assert_eq!(there.progress(), here.progress(), "{name}");
-        assert_eq!(there.result(), here.result(), "{name}");
+        same_on::<2>(away, name, &input, &options);
+    }
+}
+
+fn same_on<const D: usize>(away: Away, name: &str, input: &GraphInput, options: &LayoutOptions) {
+    let mut here = create(input, options).expect("built");
+    while !here.step(1).done {}
+    let mut there = create(input, options).expect("built");
+    let levels = elsewhere::<D>(&mut *there, away);
+    assert!(levels > 1, "{name}: {levels} levels handed out");
+    assert_eq!(there.budget(), here.budget(), "{name}");
+    assert_eq!(there.progress(), here.progress(), "{name}");
+    assert_eq!(there.result(), here.result(), "{name}");
+}
+
+#[test]
+fn a_level_in_space_run_elsewhere_gives_the_same_bytes() {
+    let names = ["gnm", "every option", "multilevel gnm"];
+    let runs = takeable()
+        .into_iter()
+        .filter(|(name, ..)| names.contains(name));
+    for (name, input, options) in runs {
+        let options = LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..options
+        };
+        for away in [Away::Whole, Away::Back(7), Away::Dropped(7)] {
+            same_on::<3>(away, name, &input, &options);
+        }
     }
 }
 
@@ -2210,7 +2238,7 @@ fn a_settled_start_s_level_run_elsewhere_gives_the_same_bytes() {
     };
     for away in [Away::Whole, Away::Back(3)] {
         let mut there = create(&input, &options).expect("built");
-        assert_eq!(elsewhere(&mut *there, away), 1);
+        assert_eq!(elsewhere::<2>(&mut *there, away), 1);
         assert_eq!(there.result(), run(&input, &options));
     }
 }
@@ -2239,22 +2267,25 @@ fn a_run_that_is_not_the_level_s_is_refused() {
     let (_, input, options) = takeable().swap_remove(0);
     let mut engine = create(&input, &options).expect("built");
     let run = |nodes: usize| LevelRun {
-        positions: vec![[0; 2]; nodes],
+        positions: vec![0; 2 * nodes],
         costs: vec![1],
         energy_q16: 0,
         settled: true,
         state: None,
     };
-    assert!(!engine.give_level(run(1)), "no level is out");
-    let nodes = engine.take_level(0).expect("a level").start.len();
-    assert!(!engine.give_level(run(nodes + 1)), "another level's");
+    assert!(!engine.give_level(&run(1)), "no level is out");
+    let nodes = engine.take_level(0).expect("a level").node.len();
+    assert!(!engine.give_level(&run(nodes + 1)), "another level's");
     let unfinished = LevelRun {
         settled: false,
         ..run(nodes)
     };
-    assert!(!engine.give_level(unfinished), "cut short, without a state");
+    assert!(
+        !engine.give_level(&unfinished),
+        "cut short, without a state"
+    );
     assert!(engine.take_level(0).is_some(), "it starts again here");
-    assert!(engine.give_level(run(nodes)));
+    assert!(engine.give_level(&run(nodes)));
 }
 
 #[test]
@@ -2263,18 +2294,13 @@ fn frames_of_a_level_elsewhere_show_its_positions() {
     let mut here = create(&input, &options).expect("built");
     let mut there = create(&input, &options).expect("built");
     let job = there.take_level(0).expect("hands out its coarsest level");
-    let (mut forces, _) = Far::of(&job);
-    let mut p: Vec<Point> = job
-        .start
-        .iter()
-        .map(|q| q.map(kosmeo_fixed::to_f64))
-        .collect();
+    let (mut forces, _) = Far::<2>::of(&job);
+    let mut p = started(&job);
     let mut costs = Vec::new();
     for _ in 0..5 {
         costs.push(forces.iterate(&mut p).1);
         here.step(1);
-        let q: Vec<[i32; 2]> = p.iter().map(|q| q.map(kosmeo_fixed::quantise)).collect();
-        there.level_frame(&q, &costs);
+        there.level_frame(&listed(&p), &costs);
         assert_eq!(there.positions(), here.positions());
         assert_eq!(there.progress(), here.progress());
     }
@@ -2306,13 +2332,6 @@ fn runs_that_stay_here_hand_out_no_level() {
         assert!(engine.take_level(0).is_none(), "{name}");
     };
     let start: Vec<f32> = run(&input, &options).positions;
-    none(
-        "space",
-        &LayoutOptions {
-            dimensions: Dimensions::Three,
-            ..options.clone()
-        },
-    );
     none(
         "warm",
         &LayoutOptions {

@@ -46,6 +46,8 @@ impl Progress {
 /// A level of a force run to lay out elsewhere, on a GPU say: everything its iterations read, as whole numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelJob {
+    /// 2 in the plane, 3 in space.
+    pub axes: u32,
     /// Node `v`'s neighbours are `neighbours[offsets[v]..offsets[v + 1]]`: one entry per node, then their total.
     pub offsets: Vec<u32>,
     /// Each node's neighbours.
@@ -55,8 +57,8 @@ pub struct LevelJob {
     pub pulls: Vec<u32>,
     /// Per node, its mass, and its repulsion and gravity times that mass.
     pub node: Vec<[u32; 3]>,
-    /// The positions the level starts from.
-    pub start: Vec<[i32; 2]>,
+    /// The positions the level starts from, `axes` numbers per node.
+    pub start: Vec<i32>,
     /// The level's settings and stop rule, in the order the kernels' uniform block has them; a 64-bit value is two
     /// words, the low one first.
     pub constants: Vec<u32>,
@@ -65,8 +67,8 @@ pub struct LevelJob {
 /// What a level did elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelRun {
-    /// Where it left each node.
-    pub positions: Vec<[i32; 2]>,
+    /// Where it left each node, as many numbers per node as the job has axes.
+    pub positions: Vec<i32>,
     /// The units each iteration took, first to last.
     pub costs: Vec<u64>,
     /// The energy after the last iteration, in Q16.
@@ -77,13 +79,13 @@ pub struct LevelRun {
     pub state: Option<LevelState>,
 }
 
-/// A level's state between two iterations, beside its positions.
+/// A level's state between two iterations, beside its positions. A vector is one number per axis, node after node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelState {
     /// Per node, its last force.
-    pub force: Vec<[i64; 2]>,
+    pub force: Vec<i64>,
     /// Per node, what its steps left below a unit of position.
-    pub rest: Vec<[i32; 2]>,
+    pub rest: Vec<i32>,
     /// Per node, its convergence factor (smooth motion).
     pub convergence: Vec<u32>,
     /// The global speed and efficiency (fast motion); a spring level's next step and its better iterations in a row.
@@ -150,11 +152,11 @@ pub trait Engine {
     }
 
     /// Shows a handed-out level as it stands: its positions and the units of each of its iterations so far.
-    fn level_frame(&mut self, _positions: &[[i32; 2]], _costs: &[u64]) {}
+    fn level_frame(&mut self, _positions: &[i32], _costs: &[u64]) {}
 
     /// Takes a handed-out level back, at its end or before it, and the run goes on from there. False when no level
     /// is out, when the nodes don't match, or when it was cut short without a state: the next `step` starts it here.
-    fn give_level(&mut self, _run: LevelRun) -> bool {
+    fn give_level(&mut self, _run: &LevelRun) -> bool {
         false
     }
 

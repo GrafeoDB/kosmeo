@@ -1,7 +1,7 @@
 // Runs a level of `classic` or `multilevel` on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
 // bytes the CPU would have. Whatever goes wrong (no WebGPU, a limit, a kernel's flag, a lost device) is a null: the
 // level then runs on the CPU. No DOM, so it runs in a Worker too.
-import { AT, DEEP, GLOBALS, GROUP, KERNELS } from "./kernels.js";
+import { AT, type Axes, DEEP, GLOBALS, GROUP, kernels, WORDS } from "./kernels.js";
 
 /** What a slice shows: the positions, every iteration's units so far (two words each, as `levelFrame` takes them). */
 interface Slice {
@@ -24,7 +24,8 @@ const FIRST = 4, HEAVY = 64;
 
 /** How deep a tree the kernels first build, and how deep one gets at most: half a position unit a side. */
 const DEPTHS = [16, 30];
-/** Where a level's constants hold the iterations it may run. */
+/** Where a job's constants start, and where they hold the iterations the level may run. */
+const CONSTANTS = 5;
 const CAP = 15;
 /** The kernels a plain level has no use for, compiled when a level first needs them. */
 const LATER = /Any$|^spring|^cool$/;
@@ -32,16 +33,19 @@ const LATER = /Any$|^spring|^cool$/;
 /** The levels that share kernels: `classic` without options, `classic` with any, and `multilevel`. */
 type Kind = "plain" | "options" | "spring";
 
-/** A level on a grid of 16 by 16 nodes with a known end: its constants, a node's three words, and its positions' hash. */
+/**
+ * A level on a grid of 16 by 16 nodes with a known end: its constants, a node's three words, and the hash of its
+ * positions in 2D and in 3D.
+ */
 interface Check {
   constants: number[];
   weighted?: boolean;
   node: (v: number, degree: number) => number[];
-  hash: number;
+  hash: [number, number];
 }
 
 // Both weighted
-function option(flags: number, separation: number, gravity: number, hash: number): Check {
+function option(flags: number, separation: number, gravity: number, hash: [number, number]): Check {
   return {
     constants: [
       flags, 230, separation, 25, 3, 23, 16, 24, 30, 4294967295, 16, 72733, 8, 92328, 15, 8, 0, 0, 10013, 0, 596022476, 0, 58617, 0, 650, 0,
@@ -65,22 +69,22 @@ const CHECKS: Record<Kind, Check[]> = {
         4294967295, 4294967295,
       ],
       node: (_, degree) => [16, 2_560, 3_276.8].map((by) => Math.round(by * (1 + degree))),
-      hash: 3213434358,
+      hash: [3213434358, 1184814635],
     },
   ],
   // Fast motion with part LinLog, then smooth motion with constant gravity
-  options: [option(1, 32768, 650, 2720384023), option(2, 0, 115, 717139881)],
+  options: [option(1, 32768, 650, [2720384023, 1361841267]), option(2, 0, 115, [717139881, 2424769973])],
   spring: [
     {
       constants: [4, 179, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 2147483648, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4294967295, 4294967295],
       node: () => [1, 13_107, 80_530_637],
-      hash: 3936277002,
+      hash: [3936277002, 3892725280],
     },
   ],
 };
 
-/** The level a check runs, on `side` by `side` nodes. */
-function grid({ constants, weighted, node }: Check, side: number): Uint32Array {
+/** The level a check runs, on `side` by `side` nodes spread over so many axes. */
+function grid({ constants, weighted, node }: Check, side: number, axes: Axes): Uint32Array {
   const n = side * side;
   const offsets = [0], neighbours: number[] = [], pulls: number[] = [], nodes: number[] = [], start: number[] = [];
   for (let v = 0; v < n; v++) {
@@ -92,15 +96,15 @@ function grid({ constants, weighted, node }: Check, side: number): Uint32Array {
     }
     offsets.push(neighbours.length);
     nodes.push(...node(v, offsets[v + 1] - offsets[v]));
-    start.push(((v * 1_667) % 4_093 - 2_046) * 97, ((v * 2_741) % 4_093 - 2_046) * 97);
+    for (const by of [1_667, 2_741, 3_559].slice(0, axes)) start.push(((v * by) % 4_093 - 2_046) * 97);
   }
-  const head = [n, neighbours.length, pulls.length, constants.length];
+  const head = [n, neighbours.length, pulls.length, constants.length, axes];
   return new Uint32Array([...head, ...constants, ...offsets, ...neighbours, ...pulls, ...nodes, ...start]);
 }
 
 /** The kind of a level: a plain one has gravity that grows, fast motion, linear attraction and no weights. */
 function kindOf(job: Uint32Array): Kind {
-  const c = job.subarray(4);
+  const c = job.subarray(CONSTANTS);
   if (c[0] & 4) return "spring";
   const plain = job[2] === 0 && c[0] === 1 && c[2] === 0 && c[10] === 0 && [16, 4, 8, 16].every((bits, i) => c[5 + i] === bits);
   return plain ? "plain" : "options";
@@ -125,7 +129,7 @@ class Gpu {
   #lost = false;
   /** The milliseconds `timed` asks for. */
   #took = 0;
-  #checked = new Map<Kind, Promise<boolean>>();
+  #checked = new Map<string, Promise<boolean>>();
   /** Resolves when the device is lost or given up. */
   readonly lost: Promise<unknown>;
 
@@ -135,19 +139,20 @@ class Gpu {
     this.lost = device.lost.then(() => (this.#lost = true));
   }
 
-  /** Whether this GPU gives the CPU's bytes for a kind of level, found out once. */
-  check(kind: Kind): Promise<boolean> {
-    let checked = this.#checked.get(kind);
+  /** Whether this GPU gives the CPU's bytes for a kind of level of so many axes, found out once. */
+  check(kind: Kind, axes: Axes): Promise<boolean> {
+    let checked = this.#checked.get(kind + axes);
     if (!checked) {
-      checked = Promise.all(CHECKS[kind].map((check) => this.#passes(check))).then((ok) => ok.every(Boolean));
-      this.#checked.set(kind, checked);
+      checked = Promise.all(CHECKS[kind].map((check) => this.#passes(check, axes))).then((ok) => ok.every(Boolean));
+      this.#checked.set(kind + axes, checked);
     }
     return checked;
   }
 
-  async #passes(check: Check): Promise<boolean> {
-    const back = await this.#tried(grid(check, 16), {});
-    return back?.subarray(back.length - 2 * 16 * 16).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5) === check.hash;
+  async #passes(check: Check, axes: Axes): Promise<boolean> {
+    const back = await this.#tried(grid(check, 16, axes), {});
+    const hash = back?.subarray(back.length - axes * 16 * 16).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5);
+    return hash === check.hash[axes - 2];
   }
 
   /**
@@ -159,7 +164,7 @@ class Gpu {
     const [plain] = CHECKS.plain;
     // Queued at once, as a gap between them while the page is busy lets the GPU sleep on
     for (const submits of [1, 8, 8]) {
-      const job = grid({ ...plain, constants: plain.constants.with(CAP, submits * 16) }, 64);
+      const job = grid({ ...plain, constants: plain.constants.with(CAP, submits * 16) }, 64, 2);
       if (!(await this.#tried(job, { timed: submits }))) return undefined;
       if (this.#took <= most * 16) return true;
       // No sleeping GPU but a software one, which would be at it for seconds
@@ -169,21 +174,22 @@ class Gpu {
   }
 
   /** A kernel, compiled once. */
-  pipeline(name: string): Promise<GPUComputePipeline> {
-    let made = this.#pipelines.get(name);
+  pipeline(name: string, axes: Axes): Promise<GPUComputePipeline> {
+    const label = `${name} ${axes}D`;
+    let made = this.#pipelines.get(label);
     if (!made) {
-      const module = this.#device.createShaderModule({ code: KERNELS[name], label: name });
-      made = this.#device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "main" }, label: name });
-      this.#pipelines.set(name, made);
+      const module = this.#device.createShaderModule({ code: kernels(axes)[name], label });
+      made = this.#device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "main" }, label });
+      this.#pipelines.set(label, made);
     }
     return made;
   }
 
   /** Runs the level `job` describes to its end, or as far as `hooks` lets it; null when it has to run on the CPU. */
   async run(job: Uint32Array, hooks: Hooks = {}): Promise<Uint32Array | null> {
-    const kind = kindOf(job);
-    if (!(await this.check(kind))) {
-      this.failed = `its ${kind} kernels don't give the CPU's bytes`;
+    const kind = kindOf(job), axes = job[4] as Axes;
+    if (!(await this.check(kind, axes))) {
+      this.failed = `its ${kind} kernels in ${axes}D don't give the CPU's bytes`;
       return null;
     }
     return this.#tried(job, hooks);
@@ -208,11 +214,11 @@ class Gpu {
   }
 
   async #run(job: Uint32Array, hooks: Hooks, buffers: GPUBuffer[], depth: number): Promise<Uint32Array | null> {
-    const [n, ends, pulls, constants] = job;
-    let at = 4;
+    const [n, ends, pulls, constants] = job, axes = job[4] as Axes, sizes = WORDS[axes], kids = 2 ** axes;
+    let at = CONSTANTS;
     const take = (length: number): Uint32Array => job.subarray(at, (at += length));
     const c = take(constants), offsets = take(n + 1), neighbours = take(ends), pull = take(pulls);
-    const perNode = take(3 * n), start = take(2 * n);
+    const perNode = take(3 * n), start = take(axes * n);
     if (this.#lost) throw new Error("the device is lost");
     if (c[1] > 0xffff) throw new Error("a theta past 255");
     const kind = kindOf(job), spring = kind === "spring";
@@ -237,14 +243,14 @@ class Gpu {
       node.set(perNode.subarray(3 * v, 3 * v + 3), 4 * v);
       mass += perNode[3 * v];
     }
-    g[AT.lowX] = g[AT.lowY] = 0xffffffff;
+    g.fill(0xffffffff, AT.low, AT.low + axes);
     // A spring level starts at its first step, the last energy past any and the centre of its start; another at speed and
     // efficiency 1, in Q32 and Q16
     if (spring) {
       g.set(c.subarray(18, 20), AT.speed);
       g.fill(0xffffffff, AT.energy, AT.energy + 4);
-      const sum = [0, 0];
-      for (let i = 0; i < 2 * n; i++) sum[i % 2] += start[i] | 0;
+      const sum = [0, 0, 0].slice(0, axes);
+      for (let i = 0; i < axes * n; i++) sum[i % axes] += start[i] | 0;
       g.set(sum.map((x) => Math.floor(x / n)), AT.centre);
     } else {
       g[AT.speed + 1] = 1;
@@ -253,9 +259,9 @@ class Gpu {
     const levels = new Uint32Array(64 * (depth + 1));
     for (let d = 0; d <= depth; d++) levels[64 * d] = d;
     const prm = new Uint32Array([n, depth, cells, ends / 2, mass.toString(2).length, 0, 0, 0, ...c]);
-    const plan = this.#plan(n, depth, kind, (c[0] & 2) !== 0);
+    const plan = this.#plan(n, depth, kind, kids, (c[0] & 2) !== 0);
     const pipelines = new Map<string, GPUComputePipeline>();
-    for (const [kernel] of plan) if (!pipelines.has(kernel)) pipelines.set(kernel, await this.pipeline(kernel));
+    for (const [kernel] of plan) if (!pipelines.has(kernel)) pipelines.set(kernel, await this.pipeline(kernel, axes));
 
     // A buffer that can't be had, past the device's limits too, only shows in an error scope
     device.pushErrorScope("out-of-memory");
@@ -267,21 +273,21 @@ class Gpu {
       pos: filled(start),
       node: filled(node),
       // Every node half a position unit into its rest, in Q16 or Q24
-      rest: filled(new Uint32Array(2 * n).fill(spring ? 1 << 15 : 1 << 23)),
+      rest: filled(new Uint32Array(axes * n).fill(spring ? 1 << 15 : 1 << 23)),
       off: filled(offsets),
       nb: filled(neighbours),
       convergence: filled(new Uint32Array(n).fill(1 << 16)),
       costs: storage(2 * cap),
       slot: storage(n),
-      cnt: storage(4 * cells),
-      kid: storage(4 * cells),
-      cells: storage(8 * cells),
-      held: storage(12 * cells),
-      walk: storage(12 * cells),
-      bodies: storage(4 * n),
+      cnt: storage(kids * cells),
+      kid: storage(kids * cells),
+      cells: storage(sizes.cells * cells),
+      held: storage(sizes.held * cells),
+      walk: storage(sizes.walk * cells),
+      bodies: storage(sizes.bodies * n),
       bodyLeaf: storage(n),
-      push: storage(4 * n),
-      force: storage(4 * n),
+      push: storage(2 * axes * n),
+      force: storage(2 * axes * n),
       swing: storage(4 * n),
     };
     if (kind === "options") b.pulls = filled(pulls > 0 ? pull : new Uint32Array(ends).fill(1 << 16));
@@ -291,7 +297,7 @@ class Gpu {
       const key = `${kernel} ${d}`;
       let group = groups.get(key);
       if (!group) {
-        const entries = [...KERNELS[kernel].matchAll(/@binding\((\d+)\) var<[^>]+> (\w+)/g)].map(([, binding, name]) => ({
+        const entries = [...kernels(axes)[kernel].matchAll(/@binding\((\d+)\) var<[^>]+> (\w+)/g)].map(([, binding, name]) => ({
           binding: Number(binding),
           resource: name === "lv" ? { buffer: b.lv, offset: 256 * d, size: 16 } : { buffer: b[name] },
         }));
@@ -305,7 +311,7 @@ class Gpu {
     if (invalid || full) throw new Error((invalid ?? full)!.message);
 
     // One read per slice: the globals, the positions, then the units of at most `most` iterations
-    const most = Math.min(cap, 4096), posAt = 4 * GLOBALS, costsAt = posAt + 8 * n;
+    const most = Math.min(cap, 4096), posAt = 4 * GLOBALS, costsAt = posAt + 4 * axes * n;
     const staging = make(costsAt + 8 * most, MAP_READ | COPY_DST);
     const costs = new Uint32Array(2 * cap);
     let done = 0, ask = hooks.timed ? cap / hooks.timed : c[1] < HEAVY ? 1 : Math.min(FIRST, most);
@@ -326,7 +332,7 @@ class Gpu {
         pass.end();
         if (left === 1) {
           encoder.copyBufferToBuffer(b.g, 0, staging, 0, 4 * GLOBALS);
-          encoder.copyBufferToBuffer(b.pos, 0, staging, posAt, 8 * n);
+          encoder.copyBufferToBuffer(b.pos, 0, staging, posAt, 4 * axes * n);
           encoder.copyBufferToBuffer(b.costs, 8 * done, staging, costsAt, 8 * Math.min(ask, cap - done));
           stamps = querySet && make(16, GPUBufferUsage.QUERY_RESOLVE | COPY_SRC);
           if (stamps) encoder.resolveQuerySet(querySet!, 0, 2, stamps, 0);
@@ -346,12 +352,12 @@ class Gpu {
       if (now <= done || now > done + ask * (hooks.timed ?? 1)) throw new Error("the device ran nothing");
       costs.set(read.subarray(costsAt / 4, costsAt / 4 + 2 * (now - done)), 2 * done);
       done = now;
-      const positions = read.subarray(GLOBALS, GLOBALS + 2 * n), spent = costs.slice(0, 2 * done);
+      const positions = read.subarray(GLOBALS, GLOBALS + axes * n), spent = costs.slice(0, 2 * done);
       const words = (state: boolean): Uint32Array => {
-        const out = new Uint32Array(9 + 2 * done + (state ? 9 : 2) * n);
+        const out = new Uint32Array(9 + 2 * done + (state ? 4 * axes + 1 : axes) * n);
         // No energy: nothing the package shows reads it
         const total = [AT.speed, AT.speed + 1, AT.efficiency, AT.efficiency + 1].map((i) => read[i]);
-        out.set([n, done, read[AT.settled] | (state ? 2 : 0), 0, 0, ...total]);
+        out.set([n, done, read[AT.settled] | (state ? 2 : 0) | (axes << 2), 0, 0, ...total]);
         out.set(spent, 9);
         out.set(positions, 9 + 2 * done);
         return out;
@@ -362,7 +368,7 @@ class Gpu {
       if (next === "drop") return null;
       if (next === "hand back") {
         const out = words(true);
-        out.set(await this.#read([b.force, b.rest, b.convergence], [16 * n, 8 * n, 4 * n], buffers), 9 + 2 * done + 2 * n);
+        out.set(await this.#read([b.force, b.rest, b.convergence], [8 * axes * n, 4 * axes * n, 4 * n], buffers), 9 + 2 * done + axes * n);
         return out;
       }
       // Towards SLICE_MS, at most twice as many as before
@@ -372,8 +378,8 @@ class Gpu {
   }
 
   /** The kernels of one iteration in order: name, workgroups, depth. */
-  #plan(n: number, depth: number, kind: Kind, smooth: boolean): [string, number, number][] {
-    const nodes = Math.ceil(n / GROUP), at = (d: number): number => Math.ceil(Math.min(4 ** d, n) / GROUP);
+  #plan(n: number, depth: number, kind: Kind, kids: number, smooth: boolean): [string, number, number][] {
+    const nodes = Math.ceil(n / GROUP), at = (d: number): number => Math.ceil(Math.min(kids ** d, n) / GROUP);
     const plan: [string, number, number][] = [["bbox", nodes, 0], ["root", 1, 0]];
     for (let d = 0; d <= depth; d++) {
       plan.push(["split", nodes, d]);
@@ -434,8 +440,8 @@ export async function openGpu(options: { adapter?: "high-performance" | "low-pow
     });
     const { vendor, architecture, description } = adapter.info;
     const gpu = new Gpu([vendor, architecture, description].filter(Boolean).join(" ") || "unnamed", device);
-    await Promise.all(Object.keys(KERNELS).filter((name) => !LATER.test(name)).map((name) => gpu.pipeline(name)));
-    if (await gpu.check("plain")) return gpu;
+    await Promise.all(Object.keys(kernels(2)).filter((name) => !LATER.test(name)).map((name) => gpu.pipeline(name, 2)));
+    if (await gpu.check("plain", 2)) return gpu;
     gpu.destroy();
   } catch {
     // As without a GPU

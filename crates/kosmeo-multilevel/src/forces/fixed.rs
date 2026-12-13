@@ -894,42 +894,37 @@ impl<const D: usize> FixedClassic<D> {
     }
 }
 
-/// A vector's first two parts: the plane's, all a job has.
-pub(super) fn flat<T: Copy, const D: usize>(v: [T; D]) -> [T; 2] {
-    [v[0], v[1]]
+/// The positions as a job and a run list them.
+pub(super) fn listed<const D: usize>(p: &[[f64; D]]) -> Vec<i32> {
+    p.as_flattened().iter().map(|&x| quantise(x)).collect()
 }
 
-/// A plane's vector with nothing along the other axes.
-pub(super) fn raised<T: Copy + Default, const D: usize>(v: [T; 2]) -> [T; D] {
-    std::array::from_fn(|axis| v.get(axis).copied().unwrap_or_default())
+/// A list of vectors, from their numbers in a row.
+pub(super) fn vectors<T: Copy, const D: usize>(list: &[T]) -> Vec<[T; D]> {
+    list.as_chunks().0.to_vec()
 }
 
-impl<const D: usize> FixedClassic<D> {
-    /// The level starting at `p`, as a job: every constant an iteration reads, then the stop rule. A run that holds
-    /// nodes, shares steps or walks only the moving ones has no job, and one in space has none yet: `Run::take_level`
-    /// hands out no level of one.
-    pub fn job(&self, p: &[[f64; D]], stop: &LevelStop) -> LevelJob {
-        debug_assert!(
-            D == 2 && !self.walk_moving && self.share.is_empty() && !self.fixed.contains(&true)
-        );
-        let n = self.by.mass.len();
-        let (offsets, neighbours, entries) = adjacency(n, &self.by.edges);
-        let plain =
-            self.by.point.pull == 16 && self.by.pull.iter().flatten().all(|&x| x == 1 << 16);
+impl Constants {
+    /// The level starting at `start`, `axes` numbers per node, as a job: every constant an iteration reads, then the
+    /// stop rule. Not generic, as the module would carry it twice.
+    fn job(&self, axes: u32, start: Vec<i32>, stop: &LevelStop) -> LevelJob {
+        let n = self.mass.len();
+        let (offsets, neighbours, entries) = adjacency(n, &self.edges);
+        let plain = self.point.pull == 16 && self.pull.iter().flatten().all(|&x| x == 1 << 16);
         let mut pulls = vec![0; if plain { 0 } else { neighbours.len() }];
         if !plain {
-            for (entry, &pull) in entries.iter().flatten().zip(self.by.pull.iter().flatten()) {
+            for (entry, &pull) in entries.iter().flatten().zip(self.pull.iter().flatten()) {
                 pulls[*entry] = pull;
             }
         }
-        let (point, pace) = (&self.by.point, &self.by.pace);
-        let smooth = self.by.settings.motion == Motion::Smooth;
+        let (point, pace) = (&self.point, &self.pace);
+        let smooth = self.settings.motion == Motion::Smooth;
         let mut constants = vec![
-            u32::from(self.by.settings.gravity_grows) | u32::from(smooth) << 1,
-            self.by.theta,
-            self.by.separation,
-            self.by.pull_bits[0],
-            self.by.pull_bits[1],
+            u32::from(self.settings.gravity_grows) | u32::from(smooth) << 1,
+            self.theta,
+            self.separation,
+            self.pull_bits[0],
+            self.pull_bits[1],
             point.pull,
             point.mass,
             point.repel,
@@ -945,34 +940,43 @@ impl<const D: usize> FixedClassic<D> {
             stop.unit,
         ];
         for x in [
-            self.by.slow,
-            self.by.optimal,
-            self.by.optimal_root,
+            self.slow,
+            self.optimal,
+            self.optimal_root,
             pace.one,
             pace.root,
-            self.by.unscale,
+            self.unscale,
             stop.allowance,
         ] {
             #[allow(clippy::cast_possible_truncation, reason = "its two halves")]
             constants.extend([x as u32, (x >> 32) as u32]);
         }
         LevelJob {
+            axes,
             offsets,
             neighbours,
             pulls,
             node: (0..n)
-                .map(|v| [self.by.mass[v], self.by.repel[v], self.by.gravity[v]])
+                .map(|v| [self.mass[v], self.repel[v], self.gravity[v]])
                 .collect(),
-            start: p.iter().map(|&q| flat(q).map(quantise)).collect(),
+            start,
             constants,
         }
     }
+}
+
+impl<const D: usize> FixedClassic<D> {
+    /// The level starting at `p`, as a job. A run that holds nodes, shares steps or walks only the moving ones has none.
+    pub fn job(&self, p: &[[f64; D]], stop: &LevelStop) -> LevelJob {
+        debug_assert!(!self.walk_moving && self.share.is_empty() && !self.fixed.contains(&true));
+        self.by.job(if D == 3 { 3 } else { 2 }, listed(p), stop)
+    }
 
     /// Goes on from `state`, a level's that ran elsewhere.
-    pub fn resume(&mut self, state: LevelState) {
-        self.force = state.force.into_iter().map(raised).collect();
-        self.rest = state.rest.into_iter().map(raised).collect();
-        self.convergence = state.convergence;
+    pub fn resume(&mut self, state: &LevelState) {
+        self.force = vectors(&state.force);
+        self.rest = vectors(&state.rest);
+        self.convergence.clone_from(&state.convergence);
         self.speed = state.speed;
         self.efficiency = state.efficiency;
     }
@@ -992,13 +996,14 @@ impl LevelStop {
 }
 
 #[cfg(test)]
-impl FixedClassic {
+impl<const D: usize> FixedClassic<D> {
     /// The run a job describes, built from the job alone, and its stop rule.
     ///
     /// # Panics
     ///
-    /// If the job's neighbours don't go both ways.
+    /// If the job has other axes or its neighbours don't go both ways.
     pub fn from_job(job: &LevelJob) -> (Self, LevelStop) {
+        assert_eq!(job.axes as usize, D);
         let n = job.node.len();
         let (mut edges, mut pull) = (Vec::new(), Vec::new());
         let at = |v: usize| job.offsets[v] as usize..job.offsets[v + 1] as usize;
@@ -1081,8 +1086,8 @@ impl FixedClassic {
     /// What the next iteration needs, to hand a level back.
     pub fn state(&self) -> LevelState {
         LevelState {
-            force: self.force.clone(),
-            rest: self.rest.clone(),
+            force: self.force.as_flattened().to_vec(),
+            rest: self.rest.as_flattened().to_vec(),
             convergence: self.convergence.clone(),
             speed: self.speed,
             efficiency: self.efficiency,
@@ -1090,9 +1095,10 @@ impl FixedClassic {
     }
 }
 
-/// The graph and start the browser package's GPU driver checks a GPU with: a grid of 16 by 16 nodes.
+/// The graph and start the browser package's GPU driver checks a GPU with: a grid of 16 by 16 nodes, spread over the
+/// plane or over space.
 #[cfg(test)]
-pub fn self_check_grid() -> (Graph, Vec<[f64; 2]>) {
+pub fn self_check_grid<const D: usize>() -> (Graph, Vec<[f64; D]>) {
     let side = 16_u32;
     let n = side * side;
     let edges = (0..n)
@@ -1106,14 +1112,14 @@ pub fn self_check_grid() -> (Graph, Vec<[f64; 2]>) {
     (
         Graph::new(&kosmeo_core::GraphInput::new(n, edges)),
         (0..n)
-            .map(|v| [spread(v, 1_667), spread(v, 2_741)])
+            .map(|v| std::array::from_fn(|axis| spread(v, [1_667, 2_741, 3_559][axis])))
             .collect(),
     )
 }
 
 /// The hash the driver takes of the positions a level ends at.
 #[cfg(test)]
-pub fn self_check_hash(q: &[[i32; 2]]) -> u32 {
+pub fn self_check_hash<const D: usize>(q: &[[i32; D]]) -> u32 {
     q.iter().flatten().fold(0x811c_9dc5_u32, |hash, &x| {
         (hash ^ x.cast_unsigned()).wrapping_mul(0x0100_0193)
     })
@@ -1442,8 +1448,8 @@ pub mod tests {
     }
 
     /// The level the browser package's GPU driver runs before it trusts a GPU: 8 iterations.
-    fn self_check_level() -> LevelJob {
-        let (graph, p) = self_check_grid();
+    fn self_check_level<const D: usize>() -> LevelJob {
+        let (graph, p) = self_check_grid::<D>();
         let settings = Settings {
             motion: Motion::Fast,
             ..Settings::inferred(p.len())
@@ -1458,10 +1464,12 @@ pub mod tests {
     }
 
     /// The hash of the positions `job` ends at.
-    fn hash_of(job: &LevelJob) -> u32 {
-        let (mut run, stop) = FixedClassic::from_job(job);
-        let mut p: Vec<[f64; 2]> = job
+    fn hash_of<const D: usize>(job: &LevelJob) -> u32 {
+        let (mut run, stop) = FixedClassic::<D>::from_job(job);
+        let mut p: Vec<[f64; D]> = job
             .start
+            .as_chunks()
+            .0
             .iter()
             .map(|q| q.map(|x| f64::from(x) / 256.0))
             .collect();
@@ -1475,18 +1483,25 @@ pub mod tests {
     /// `crates/bindings/wasm/gpu/driver.ts` takes the ones printed here.
     #[test]
     fn the_gpu_self_check_s_level_is_the_one_its_driver_knows() {
-        let job = self_check_level();
-        println!("constants {:?}", job.constants);
-        println!("nodes {:?}", [0, 1, 17].map(|v| job.node[v]));
-        assert_eq!(hash_of(&job), 3_213_434_358);
+        let (plane, space) = (self_check_level::<2>(), self_check_level::<3>());
+        println!("constants {:?}", plane.constants);
+        println!("nodes {:?}", [0, 1, 17].map(|v| plane.node[v]));
+        assert_eq!(
+            (&plane.constants, &plane.node),
+            (&space.constants, &space.node)
+        );
+        assert_eq!(
+            [hash_of::<2>(&plane), hash_of::<3>(&space)],
+            [3_213_434_358, 1_184_814_635]
+        );
     }
 
     /// As above for the kernels of the options, `CHECKS.options` in the driver: the weights, masses and constants are made
     /// up in the ranges a weighted graph has.
     #[test]
     fn the_gpu_self_check_s_options_are_the_ones_its_driver_knows() {
-        let level = self_check_level();
-        let of = |flags: u32, separation: u32, gravity: u32| {
+        let (plane, space) = (self_check_level::<2>(), self_check_level::<3>());
+        let of = |level: &LevelJob, [flags, separation, gravity]: [u32; 3]| {
             let mut job = level.clone();
             job.constants[..18].copy_from_slice(&[
                 flags,
@@ -1525,12 +1540,13 @@ pub mod tests {
                 })
                 .collect();
             println!("constants {:?}", job.constants);
-            hash_of(&job)
+            job
         };
         // Fast with part LinLog and gravity that grows, then smooth with constant gravity
+        let options = [[1, 32_768, 650], [2, 0, 115]];
         assert_eq!(
-            [of(1, 32_768, 650), of(2, 0, 115)],
-            [2_720_384_023, 717_139_881]
+            options.map(|by| [hash_of::<2>(&of(&plane, by)), hash_of::<3>(&of(&space, by))]),
+            [[2_720_384_023, 1_361_841_267], [717_139_881, 2_424_769_973]]
         );
     }
 

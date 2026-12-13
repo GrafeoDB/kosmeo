@@ -511,6 +511,16 @@ fn gives_levels_says_whether_a_run_hands_any_out() {
             LayoutOptions {
                 pinned: Some(vec![true; 19]),
                 previous: Some(vec![1.0; 38]),
+                ..classic.clone()
+            },
+            LayoutOptions {
+                dimensions: Dimensions::Three,
+                hide: Hide::Auto,
+                ..classic.clone()
+            },
+            LayoutOptions {
+                dimensions: Dimensions::Three,
+                previous: Some(vec![1.0; 57]),
                 ..classic
             },
         ]
@@ -521,7 +531,13 @@ fn gives_levels_says_whether_a_run_hands_any_out() {
         .flat_map(|v| [[v, v + 1], [v, v + 20]])
         .filter(|&[v, u]| u < 400 && (u != v + 1 || u % 20 != 0))
         .collect();
-    cases.push((GraphInput::new(400, grid), quick(Preset::Kosmeo)));
+    for dimensions in [Dimensions::Two, Dimensions::Three] {
+        let options = LayoutOptions {
+            dimensions,
+            ..quick(Preset::Kosmeo)
+        };
+        cases.push((GraphInput::new(400, grid.clone()), options));
+    }
     let mut given = 0;
     for (input, options) in &cases {
         // A layout that doesn't take the dimensions
@@ -536,5 +552,8 @@ fn gives_levels_says_whether_a_run_hands_any_out() {
         assert_eq!(says, hands_out(input, options), "{options:?}");
         given += u32::from(says);
     }
-    assert_eq!(given, 3, "classic, multilevel and the coarse path");
+    assert_eq!(
+        given, 6,
+        "classic, multilevel and the coarse path, in 2D and 3D"
+    );
 }

@@ -53,6 +53,8 @@ export { Timeline, type TimelineProps } from "./timeline/Timeline.js";
 export type { GraphMatch, GraphViewApi, GraphViewProps, HideChoice, LayoutEngineOptions } from "./graph/GraphView.js";
 // A derived relationship (2.5D) is told apart by this, for the card an app opens from onSelect
 export { derivedEdgeOf } from "./graph/layers.js";
+export { viewBoxFrame } from "./graph/fit.js";
+export type { BoxCaption, Float as StageFloat } from "./graph/fit.js";
 export type { LayoutName } from "./graph/layouts.js";
 export type { EnginePreset, LayoutFallback } from "./graph/layout.js";
 export type { LayoutRan, LayoutStopped } from "./graph/engine-run.js";

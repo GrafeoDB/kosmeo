@@ -49,8 +49,13 @@ for (const theme of ["dark", "light"] as const) {
           // On the right, as a framed caption always is: a box larger than the text by its gap and a tenth
           const w = ctx.measureText(label).width * 1.1;
           const half = Math.max(r, d.labelSize / 2 + 4);
+          // The text as drawn: 11 units high, never under 11 px, 3.25 units past the node
+          const scale = (rect().right - rect().left) / box.width;
+          ctx.font = `500 ${Math.max(11, 11 * scale)}px ${mono}`;
+          const text = p.x + r + 3.25 * scale + ctx.measureText(label).width;
           return {
             id,
+            text,
             node: { left: p.x - r, top: p.y - r, right: p.x + r, bottom: p.y + r },
             caption: { left: p.x + r, top: p.y - half, right: p.x + r + 12 + w, bottom: p.y + half },
           };
@@ -78,7 +83,8 @@ for (const theme of ["dark", "light"] as const) {
     expect((found.shown.right - found.shown.left) / (found.shown.bottom - found.shown.top)).toBeCloseTo(BOX.width / BOX.height, 2);
     // On a desktop the height limits the box, and Sigma's frame puts its corner under the legend: the fit moved it
     if (info.project.name === "desktop") expect(clear(found.framed, found.legend)).toBe(false);
-    for (const { id, node, caption } of found.shapes) {
+    for (const { id, node, caption, text } of found.shapes) {
+      expect(text, `${id}'s caption past the stage's right edge`).toBeLessThanOrEqual(found.width);
       for (const [name, float] of [
         ["legend", found.legend],
         ["tools", found.tools],

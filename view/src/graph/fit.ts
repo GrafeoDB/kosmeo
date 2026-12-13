@@ -11,6 +11,8 @@ import {
   type LabelItem,
   type LabelSide,
 } from "./labels.js";
+import type { ViewBox } from "./layouts.js";
+import { FRAMED_GAP, FRAMED_RING } from "./shapes.js";
 
 /** A rectangle in the stage's own pixels (viewport coordinates). */
 export interface Rect {
@@ -189,9 +191,9 @@ function extent(nodes: Placed[], s: number): Rect {
  * scale, so the scales that fit run from 0 up to the answer, which a bisection finds; without captions it is the plain
  * ratio of the sizes.
  */
-function fitScale(nodes: Placed[], target: Rect): number {
+function fitScale(extentAt: (s: number) => Rect, target: Rect): number {
   const fits = (s: number) => {
-    const e = extent(nodes, s);
+    const e = extentAt(s);
     return e.right - e.left <= target.right - target.left && e.bottom - e.top <= target.bottom - target.top;
   };
   if (fits(1)) return 1;
@@ -264,7 +266,7 @@ export function fitCamera(view: FitView, floats: Float[]): CameraState {
   const targets = fitTargets(view.width, visible, pad, clears);
   /** The largest scale over the targets, and its target; on a tie, the first (the cut across). */
   const bestFit = (graph: Placed[]) => {
-    const scales = targets.map((t) => fitScale(graph, t));
+    const scales = targets.map((t) => fitScale((s) => extent(graph, s), t));
     const best = scales.reduce((b, s, i) => (s > scales[b] ? i : b), 0);
     return { s: scales[best], target: targets[best] };
   };
@@ -274,7 +276,7 @@ export function fitCamera(view: FitView, floats: Float[]): CameraState {
     // In the middle of what shows, as long as no node lands under a float there and the placement then has room for
     // every caption; else as any graph, with caption room under the 85% rule and clear of the floats
     const whole = targets.length === 1 ? targets[0] : { left: side, top: pad, right: view.width - side, bottom: visible - pad };
-    const s = fitScale(bare, whole);
+    const s = fitScale((scale) => extent(bare, scale), whole);
     const e = extent(bare, s);
     const dx = (whole.left + whole.right) / 2 - (e.left + e.right) / 2;
     const dy = (whole.top + whole.bottom) / 2 - (e.top + e.bottom) / 2;
@@ -322,31 +324,115 @@ export function fitCamera(view: FitView, floats: Float[]): CameraState {
   return cameraOn(view, s, target, extent(shown, s));
 }
 
+/** A node's caption in a viewBox: the node's centre and radius in box units, and the text's width in pixels at 11px. */
+export interface BoxCaption {
+  x: number;
+  y: number;
+  r: number;
+  width: number;
+}
+
+type Stage = Pick<FitView, "width" | "height" | "cover">;
+
 /**
- * The camera for a viewBox: Sigma frames the whole box on the stage (`box`, its rect there in pixels). When that puts
- * it under a float, the whole box, its aspect kept, shrinks into the largest room the floats leave clear, as an SVG
- * with that viewBox in a smaller frame: nothing cropped, nothing stretched. Clear of every float and of a drawer's band, it
- * is Sigma's frame.
+ * Where a viewBox goes on the stage, from Sigma's frame of it (`box`, its rect there in pixels): the scale and the
+ * target its extent is centred on, or null for Sigma's frame itself. `captions` are in pixels from the box's corner at
+ * `unit` pixels per box unit; each stays right of its node, at 11 units, never under 11 px.
  */
-export function fitBox(view: Pick<FitView, "width" | "height" | "cover" | "viewportToFramed">, box: Rect, floats: Float[]): CameraState {
-  const w = box.right - box.left;
-  const h = box.bottom - box.top;
-  if (w <= 0 || h <= 0 || view.width <= 0 || view.height <= 0) return DEFAULT_CAMERA;
+function placeBox(view: Stage, box: Rect, floats: Float[], captions: BoxCaption[], unit: number): { s: number; target: Rect; e: Rect } | null {
+  if (box.right <= box.left || box.bottom <= box.top || view.width <= 0 || view.height <= 0) return null;
   const clears = floats.map((f) => ({ ...f, left: f.left - GAP, top: f.top - GAP, right: f.right + GAP, bottom: f.bottom + GAP }));
   const visible = Math.max(0, view.height - (view.cover ?? 0));
+  const captionAt = (c: BoxCaption, s: number): Rect => {
+    const grown = Math.max(1, s * unit);
+    const left = s * (box.left + unit * (c.x + c.r + FRAMED_RING / 2));
+    const y = s * (box.top + unit * c.y);
+    return { left, top: y - (grown * LABEL_BOX) / 2, right: left + grown * (FRAMED_GAP + c.width), bottom: y + (grown * LABEL_BOX) / 2 };
+  };
+  const extentOf = (shown: BoxCaption[]) => (s: number) => {
+    const e = { left: s * box.left, top: s * box.top, right: s * box.right, bottom: s * box.bottom };
+    for (const c of shown) {
+      const at = captionAt(c, s);
+      e.left = Math.min(e.left, at.left);
+      e.top = Math.min(e.top, at.top);
+      e.right = Math.max(e.right, at.right);
+      e.bottom = Math.max(e.bottom, at.bottom);
+    }
+    return e;
+  };
+  const covered = (r: Rect) => clears.some((c) => overlaps(r, c));
   // A drawer over the stage's foot covers the box as a float does
-  if (box.bottom <= visible && !clears.some((c) => overlaps(box, c))) return DEFAULT_CAMERA;
+  const boxClear = box.bottom <= visible && !covered(box);
+  const cut = (c: BoxCaption) => {
+    const at = captionAt(c, 1);
+    return at.left < 0 || at.top < 0 || at.right > view.width || at.bottom > visible || covered(at);
+  };
+  if (boxClear && !captions.some(cut)) return null;
   // Sigma's padding around the box, as fitCamera keeps it around the nodes
   const pad = Math.max(0, Math.min(box.left, box.top, view.width - box.right, view.height - box.bottom, visible / 10));
-  let best = { s: 0, target: null as Rect | null };
-  for (const t of fitTargets(view.width, visible, pad, clears)) {
-    // Never larger than Sigma's frame: only the room shrinks
-    const s = Math.min(1, (t.right - t.left) / w, (t.bottom - t.top) / h);
-    if (s > best.s) best = { s, target: t };
+  const targets = fitTargets(view.width, visible, pad, clears);
+  // Never larger than Sigma's frame: only the room shrinks
+  const bestFor = (shown: BoxCaption[]) =>
+    targets.map((target) => ({ s: fitScale(extentOf(shown), target), target })).reduce((best, next) => (next.s > best.s ? next : best));
+  let shown = captions;
+  let best = bestFor(captions);
+  const bare = bestFor([]);
+  const floor = MIN_CAPTION_SCALE * bare.s;
+  if (best.s < floor) {
+    // As fitCamera: captions give way before the drawing does, the ones with no room at the smallest scale allowed
+    const room = bare.target;
+    shown = captions.filter((c) => {
+      const e = extentOf([c])(floor);
+      return e.right - e.left <= room.right - room.left && e.bottom - e.top <= room.bottom - room.top;
+    });
+    best = bestFor(shown);
+    if (best.s < floor) [shown, best] = [[], bare];
+    if (boxClear && !shown.some(cut)) return null;
   }
-  if (!best.target) return DEFAULT_CAMERA;
-  const { s, target } = best;
-  return cameraOn(view, s, target, { left: s * box.left, top: s * box.top, right: s * box.right, bottom: s * box.bottom });
+  return best.s > 0 ? { ...best, e: extentOf(shown)(best.s) } : null;
+}
+
+/**
+ * The camera for a viewBox: Sigma frames the whole box on the stage (`box`, its rect there in pixels). When that puts
+ * it under a float, or a caption under one or past the stage's edge, the whole box, its aspect kept, shrinks into the
+ * largest room the floats leave clear, as an SVG with that viewBox in a smaller frame: nothing cropped, nothing
+ * stretched. Clear of every float and of a drawer's band, it is Sigma's frame. `captions` count from the box's corner.
+ */
+export function fitBox(view: Stage & Pick<FitView, "viewportToFramed">, box: Rect, floats: Float[], captions: BoxCaption[] = [], unit = 1): CameraState {
+  const at = placeBox(view, box, floats, captions, unit);
+  return at ? cameraOn(view, at.s, at.target, at.e) : DEFAULT_CAMERA;
+}
+
+/**
+ * Where GraphView draws a `viewBox` on its stage (`layout="given"`), before there is a view: `scale` pixels per box
+ * unit, and the box's top left corner in stage pixels. For an app that draws its own first frame, such as a static SVG
+ * the view takes over. `floats` are what lies over the stage (the legend, the tools, the zoom buttons), each in stage
+ * pixels with the corner it hangs from, and `captions` the nodes that have one.
+ */
+export function viewBoxFrame(
+  stage: { width: number; height: number; cover?: number },
+  { x = 0, y = 0, width, height }: Partial<ViewBox> & Pick<ViewBox, "width" | "height">,
+  floats: Float[] = [],
+  captions: BoxCaption[] = [],
+): { scale: number; left: number; top: number } {
+  // As an SVG's "meet", which is how Sigma frames it without padding
+  const unit = Math.min(stage.width / width, stage.height / height);
+  const left = (stage.width - width * unit) / 2;
+  const top = (stage.height - height * unit) / 2;
+  const at = placeBox(
+    stage,
+    { left, top, right: left + width * unit, bottom: top + height * unit },
+    floats,
+    captions.map((c) => ({ ...c, x: c.x - x, y: c.y - y })),
+    unit,
+  );
+  if (!at) return { scale: unit, left, top };
+  const { s, target, e } = at;
+  return {
+    scale: s * unit,
+    left: s * left + (target.left + target.right - e.left - e.right) / 2,
+    top: s * top + (target.top + target.bottom - e.top - e.bottom) / 2,
+  };
 }
 
 /** The camera at ratio 1/s that centres `e` (an extent at Sigma's fit, scaled by s) on `target`. */

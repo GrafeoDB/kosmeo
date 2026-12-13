@@ -27,7 +27,7 @@ import {
 import { prefersReducedMotion, ZOOM_DURATION } from "./motion.js";
 import { autoAlpha, autoScale, chosen, hideOnMove, inkOf, median, RADIUS_MIN_PX, spacingOf, type DensityLook, type Drawing } from "./density.js";
 import { FADED } from "./model.js";
-import { FRAMED_LIT_RING, FRAMED_RING } from "./shapes.js";
+import { FRAMED_GAP, FRAMED_LIT_RING, FRAMED_RING } from "./shapes.js";
 
 /** What GraphView hands the renderer by reference and updates, so the renderer never has to be rebuilt. */
 export interface Live {
@@ -119,11 +119,7 @@ export interface Renderer {
   reink(): void;
 }
 
-/**
- * In a framed box: the gap between a node and its caption, and the caption's size, in box units. The home page puts a
- * caption 4 units past r, which is 3.25 past a circle's or square's ring centred on r (framedSize).
- */
-const FRAMED_GAP = 4 - FRAMED_RING / 2;
+/** In a framed box: the caption's size, in box units. */
 const FRAMED_CAPTION = 11;
 /** The caption's size Sigma is given in a framed box: its zoom ratio scales this to the caption and the gap alike. */
 const FRAMED_LABEL_SIZE = (FRAMED_CAPTION * LABEL_MARGIN) / FRAMED_GAP;

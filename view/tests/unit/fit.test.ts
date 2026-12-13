@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CAMERA, fitBox, fitCamera, panTo, type FitView, type Float, type Rect, revealTarget } from "../../src/graph/fit.js";
+import { DEFAULT_CAMERA, fitBox, fitCamera, panTo, type FitView, type Float, type Rect, revealTarget, viewBoxFrame } from "../../src/graph/fit.js";
 
 /** A stage whose framed graph [0, 1] maps linearly onto it, like Sigma's at ratio 1 (y points down on screen). */
 function stage(width: number, height: number, nodes: [number, number][], size = 6): FitView {
@@ -477,5 +477,56 @@ describe("fitBox", () => {
 
   it("frames the box as before above a drawer clear of it", () => {
     expect(fitBox({ ...stage(1100, 620, []), cover: 20 }, BOX, [])).toEqual(DEFAULT_CAMERA);
+  });
+
+  it("is exactly Sigma's frame while every caption fits inside the stage", () => {
+    expect(fitBox(stage(1100, 620, []), BOX, [], [{ x: 560, y: 200, r: 6, width: 60 }], 1.4)).toEqual(DEFAULT_CAMERA);
+  });
+});
+
+describe("viewBoxFrame", () => {
+  const BOX = { width: 620, height: 400 };
+  const PHONE = { width: 390, height: 760 };
+  const unit = 390 / 620;
+  const right = (f: { scale: number; left: number }, c: { x: number; r: number; width: number }) =>
+    f.left + f.scale * (c.x + c.r) + 4 * Math.max(1, f.scale) + c.width;
+
+  it("is the box as an SVG draws it while nothing is in its way", () => {
+    expect(viewBoxFrame(PHONE, BOX)).toEqual({ scale: unit, left: 0, top: (760 - 400 * unit) / 2 });
+  });
+
+  it("shrinks the box, never grows it, until a caption at its right edge ends inside the stage", () => {
+    const bea = { x: 550, y: 12, r: 6, width: 56 };
+    expect(right({ scale: unit, left: 0 }, bea)).toBeGreaterThan(390);
+    const frame = viewBoxFrame(PHONE, BOX, [], [bea]);
+    expect(frame.scale).toBeLessThan(unit);
+    expect(frame.scale).toBeGreaterThan(0.85 * unit);
+    expect(frame.left).toBeGreaterThanOrEqual(0);
+    expect(right(frame, bea)).toBeLessThanOrEqual(390);
+  });
+
+  it("gives up a caption too wide for the stage rather than shrink the drawing to it", () => {
+    const wide = { x: 550, y: 12, r: 6, width: 300 };
+    expect(viewBoxFrame(PHONE, BOX, [], [wide])).toEqual(viewBoxFrame(PHONE, BOX));
+  });
+
+  it("counts from the box's own corner", () => {
+    const at = { x: 100, y: 50, ...BOX };
+    const bea = { x: 650, y: 62, r: 6, width: 56 };
+    expect(viewBoxFrame(PHONE, at, [], [bea])).toEqual(viewBoxFrame(PHONE, BOX, [], [{ ...bea, x: 550, y: 12 }]));
+  });
+
+  it("is where the view's camera puts the box", () => {
+    const view = stage(390, 760, []);
+    const legend = legendAt({ left: 12, top: 480, right: 162, bottom: 748 });
+    const captions = [{ x: 550, y: 12, r: 6, width: 56 }];
+    const whole = viewBoxFrame(PHONE, BOX);
+    const box = { left: 0, top: whole.top, right: 390, bottom: whole.top + 400 * unit };
+    const camera = fitBox(view, box, [legend], captions, unit);
+    const corner = view.framedToViewport(view.viewportToFramed({ x: box.left, y: box.top }, DEFAULT_CAMERA), camera);
+    const frame = viewBoxFrame(PHONE, BOX, [legend], captions);
+    expect(frame.left).toBeCloseTo(corner.x, 6);
+    expect(frame.top).toBeCloseTo(corner.y, 6);
+    expect(frame.scale).toBeCloseTo(unit / camera.ratio, 6);
   });
 });

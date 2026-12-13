@@ -32,7 +32,7 @@ import { useTheme } from "../theme/ThemeProvider.js";
 import { DARK } from "../theme/palette.js";
 import type { Palette } from "../theme/types.js";
 import { useViewCover } from "../page/host.js";
-import { DEFAULT_CAMERA, fitBox, fitCamera, fitFrame, panTo, revealTarget, type FitView, type Float, type Rect } from "./fit.js";
+import { DEFAULT_CAMERA, fitBox, fitCamera, fitFrame, panTo, revealTarget, type BoxCaption, type FitView, type Float, type Rect } from "./fit.js";
 import { PLACED_LABELS_MAX, STAGE_PADDING, textMeasure } from "./labels.js";
 import { picksEdges, wireGestures, type GestureView } from "./gestures.js";
 import { matchesHighlight, nearestInDirection, type Direction, type GraphTarget } from "./interaction.js";
@@ -300,8 +300,9 @@ export interface GraphViewProps {
    * With `layout="given"`: the box the positions are in, y growing down as in an SVG `viewBox` (`x` and `y` default
    * 0). The graph then draws as an SVG with that `viewBox` does: the camera frames the whole box instead of fitting the
    * nodes, node sizes, rings and edges are box units (the home page's strokes), and every caption shows on the right,
-   * 11 units high (never under 11 px) and 4 units past its node, all scaling with the box and the zoom. Fit returns to
-   * the box, also for an expansion's result. A node without a `position` keeps one spot around the box's middle.
+   * 11 units high (never under 11 px) and 4 units past its node, all scaling with the box and the zoom. The box shrinks,
+   * its aspect kept, where a float or a caption past the stage's edge needs the room (`viewBoxFrame` says where it
+   * goes). Fit returns to the box, also for an expansion's result. A node without a `position` keeps one spot around the box's middle.
    */
   viewBox?: { x?: number; y?: number; width: number; height: number };
   /**
@@ -1591,7 +1592,19 @@ function GraphCanvas({
       const b = corner(bounds.x[1], bounds.y[0]);
       const box = { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y) };
       const view = { width: rect.width, height: rect.height, cover: coverRef.current };
-      return fitBox({ ...view, viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }) }, box, floats());
+      const captions: BoxCaption[] = [];
+      graph.forEachNode((id, { x, y, size, label }) => {
+        if (typeof label !== "string" || label === "" || hiddenRef.current.has(id)) return;
+        // The graph's y grows up, the box's down
+        captions.push({ x: x - givenBox.x, y: -y - givenBox.y, r: size, width: rendererRef.current!.captionWidth(label) });
+      });
+      return fitBox(
+        { ...view, viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }) },
+        box,
+        floats(),
+        captions,
+        (box.right - box.left) / givenBox.width,
+      );
     }
     const renderer = rendererRef.current!;
     const nodes: FitView["nodes"] = [];

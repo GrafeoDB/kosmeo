@@ -86,6 +86,18 @@ Only `classic` in 2D drags, an energy preset drawn by it from `exactBelow` inclu
 
 **Coordinates.** Positions use mathematical axes on every preset and binding: x grows right, y grows up, as in sigma's graph space. A tree `"down"` has its root at the largest y, and `"right"` grows towards larger x. A renderer whose y grows down (canvas, SVG, most 2D APIs) draws each node at `(x, -y)`. Positions are in layout units, about `edgeLength` per edge, centred near the origin. A `frame` changes neither: it turns and stretches the layout to suit the frame's shape, and the caller still fits the result to the view.
 
+### Measures
+
+`result()` measures the layout it returns; `measures: false` skips that and leaves the ones below at 0. Rust has them in `LayoutResult::measures`, Python in the dict `measures`, JS as properties of the result. Three for comparing layouts:
+
+| Rust | Python | JS | What it says |
+| --- | --- | --- | --- |
+| `crossings` | `crossings` | `crossings` | 2D: pairs of edges that cross. An estimate once the result budget runs out (`partial` in Rust and Python) |
+| `angular_resolution` | `angular_resolution` | `angularResolution` | 2D: the smallest angle between two edges of a node, divided by the even share of its degree (360 degrees over its neighbours), as the mean over the nodes with two neighbours or more. From 0 (edges on top of each other) to 1 (every node's edges spread evenly, or no such node). 0 in 3D, where it isn't measured |
+| `spread` | `spread` | `spread` | 2D and 3D: how uneven the edge lengths are, their standard deviation over their mean; 0 when all are equally long |
+
+Overlapping nodes are `node_overlaps` in Rust and `clash` in Python and JS.
+
 ## Options worth knowing
 
 - **`engine`**: `"energy"`, `"force"` or `"layered"`, given instead of a preset: the engine with its neutral settings (`kosmeo`, `classic`, `layered`), to set its dials from there. With a preset it must be that preset's engine, else `InvalidOption`; an unknown name is `UnknownName`. Rust: `LayoutOptions::preset(EngineKind::Multilevel.neutral())`.
@@ -195,7 +207,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 
 ## WASM package
 
-`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"` (`null` before `init()` resolves; the `wasm` and `asset` entries only `"wasm"`). `run.canDrag`, `run.drag(node, x, y)` and `run.release(node, unpin?)` drag a node live (see [Live drag](#live-drag)). An `Options` takes no other keys: setting an unknown one throws a `TypeError` in strict-mode code (every ES module), and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
+`new Layout(nodeCount, edges, options)` with an `Options` object (preset, seed, captions, size, edgeLength, compactness, motion, maxIterations, budget, resultBudget). `run.step(n)` returns done-ness, `run.progress()` `{ fraction, iterations, expectedIterations, level, levels }`, `run.positions()` the flat positions, `run.result()` the projected positions, crossings, overlaps, `angularResolution`, `spread` ([measures](#measures)), missed goals and `group` (`grouped`: a `Uint32Array`, else `null`). `run.finish()` ends a run early, for a caller's own time limit: the run takes its last scale step and is done, `positions()` and `result()` give the finished, clean layout of the work done (no overlaps; from 50 nodes `kosmeo` returns its `classic` start instead when that crosses less), and `result().chosen.stopped` reports `{ early: true, fraction }` (`null` for a run that ran to its end; Rust `Engine::finish`, `Chosen::stopped`). kosmeo reads no clock: a run nobody stops gives the same bytes on every machine, a stopped one depends on when it was stopped. `run.engine` names the engine that runs it, as `result().chosen.engine` will (`"energy"`, `"force"` or `"layered"`; Rust `kosmeo::engine_of(options, node_count)`). `backend()` reports `"wasm"` or `"js"` (`null` before `init()` resolves; the `wasm` and `asset` entries only `"wasm"`). `run.canDrag`, `run.drag(node, x, y)` and `run.release(node, unpin?)` drag a node live (see [Live drag](#live-drag)). An `Options` takes no other keys: setting an unknown one throws a `TypeError` in strict-mode code (every ES module), and the removed `weights` throws `InvalidOption` (renamed to `edgeWeights`).
 
 ### Runner
 

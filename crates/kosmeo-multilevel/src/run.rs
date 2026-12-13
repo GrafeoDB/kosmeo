@@ -345,9 +345,8 @@ const SPREAD_FROM: u32 = 2;
 /// The `i`th of `count` spots spread evenly over a disc (or a ball in space) whose area (or volume) grows with
 /// `count`, half an edge `unit` between neighbours: Vogel's sunflower, and its Fibonacci-sphere form in space.
 fn sunflower<const D: usize>(i: u32, count: u32, unit: f64) -> [f64; D] {
-    const GOLDEN: f64 = 2.399_963_229_728_653;
     let at = f64::from(i) + 0.5;
-    let turn = GOLDEN * f64::from(i);
+    let turn = math::GOLDEN * f64::from(i);
     let mut spot = [0.0; D];
     if D == 2 {
         let r = 0.5 * unit * at.sqrt();

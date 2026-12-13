@@ -2,6 +2,7 @@
 //! `onion` (`radial`) and `bubble` (`balloon`). Each is placed at create, spheres kept apart by construction. Sizes
 //! are sphere radii; captions are ignored, as `classic` 3D ignores them. y is up; `cone` and `stack` grow down -y.
 
+use kosmeo_core::math;
 use kosmeo_core::measure3::Point3;
 use kosmeo_core::sphere::{self, Cell};
 use kosmeo_core::{GraphInput, Hide, LayoutOptions, Preset, Switch, TreeDirection, WorkBudget};
@@ -302,7 +303,8 @@ const GROWTHS: usize = 200;
 /// straight on away from its parent and the rest ring the node at right angles, since one sphere for a whole family
 /// doubles the balloon at every fork. Each child's balloon sits as near as it may, clear of the node and of its bigger
 /// siblings' balloons, then further out by [`GROW`] steps. Each node sits off its balloon's centre towards its
-/// parent, so a chain stays a line. Balloons bottom up, positions top down.
+/// parent, so a chain stays a line, and its family is turned about that line by the golden angle times its depth, so
+/// a binary tree fills space. Balloons bottom up, positions top down.
 pub(crate) fn bubble(
     children: &[Vec<u32>],
     root: usize,
@@ -398,10 +400,13 @@ pub(crate) fn bubble(
     // Top down: each node faces away from its parent; its children's balloon centres on its sphere, in its frame
     let mut p = vec![[0.0; 3]; n];
     let mut facing = vec![[0.0, 1.0, 0.0]; n];
+    let mut depth = vec![0_u32; n];
     for &v in &order {
-        let frame = frame(facing[v]);
+        // A ring always starts on its frame's side axis: the turn keeps one depth's out of the plane of the last's
+        let frame = turned(frame(facing[v]), f64::from(depth[v]) * math::GOLDEN);
         for &c in &children[v] {
             let c = c as usize;
+            depth[c] = depth[v] + 1;
             let q = towards[c];
             let world: Point3 = std::array::from_fn(|k| {
                 q[0] * frame[0][k] + q[1] * frame[1][k] + q[2] * frame[2][k]
@@ -431,6 +436,16 @@ fn frame(up: Point3) -> [Point3; 3] {
     };
     let side = unit(cross(helper, up));
     [side, up, cross(side, up)]
+}
+
+/// `frame` turned about its `up` by `angle`, from `side` towards `front`.
+fn turned([side, up, front]: [Point3; 3], angle: f64) -> [Point3; 3] {
+    let (sin, cos) = (math::sin(angle), math::cos(angle));
+    [
+        std::array::from_fn(|k| cos * side[k] + sin * front[k]),
+        up,
+        std::array::from_fn(|k| cos * front[k] - sin * side[k]),
+    ]
 }
 
 fn cross(a: Point3, b: Point3) -> Point3 {
@@ -788,6 +803,19 @@ mod tests {
             let (a, b) = (p[v - 1], p[v + 1]);
             let along = distance(&a, &p[v]) + distance(&p[v], &b) - distance(&a, &b);
             assert!(along < 1e-2, "{v}");
+        }
+    }
+
+    #[test]
+    fn bubble_turns_each_depth_so_a_binary_tree_is_no_plane() {
+        // Two children a node at most: without the turn every side child lands in (nearly) one plane with the trunk
+        let binary = GraphInput::new(41, (1..41).map(|v| [(v - 1) / 2, v]).collect());
+        // A caterpillar: a chain with a leaf on every node
+        let caterpillar = GraphInput::new(41, (1..41).map(|v| [v - (2 - v % 2), v]).collect());
+        for input in [binary, caterpillar] {
+            let p = run(&input, Preset::Balloon);
+            let thickness = kosmeo_core::measure3::thickness(&p);
+            assert!(thickness > 0.08, "{thickness}");
         }
     }
 

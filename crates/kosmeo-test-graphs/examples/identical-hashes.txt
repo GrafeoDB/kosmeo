@@ -16,7 +16,7 @@ ball-tree-300.txt aae1071c2b6a6cdd
 cone-300.txt 83fc5a2c12e3091d
 stack-dag-300.txt 2f7367eb32c9f839
 onion-300.txt fd22dc7499dcf303
-bubble-300.txt 2d2a8e7e37d48784
+bubble-300.txt 6da937fe37214e60
 circle-lift-tree-300.txt af510418ae65a36b
 kosmeo-coarse-grid-1000.txt f39e38668ebfc71c
 kosmeo-3d-coarse-grid-1000.txt 42746268ac387fde

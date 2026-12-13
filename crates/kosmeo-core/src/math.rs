@@ -11,6 +11,9 @@
     reason = "the algorithms' own names (x, k, r, s, z, w), kept so the code reads against fdlibm"
 )]
 
+/// The golden angle in radians: turned by it each time, no two of a run of directions ever line up.
+pub const GOLDEN: f64 = 2.399_963_229_728_653;
+
 /// e^x.
 pub fn exp(x: f64) -> f64 {
     const LN2_HI: f64 = 6.931_471_803_691_238e-1;

@@ -271,8 +271,8 @@ for shared in (pkg / "runner.js", *(pkg / "gpu").glob("*.js")):
     """/** The GPU side of one run. */
 export interface GpuLevels {
   /**
-   * Whether a GPU is still opening behind the run. Yield to the page's other tasks then (a MessageChannel message, not
-   * `scheduler.yield`), or it can't.
+   * Whether a GPU is still opening or waking behind the run. Yield to the page's other tasks then (a MessageChannel
+   * message, not `scheduler.yield`), or it can't.
    */
   readonly opening: boolean;
   /**

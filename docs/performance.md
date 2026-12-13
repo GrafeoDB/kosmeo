@@ -100,7 +100,32 @@ Natively, on two more real graphs:
 
 A graph whose coarse graph keeps more than 3 edges per node is drawn as `classic`: random and dense graphs coarsen into near-complete graphs, where the energy engine has no structure to work with and ends with more crossings than `classic`.
 
+## On the GPU
+
+From 0.4.0, `runLayout` can hand whole levels of 2D `classic` and `multilevel` to the GPU, with the same positions to the byte ([`device`](api.md#gpu)). Call to result through `runLayout`, the least of 7 warm runs on a desktop with an RTX 4090, graphs with 4 edges per node:
+
+| Graph | Chrome, `"cpu"` | Chrome, `"auto"` | Firefox, `"cpu"` | Firefox, `"auto"` |
+| --- | ---: | ---: | ---: | ---: |
+| `classic`, uniform, 4,000 | 547 ms | 518 ms | 557 ms | 529 ms |
+| `classic`, uniform, 9,000 | 710 ms | 585 ms | 723 ms | 606 ms |
+| `classic`, uniform, 20,000 | 796 ms | 730 ms | 793 ms | 755 ms |
+| `classic`, clustered, 4,000 | 334 ms | 317 ms | 349 ms | 327 ms |
+| `classic`, clustered, 9,000 | 670 ms | 544 ms | 691 ms | 569 ms |
+| `classic`, clustered, 20,000 | 809 ms | 614 ms | 823 ms | 654 ms |
+| `multilevel`, uniform, 4,000 | 625 ms | 549 ms | 627 ms | 544 ms |
+| `multilevel`, uniform, 9,000 | 698 ms | 559 ms | 679 ms | 572 ms |
+| `multilevel`, uniform, 20,000 | 791 ms | 663 ms | 786 ms | 671 ms |
+| `multilevel`, clustered, 4,000 | 603 ms | 484 ms | 608 ms | 516 ms |
+| `multilevel`, clustered, 9,000 | 720 ms | 558 ms | 712 ms | 560 ms |
+| `multilevel`, clustered, 20,000 | 749 ms | 548 ms | 724 ms | 558 ms |
+
+- **300 to 400 ms of each time from 9,000 nodes is `result()`'s measures**, which stay on the CPU; `measures: false` skips them.
+- **Larger budgets gain more**: with ten times the default budget, `classic` on 20,000 uniform nodes takes 821 ms under `"auto"` and 1,348 ms on the CPU.
+- **Levels below 3,000 nodes stay on the CPU** under `"auto"`: starting and reading back a level costs more than the GPU saves there, so `device: "gpu"`, which sends every level, is slower than the CPU at the default budget.
+- **An integrated GPU gains nothing**: on the same desktop's AMD RDNA 2 graphics, levels are slower than on the CPU at nearly every size up to 20,000 nodes. `"auto"` measures that and stays on the CPU, within 3 % of `"cpu"`.
+- **A page's first run usually ends on the CPU**, as the GPU takes 0.3 to 0.6 s to open in Chrome and about 1.3 s in Firefox; opening it made that run up to about 10 % slower in most cases. A GPU that was idle for a few seconds also needs 0.3 s to reach its speed, so a run after a pause often ends on the CPU too, within 5 % of its time there.
+
 ## What this means for 0.4.0
 
-- **`classic` on the GPU**: the repulsion walk is a third of its layout time and grows with size, so it is the first pass to move.
+- **`classic` on the GPU**: the repulsion walk is a third of its layout time and grows with size, so it was the first pass to move.
 - **`kosmeo` scales by coarsening, not by the GPU**: its time is in the crossing term and the scene's spatial index, not in repulsion, so the coarse path keeps the energy engine to a few hundred nodes and leaves the rest to `classic`'s forces. The exact engine's setup is still not bounded by the time limit.

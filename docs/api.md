@@ -221,17 +221,17 @@ The slicing never changes the final result: it is byte-identical to the direct r
 
 ### GPU
 
-With WebGPU, `runLayout` hands whole levels of 2D `classic` to the GPU, of the energy presets drawn as `classic`, and of `kosmeo`'s coarse path once its energy phase is done. Both compute with integers, so the positions are the same to the byte wherever a level runs. 3D, `hide`, `previous` (so `resumeFrom` too), the energy engine's own phase and every other preset stay on the CPU.
+With WebGPU, `runLayout` hands whole levels of 2D `classic` and `multilevel` to the GPU, of the energy presets drawn as `classic`, and of `kosmeo`'s coarse path once its energy phase is done. Both compute with integers, so the positions are the same to the byte wherever a level runs. 3D, `hide`, `previous` (so `resumeFrom` too), the energy engine's own phase and every other preset stay on the CPU.
 
 | `device` | Where the run goes |
 | --- | --- |
-| `"auto"` | The GPU for levels of at least 2,000 nodes, the CPU for the rest. The GPU opens in the background at the first run that can use it: that run starts on the CPU and moves over at its next level. Without a GPU the run stays on the CPU |
+| `"auto"` | The GPU for levels of at least 3,000 nodes, the CPU for the rest. A run starts on the CPU and moves over at its next level once the GPU, in the background, has opened (at the first run) and reached its speed, which one that was idle takes a moment for. Without a GPU, or with one too slow to gain anything (most integrated ones), the run stays on the CPU |
 | `"cpu"` | The CPU |
 | `"gpu"` | The GPU for levels of any size, waiting for it to open. Rejects with `Unsupported` (option `device`) when there is none or the layout doesn't run there |
 
 Before its first level, a GPU lays out a small graph with a known result, and one that gets it wrong is treated as none. After a level the GPU can't finish (a lost device, a graph past its memory), that level and the rest of the run are the CPU's. A drag takes the run back to the CPU, which holds the node, and a run with `frame` whose graph is too small for coarser levels stays there.
 
-`chosen.device` is `"gpu"` once a level ran there, else `"cpu"`, and `chosen.deviceReason` says why: `"asked"`, `"size"` (too few nodes), `"speed"`, `"unavailable"` (no GPU, or it failed) or `"unsupported"` (the layout doesn't run there). `"speed"` or `"asked"` with `"cpu"` means no level went there: the GPU was still opening, a drag came first, or the run was one of those that stay on the CPU. In Rust and Python, and on a `Layout` stepped directly, every run is on the CPU, and `device: "gpu"` is refused with `Unsupported`.
+`chosen.device` is `"gpu"` once a level ran there, else `"cpu"`, and `chosen.deviceReason` says why: `"asked"`, `"size"` (too few nodes), `"speed"`, `"unavailable"` (no GPU, or it failed) or `"unsupported"` (the layout doesn't run there). `"speed"` or `"asked"` with `"cpu"` means no level went there: the GPU was still opening or waking or is too slow, a drag came first, or the run was one of those that stay on the CPU. In Rust and Python, and on a `Layout` stepped directly, every run is on the CPU, and `device: "gpu"` is refused with `Unsupported`.
 
 A caller with a step loop of its own uses `gpuLevels` from `kosmeo/gpu`, on a `Layout` made without `device: "gpu"`:
 
@@ -244,7 +244,7 @@ const gpu = await gpuLevels(run, nodeCount, "gpu");
 while ((await gpu.level()) || !run.step(1));
 ```
 
-`level(next)` calls `next` after each slice of about 30 ms, with the run showing the level so far: return `"go"` to go on, `"hand back"` to continue on the CPU from there, or `"drop"` to give the level up. With `"auto"` the GPU opens while the run steps, so the loop has to yield to the event loop while `gpu.opening` is true, with a `MessageChannel` message: `scheduler.yield` goes first in line each time and keeps the GPU from opening.
+`level(next)` calls `next` after each slice of about 30 ms, with the run showing the level so far: return `"go"` to go on, `"hand back"` to continue on the CPU from there, or `"drop"` to give the level up. With `"auto"` the GPU opens and wakes while the run steps, so the loop has to yield to the event loop while `gpu.opening` is true, with a `MessageChannel` message: `scheduler.yield` goes first in line each time and keeps the GPU from opening.
 
 ### graphology
 

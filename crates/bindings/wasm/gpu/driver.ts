@@ -12,6 +12,8 @@ interface Slice {
 
 /** Called after each slice but the last: go on, hand the level back as it stands, or give it up. */
 interface Hooks {
+  /** The whole level in so many submits, the last one timed on the GPU, or all by the clock where it has none. */
+  timed?: number;
   onSlice?: (slice: Slice) => "go" | "hand back" | "drop" | Promise<"go" | "hand back" | "drop">;
 }
 
@@ -22,6 +24,8 @@ const FIRST = 4, HEAVY = 64;
 
 /** How deep a tree the kernels first build, and how deep one gets at most: half a position unit a side. */
 const DEPTHS = [16, 30];
+/** Where a level's constants hold the iterations it may run. */
+const CAP = 15;
 /** The kernels a plain level has no use for, compiled when a level first needs them. */
 const LATER = /Any$|^spring|^cool$/;
 
@@ -75,6 +79,25 @@ const CHECKS: Record<Kind, Check[]> = {
   ],
 };
 
+/** The level a check runs, on `side` by `side` nodes. */
+function grid({ constants, weighted, node }: Check, side: number): Uint32Array {
+  const n = side * side;
+  const offsets = [0], neighbours: number[] = [], pulls: number[] = [], nodes: number[] = [], start: number[] = [];
+  for (let v = 0; v < n; v++) {
+    const x = v % side, around = [x + 1 < side && v + 1, v + side < n && v + side, x > 0 && v - 1, v >= side && v - side];
+    for (const u of around) {
+      if (u === false) continue;
+      neighbours.push(u);
+      if (weighted) pulls.push(150_000 + ((31 * v + 17 * u) % 100) * 290_000);
+    }
+    offsets.push(neighbours.length);
+    nodes.push(...node(v, offsets[v + 1] - offsets[v]));
+    start.push(((v * 1_667) % 4_093 - 2_046) * 97, ((v * 2_741) % 4_093 - 2_046) * 97);
+  }
+  const head = [n, neighbours.length, pulls.length, constants.length];
+  return new Uint32Array([...head, ...constants, ...offsets, ...neighbours, ...pulls, ...nodes, ...start]);
+}
+
 /** The kind of a level: a plain one has gravity that grows, fast motion, linear attraction and no weights. */
 function kindOf(job: Uint32Array): Kind {
   const c = job.subarray(4);
@@ -100,9 +123,9 @@ class Gpu {
   #device: GPUDevice;
   #pipelines = new Map<string, Promise<GPUComputePipeline>>();
   #lost = false;
+  /** The milliseconds `timed` asks for. */
+  #took = 0;
   #checked = new Map<Kind, Promise<boolean>>();
-  /** What reading an idle device back takes, in milliseconds: 1 in Chromium, 100 in Firefox, which polls. */
-  #idle = 0;
   /** Resolves when the device is lost or given up. */
   readonly lost: Promise<unknown>;
 
@@ -122,35 +145,26 @@ class Gpu {
     return checked;
   }
 
-  async #passes({ constants, weighted, node, hash }: Check): Promise<boolean> {
-    const side = 16, n = side * side;
-    const offsets = [0], neighbours: number[] = [], pulls: number[] = [], nodes: number[] = [], start: number[] = [];
-    for (let v = 0; v < n; v++) {
-      const x = v % side, around = [x + 1 < side && v + 1, v + side < n && v + side, x > 0 && v - 1, v >= side && v - side];
-      for (const u of around) {
-        if (u === false) continue;
-        neighbours.push(u);
-        if (weighted) pulls.push(150_000 + ((31 * v + 17 * u) % 100) * 290_000);
-      }
-      offsets.push(neighbours.length);
-      nodes.push(...node(v, offsets[v + 1] - offsets[v]));
-      start.push(((v * 1_667) % 4_093 - 2_046) * 97, ((v * 2_741) % 4_093 - 2_046) * 97);
-    }
-    const head = [n, neighbours.length, pulls.length, constants.length];
-    const back = await this.#tried(new Uint32Array([...head, ...constants, ...offsets, ...neighbours, ...pulls, ...nodes, ...start]), {});
-    return back?.subarray(back.length - 2 * n).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5) === hash;
+  async #passes(check: Check): Promise<boolean> {
+    const back = await this.#tried(grid(check, 16), {});
+    return back?.subarray(back.length - 2 * 16 * 16).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5) === check.hash;
   }
 
-  /** Times two empty round trips. */
-  async warm(): Promise<void> {
-    const buffers: GPUBuffer[] = [], from = this.#device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_SRC });
-    buffers.push(from);
-    for (let i = 0; i < 2; i++) {
-      const begun = performance.now();
-      await this.#read([from], [4], buffers);
-      this.#idle = Math.max(this.#idle, performance.now() - begun);
+  /**
+   * Works until an iteration on 4,096 nodes takes at most `most` milliseconds: a GPU idle for a few seconds has a
+   * fraction of its speed for the first 0.2 s of work. False when that hasn't done it.
+   */
+  async wake(most: number): Promise<boolean> {
+    const [plain] = CHECKS.plain;
+    // Queued at once, as a gap between them while the page is busy lets the GPU sleep on
+    for (const submits of [1, 8, 8]) {
+      const job = grid({ ...plain, constants: plain.constants.with(CAP, submits * 16) }, 64);
+      if (!(await this.#tried(job, { timed: submits }))) return false;
+      if (this.#took <= most * 16) return true;
+      // No sleeping GPU but a software one, which would be at it for seconds
+      if (this.#took > 30 * 16) return false;
     }
-    for (const buffer of buffers) buffer.destroy();
+    return false;
   }
 
   /** A kernel, compiled once. */
@@ -202,7 +216,7 @@ class Gpu {
     if (c[1] > 0xffff) throw new Error("a theta past 255");
     const kind = kindOf(job), spring = kind === "spring";
 
-    const device = this.#device, cells = 4 * n + 1024, cap = c[15];
+    const device = this.#device, cells = 4 * n + 1024, cap = c[CAP];
     const { STORAGE, UNIFORM, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
     const make = (bytes: number, usage: number): GPUBuffer => {
       const buffer = device.createBuffer({ size: Math.max(16, Math.ceil(bytes / 16) * 16), usage });
@@ -293,29 +307,41 @@ class Gpu {
     const most = Math.min(cap, 4096), posAt = 4 * GLOBALS, costsAt = posAt + 8 * n;
     const staging = make(costsAt + 8 * most, MAP_READ | COPY_DST);
     const costs = new Uint32Array(2 * cap);
-    let done = 0, ask = c[1] < HEAVY ? 1 : Math.min(FIRST, most);
+    let done = 0, ask = hooks.timed ? cap / hooks.timed : c[1] < HEAVY ? 1 : Math.min(FIRST, most);
+    const querySet = hooks.timed && device.features.has("timestamp-query") ? device.createQuerySet({ type: "timestamp", count: 2 }) : undefined;
     for (;;) {
       const begun = performance.now();
-      const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
-      for (let i = 0; i < ask; i++) {
-        for (const [pipeline, group, count] of iteration) {
-          pass.setPipeline(pipeline);
-          pass.setBindGroup(0, group);
-          pass.dispatchWorkgroups(count);
+      let stamps: GPUBuffer | undefined;
+      for (let left = hooks.timed ?? 1; left > 0; left--) {
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass(querySet && { timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
+        for (let i = 0; i < ask; i++) {
+          for (const [pipeline, group, count] of iteration) {
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0, group);
+            pass.dispatchWorkgroups(count);
+          }
         }
+        pass.end();
+        if (left === 1) {
+          encoder.copyBufferToBuffer(b.g, 0, staging, 0, 4 * GLOBALS);
+          encoder.copyBufferToBuffer(b.pos, 0, staging, posAt, 8 * n);
+          encoder.copyBufferToBuffer(b.costs, 8 * done, staging, costsAt, 8 * Math.min(ask, cap - done));
+          stamps = querySet && make(16, GPUBufferUsage.QUERY_RESOLVE | COPY_SRC);
+          if (stamps) encoder.resolveQuerySet(querySet!, 0, 2, stamps, 0);
+        }
+        device.queue.submit([encoder.finish()]);
       }
-      pass.end();
-      encoder.copyBufferToBuffer(b.g, 0, staging, 0, 4 * GLOBALS);
-      encoder.copyBufferToBuffer(b.pos, 0, staging, posAt, 8 * n);
-      encoder.copyBufferToBuffer(b.costs, 8 * done, staging, costsAt, 8 * Math.min(ask, cap - done));
-      device.queue.submit([encoder.finish()]);
-      await staging.mapAsync(GPUMapMode.READ);
-      const read = new Uint32Array(staging.getMappedRange().slice(0));
+      const read = await this.#mapped(staging), took = performance.now() - begun;
       staging.unmap();
-      const took = performance.now() - begun - this.#idle;
+      if (hooks.timed) {
+        const [from, to] = stamps ? new BigUint64Array((await this.#read([stamps], [16], buffers)).buffer) : [];
+        this.#took = stamps ? Number(to - from) / 1e6 : took / hooks.timed;
+        querySet?.destroy();
+      }
       const now = read[AT.iterations];
       if (read[AT.error] !== 0) throw new Flag(read[AT.error]);
-      if (now <= done || now > done + ask) throw new Error("the device ran nothing");
+      if (now <= done || now > done + ask * (hooks.timed ?? 1)) throw new Error("the device ran nothing");
       costs.set(read.subarray(costsAt / 4, costsAt / 4 + 2 * (now - done)), 2 * done);
       done = now;
       const positions = read.subarray(GLOBALS, GLOBALS + 2 * n), spent = costs.slice(0, 2 * done);
@@ -376,8 +402,14 @@ class Gpu {
       at += bytes[i];
     });
     this.#device.queue.submit([encoder.finish()]);
-    await to.mapAsync(GPUMapMode.READ);
-    return new Uint32Array(to.getMappedRange().slice(0));
+    return this.#mapped(to);
+  }
+
+  /** A copy of what `buffer` holds once the GPU has written it. Firefox looks for that only every 100 ms and at a submit. */
+  async #mapped(buffer: GPUBuffer): Promise<Uint32Array> {
+    const mapped = buffer.mapAsync(GPUMapMode.READ).then(() => true);
+    while (!(await Promise.race([mapped, new Promise<void>((resolve) => setTimeout(resolve, 1))]))) this.#device.queue.submit([]);
+    return new Uint32Array(buffer.getMappedRange().slice(0));
   }
 
   /** Gives the device up. */
@@ -396,11 +428,11 @@ export async function openGpu(options: { adapter?: "high-performance" | "low-pow
     const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
     const device = await adapter.requestDevice({
       requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage: 9 },
+      requiredFeatures: adapter.features.has("timestamp-query") ? ["timestamp-query"] : [],
     });
     const { vendor, architecture, description } = adapter.info;
     const gpu = new Gpu([vendor, architecture, description].filter(Boolean).join(" ") || "unnamed", device);
     await Promise.all(Object.keys(KERNELS).filter((name) => !LATER.test(name)).map((name) => gpu.pipeline(name)));
-    await gpu.warm();
     if (await gpu.check("plain")) return gpu;
     gpu.destroy();
   } catch {

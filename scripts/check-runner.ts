@@ -249,6 +249,7 @@ for (const preset of ["classic", "layered"]) {
 }
 for (const [preset, n, device, reason] of [
   ["classic", 300, undefined, "size"],
+  ["classic", 2999, "auto", "size"],
   ["classic", 3000, "auto", "unavailable"],
   ["classic", 3000, "cpu", "asked"],
   ["tree", 3000, "auto", "unsupported"],

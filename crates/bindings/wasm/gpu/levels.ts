@@ -15,17 +15,20 @@ interface Levels {
 type Next = () => "go" | "hand back" | "drop";
 type Gpu = NonNullable<Awaited<ReturnType<typeof sharedGpu>>>;
 
-// Under `device` "auto", the nodes a graph and a level need for the GPU.
-// shortcut: a guess; set it from measured runs before 0.4.0 ships
-const AUTO_NODES = 2_000;
+// Under `device` "auto", the nodes a graph and a level need for the GPU, and the milliseconds it may take for an
+// iteration on 4,096 nodes. An RTX 4090 takes 0.5 (4 after a few idle seconds) and is the faster one from about 3,000
+// nodes in Chrome and Firefox; a desktop CPU's integrated GPU takes 1.8 and is faster at no size up to 20,000.
+const AUTO_NODES = 3_000, AUTO_PACE = 1;
 
-// The GPU an earlier run opened, until it is lost
+// The GPU an earlier run opened, until it is lost, and whether it was found too slow for `auto`
 let open: Gpu | undefined;
+let slow = false;
 
 // Null without WebGPU or without an adapter that gives the CPU's bytes
 async function openGpu(): Promise<Gpu | null> {
   const gpu = await sharedGpu();
   if (!gpu) return null;
+  if (gpu !== open) slow = false;
   gpu.lost.then(() => (open = undefined));
   return (open = gpu);
 }
@@ -33,7 +36,7 @@ async function openGpu(): Promise<Gpu | null> {
 /** The GPU side of one run of `layout`, made without the `device` "gpu" a Layout refuses. */
 export async function gpuLevels(layout: Levels, nodeCount: number, device?: string | null, preset?: string | null) {
   const asked = device === "gpu", atLeast = asked ? 0 : AUTO_NODES;
-  // Null: the run stays on the CPU from here on; undefined: not open yet
+  // Null: the run stays on the CPU from here on; undefined: not open or not awake yet
   let gpu: Gpu | null | undefined = null;
   // Set when the GPU asked for wasn't there; said at the next level(), when the layout is sure to live
   let missing = false;
@@ -51,14 +54,13 @@ export async function gpuLevels(layout: Levels, nodeCount: number, device?: stri
   } else if (device !== "cpu" && layout.givesLevels) {
     layout.setDeviceReason(nodeCount < atLeast ? "size" : "speed");
     if (nodeCount >= atLeast) {
-      gpu = open;
-      // The run starts on the CPU while it opens: the levels from then on go there
-      if (!gpu) {
-        openGpu().then((opened) => {
-          gpu = opened;
-          missing = !opened;
-        });
-      }
+      gpu = undefined;
+      // The run starts on the CPU while the GPU opens and wakes: the levels from then on go there
+      openGpu().then(async (opened) => {
+        if (opened && !slow) slow = !(await opened.wake(AUTO_PACE));
+        gpu = slow ? null : opened;
+        missing = !opened;
+      });
     }
   }
   return {

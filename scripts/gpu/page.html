@@ -87,7 +87,7 @@ window.run = async (graph) => {
   }
   return { here, there: finish(run), levels };
 };
-const GRAPH = { nodes: 2_500, count: 10_000 };
+const GRAPH = { nodes: 3_000, count: 12_000 };
 // One runLayout: its positions, their hash and `chosen`; or the error it rejects with
 async function laid(options, run, graph = GRAPH) {
   const o = new Options();
@@ -119,10 +119,17 @@ function inside(act) {
   };
   return seen;
 }
-window.auto = async (nodes) => (await laid({ device: "auto" }, {}, { nodes, count: 4 * nodes })).ran;
+// `slow`: each frame holds the page up, so the GPU is open before the last level
+window.auto = async (nodes, slow) => {
+  const hold = () => { for (const until = performance.now() + 5; performance.now() < until; ); };
+  return (await laid({ device: "auto" }, slow ? { frameMs: 0, onFrame: hold } : {}, { nodes, count: 4 * nodes })).ran;
+};
 window.device = async () => {
   const { sharedGpu } = await import("/pkg/gpu/driver.js");
   const checks = [], expect = (what, ok, got = "") => checks.push([what, !!ok, String(got)]);
+  // What auto goes by, whatever this GPU's own is
+  let fast = true;
+  Object.getPrototypeOf(gpu).wake = async () => fast;
   const cpu = await laid({ device: "cpu" });
   expect("cpu runs on the CPU", cpu.ran === "cpu, asked", cpu.ran);
   const same = (what, run, ran) => expect(`${what}: the CPU's bytes, ${ran}`, run.hash === cpu.hash && run.ran === ran, run.error ?? run.ran);
@@ -196,6 +203,10 @@ window.device = async () => {
   expect("a device lost inside a level: the CPU's bytes", losing.acted > 0 && lost.hash === cpu.hash && lost.ran.endsWith("unavailable"), lost.error ?? lost.ran);
   await shared.lost;
   same("the run after a lost device", await laid({ device: "gpu" }), "gpu, asked");
+  fast = false;
+  await laid({});
+  same("auto with a slow GPU", await laid({}), "cpu, speed");
+  same("gpu on a slow one", await laid({ device: "gpu" }), "gpu, asked");
 
   // A GPU that is wrong in one kernel, not run before a level needs it
   const edgeWeights = Float32Array.from({ length: GRAPH.count }, (_, e) => 1 + (e % 100));

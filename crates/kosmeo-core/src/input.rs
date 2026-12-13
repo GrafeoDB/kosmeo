@@ -98,10 +98,14 @@ impl GraphInput {
         }
         if let Some(lengths) = &self.edge_lengths {
             check_len("edge_lengths", "edge", edges, Some(lengths.len()))?;
-            let above = lengths.iter().copied().filter(|l| *l > 0.0);
-            let shortest = above.fold(f32::MAX, f32::min);
+            // A loop has no length to draw
+            let drawn = || {
+                let ends = self.edges.iter().zip(lengths);
+                ends.filter(|([a, b], _)| a != b).map(|(_, &l)| l)
+            };
+            let shortest = drawn().filter(|l| *l > 0.0).fold(f32::MAX, f32::min);
             let fits = |l: f32| l > 0.0 && l / LENGTH_SPREAD <= shortest;
-            if let Some(&l) = lengths.iter().find(|l| !fits(**l)) {
+            if let Some(l) = drawn().find(|l| !fits(*l)) {
                 return Err(LayoutError::OptionOutOfRange {
                     option: "edge_lengths",
                     value: f64::from(l),
@@ -212,6 +216,17 @@ mod tests {
         assert_eq!(long(vec![0.5, 500.0]), Ok(()));
         // Any unit will do: only the ratios count
         assert_eq!(long(vec![3e30, 2e33]), Ok(()));
+    }
+
+    #[test]
+    fn a_loops_length_is_ignored() {
+        for length in [0.0, 5_000.0, f32::NAN] {
+            let graph = GraphInput {
+                edge_lengths: Some(vec![1.0, 2.0, length]),
+                ..GraphInput::new(3, vec![[0, 1], [1, 2], [2, 2]])
+            };
+            assert_eq!(graph.check(), Ok(()), "{length}");
+        }
     }
 
     #[test]

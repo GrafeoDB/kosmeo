@@ -432,9 +432,8 @@ impl<const D: usize> Tree<D> {
     }
 
     /// Every node's repulsion, `sum over bodies of mass * (p[v] - body) / d^2` in Q16 (see [`pair_term`]), with one
-    /// walk per leaf as [`Tree`]'s f64 counterpart does: a cell counts as one body for all of a leaf's nodes when its
-    /// side over its distance to the leaf's bounding box is below theta , and a
-    /// cell holding the leaf never does. Returns the node-body pairs on the leaves' lists (the force budget's units).
+    /// walk per leaf: a cell counts as one body for all of a leaf's nodes when its side over its distance to the leaf's
+    /// bounding box is below theta, and a cell holding the leaf never does. Returns the node-body pairs on the leaves' lists (the force budget's units).
     pub fn repulsions(&self, out: &mut [[i64; D]]) -> u64 {
         self.repulsions_part(&mut self.lists(), usize::MAX, out).1
     }
@@ -798,6 +797,39 @@ mod tests {
             assert_eq!(tree.repulsion_of(p[v], v, &mut pairs), want[v], "node {v}");
         }
         assert_eq!(pairs, 500 * 499);
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss, reason = "a share")]
+    fn a_cell_holding_the_node_never_counts_as_one_body() {
+        // Light nodes near the origin and heavy ones far off, which pull the root's centre far enough out to pass the
+        // test for a light node's leaf: as one body, the root would hide that node's neighbours
+        let mut rng = Rng::new(3);
+        let mut near = |at: f64, reach: f64| {
+            [0; 3].map(|_: i32| crate::quantise(at + reach * (rng.next_f64() - 0.5)))
+        };
+        let mut p: Vec<[i32; 3]> = (0..24).map(|_| near(0.0, 0.5)).collect();
+        p.extend((0..40).map(|_| near(100.0, 4.0)));
+        let mass: Vec<u32> = (0..64).map(|v| if v < 24 { 1 } else { 1_000 }).collect();
+        let want = over_pairs(&p, &mass);
+        let length = |v: [i64; 3]| {
+            v.iter()
+                .map(|&x| (x as f64) * (x as f64))
+                .sum::<f64>()
+                .sqrt()
+        };
+        for theta in [179, 230] {
+            let tree = Tree::new(&p, &mass, theta);
+            let mut out = vec![[0; 3]; p.len()];
+            tree.repulsions(&mut out);
+            for v in 0..24 {
+                for got in [out[v], tree.repulsion_of(p[v], v, &mut 0)] {
+                    let off = length([0, 1, 2].map(|axis| got[axis] - want[v][axis]));
+                    let share = off / length(want[v]);
+                    assert!(share < 0.1, "node {v} at theta {theta}: off by {share}");
+                }
+            }
+        }
     }
 
     #[test]

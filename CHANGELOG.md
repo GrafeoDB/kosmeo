@@ -4,7 +4,7 @@ All notable changes to kosmeo, graph layout for node-link views.
 
 ## [0.4.0] - Unreleased
 
-Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and refines them with `classic`'s forces, and 2.5D lays out the graph without the hidden type and places that type underneath. Every `classic` and `multilevel` layout with edges changes position once, in 2D and 3D, and so do `kosmeo` from 50 nodes except on forests, which starts from `classic`, and every layout with `hide`; `detail: "full"` keeps `kosmeo`'s exact engine above 300 nodes. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
+GPU release: where the browser has WebGPU, the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` run on it, with the same positions as on the CPU. Every `classic`, `multilevel` and `stress` layout with edges changes position once, in 2D and 3D, and so do `kosmeo` from 50 nodes except on forests and every layout with `hide`; above 300 nodes `kosmeo` takes a coarse path, and `detail: "full"` keeps its exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
 
 ### Added
 

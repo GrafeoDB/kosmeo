@@ -15,7 +15,7 @@
 //! exact sum in 128 bits.
 
 use kosmeo_core::Graph;
-use kosmeo_fixed::{Tree, isqrt, quantise, to_f64};
+use kosmeo_fixed::{Lists, Tree, isqrt, quantise, to_f64};
 
 use super::fixed::{Moved, reach};
 use super::spring::GRAVITY;
@@ -62,6 +62,17 @@ pub struct FixedSpring {
     /// first move rounds to the nearest.
     rest: Vec<[i32; 2]>,
     evaluations: u64,
+    /// An iteration whose forces are part evaluated, when one is.
+    pass: Option<Pass>,
+}
+
+/// An iteration between its parts: the tree of the positions at its start, which no part moves, the leaves due, and the
+/// pairs summed.
+#[derive(Debug, Clone)]
+struct Pass {
+    tree: Tree,
+    lists: Lists,
+    pairs: u64,
 }
 
 /// `v` with the leading bit of its larger part at [`LEAD`]: its direction.
@@ -107,6 +118,7 @@ impl FixedSpring {
             force: vec![[0; 2]; n],
             rest: vec![[1 << 15; 2]; n],
             evaluations: 0,
+            pass: None,
         }
     }
 
@@ -123,13 +135,50 @@ impl FixedSpring {
         self.evaluations
     }
 
+    /// Whether an iteration is under way: some forces evaluated, the moves not yet made.
+    pub fn under_way(&self) -> bool {
+        self.pass.is_some()
+    }
+
     /// One iteration: `p` quantised to Q8 (exact when it came from the last call), every force from those positions, then
     /// every node moved by the step along its force, and `p` written back.
     pub fn iterate(&mut self, p: &mut [[f64; 2]]) -> Moved {
-        self.q.clear();
-        self.q.extend(p.iter().map(|at| at.map(quantise)));
-        let tree = Tree::new(&self.q, &self.mass, THETA);
-        let pairs = tree.repulsions(&mut self.force);
+        loop {
+            if let (_, Some(moved)) = self.iterate_part(p, usize::MAX) {
+                return moved;
+            }
+        }
+    }
+
+    /// At least `nodes` nodes' repulsions of the current iteration (starting one if none is under way; a tree's leaves
+    /// aren't split), and once every node has its own, the rest of it: in parts, the same iteration to the bit. Returns
+    /// how many repulsions it summed and, when the iteration ended, what it did.
+    ///
+    /// The caller must leave `p` as it is between the parts of one iteration.
+    pub fn iterate_part(&mut self, p: &mut [[f64; 2]], nodes: usize) -> (usize, Option<Moved>) {
+        let mut pass = self.pass.take().unwrap_or_else(|| {
+            self.q.clear();
+            self.q.extend(p.iter().map(|at| at.map(quantise)));
+            let tree = Tree::new(&self.q, &self.mass, THETA);
+            Pass {
+                lists: tree.lists(),
+                tree,
+                pairs: 0,
+            }
+        });
+        let (summed, pairs) = pass
+            .tree
+            .repulsions_part(&mut pass.lists, nodes, &mut self.force);
+        pass.pairs += pairs;
+        if !pass.lists.done(&pass.tree) {
+            self.pass = Some(pass);
+            return (summed, None);
+        }
+        (summed, Some(self.end(p, pass.pairs)))
+    }
+
+    /// The other forces and the moves that end an iteration once every repulsion is in.
+    fn end(&mut self, p: &mut [[f64; 2]], pairs: u64) -> Moved {
         self.pull();
         let (moved, energy) = self.step();
         self.cool(energy);

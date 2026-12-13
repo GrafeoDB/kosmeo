@@ -1,8 +1,8 @@
-//! `classic` in 2D with default options on every graph of a folder: crossings, node overlaps, the work units spent,
+//! `classic`, or another preset, in 2D with default options on every graph of a folder: crossings, node overlaps, the work units spent,
 //! the iterations and a hash of the output, one table row per graph. Run it before and after a change to the engine to
 //! compare the two.
 //!
-//! cargo run --release -p kosmeo-test-graphs --example classic_bar -- <dir> [seed]
+//! cargo run --release -p kosmeo-test-graphs --example classic_bar -- <dir> [seed] [preset]
 //!
 //! Each graph is a `.txt` file of `a b` per edge, then a line `captions` and one `width height` per node (the files
 //! `identical` writes); only the number of captions is read, as the node count.
@@ -18,6 +18,9 @@ fn main() {
         .map_or(LayoutOptions::default().seed, |s| {
             s.parse().expect("a whole-number seed")
         });
+    let preset = std::env::args().nth(3).map_or(Preset::Classic, |name| {
+        name.parse().expect("a preset's name")
+    });
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .expect("a readable folder")
         .filter_map(|entry| entry.ok().map(|e| e.path()))
@@ -48,10 +51,10 @@ fn main() {
             &input,
             &LayoutOptions {
                 seed,
-                ..LayoutOptions::preset(Preset::Classic)
+                ..LayoutOptions::preset(preset)
             },
         )
-        .expect("classic lays out");
+        .expect("it lays out");
         while !run.step(1000).done {}
         let iterations = run.progress().iterations;
         let result = run.result();

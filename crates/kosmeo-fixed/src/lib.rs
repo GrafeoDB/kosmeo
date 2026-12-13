@@ -14,4 +14,4 @@ mod scalar;
 mod tree;
 
 pub use scalar::*;
-pub use tree::{Tree, pair_term};
+pub use tree::{Lists, Tree, pair_term};

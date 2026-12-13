@@ -24,7 +24,8 @@ use kosmeo_core::{
 
 use crate::coarsen::{Level, coarsen};
 use crate::forces::classic::{ClassicForces, Settings};
-use crate::forces::fixed::{FixedClassic, LevelStop, Moved};
+use crate::forces::fixed::{FixedClassic, LevelStop};
+use crate::forces::fixed_spring::{FixedSpring, SPRING};
 use crate::forces::spring::Spring;
 use crate::space::{cast, in_ball, length, sub};
 
@@ -182,6 +183,8 @@ enum Forces<const D: usize> {
     /// `classic` on integers, in 2D.
     Fixed(FixedClassic),
     Spring(Spring<D>),
+    /// The spring-electrical ones on integers, in 2D.
+    FixedSpring(FixedSpring),
 }
 
 /// How `result()` finishes a run.
@@ -613,7 +616,8 @@ impl<const D: usize> Run<D> {
                             .collect()
                     }
                     _ => {
-                        let side = (count as f64).sqrt();
+                        let k = self.plan.unit / crate::MULTILEVEL_UNIT;
+                        let side = k * (count as f64).sqrt();
                         (0..count)
                             .map(|_| std::array::from_fn(|_| side * (self.rng.next_f64() - 0.5)))
                             .collect()
@@ -778,6 +782,14 @@ impl<const D: usize> Run<D> {
                     None => forces,
                 })
             }
+            Model::Spring if crate::FIXED_SPRING && D == 2 => {
+                let step = step * SPRING;
+                Forces::FixedSpring(if self.settled() {
+                    FixedSpring::cooling(graph, step)
+                } else {
+                    FixedSpring::new(graph, step)
+                })
+            }
             Model::Spring => {
                 let spring = if self.settled() {
                     Spring::cooling(graph.node_count(), step)
@@ -859,7 +871,11 @@ impl<const D: usize> Run<D> {
             self.iterate_reopen();
             return n;
         }
-        let under_way = matches!(&self.forces, Forces::Spring(spring) if spring.under_way());
+        let under_way = match &self.forces {
+            Forces::Spring(spring) => spring.under_way(),
+            Forces::FixedSpring(spring) => spring.under_way(),
+            _ => false,
+        };
         if !under_way {
             // The allowance is checked between iterations: a level overshoots it by at most the iteration that
             // crossed it
@@ -892,7 +908,7 @@ impl<const D: usize> Run<D> {
                 (n, moved, energy, forces.evaluations())
             }
             Forces::Fixed(forces) => {
-                let moved = iterate_fixed(forces, &mut self.p);
+                let moved = in_plane(&mut self.p, |p| forces.iterate(p));
                 exact = Some(moved);
                 (
                     n,
@@ -907,6 +923,15 @@ impl<const D: usize> Run<D> {
                 }
                 (evaluated, None) => return evaluated,
             },
+            Forces::FixedSpring(spring) => {
+                let (evaluated, ended) = in_plane(&mut self.p, |p| spring.iterate_part(p, PART));
+                let Some(moved) = ended else {
+                    return evaluated;
+                };
+                exact = Some(moved);
+                let energy = moved.energy_q16 as f64 / 65_536.0;
+                (evaluated, 0.0, energy, spring.evaluations())
+            }
         };
         self.energy = energy;
         self.tally(cost);
@@ -1011,7 +1036,7 @@ impl<const D: usize> Run<D> {
         let Forces::Fixed(forces) = &mut self.forces else {
             return;
         };
-        let moved = iterate_fixed(forces, &mut self.p);
+        let moved = in_plane(&mut self.p, |p| forces.iterate(p));
         let cost = forces.evaluations();
         self.energy = moved.energy_q16 as f64 / 65_536.0;
         let moved = moved.moved_q16 as f64 / 65_536.0;
@@ -1224,7 +1249,13 @@ impl<const D: usize> Run<D> {
         let mut p = Vec::with_capacity(level.parent.len());
         // On integers: each finer node at its parent times the growth (Q16), plus jitter and its sunflower spot in Q8,
         // from the same draws; the three arrays a GPU run is given
-        if D == 2 && matches!(self.plan.model, Model::Classic(_)) {
+        let tenths = match &self.forces {
+            Forces::Fixed(_) => 1,
+            // A tenth of K
+            Forces::FixedSpring(_) => 16,
+            _ => 0,
+        };
+        if D == 2 && tenths > 0 {
             #[allow(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -1238,8 +1269,9 @@ impl<const D: usize> Run<D> {
                     clippy::cast_possible_wrap,
                     reason = "the top 8 bits"
                 )]
-                let jitter: [i32; D] =
-                    std::array::from_fn(|_| ((self.rng.next_u64() >> 56) as i32 - 128) / 10);
+                let jitter: [i32; D] = std::array::from_fn(|_| {
+                    ((self.rng.next_u64() >> 56) as i32 - 128) * tenths / 10
+                });
                 let spot = if count[up] > SPREAD_FROM {
                     rank[up] += 1;
                     sunflower::<D>(rank[up] - 1, count[up], self.plan.unit)
@@ -1595,7 +1627,7 @@ impl<const D: usize> Run<D> {
         match &mut self.forces {
             Forces::Classic(forces) => forces.set_fixed(fixed),
             Forces::Fixed(forces) => forces.set_fixed(fixed),
-            Forces::Spring(_) => {}
+            Forces::Spring(_) | Forces::FixedSpring(_) => {}
         }
     }
 
@@ -1755,14 +1787,17 @@ thread_local! {
     pub(crate) static OFF_GRID: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// One iteration of the integer `classic` on a `D`-dimensional run's positions (2D only), through a 2D copy.
-fn iterate_fixed<const D: usize>(forces: &mut FixedClassic, p: &mut [[f64; D]]) -> Moved {
+/// What `iterate`, an integer force model's, gives on a `D`-dimensional run's positions (2D only), through a 2D copy.
+fn in_plane<const D: usize, T>(
+    p: &mut [[f64; D]],
+    iterate: impl FnOnce(&mut [[f64; 2]]) -> T,
+) -> T {
     let mut flat: Vec<[f64; 2]> = p.iter().map(cast).collect();
-    let moved = forces.iterate(&mut flat);
+    let out = iterate(&mut flat);
     for (to, from) in p.iter_mut().zip(&flat) {
         *to = cast(from);
     }
-    moved
+    out
 }
 
 /// Candidate checks one in-loop collision pass may spend.

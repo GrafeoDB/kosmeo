@@ -1863,6 +1863,30 @@ fn fixed_tree_has_about_barnes_hut_s_pairs() {
     }
 }
 
+#[cfg(feature = "fixed-spring")]
+mod fixed_spring {
+    use super::*;
+
+    #[test]
+    fn integer_multilevel_is_the_same_twice() {
+        let input = GraphInput::new(9_001, kosmeo_test_graphs::clustered(9_001, 36_004).edges);
+        let options = LayoutOptions::preset(Preset::Multilevel);
+        let (a, b) = (run(&input, &options), run(&input, &options));
+        assert!(a.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(a.positions, b.positions);
+    }
+
+    #[test]
+    fn integer_multilevel_prolongs_in_q8() {
+        crate::run::OFF_GRID.with_borrow_mut(Vec::clear);
+        let input = GraphInput::new(2_000, kosmeo_test_graphs::clustered(2_000, 8_000).edges);
+        run(&input, &LayoutOptions::preset(Preset::Multilevel));
+        let off = crate::run::OFF_GRID.take();
+        assert!(!off.is_empty(), "no level change recorded");
+        assert!(off.iter().all(|&count| count == 0), "{off:?}");
+    }
+}
+
 mod fixed_classic {
     use super::*;
 

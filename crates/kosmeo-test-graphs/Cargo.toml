@@ -16,5 +16,9 @@ kosmeo-core.workspace = true
 kosmeo = { workspace = true, features = ["energy", "multilevel", "layered"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 
+[features]
+# See kosmeo-multilevel's
+fixed-spring = ["kosmeo/fixed-spring"]
+
 [lints]
 workspace = true

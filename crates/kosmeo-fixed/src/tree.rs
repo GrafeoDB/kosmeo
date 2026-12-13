@@ -126,7 +126,7 @@ const LANES: usize = 8;
 const FLUSH: usize = (1 << 13) / LANES;
 
 /// A leaf's bodies for [`Bodies::repulsion`]: positions and masses as f64, which holds each exactly.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Bodies {
     x: Vec<f64>,
     y: Vec<f64>,
@@ -237,6 +237,23 @@ impl Bodies {
         }
         flush(&mut sums, &mut force);
         force
+    }
+}
+
+/// What the leaves' walks share, and the next leaf due (see [`Tree::repulsions_part`]).
+#[derive(Debug, Clone)]
+pub struct Lists {
+    /// Every cell and every node (in tree order) as a body, copied to each leaf's list, `bodies`.
+    cells: Bodies,
+    nodes: Bodies,
+    bodies: Bodies,
+    next: usize,
+}
+
+impl Lists {
+    /// Whether every leaf of `tree` had its walk.
+    pub fn done(&self, tree: &Tree) -> bool {
+        self.next >= tree.cells.len()
     }
 }
 
@@ -399,7 +416,11 @@ impl Tree {
     /// side over its distance to the leaf's bounding box is below theta , and a
     /// cell holding the leaf never does. Returns the node-body pairs on the leaves' lists (the force budget's units).
     pub fn repulsions(&self, out: &mut [[i64; 2]]) -> u64 {
-        // Every cell and every node (in tree order) as a body once, copied to each leaf's list
+        self.repulsions_part(&mut self.lists(), usize::MAX, out).1
+    }
+
+    /// The start of a sum in parts.
+    pub fn lists(&self) -> Lists {
         let mut cells = Bodies::with_capacity(self.cells.len());
         let mut nodes = Bodies::with_capacity(self.nodes.len() + LANES);
         for cell in &self.cells {
@@ -411,14 +432,36 @@ impl Tree {
         for _ in 0..LANES {
             nodes.push([0, 0], 0);
         }
-        let mut bodies = Bodies::room(self.cells.len() + self.nodes.len());
-        let mut pairs = 0_u64;
-        for (at, leaf) in self
-            .cells
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.nodes[0] < c.nodes[1])
-        {
+        Lists {
+            cells,
+            nodes,
+            bodies: Bodies::room(self.cells.len() + self.nodes.len()),
+            next: 0,
+        }
+    }
+
+    /// [`Tree::repulsions`] for the leaves due, until at least `most` nodes have theirs: in parts, the same sums.
+    /// Returns how many nodes got theirs, 0 once all have, and the pairs.
+    pub fn repulsions_part(
+        &self,
+        lists: &mut Lists,
+        most: usize,
+        out: &mut [[i64; 2]],
+    ) -> (usize, u64) {
+        let Lists {
+            cells,
+            nodes,
+            bodies,
+            next,
+        } = lists;
+        let (mut summed, mut pairs) = (0, 0_u64);
+        while summed < most && *next < self.cells.len() {
+            let at = *next;
+            let leaf = &self.cells[at];
+            *next += 1;
+            if leaf.nodes[0] == leaf.nodes[1] {
+                continue;
+            }
             let own = &self.nodes[leaf.nodes[0] as usize..leaf.nodes[1] as usize];
             let (low, high) = bounds(own);
             let mut count = 0;
@@ -434,13 +477,13 @@ impl Tree {
                 let d2 = (x * x + y * y) as u64;
                 let holds = i <= at && at < cell.skip as usize;
                 if !holds && d2 > cell.far_from {
-                    bodies.put(count, &cells, i);
+                    bodies.put(count, cells, i);
                     count += 1;
                     i = cell.skip as usize;
                 } else if cell.nodes[0] < cell.nodes[1] {
                     let [from, to] = cell.nodes.map(|v| v as usize);
                     for batch in (from..to).step_by(LANES) {
-                        bodies.put_batch(count + batch - from, &nodes, batch);
+                        bodies.put_batch(count + batch - from, nodes, batch);
                     }
                     count += to - from;
                     i = cell.skip as usize;
@@ -449,6 +492,7 @@ impl Tree {
                 }
             }
             pairs += (own.len() * count) as u64;
+            summed += own.len();
             let whole = bodies.pad(count);
             for node in own {
                 out[node.index as usize] = if self.capped {
@@ -458,7 +502,7 @@ impl Tree {
                 };
             }
         }
-        pairs
+        (summed, pairs)
     }
 
     /// Node `v`'s repulsion by its own walk from `at` (a cell counts as one body when its side over its distance to it is
@@ -567,6 +611,28 @@ mod tests {
             if room.mass.iter().sum::<f64>() < 65_536.0 {
                 assert_eq!(room.repulsion::<false>(whole, at), want, "round {round}");
             }
+        }
+    }
+
+    #[test]
+    fn the_parts_sum_to_the_whole() {
+        let (p, mass) = scatter(5_000, 9);
+        let tree = Tree::new(&p, &mass, 154);
+        let mut whole = vec![[0; 2]; p.len()];
+        let pairs = tree.repulsions(&mut whole);
+        for most in [1, 7, 2_048] {
+            let mut lists = tree.lists();
+            let (mut out, mut sum) = (vec![[0; 2]; p.len()], (0, 0));
+            loop {
+                let (nodes, pairs) = tree.repulsions_part(&mut lists, most, &mut out);
+                if nodes == 0 {
+                    break;
+                }
+                // Whole leaves
+                assert!(nodes < most + LEAF);
+                sum = (sum.0 + nodes, sum.1 + pairs);
+            }
+            assert_eq!((sum, &out), ((p.len(), pairs), &whole), "parts of {most}");
         }
     }
 

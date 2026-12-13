@@ -202,22 +202,28 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-// A lit result in 3D: the switch, the tools and the note along the top. A node's centre with a few pixels
-// round it (its drawn radius is not handed out) stays clear of them, after the first fit and after Fit
-for (const short of [false, true]) {
-  // Short: the floats take more than a third of the stage's height
-  test(`the fit, the first one and Fit, keeps every node clear of the switch, the tools and the note${short ? ", on a short stage" : ""}`, async ({ page }) => {
+// A lit result in 3D: the switch, the tools and the note along the top, Fly and Fit and the meter at the foot. A node's
+// centre with a few pixels round it (its drawn radius is not handed out) stays clear of them, after the first fit and
+// after Fit
+for (const size of ["", "short", "square"] as const) {
+  // Short: the floats take more than a third of the stage's height. Square: no tools or note, so the cloud would reach
+  // the meter and the buttons
+  const short = size === "short";
+  test(`the fit, the first one and Fit, keeps every node clear of the floats at the top and the foot${size && `, on a ${size} stage`}`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     if (short) await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
+    if (size === "square") await page.setViewportSize({ width: 300, height: 398 });
     // 1,000 nodes: a cloud that fills the fitted sphere up to the top band
-    await page.goto(url(`theme=dark&tools=1&nodes=1000&edges=2000&note=${encodeURIComponent(NOTE)}`));
+    // Many small components (300 nodes, 200 relationships) lie around the outside of the sphere
+    const graph = size === "square" ? "nodes=300&edges=200" : `nodes=1000&edges=2000&tools=1&note=${encodeURIComponent(NOTE)}`;
+    await page.goto(url(`theme=dark&meter=1&${graph}`));
     await settled(page);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const lowered = await page.evaluate(() => ((window as any).__gu.three.camera() as Cam).lowered);
     if (short) expect(lowered, "a band over a third of the stage").toBeGreaterThan(1 / 6);
     const covered = async () => {
       const floats = await page.evaluate(() =>
-        [...document.querySelectorAll<HTMLElement>(".gu-view-switch, .gu-graph-tools, .gu-graph-note > .gu-float")]
+        [...document.querySelectorAll<HTMLElement>(".gu-view-switch, .gu-graph-tools, .gu-graph-note > .gu-float, .gu-graph3d-controls, .gu-graph-meter")]
           .map((el) => el.getBoundingClientRect().toJSON() as DOMRect)
           .filter((b) => b.width > 0),
       );

@@ -12,7 +12,7 @@ import { ViewDefaults } from "../graph/bare.js";
 import { applyStyles } from "../style/label-style.js";
 import { useTheme } from "../theme/ThemeProvider.js";
 import type { Palette } from "../theme/types.js";
-import type { Point3 } from "./space.js";
+import type { Clearance, Point3 } from "./space.js";
 import type { Faint, Layout3DRun, Scene3D, SceneNode } from "./scene3d.js";
 import type { HideChoice } from "../graph/GraphView.js";
 import { LOWER_OPACITY, type LayerData } from "../graph/layers.js";
@@ -28,7 +28,7 @@ import { hideFor, threeDName } from "./names.js";
 export interface GraphView3DApi {
   /** Each node's position now, in layout units (or the units of the given positions). */
   positions(): Map<string, Point3>;
-  /** The camera; `lowered`: how far below the stage's middle the view's middle sits, as a share of its height. */
+  /** The camera; `lowered`: how far below the stage's middle the view's middle sits, as a share of its height (negative: above). */
   camera(): { position: Point3; target: Point3; lowered: number };
   /** Frame every node, as the Fit button does. */
   fit(): void;
@@ -344,7 +344,7 @@ function Canvas3D({
           scene = createScene3D(stage, labels, live.current.nodes, edges, {
             reducedMotion,
             given,
-            clearTop: () => floatsBottom(stage),
+            clearance: () => clearanceOf(stage),
             onPick: (id) => {
               setOwn({ graph, id });
               props.current.onSelect?.(id);
@@ -577,23 +577,27 @@ function Canvas3D({
 }
 
 /**
- * How far down the stage the floats along its top reach, in pixels with a gap: the app's tools and note, and the view
- * switch an app lays over the stage beside the view. 0 with none over the stage's top half.
+ * What lies over the stage, with a gap: how far down the floats along its top reach (the app's tools and note, and the
+ * view switch an app lays over the stage beside the view; 0 with none over the top half), and Fly, Fit and the meter.
  */
-function floatsBottom(stage: HTMLElement): number {
+function clearanceOf(stage: HTMLElement): Clearance {
   const root = stage.parentElement;
   const box = stage.getBoundingClientRect();
   const floats = [
     ...(root?.querySelectorAll<HTMLElement>(".gu-graph-tools, .gu-graph-note > .gu-float") ?? []),
     ...(root?.parentElement?.querySelectorAll<HTMLElement>(".gu-view-switch") ?? []),
   ];
-  let bottom = 0;
+  let top = 0;
   for (const float of floats) {
     const b = float.getBoundingClientRect();
     const over = b.width > 0 && b.bottom > box.top && b.top < box.top + box.height / 2 && b.right > box.left && b.left < box.right;
-    if (over) bottom = Math.max(bottom, b.bottom - box.top + 8);
+    if (over) top = Math.max(top, b.bottom - box.top + 8);
   }
-  return bottom;
+  const feet = [...(root?.querySelectorAll<HTMLElement>(".gu-graph3d-controls, .gu-graph-meter") ?? [])]
+    .map((foot) => foot.getBoundingClientRect())
+    .filter((b) => b.width > 0)
+    .map((b) => ({ left: b.left - box.left - 8, top: b.top - box.top - 8, right: b.right - box.left + 8 }));
+  return { top, feet };
 }
 
 /**

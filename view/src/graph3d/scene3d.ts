@@ -45,7 +45,7 @@ import {
 } from "../graph/density.js";
 import { DIM, EDGE_TINT } from "../graph/model.js";
 import { applyInk } from "./ink.js";
-import { autoLinkDistance, captionPlaces, fitDistance, SPHERE_RADIUS, toPositions, type LayoutNode, type Point3 } from "./space.js";
+import { autoLinkDistance, captionPlaces, fitBand, fitDistance, SPHERE_RADIUS, toPositions, type Clearance, type LayoutNode, type Point3 } from "./space.js";
 import { startKosmeo3d } from "./kosmeo3d.js";
 import { ranOf, type EngineFailure, type EngineRequest, type LayoutStopped } from "../graph/engine-run.js";
 import type { LayerData } from "../graph/layers.js";
@@ -132,13 +132,13 @@ export function createScene3D(
     reducedMotion,
     onPick,
     given,
-    clearTop,
+    clearance,
   }: {
     reducedMotion: boolean;
     onPick(id: string | null): void;
     given?: Map<string, Point3>;
-    /** The pixels at the stage's top under the app's floats (tools, note, view switch), which the fit keeps clear. */
-    clearTop?: () => number;
+    /** What lies over the stage (the tools, the note, the view switch, the buttons, the meter), which the fit keeps clear. */
+    clearance?: () => Clearance;
   },
 ): Scene3D {
   // Throws without WebGL; nothing is added to the page before it
@@ -500,13 +500,13 @@ export function createScene3D(
     placeLabels();
   };
 
-  // How far below the stage's middle the fit put the graph's middle, as a share of the stage's height
+  // How far below the stage's middle the fit put the graph's middle, as a share of the stage's height (negative: above)
   let lowered = 0;
   /** Updates the projection, with the frame's middle `lowered` down the stage. */
   function aim(): void {
     const w = stage.clientWidth;
     const h = stage.clientHeight;
-    if (lowered > 0 && w > 0 && h > 0) camera.setViewOffset(w, h, 0, -lowered * h, w, h);
+    if (lowered !== 0 && w > 0 && h > 0) camera.setViewOffset(w, h, 0, -lowered * h, w, h);
     else camera.clearViewOffset();
   }
 
@@ -671,12 +671,11 @@ export function createScene3D(
       const centre = min.clone().add(max).multiplyScalar(0.5);
       // The margin leaves the density's scale out, so Fit frames as the first fit did, before the density measured
       const largest = nodes.reduce((r, _, i) => Math.max(r, baseRadiusOf(i)), 0);
-      // The graph stays clear of the floats at the top: framed in the height below them, with its middle lowered into
-      // that band. Floats over more than two thirds of the stage leave it the lowest third, under them
-      const height = stage.clientHeight;
-      const clear = height > 0 ? Math.max(0, clearTop?.() ?? 0) : 0;
-      const share = height > 0 ? Math.max(1 / 3, (height - clear) / height) : 1;
-      lowered = (1 - share) / 2;
+      // The graph stays clear of the floats: framed in the band they leave, with its middle in that band's
+      const over = clearance?.() ?? { top: 0, feet: [] };
+      const band = fitBand(stage.clientWidth, stage.clientHeight, over.top, over.feet);
+      const share = band.share;
+      lowered = band.lowered;
       const fov = (Math.atan(Math.tan((FOV * Math.PI) / 360) * share) * 360) / Math.PI;
       const distance = Math.max(fitDistance(points, centre, fov, camera.aspect / share) + largest * 2, unit);
       const direction = camera.position.clone().sub(controls.target);

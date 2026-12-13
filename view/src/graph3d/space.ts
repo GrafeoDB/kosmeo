@@ -44,6 +44,27 @@ export function fitDistance(points: Iterable<Vec3>, center: Vec3, fovDeg: number
   return (radius / Math.sin(half)) * 1.08;
 }
 
+/** What lies over the stage: the pixels taken along its top, and the floats at its foot, in stage pixels. */
+export interface Clearance {
+  top: number;
+  feet: { left: number; top: number; right: number }[];
+}
+
+/**
+ * The band of a stage the graph is framed in, as a share of the height, and how far its middle sits below the stage's
+ * (negative: above it). Under the floats along the top; above those at the foot only where the fitted cloud, a circle,
+ * would touch one, as on most stages it stays out of the corners. Never under a third, then clear of the top first.
+ */
+export function fitBand(width: number, height: number, top: number, feet: Clearance["feet"]): { share: number; lowered: number } {
+  if (!(height > 0)) return { share: 1, lowered: 0 };
+  const from = Math.min(Math.max(top, 0), (2 * height) / 3);
+  const middle = (from + height) / 2;
+  const radius = Math.min(width, height - from) / 2;
+  const touches = feet.some((f) => Math.hypot(Math.max(f.left - width / 2, width / 2 - f.right, 0), Math.max(f.top - middle, 0)) < radius);
+  const to = touches ? Math.max(from + height / 3, Math.min(...feet.map((f) => f.top))) : height;
+  return { share: (to - from) / height, lowered: (from + to) / 2 / height - 1 / 2 };
+}
+
 /** A node as the camera sees it: its centre and radius in canvas pixels, and its caption's size (one line unless given). */
 export interface CaptionPoint {
   i: number;

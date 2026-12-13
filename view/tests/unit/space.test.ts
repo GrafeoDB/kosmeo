@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoLinkDistance, captionPlaces, fitDistance, toPositions } from "../../src/graph3d/space.js";
+import { autoLinkDistance, captionPlaces, fitBand, fitDistance, toPositions } from "../../src/graph3d/space.js";
 
 describe("fitDistance", () => {
   it("stands far enough back to see a cloud of the given radius", () => {
@@ -11,6 +11,39 @@ describe("fitDistance", () => {
     expect(d).toBeGreaterThan(10 / Math.sin((25 * Math.PI) / 180));
     // A narrow canvas needs more room than a wide one
     expect(fitDistance(points, { x: 0, y: 0, z: 0 }, 50, 0.5)).toBeGreaterThan(d);
+  });
+});
+
+describe("fitBand", () => {
+  // Fly and Fit at the bottom right, and a line at the bottom left
+  const buttons = (w: number, h: number) => ({ left: w - 110, top: h - 50, right: w });
+  const line = (h: number) => ({ left: 0, top: h - 50, right: 240 });
+
+  it("is the whole stage, or what the floats along the top leave", () => {
+    expect(fitBand(800, 600, 0, [])).toEqual({ share: 1, lowered: 0 });
+    const under = fitBand(800, 600, 60, []);
+    expect(under.share).toBeCloseTo(0.9, 9);
+    expect(under.lowered).toBeCloseTo(0.05, 9);
+    // Floats over more than two thirds of the stage leave it the lowest third, under them
+    const short = fitBand(800, 300, 280, []);
+    expect(short.share).toBeCloseTo(1 / 3, 9);
+    expect(short.lowered).toBeCloseTo(1 / 3, 9);
+  });
+
+  it("leaves the foot to the buttons only where the fitted circle would touch them", () => {
+    // On a wide stage and a tall one the circle stays out of the corners
+    expect(fitBand(1440, 800, 0, [buttons(1440, 800), line(800)])).toEqual({ share: 1, lowered: 0 });
+    expect(fitBand(390, 800, 0, [buttons(390, 800), line(800)])).toEqual({ share: 1, lowered: 0 });
+    // On a square one it would reach them: it moves up, above the stage's middle
+    const square = fitBand(400, 400, 0, [buttons(400, 400)]);
+    expect(square.share).toBeCloseTo(350 / 400, 9);
+    expect(square.lowered).toBeCloseTo(-25 / 400, 9);
+  });
+
+  it("keeps a third of a short stage, clear of the top first", () => {
+    const { share, lowered } = fitBand(150, 150, 90, [buttons(150, 150)]);
+    expect(share).toBeCloseTo(1 / 3, 9);
+    expect(lowered).toBeCloseTo((90 + 25) / 150 - 1 / 2, 9);
   });
 });
 

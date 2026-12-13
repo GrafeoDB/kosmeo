@@ -27,8 +27,8 @@ const TOP = 12;
 // The phases, as patterns over a cleaned function name; the catch-all ones (true) only when no caller has a specific one
 const PHASES: [string, RegExp, boolean][] = [
   ["measures (crossing and overlap counts)", /kosmeo_core::measure::/, false],
-  ["repulsion (Barnes-Hut walk)", /barnes_hut::Tree<[^>]*>>::repulsion/, false],
-  ["tree build (Barnes-Hut)", /barnes_hut::/, false],
+  ["repulsion (Barnes-Hut walk)", /kosmeo_fixed::tree::.*::repulsion/, false],
+  ["tree build (Barnes-Hut)", /kosmeo_fixed::tree::/, false],
   ["coarsening", /coarsen/, false],
   ["projection and separation", /project|separate/, false],
   ["force moves (springs, steps)", /kosmeo_multilevel::(forces|run)::/, false],

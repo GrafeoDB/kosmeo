@@ -88,13 +88,17 @@ fn clear_flat(
     budget.reclaim(&own);
 }
 
-/// The boxes at their positions, in a grid over the first two axes.
+/// The boxes at their positions, in a grid. Space is cut into slices along the third axis, each as deep as the widest
+/// sphere, and the slices are laid out below each other in the plane: a sphere meets only those in its own slice and the
+/// two beside it.
 struct Nodes<'a> {
     p: Vec<Point3>,
     /// Whether they are boxes in the plane (the third coordinate 0), not spheres.
     flat: bool,
     boxes: &'a Boxes,
     fixed: &'a [bool],
+    /// How deep a slice is, and how far down the next one lies.
+    slices: [f64; 2],
     rects: Vec<Rect>,
     grid: Grid,
 }
@@ -106,6 +110,7 @@ impl<'a> Nodes<'a> {
             flat,
             boxes,
             fixed,
+            slices: [f64::INFINITY, 0.0],
             rects: Vec::new(),
             grid: Grid::new(&[], 1.0),
         };
@@ -116,18 +121,24 @@ impl<'a> Nodes<'a> {
     /// Lists every node in a grid sized anew.
     #[inline(never)]
     fn list(&mut self) {
+        if !self.flat {
+            let deep = 2.0 * self.boxes.radius.iter().copied().fold(0.5, f64::max);
+            let far = self.p.iter().fold(0.0_f64, |far, q| far.max(q[1].abs()));
+            self.slices = [deep, 2.0 * (far + deep)];
+        }
         self.rects = (0..self.p.len()).map(|v| self.rect(v)).collect();
         self.grid = grid_over(&self.rects);
     }
 
-    /// Node `v`'s box where it is; a sphere's as seen along the third axis.
+    /// Node `v`'s box where it is; a sphere's as seen along the third axis, in its slice.
     #[inline(never)]
     fn rect(&self, v: usize) -> Rect {
-        let [x, y, _] = self.p[v];
+        let [x, y, along] = self.p[v];
         if self.flat {
             return self.boxes.extent(v, [x, y]);
         }
-        let r = self.boxes.radius[v];
+        let [deep, down] = self.slices;
+        let (r, y) = (self.boxes.radius[v], y + (along / deep).floor() * down);
         [x - r, x + r, y - r, y + r]
     }
 
@@ -181,17 +192,22 @@ impl<'a> Nodes<'a> {
     fn near(&self, v: usize, budget: &mut Budget) -> Vec<usize> {
         let mut near = Vec::new();
         let mut seen = 1;
-        self.grid.visit(
-            &self.rect(v),
-            |u| self.rects[u as usize],
-            |u| {
-                seen += 1;
-                let u = u as usize;
-                if u != v && self.push(v, u).is_some() {
-                    near.push(u);
-                }
-            },
-        );
+        let [left, right, top, bottom] = self.rect(v);
+        let beside: &[f64] = if self.flat { &[0.0] } else { &[-1.0, 0.0, 1.0] };
+        for slice in beside {
+            let down = slice * self.slices[1];
+            self.grid.visit(
+                &[left, right, top + down, bottom + down],
+                |u| self.rects[u as usize],
+                |u| {
+                    seen += 1;
+                    let u = u as usize;
+                    if u != v && self.push(v, u).is_some() {
+                        near.push(u);
+                    }
+                },
+            );
+        }
         budget.spend(seen);
         near
     }
@@ -487,6 +503,24 @@ mod tests {
             );
             assert_eq!(left(&p), 0, "side {side}");
         }
+    }
+
+    #[test]
+    fn a_large_crowd_in_space_ends_within_the_budget() {
+        // About two meeting pairs a node, through a ball 20 nodes deep, on what a spent projection leaves
+        let (mut p, boxes) = crowd::<3>(9_000, 900.0);
+        let left =
+            |p: &[[f64; 3]]| sphere_overlaps(p, &boxes.radius, &mut Budget::unlimited()).len();
+        assert!(left(&p) > 2_000);
+        let mut budget = Budget::new(1_600_000);
+        clear_overlaps(
+            &mut p,
+            &boxes,
+            &vec![false; 9_000],
+            Room::Share(SHARE),
+            &mut budget,
+        );
+        assert_eq!(left(&p), 0);
     }
 
     #[test]

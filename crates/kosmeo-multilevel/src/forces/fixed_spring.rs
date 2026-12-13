@@ -18,7 +18,7 @@ use kosmeo_core::Graph;
 use kosmeo_core::engine::{LevelJob, LevelState};
 use kosmeo_fixed::{Lists, Tree, floor, isqrt, quantise, to_f64};
 
-use super::fixed::{LevelStop, Moved, adjacency, mean_edge, reach};
+use super::fixed::{LevelStop, Moved, adjacency, less, mean_edge, plus, reach};
 use super::spring::GRAVITY;
 
 /// The natural spring length K in layout units.
@@ -42,9 +42,10 @@ const WARM: u64 = 72_818;
 /// Improving iterations in a row before the step grows again.
 const PROGRESS: u32 = 5;
 
-/// A spring-electrical run on integers between iterations, in 2D: Hu's step, last energy and progress count.
+/// A spring-electrical run on integers between iterations, in `D` dimensions (2 or 3): Hu's step, last energy and
+/// progress count.
 #[derive(Debug, Clone)]
-pub struct FixedSpring {
+pub struct FixedSpring<const D: usize = 2> {
     edges: Vec<[u32; 2]>,
     /// The bits of the largest degree.
     degree: u32,
@@ -58,28 +59,33 @@ pub struct FixedSpring {
     progress: u32,
     /// Hu's adaptive step; otherwise the step only cools.
     adaptive: bool,
-    q: Vec<[i32; 2]>,
-    force: Vec<[i64; 2]>,
+    /// Per node, whether it stays where it is (a pinned node); empty when none does.
+    fixed: Vec<bool>,
+    q: Vec<[i32; D]>,
+    force: Vec<[i64; D]>,
     /// Per node, what its moves left below a Q8 unit, in Q16 and from 0 up to one unit; it starts at half a unit, so a
     /// first move rounds to the nearest.
-    rest: Vec<[i32; 2]>,
+    rest: Vec<[i32; D]>,
     evaluations: u64,
     /// An iteration whose forces are part evaluated, when one is.
-    pass: Option<Pass>,
+    pass: Option<Pass<D>>,
 }
 
 /// An iteration between its parts: the tree of the positions at its start, which no part moves, the leaves due, and the
 /// pairs summed.
 #[derive(Debug, Clone)]
-struct Pass {
-    tree: Tree,
-    lists: Lists,
+struct Pass<const D: usize> {
+    tree: Tree<D>,
+    lists: Lists<D>,
     pairs: u64,
 }
 
-/// `v` with the leading bit of its larger part at [`LEAD`]: its direction.
-fn lead(v: [i64; 2]) -> [i64; 2] {
-    let bits = (v[0].unsigned_abs() | v[1].unsigned_abs()).bit_width();
+/// `v` with the leading bit of its largest part at [`LEAD`]: its direction.
+fn lead<const D: usize>(v: [i64; D]) -> [i64; D] {
+    let bits = v
+        .iter()
+        .fold(0, |most, x| most | x.unsigned_abs())
+        .bit_width();
     if bits > LEAD {
         // Cut towards 0, so opposite forces stay opposite
         #[allow(clippy::cast_possible_wrap, reason = "30 bits")]
@@ -90,16 +96,16 @@ fn lead(v: [i64; 2]) -> [i64; 2] {
 }
 
 /// The sum of a force's squares.
-fn squared(force: [i64; 2]) -> u128 {
-    let [x, y] = force.map(i64::unsigned_abs);
-    if (x | y) < 1 << 31 {
+fn squared<const D: usize>(force: [i64; D]) -> u128 {
+    let size = force.map(i64::unsigned_abs);
+    if size.iter().fold(0, |most, x| most | x) < 1 << 31 {
         // WASM multiplies 128 bits in software
-        return u128::from(x * x + y * y);
+        return u128::from(size.iter().map(|x| x * x).sum::<u64>());
     }
-    u128::from(x).pow(2) + u128::from(y).pow(2)
+    size.iter().map(|&x| u128::from(x).pow(2)).sum()
 }
 
-impl FixedSpring {
+impl<const D: usize> FixedSpring<D> {
     /// A run over `graph`, starting with this step in layout units.
     pub fn new(graph: &Graph, step: f64) -> Self {
         let n = graph.node_count();
@@ -127,9 +133,10 @@ impl FixedSpring {
             energy: u128::MAX,
             progress: 0,
             adaptive: true,
+            fixed: Vec::new(),
             q: Vec::new(),
-            force: vec![[0; 2]; n],
-            rest: vec![[1 << 15; 2]; n],
+            force: vec![[0; D]; n],
+            rest: vec![[1 << 15; D]; n],
             evaluations: 0,
             pass: None,
         }
@@ -143,6 +150,200 @@ impl FixedSpring {
         }
     }
 
+    /// The same run with the nodes `fixed` marks held where they are: they still push and pull the others, but never move,
+    /// and count in neither the energy nor the distance moved.
+    #[must_use]
+    pub fn fixing(self, fixed: Vec<bool>) -> Self {
+        Self { fixed, ..self }
+    }
+
+    /// The force evaluations of the last iteration: tree node-body pairs, plus one per node and one per edge.
+    pub fn evaluations(&self) -> u64 {
+        self.evaluations
+    }
+
+    /// Whether an iteration is under way: some forces evaluated, the moves not yet made.
+    pub fn under_way(&self) -> bool {
+        self.pass.is_some()
+    }
+
+    /// One iteration: `p` quantised to Q8 (exact when it came from the last call), every force from those positions, then
+    /// every node moved by the step along its force, and `p` written back.
+    pub fn iterate(&mut self, p: &mut [[f64; D]]) -> Moved {
+        loop {
+            if let (_, Some(moved)) = self.iterate_part(p, usize::MAX) {
+                return moved;
+            }
+        }
+    }
+
+    /// At least `nodes` nodes' repulsions of the current iteration (starting one if none is under way; a tree's leaves
+    /// aren't split), and once every node has its own, the rest of it: in parts, the same iteration to the bit. Returns
+    /// how many repulsions it summed and, when the iteration ended, what it did.
+    ///
+    /// The caller must leave `p` as it is between the parts of one iteration.
+    pub fn iterate_part(&mut self, p: &mut [[f64; D]], nodes: usize) -> (usize, Option<Moved>) {
+        let mut pass = self.pass.take().unwrap_or_else(|| {
+            self.q.clear();
+            for at in &mut *p {
+                let q = at.map(quantise);
+                self.q.push(q);
+                // Whole Q8 units from here on, so the edge loops can read them in f64
+                *at = q.map(to_f64);
+            }
+            let tree = Tree::new(&self.q, &self.mass, THETA);
+            Pass {
+                lists: tree.lists(),
+                tree,
+                pairs: 0,
+            }
+        });
+        let (summed, pairs) = pass
+            .tree
+            .repulsions_part(&mut pass.lists, nodes, &mut self.force);
+        pass.pairs += pairs;
+        if !pass.lists.done(&pass.tree) {
+            self.pass = Some(pass);
+            return (summed, None);
+        }
+        (summed, Some(self.end(p, pass.pairs)))
+    }
+
+    /// The other forces and the moves that end an iteration once every repulsion is in.
+    fn end(&mut self, p: &mut [[f64; D]], pairs: u64) -> Moved {
+        self.pull(p);
+        let (moved, energy) = self.step();
+        self.cool(energy);
+        for (to, from) in p.iter_mut().zip(&self.q) {
+            *to = from.map(to_f64);
+        }
+        self.evaluations = pairs + (p.len() + self.edges.len()) as u64;
+        Moved {
+            // From Q16 of a Q8 unit, and energies in units of K
+            moved_q16: moved >> 8,
+            energy_q16: u64::try_from(energy >> 24).unwrap_or(u64::MAX),
+            length_q8: mean_edge(&self.q, p, &self.edges),
+        }
+    }
+
+    /// Scales the tree's sums in `force` to the repulsion, and adds the edges' pulls and the centre's.
+    fn pull(&mut self, p: &[[f64; D]]) {
+        let mut centre = [0_i64; D];
+        for at in &self.q {
+            centre = plus(centre, at.map(i64::from));
+        }
+        let n = i64::try_from(self.q.len().max(1)).expect("a node count");
+        let (centre, gravity) = (centre.map(|x| x.div_euclid(n)), i64::from(self.gravity));
+        for (force, at) in self.force.iter_mut().zip(&self.q) {
+            *force = std::array::from_fn(|axis| {
+                // Below 2^58 and 2^60
+                let push = (force[axis] * i64::from(REPEL)) >> 8;
+                push - (((i64::from(at[axis]) - centre[axis]) * gravity) >> 24)
+            });
+        }
+        if self.exact() {
+            self.pull_exact(p);
+        } else {
+            self.pull_wide();
+        }
+        for force in &mut self.force {
+            *force = force.map(|x| x.clamp(-FORCE_CAP, FORCE_CAP));
+        }
+    }
+
+    /// Whether [`FixedSpring::pull_exact`] may add the edges' pulls: for positions of `r` bits a length is below
+    /// `2^(r + 2)`, its product with a distance below `2^(2r + 3)` and a node's sum of pulls below
+    /// `2^(2r - 1 + degree)`.
+    fn exact(&self) -> bool {
+        let bits = reach(&self.q);
+        bits < 25 && 2 * bits + self.degree <= 54
+    }
+
+    /// Adds the edges' pulls to `force`, in f64: every value is a whole number below 2^53 (or one over 2^8) and no pull
+    /// at its bound, so the result is [`FixedSpring::pull_wide`]'s to the bit.
+    fn pull_exact(&mut self, p: &[[f64; D]]) {
+        let mut sums = vec![[0.0_f64; D]; p.len()];
+        for &[a, b] in &self.edges {
+            let (a, b) = (a as usize, b as usize);
+            let along = crate::space::sub(&p[b], &p[a]);
+            let length = floor(crate::space::length(&along) * 256.0);
+            // `along` is in layout units, 2^8 of Q8, and `STIFF` takes 2^4
+            let by = length * 16.0;
+            let pull = along.map(|x| floor(x.abs() * by).copysign(x));
+            for axis in 0..D {
+                sums[a][axis] += pull[axis];
+                sums[b][axis] -= pull[axis];
+            }
+        }
+        for (force, sum) in self.force.iter_mut().zip(&sums) {
+            #[allow(clippy::cast_possible_truncation, reason = "whole numbers below 2^53")]
+            let sum = sum.map(|x| x as i64);
+            *force = plus(*force, sum);
+        }
+    }
+
+    /// Adds the edges' pulls to `force`, whatever the positions; each bounded so that a node's sum fits an `i64`.
+    fn pull_wide(&mut self) {
+        let most = 1 << (62 - self.degree).min(50);
+        for &[a, b] in &self.edges {
+            let (a, b) = (a as usize, b as usize);
+            let along = less(self.q[b].map(i64::from), self.q[a].map(i64::from));
+            #[allow(clippy::cast_sign_loss, reason = "a sum of squares, below 2^60")]
+            let length = isqrt(along.iter().map(|x| x * x).sum::<i64>() as u64);
+            let pull = along.map(|x| (x * i64::from(length) / STIFF).clamp(-most, most));
+            self.force[a] = plus(self.force[a], pull);
+            self.force[b] = less(self.force[b], pull);
+        }
+    }
+
+    /// Moves every node that has a force and isn't held by the step along it; the distance in all (Q16 of a Q8 unit) and the energy (Q32).
+    fn step(&mut self) -> (u64, u128) {
+        let (mut moved, mut energy) = (0_u64, 0_u128);
+        #[allow(clippy::cast_possible_wrap, reason = "at most 2^32")]
+        let step = self.step as i64;
+        for (v, &force) in self.force.iter().enumerate() {
+            if force == [0; D] || self.fixed.get(v).is_some_and(|&held| held) {
+                continue;
+            }
+            energy += squared(force);
+            moved = moved.saturating_add(self.step);
+            let way = lead(force);
+            #[allow(clippy::cast_sign_loss, reason = "a sum of squares")]
+            let length = i64::from(isqrt(way.iter().map(|x| x * x).sum::<i64>() as u64));
+            for axis in 0..D {
+                // Below 2^62
+                let by = way[axis] * step / length + i64::from(self.rest[v][axis]);
+                let end = i64::from(kosmeo_fixed::POS_MAX);
+                #[allow(clippy::cast_possible_truncation, reason = "masked and clamped")]
+                {
+                    self.rest[v][axis] = (by & 0xFFFF) as i32;
+                    let x = i64::from(self.q[v][axis]) + (by >> 16);
+                    self.q[v][axis] = x.clamp(-end, end) as i32;
+                }
+            }
+        }
+        (moved, energy)
+    }
+
+    /// Hu's step for the next iteration: it grows after five better ones in a row and shrinks after any worse one.
+    fn cool(&mut self, energy: u128) {
+        let mut by = COOL;
+        if self.adaptive && energy < self.energy {
+            self.progress += 1;
+            by = 1 << 16;
+            if self.progress >= PROGRESS {
+                self.progress = 0;
+                by = WARM;
+            }
+        } else {
+            self.progress = 0;
+        }
+        self.step = ((self.step * by) >> 16).min(STEP_CAP);
+        self.energy = energy;
+    }
+}
+
+impl FixedSpring {
     /// The level starting at `p`, as a job in the words [`super::fixed::FixedClassic::job`] has, marked by its first
     /// constant: each node has mass 1, the one repulsion and the one gravity (Q32), the first wide constant is the step.
     pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
@@ -176,190 +377,6 @@ impl FixedSpring {
         self.rest = state.rest;
         self.step = state.speed;
         self.progress = u32::try_from(state.efficiency).unwrap_or(0);
-    }
-
-    /// The force evaluations of the last iteration: tree node-body pairs, plus one per node and one per edge.
-    pub fn evaluations(&self) -> u64 {
-        self.evaluations
-    }
-
-    /// Whether an iteration is under way: some forces evaluated, the moves not yet made.
-    pub fn under_way(&self) -> bool {
-        self.pass.is_some()
-    }
-
-    /// One iteration: `p` quantised to Q8 (exact when it came from the last call), every force from those positions, then
-    /// every node moved by the step along its force, and `p` written back.
-    pub fn iterate(&mut self, p: &mut [[f64; 2]]) -> Moved {
-        loop {
-            if let (_, Some(moved)) = self.iterate_part(p, usize::MAX) {
-                return moved;
-            }
-        }
-    }
-
-    /// At least `nodes` nodes' repulsions of the current iteration (starting one if none is under way; a tree's leaves
-    /// aren't split), and once every node has its own, the rest of it: in parts, the same iteration to the bit. Returns
-    /// how many repulsions it summed and, when the iteration ended, what it did.
-    ///
-    /// The caller must leave `p` as it is between the parts of one iteration.
-    pub fn iterate_part(&mut self, p: &mut [[f64; 2]], nodes: usize) -> (usize, Option<Moved>) {
-        let mut pass = self.pass.take().unwrap_or_else(|| {
-            self.q.clear();
-            for at in &mut *p {
-                let q = at.map(quantise);
-                self.q.push(q);
-                // Whole Q8 units from here on, so the edge loops can read them in f64
-                *at = q.map(to_f64);
-            }
-            let tree = Tree::new(&self.q, &self.mass, THETA);
-            Pass {
-                lists: tree.lists(),
-                tree,
-                pairs: 0,
-            }
-        });
-        let (summed, pairs) = pass
-            .tree
-            .repulsions_part(&mut pass.lists, nodes, &mut self.force);
-        pass.pairs += pairs;
-        if !pass.lists.done(&pass.tree) {
-            self.pass = Some(pass);
-            return (summed, None);
-        }
-        (summed, Some(self.end(p, pass.pairs)))
-    }
-
-    /// The other forces and the moves that end an iteration once every repulsion is in.
-    fn end(&mut self, p: &mut [[f64; 2]], pairs: u64) -> Moved {
-        self.pull(p);
-        let (moved, energy) = self.step();
-        self.cool(energy);
-        for (to, from) in p.iter_mut().zip(&self.q) {
-            *to = from.map(to_f64);
-        }
-        self.evaluations = pairs + (p.len() + self.edges.len()) as u64;
-        Moved {
-            // From Q16 of a Q8 unit, and energies in units of K
-            moved_q16: moved >> 8,
-            energy_q16: u64::try_from(energy >> 24).unwrap_or(u64::MAX),
-            length_q8: mean_edge(&self.q, p, &self.edges),
-        }
-    }
-
-    /// Scales the tree's sums in `force` to the repulsion, and adds the edges' pulls and the centre's.
-    fn pull(&mut self, p: &[[f64; 2]]) {
-        let mut centre = [0_i64; 2];
-        for at in &self.q {
-            centre = [0, 1].map(|axis| centre[axis] + i64::from(at[axis]));
-        }
-        let n = i64::try_from(self.q.len().max(1)).expect("a node count");
-        let (centre, gravity) = (centre.map(|x| x.div_euclid(n)), i64::from(self.gravity));
-        for (force, at) in self.force.iter_mut().zip(&self.q) {
-            *force = [0, 1].map(|axis| {
-                // Below 2^58 and 2^60
-                let push = (force[axis] * i64::from(REPEL)) >> 8;
-                push - (((i64::from(at[axis]) - centre[axis]) * gravity) >> 24)
-            });
-        }
-        if self.exact() {
-            self.pull_exact(p);
-        } else {
-            self.pull_wide();
-        }
-        for force in &mut self.force {
-            *force = force.map(|x| x.clamp(-FORCE_CAP, FORCE_CAP));
-        }
-    }
-
-    /// Whether [`FixedSpring::pull_exact`] may add the edges' pulls: for positions of `r` bits a length is below
-    /// `2^(r + 2)`, its product with a distance below `2^(2r + 3)` and a node's sum of pulls below
-    /// `2^(2r - 1 + degree)`.
-    fn exact(&self) -> bool {
-        let bits = reach(&self.q);
-        bits < 25 && 2 * bits + self.degree <= 54
-    }
-
-    /// Adds the edges' pulls to `force`, in f64: every value is a whole number below 2^53 (or one over 2^8) and no pull
-    /// at its bound, so the result is [`FixedSpring::pull_wide`]'s to the bit.
-    fn pull_exact(&mut self, p: &[[f64; 2]]) {
-        let mut sums = vec![[0.0_f64; 2]; p.len()];
-        for &[a, b] in &self.edges {
-            let (a, b) = (a as usize, b as usize);
-            let along = [p[b][0] - p[a][0], p[b][1] - p[a][1]];
-            let length = floor((along[0] * along[0] + along[1] * along[1]).sqrt() * 256.0);
-            // `along` is in layout units, 2^8 of Q8, and `STIFF` takes 2^4
-            let by = length * 16.0;
-            let pull = along.map(|x| floor(x.abs() * by).copysign(x));
-            sums[a] = [sums[a][0] + pull[0], sums[a][1] + pull[1]];
-            sums[b] = [sums[b][0] - pull[0], sums[b][1] - pull[1]];
-        }
-        for (force, sum) in self.force.iter_mut().zip(&sums) {
-            #[allow(clippy::cast_possible_truncation, reason = "whole numbers below 2^53")]
-            let sum = sum.map(|x| x as i64);
-            *force = [force[0] + sum[0], force[1] + sum[1]];
-        }
-    }
-
-    /// Adds the edges' pulls to `force`, whatever the positions; each bounded so that a node's sum fits an `i64`.
-    fn pull_wide(&mut self) {
-        let most = 1 << (62 - self.degree).min(50);
-        for &[a, b] in &self.edges {
-            let (a, b) = (a as usize, b as usize);
-            let (from, to) = (self.q[a], self.q[b]);
-            let along = [to[0] - from[0], to[1] - from[1]].map(i64::from);
-            #[allow(clippy::cast_sign_loss, reason = "a sum of squares, below 2^60")]
-            let length = isqrt((along[0] * along[0] + along[1] * along[1]) as u64);
-            let pull = along.map(|x| (x * i64::from(length) / STIFF).clamp(-most, most));
-            self.force[a] = [self.force[a][0] + pull[0], self.force[a][1] + pull[1]];
-            self.force[b] = [self.force[b][0] - pull[0], self.force[b][1] - pull[1]];
-        }
-    }
-
-    /// Moves every node with a force by the step along it; the distance in all (Q16 of a Q8 unit) and the energy (Q32).
-    fn step(&mut self) -> (u64, u128) {
-        let (mut moved, mut energy) = (0_u64, 0_u128);
-        #[allow(clippy::cast_possible_wrap, reason = "at most 2^32")]
-        let step = self.step as i64;
-        for (v, &force) in self.force.iter().enumerate() {
-            if force == [0, 0] {
-                continue;
-            }
-            energy += squared(force);
-            moved = moved.saturating_add(self.step);
-            let way = lead(force);
-            #[allow(clippy::cast_sign_loss, reason = "a sum of squares")]
-            let length = i64::from(isqrt((way[0] * way[0] + way[1] * way[1]) as u64));
-            for axis in 0..2 {
-                // Below 2^62
-                let by = way[axis] * step / length + i64::from(self.rest[v][axis]);
-                let end = i64::from(kosmeo_fixed::POS_MAX);
-                #[allow(clippy::cast_possible_truncation, reason = "masked and clamped")]
-                {
-                    self.rest[v][axis] = (by & 0xFFFF) as i32;
-                    let x = i64::from(self.q[v][axis]) + (by >> 16);
-                    self.q[v][axis] = x.clamp(-end, end) as i32;
-                }
-            }
-        }
-        (moved, energy)
-    }
-
-    /// Hu's step for the next iteration: it grows after five better ones in a row and shrinks after any worse one.
-    fn cool(&mut self, energy: u128) {
-        let mut by = COOL;
-        if self.adaptive && energy < self.energy {
-            self.progress += 1;
-            by = 1 << 16;
-            if self.progress >= PROGRESS {
-                self.progress = 0;
-                by = WARM;
-            }
-        } else {
-            self.progress = 0;
-        }
-        self.step = ((self.step * by) >> 16).min(STEP_CAP);
-        self.energy = energy;
     }
 }
 
@@ -411,6 +428,7 @@ mod tests {
     use kosmeo_core::{GraphInput, math, rng::Rng};
 
     use super::*;
+    use crate::forces::fixed::tests::first_move_apart;
     use crate::forces::fixed::{self_check_grid, self_check_hash};
     use crate::forces::spring::{REPULSION, Spring};
 
@@ -555,6 +573,92 @@ mod tests {
             let moved = math::hypot(p[0] - q[0], p[1] - q[1]);
             assert!(moved <= 10.0 * first + 0.01, "{moved}");
         }
+    }
+
+    /// A random start in a ball with as much room a node as a sphere of one spring length has, on the Q8 grid.
+    fn in_ball(n: usize) -> Vec<[f64; 3]> {
+        let mut rng = Rng::new(3);
+        let radius = SPRING * math::powf(n as f64, 1.0 / 3.0);
+        (0..n)
+            .map(|_| crate::space::in_ball(&mut rng, radius).map(|x| to_f64(quantise(x))))
+            .collect()
+    }
+
+    #[test]
+    fn the_first_move_in_space_is_the_f64_one() {
+        let apart = first_move_apart(
+            |graph, p| {
+                let mut q: Vec<[f64; 3]> = p.iter().map(|at| at.map(|x| x / SPRING)).collect();
+                Spring::new(1_000, 1.0).iterate(&mut q, graph);
+                for (to, from) in p.iter_mut().zip(&q) {
+                    *to = from.map(|x| x * SPRING);
+                }
+            },
+            |graph, p| {
+                FixedSpring::new(graph, SPRING).iterate(p);
+            },
+            200.0,
+        );
+        assert!(apart < 0.02, "{apart}");
+    }
+
+    #[test]
+    fn a_plane_in_space_is_the_plane() {
+        let (graph, mut p) = (clustered(1_000, 3_000), scattered(1_000));
+        let mut q: Vec<[f64; 3]> = p.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+        let mut plane = FixedSpring::new(&graph, SPRING);
+        let mut space = FixedSpring::new(&graph, SPRING);
+        for i in 0..50 {
+            assert_eq!(plane.iterate(&mut p), space.iterate(&mut q), "{i}");
+            assert_eq!(plane.evaluations(), space.evaluations());
+        }
+        let flat: Vec<[f64; 3]> = p.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+        assert_eq!(flat, q);
+    }
+
+    #[test]
+    fn a_huge_hub_in_space_stays_finite() {
+        let (graph, start) = (star(20_000), in_ball(20_001));
+        let [a, b] = [(); 2].map(|()| {
+            let (mut run, mut p) = (FixedSpring::new(&graph, SPRING), start.clone());
+            for _ in 0..40 {
+                run.iterate(&mut p);
+            }
+            p
+        });
+        let limit = to_f64(kosmeo_fixed::POS_MAX);
+        assert!(a.iter().flatten().all(|x| x.abs() < limit));
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_held_node_stays_and_the_rest_settle() {
+        let (graph, start) = (clustered(1_000, 3_000), in_ball(1_000));
+        let held: Vec<bool> = (0..1_000).map(|v| v % 10 == 0).collect();
+        let mut run = FixedSpring::new(&graph, SPRING).fixing(held.clone());
+        let (mut p, mut moved) = (start.clone(), Vec::new());
+        for _ in 0..200 {
+            let step = run.step;
+            let free: u128 = {
+                moved.push(run.iterate(&mut p));
+                (0..1_000)
+                    .filter(|&v| !held[v])
+                    .map(|v| squared(run.force[v]))
+                    .sum()
+            };
+            assert_eq!(run.energy, free);
+            assert!(moved.last().expect("one").moved_q16 <= (900 * step) >> 8);
+        }
+        for v in 0..1_000 {
+            assert_eq!(p[v] == start[v], held[v], "node {v}");
+        }
+        // The free ones come to rest around them
+        assert!(moved[199].moved_q16 * 20 < moved[0].moved_q16, "{moved:?}");
+        // With every node held nothing moves
+        let mut all = FixedSpring::new(&graph, SPRING).fixing(vec![true; 1_000]);
+        let mut q = start.clone();
+        assert_eq!(all.iterate(&mut q).moved_q16, 0);
+        assert_eq!(q, start);
     }
 
     #[test]

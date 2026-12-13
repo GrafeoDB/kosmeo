@@ -400,12 +400,12 @@ pub(super) fn mean_edge<const D: usize>(q: &[[i32; D]], p: &[[f64; D]], edges: &
 }
 
 /// `a` plus `b`, per axis.
-fn plus<const D: usize>(a: [i64; D], b: [i64; D]) -> [i64; D] {
+pub(super) fn plus<const D: usize>(a: [i64; D], b: [i64; D]) -> [i64; D] {
     std::array::from_fn(|axis| a[axis] + b[axis])
 }
 
 /// `a` less `b`, per axis.
-fn less<const D: usize>(a: [i64; D], b: [i64; D]) -> [i64; D] {
+pub(super) fn less<const D: usize>(a: [i64; D], b: [i64; D]) -> [i64; D] {
     std::array::from_fn(|axis| a[axis] - b[axis])
 }
 

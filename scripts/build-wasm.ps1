@@ -22,7 +22,8 @@ $ErrorActionPreference = "Stop"
 if ($OutDir -notmatch '^[A-Za-z]:[\\/]$') { $OutDir = $OutDir.TrimEnd('\', '/') }
 # The entries: folder in the package (empty for the root), kosmeo-wasm's features, and the gzipped bytes its module
 # may take. 320 KiB per engine entry; `kosmeo/energy` holds the force engine too (the energy crate uses it) and is
-# gated at 380 KiB since 0.4.0 hands force levels to the GPU (374 KiB then), from 370 KiB for its opt-level 3
+# gated at 400 KiB since 0.4.0 measures in less time (388 KiB then), from 380 KiB for the GPU's levels and descent
+# and 370 KiB for its opt-level 3
 # The all-engines entry is gated at 480 KiB on its own, raised in 0.4.0 for opt-level 3 (454 KiB then; 404 KiB at
 # opt-level "s") and for the GPU's levels (471 KiB then), and to 420 KiB in 0.3.0 for headroom when step splitting
 # took it past 400 KiB, the final gate of 0.2.0 (397 KiB before the review fixes
@@ -31,7 +32,7 @@ if ($OutDir -notmatch '^[A-Za-z]:[\\/]$') { $OutDir = $OutDir.TrimEnd('\', '/') 
 # the 3D energy engine)
 $Entries = @(
     @{ Dir = ""; Features = "energy,multilevel,layered"; MaxGzip = 491520 },
-    @{ Dir = "energy"; Features = "energy,multilevel"; MaxGzip = 389120 },
+    @{ Dir = "energy"; Features = "energy,multilevel"; MaxGzip = 409600 },
     @{ Dir = "force"; Features = "multilevel"; MaxGzip = 327680 },
     @{ Dir = "layered"; Features = "layered"; MaxGzip = 327680 }
 )

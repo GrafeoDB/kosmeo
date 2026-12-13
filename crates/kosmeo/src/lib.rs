@@ -1540,6 +1540,46 @@ mod tests {
 
     #[test]
     #[cfg(all(feature = "energy", feature = "multilevel"))]
+    fn edge_lengths_show_on_a_long_path_of_default_nodes() {
+        let n = 50;
+        let path = GraphInput {
+            edge_lengths: Some((1..n).map(|e| [3.0, 1.0][e as usize % 2]).collect()),
+            ..GraphInput::new(n, (1..n).map(|v| [v - 1, v]).collect())
+        };
+        for dimensions in [Dimensions::Two, Dimensions::Three] {
+            for (preset, least) in [
+                (Preset::Stress, 2.5),
+                (Preset::Kosmeo, 1.8),
+                (Preset::Springs, 1.8),
+            ] {
+                let options = LayoutOptions {
+                    dimensions,
+                    ..LayoutOptions::preset(preset)
+                };
+                let p = layout(&path, &options).unwrap().positions;
+                let d = dimensions.count();
+                let drawn = |v: usize| {
+                    let apart = (0..d).map(|k| {
+                        kosmeo_core::math::powi(f64::from(p[d * v + k] - p[d * v + d + k]), 2)
+                    });
+                    apart.sum::<f64>().sqrt()
+                };
+                let mean = |from: usize| {
+                    let drawn: Vec<f64> = (from..49).step_by(2).map(drawn).collect();
+                    drawn.iter().sum::<f64>() / drawn.len() as f64
+                };
+                let ratio = mean(1) / mean(0);
+                println!("{preset:?} {dimensions:?}: {ratio} short {}", mean(0));
+                assert!(
+                    (least..3.6).contains(&ratio),
+                    "{preset:?} {dimensions:?}: {ratio}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(all(feature = "energy", feature = "multilevel"))]
     fn edge_lengths_keep_kosmeo_exact_past_the_coarse_size() {
         let (input, options) = (long_ring(400), LayoutOptions::preset(Preset::Kosmeo));
         assert_eq!(engine_of(&options, 400), "force");

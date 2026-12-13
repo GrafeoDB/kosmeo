@@ -280,6 +280,54 @@ pub fn pull_outliers(p: &mut [Point], tuning: &Tuning) {
     }
 }
 
+/// How much the layout `p` (`axes` coordinates to a node) must grow so that the nodes leave its edges their lengths
+/// ([`Graph::lengths`]): until all but a tenth of the edges, each drawn at its own length, clear the nodes at their
+/// ends. Boxes that meet along an edge are pushed apart after this, which would draw short and long edges alike. 1
+/// without lengths.
+pub fn room_for_lengths(p: &[f64], axes: usize, graph: &Graph, boxes: &Boxes) -> f64 {
+    if !graph.has_lengths() {
+        return 1.0;
+    }
+    let (mut drawn, mut meant) = (0.0, 0.0);
+    let mut least = Vec::with_capacity(graph.edge_count());
+    for [a, b] in graph.edges() {
+        let [a, b] = [a as usize, b as usize];
+        let away = |axis: usize| p[b * axes + axis] - p[a * axes + axis];
+        let far = (0..axes).map(|axis| away(axis) * away(axis)).sum::<f64>();
+        let (far, length) = (far.sqrt(), graph.relative_length(a, b));
+        drawn += far;
+        meant += length;
+        let clear = if axes == 2 {
+            // Boxes are apart once they are along one axis
+            let [of_a, of_b] = [a, b].map(|v| boxes.extent(v, [0.0, 0.0]));
+            let apart = |axis: usize| {
+                let (from, to) = if away(axis) >= 0.0 {
+                    (of_a, of_b)
+                } else {
+                    (of_b, of_a)
+                };
+                (from[2 * axis + 1] - to[2 * axis]) * far / away(axis).abs()
+            };
+            apart(0).min(apart(1))
+        } else {
+            boxes.radius[a] + boxes.radius[b]
+        };
+        least.push(clear / length);
+    }
+    let unit = drawn / meant;
+    let mut grow = 1.0;
+    // Two nodes on one spot have no direction, so a NaN here, which no scale helps
+    while least.iter().filter(|l| **l > unit * grow).count() * 10 > least.len() && grow < MOST_ROOM
+    {
+        grow *= 1.1;
+    }
+    grow
+}
+
+/// The most [`room_for_lengths`] grows a layout: past the longest edge's share of the shortest, so a layout on one spot
+/// still ends.
+const MOST_ROOM: f64 = 10_000.0;
+
 /// How far along the way to a spot a far node tries to go, nearest the spot first.
 pub const TAIL_STEPS: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
 

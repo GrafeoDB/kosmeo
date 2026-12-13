@@ -19,7 +19,7 @@ use kosmeo_core::geometry::phi;
 use kosmeo_core::grid3::{Grid3, point_segment, segment_segment};
 use kosmeo_core::measure3::{self, Point3};
 use kosmeo_core::output::{LayoutResult, Measures};
-use kosmeo_core::project::{TAIL_STEPS, missed, tail_checks};
+use kosmeo_core::project::{TAIL_STEPS, missed, room_for_lengths, tail_checks};
 use kosmeo_core::rng::Rng;
 use kosmeo_core::sphere;
 use kosmeo_core::{
@@ -1018,6 +1018,8 @@ impl Annealing3 {
             prepared.tuning.delta_node_edge * self.scene.edge_length,
             prepared.tuning.delta_edge_edge * self.scene.edge_length,
         ];
+        let grow = room_for_lengths(p.as_flattened(), 3, &prepared.graph, &prepared.boxes);
+        p.as_flattened_mut().iter_mut().for_each(|x| *x *= grow);
         let mut tail = moving.split(TAIL_SHARE);
         pull_tail(&mut p, prepared, gaps, &mut tail);
         moving.reclaim(&tail);

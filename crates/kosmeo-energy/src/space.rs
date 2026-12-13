@@ -32,6 +32,7 @@ use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
 use crate::presets::{PresetStart, Settings};
 use crate::start::pivot_mds::pivot_mds3;
+use crate::terms::stress::pull;
 use crate::weights::Weights;
 
 /// A plane area ratio as a volume ratio: the same growth in length.
@@ -272,6 +273,29 @@ impl Scene3 {
         }
     }
 
+    /// The length of `v`'s edges, as the plane's `length` sums them. One copy for every [`Scene3::score`], as `stress`.
+    #[inline(never)]
+    fn length(&self, v: usize) -> f64 {
+        let prepared = &self.prepared;
+        let pulls = prepared.incident[v].iter().map(|&edge| {
+            let ends = prepared.edges[edge as usize];
+            let drawn = self.distance(ends[0] as usize, ends[1] as usize);
+            pull(&prepared.graph, ends, drawn, self.unit, self.edge_length)
+        });
+        pulls.sum()
+    }
+
+    /// As the plane's `stress`.
+    #[inline(never)]
+    fn stress(&self, v: usize) -> f64 {
+        let mut sum = 0.0;
+        self.prepared.pairs.each(&self.prepared.graph, v, |u, hop| {
+            let want = self.unit * f64::from(hop);
+            sum += math::powi((self.distance(v, u) - want) / want, 2);
+        });
+        sum
+    }
+
     /// Node `v`'s local energy where it is now, the terms in the plane's order; `None` once `stop` says so.
     fn score(&self, v: usize, stop: impl Fn(f64) -> bool) -> Option<f64> {
         let (weight, prepared) = (&self.w, &self.prepared);
@@ -289,14 +313,7 @@ impl Scene3 {
         let at = self.p[v];
         let unit2 = self.unit * self.unit;
         if weight[LENGTH] != 0.0 {
-            let total: f64 = prepared.incident[v]
-                .iter()
-                .map(|&edge| {
-                    let [a, b] = prepared.edges[edge as usize];
-                    self.distance(a as usize, b as usize)
-                })
-                .sum();
-            add!(weight[LENGTH] * total / self.edge_length / norm.edges);
+            add!(weight[LENGTH] * self.length(v) / self.edge_length / norm.edges);
         }
         if weight[BALL_TERM] != 0.0 {
             let out = (size(&sub(&at, &self.centre)) - self.ball).max(0.0);
@@ -316,12 +333,7 @@ impl Scene3 {
             add!(weight[SIBLING] * sum / norm.sibling);
         }
         if weight[STRESS] != 0.0 {
-            let mut sum = 0.0;
-            prepared.pairs.each(&prepared.graph, v, |u, hop| {
-                let want = self.unit * f64::from(hop);
-                sum += math::powi((self.distance(v, u) - want) / want, 2);
-            });
-            add!(weight[STRESS] * sum / norm.pairs);
+            add!(weight[STRESS] * self.stress(v) / norm.pairs);
         }
         let mut near = Vec::new();
         if weight[NODE] != 0.0 {
@@ -926,7 +938,8 @@ impl Annealing3 {
             } else {
                 sphere::direction(self.rng.next_f64() * TAU, 2.0 * self.rng.next_f64() - 1.0)
             };
-            self.scene.p[v] = std::array::from_fn(|axis| at[axis] + unit * towards[axis]);
+            let far = unit * graph.relative_length(v, hub);
+            self.scene.p[v] = std::array::from_fn(|axis| at[axis] + far * towards[axis]);
         } else {
             let jump = unit * (0.07 + self.scene.prepared.tuning.move_reach * (1.0 - progress));
             let shift: Point3 = std::array::from_fn(|_| (2.0 * self.rng.next_f64() - 1.0) * jump);

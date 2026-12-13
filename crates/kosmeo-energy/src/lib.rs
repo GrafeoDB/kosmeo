@@ -98,6 +98,13 @@ pub fn create_with(
     if let Some(option) = unsupported(options, space || built) {
         return Err(LayoutError::Unsupported { option, layout });
     }
+    // Their rings and regions place the nodes, whatever the edges ask for
+    if input.edge_lengths.is_some() && matches!(options.preset, Preset::Focus | Preset::Grouped) {
+        return Err(LayoutError::Unsupported {
+            option: "edge_lengths",
+            layout,
+        });
+    }
     // Focus or group settings on another preset have no built form: a run would take minutes to hours
     let planned = settings.focus.is_some() || settings.grouped.is_some();
     if planned && !space && !built && !full && input.node_count > PLANNED_LIMIT {

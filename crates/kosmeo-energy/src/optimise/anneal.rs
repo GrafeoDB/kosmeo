@@ -678,10 +678,8 @@ impl Annealing {
                         });
                 turns[widest] + gap / 2.0
             };
-            self.scene.p[v] = [
-                at[0] + unit * math::cos(turn),
-                at[1] + unit * math::sin(turn),
-            ];
+            let far = unit * graph.relative_length(v, hub);
+            self.scene.p[v] = [at[0] + far * math::cos(turn), at[1] + far * math::sin(turn)];
         } else {
             let jump = unit * (0.07 + self.scene.prepared.tuning.move_reach * (1.0 - progress));
             let dx = (2.0 * self.rng.next_f64() - 1.0) * jump;

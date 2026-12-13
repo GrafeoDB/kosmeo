@@ -158,9 +158,6 @@ pub struct Space {
     pub sphere_gap: f64,
     /// The sphere projection's passes at most.
     pub sphere_passes: u32,
-    /// On the finest level, one pass of the sphere projection every this many iterations (0: none), as grafeo-ui's
-    /// layout separates spheres every tick: overlaps are cleared while the layout still moves.
-    pub collide_every: u32,
 }
 
 impl Default for Space {
@@ -171,7 +168,6 @@ impl Default for Space {
             room_share: 0.01,
             sphere_gap: 0.01,
             sphere_passes: MAX_PASSES,
-            collide_every: 0,
         }
     }
 }
@@ -885,11 +881,6 @@ impl<const D: usize> Run<D> {
                 self.update_progress();
                 return n;
             }
-            // In space, the spheres pushed apart before the forces' step, every `collide_every` iterations
-            let every = self.plan.space.collide_every;
-            if D == 3 && self.level == 0 && every > 0 && self.iterations.is_multiple_of(every) {
-                self.collide();
-            }
             if D == 2 && !self.targets.is_empty() {
                 self.hold();
             }
@@ -1192,34 +1183,6 @@ impl<const D: usize> Run<D> {
             moving,
             iterations: 0,
         });
-    }
-
-    /// One pass of the sphere projection in the run's own units (each radius over the output scale), pinned nodes
-    /// held: in space the layout clears overlaps as it moves, as grafeo-ui's does every tick.
-    fn collide(&mut self) {
-        let scale = self.scale();
-        if !(scale.is_finite() && scale > 0.0) {
-            return;
-        }
-        let radius: Vec<f64> = self.boxes.radius.iter().map(|r| r / scale).collect();
-        let n = self.p.len();
-        let free = vec![false; n];
-        let fixed = self.pinned().cloned().unwrap_or(free);
-        let mut q: Vec<[f64; 3]> = self.p.iter().map(cast).collect();
-        let once = Space {
-            sphere_passes: 1,
-            ..self.plan.space
-        };
-        separate_spheres(
-            &mut q,
-            &radius,
-            &fixed,
-            once,
-            &mut Budget::new(COLLIDE_CHECKS),
-        );
-        for (to, from) in self.p.iter_mut().zip(&q) {
-            *to = cast(from);
-        }
     }
 
     /// On the finest level, the candidate is done; otherwise the positions are carried down a level, each node of
@@ -1802,9 +1765,6 @@ fn in_plane<const D: usize, T>(
     }
     out
 }
-
-/// Candidate checks one in-loop collision pass may spend.
-const COLLIDE_CHECKS: u64 = 20_000_000;
 
 /// How much a layout in space grows before the sphere projection: the least of `cap` divided by the room step (1.1) a
 /// whole number of times, or 1, at which at most the room share (1 %) of the nodes' spheres clash, or `cap` when none

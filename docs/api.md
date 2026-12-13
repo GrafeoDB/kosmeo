@@ -222,11 +222,11 @@ The slicing never changes the final result: it is byte-identical to the direct r
 
 ### GPU
 
-With WebGPU, `runLayout` hands whole levels of `classic` and `multilevel` to the GPU, in 2D and 3D, of the energy presets drawn as `classic`, and of `kosmeo`'s coarse path once its energy phase is done. Both compute with integers, so the positions are the same to the byte wherever a level runs. `hide`, `previous` (so `resumeFrom` too), the energy engine's own phase and every other preset stay on the CPU.
+With WebGPU, `runLayout` hands whole levels of `classic` and `multilevel` to the GPU, in 2D and 3D, of the energy presets drawn as `classic`, and of `kosmeo`'s coarse path once its energy phase is done, and from `exactBelow` nodes the descent of `stress`, its finish staying on the CPU. All compute with integers, so the positions are the same to the byte wherever they run. `hide`, `previous` (so `resumeFrom` too), the energy engine's annealing, `restarts` and every other preset stay on the CPU.
 
 | `device` | Where the run goes |
 | --- | --- |
-| `"auto"` | The GPU for levels of at least 3,000 nodes, the CPU for the rest. A run starts on the CPU and moves over at its next level once the GPU is ready. It opens in the background at the first run, and a GPU that was idle first needs a moment of work to reach full speed. Without a GPU, or with one too slow to gain anything (most integrated ones), the run stays on the CPU |
+| `"auto"` | The GPU for levels of at least 3,000 nodes, the CPU for the rest. A run starts on the CPU and moves over at its next level, or between two steps of the descent, once the GPU is ready. A descent stays on the CPU where its steps are small, on graphs with large hubs. It opens in the background at the first run, and a GPU that was idle first needs a moment of work to reach full speed. Without a GPU, or with one too slow to gain anything (most integrated ones), the run stays on the CPU |
 | `"cpu"` | The CPU |
 | `"gpu"` | The GPU for levels of any size, waiting for it to open. Rejects with `Unsupported` (option `device`) when there is none or the layout doesn't run there |
 

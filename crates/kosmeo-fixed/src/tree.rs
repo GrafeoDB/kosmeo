@@ -198,9 +198,9 @@ impl<const D: usize> Bodies<D> {
         end
     }
 
-    /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Every step is `pair_term`'s on whole numbers below
-    /// 2^53 or a product with a power of two, so f64 gives the same integers, several bodies at a time. Without
-    /// `CAPPED` no term may reach the cap.
+    /// The sum of [`pair_term`] over the first `n` bodies (whole batches), to the bit. Every step is `pair_term`'s on
+    /// whole numbers below 2^53 or a product with a power of two, so f64 gives the same integers, several bodies at a
+    /// time. Without `CAPPED` no term may reach the cap.
     fn repulsion<const CAPPED: bool>(&self, n: usize, at: [i32; D]) -> [i64; D] {
         const CAP: f64 = TERM_CAP as f64;
         let at = at.map(f64::from);
@@ -215,26 +215,29 @@ impl<const D: usize> Bodies<D> {
                 sums[axis] = [0.0; LANES];
             }
         };
-        let places = self.at.each_ref().map(|x| x[..n].as_chunks::<LANES>().0);
-        let masses = self.mass[..n].as_chunks::<LANES>().0;
-        for (batch, mass) in masses.iter().enumerate() {
+        // Zipped, as a bounds check per axis and batch takes 7 % more time: the last axis is y again in the plane
+        let runs: [&[f64]; 4] = [&self.at[0], &self.at[1], &self.at[D - 1], &self.mass];
+        let [first, second, last, mass] = runs.map(|run| run[..n].as_chunks().0);
+        let batches = first.iter().zip(second).zip(last).zip(mass);
+        for (batch, (((first, second), last), mass)) in batches.enumerate() {
             if batch % FLUSH == FLUSH - 1 {
                 flush(&mut sums, &mut force);
             }
-            let from = places.map(|axis| &axis[batch]);
+            let from: [&[f64; LANES]; D] = std::array::from_fn(|axis| [first, second, last][axis]);
             for i in 0..LANES {
                 let along: [f64; D] = std::array::from_fn(|axis| at[axis] - from[axis][i]);
                 let size = along.map(f64::abs);
-                let mut most = 128.0;
-                for x in size {
-                    most = if x > most { x } else { most };
+                let mut most = size[0];
+                for &x in &size[1..] {
+                    most = if most > x { most } else { x };
                 }
+                let most = if most > 128.0 { most } else { 128.0 };
                 // 2^-s of the mantissa's shift: 128 over the power of two at or below the largest, by their exponents
                 let scale =
                     f64::from_bits(((2 * 1023 + 7) << 52) - (f64::to_bits(most) & (0x7FF << 52)));
                 let v = size.map(|c| floor(c * scale));
-                let mut r2 = 0.0;
-                for c in v {
+                let mut r2 = v[0] * v[0];
+                for c in &v[1..] {
                     r2 += c * c;
                 }
                 let r2 = if r2 > 1.0 { r2 } else { 1.0 };

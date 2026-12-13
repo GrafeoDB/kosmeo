@@ -1,6 +1,7 @@
 """The 0.1.0 option surface: hide, types, groups, dimensions and the extra result fields."""
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -380,6 +381,35 @@ def test_place_new_with_hide_keeps_the_hidden_nodes():
         "reason": "hide: new nodes placed, the others kept (place: new)"
     }
     assert out["hidden"]["type"] == "B"
+
+
+def test_edge_lengths_and_their_refusals():
+    path = [(v, v + 1) for v in range(19)]
+    long = [3.0 if v % 2 else 1.0 for v in range(19)]
+    plain = kosmeo.layout(20, path, "stress", size=[2.0] * 20)
+    for lengths in [None, [1.0] * 19, [7.0] * 19]:
+        out = kosmeo.layout(20, path, "stress", size=[2.0] * 20, edge_lengths=lengths)
+        assert out["positions"] == plain["positions"], "equal lengths are the layout without them"
+    for preset in ["stress", "kosmeo", "springs"]:
+        at = kosmeo.layout(20, path, preset, size=[2.0] * 20, edge_lengths=long)["positions"]
+        drawn = [math.dist(at[a], at[b]) for a, b in path]
+        assert 1.5 < (sum(drawn[1::2]) / 9) / (sum(drawn[0::2]) / 10) < 4.5, preset
+    ring = [(v, (v + 1) % 400) for v in range(400)]
+    out = kosmeo.layout(400, ring, "kosmeo", edge_lengths=[1.0, 2.0] * 200)
+    assert out["chosen"]["engine"] == "energy"
+    assert "edge lengths" in out["drawn_reason"]
+    with pytest.raises(NotImplementedError) as refused:
+        kosmeo.layout(4, EDGES, "classic", edge_lengths=[1.0] * 4)
+    assert coded(refused) == ("Unsupported", {"option": "edge_lengths", "layout": "classic"})
+    for lengths, code, detail in [
+        ([1.0] * 3, "LengthMismatch", {"what": "edge_lengths"}),
+        ([1.0, 0.0, 1.0, 1.0], "OptionOutOfRange", {"option": "edge_lengths", "value": 0.0}),
+        ([1.0, 2000.0, 1.0, 1.0], "OptionOutOfRange", {"option": "edge_lengths", "value": 2000.0}),
+    ]:
+        with pytest.raises(ValueError) as refused:
+            kosmeo.layout(4, EDGES, "stress", edge_lengths=lengths)
+        got = coded(refused)
+        assert (got[0], {key: got[1][key] for key in detail}) == (code, detail)
 
 
 def test_classic_force_options_and_their_refusals():

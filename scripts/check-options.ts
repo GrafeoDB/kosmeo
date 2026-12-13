@@ -706,6 +706,22 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     const refused = caught(make("classic", (o) => (o[option] = value)));
     expect(`${option} ${value} is OptionOutOfRange`, refused?.code === "OptionOutOfRange" && refused.detail.option === name);
   }
+  const long = (preset: string, more: (o: any) => void = () => {}) => {
+    const run = make(preset, (o) => {
+      o.edgeLengths = Float32Array.from({ length: 40 }, (_, e) => 1 + 2 * (e % 2));
+      more(o);
+    })();
+    while (!run.step(1000)) {}
+    return run.result();
+  };
+  expect("edgeLengths are taken by stress", !same(long("stress").positions, long("stress", (o) => (o.edgeLengths = null)).positions));
+  expect("equal edgeLengths are the layout without them", same(long("stress", (o) => (o.edgeLengths = new Array(40).fill(3))).positions, long("stress", (o) => (o.edgeLengths = null)).positions));
+  const exact = long("kosmeo", (o) => (o.exactBelow = 20)).chosen;
+  expect("edgeLengths keep kosmeo on the exact engine, and chosen says so", exact.engine === "energy");
+  const lengths = caught(make("classic", (o) => (o.edgeLengths = new Float32Array(40).fill(1))));
+  expect("edgeLengths on classic are Unsupported", lengths?.code === "Unsupported" && lengths.detail.option === "edge_lengths" && lengths.detail.layout === "classic");
+  const flat = caught(make("stress", (o) => (o.edgeLengths = new Float32Array(40))));
+  expect("edgeLengths of 0 are OptionOutOfRange", flat?.code === "OptionOutOfRange" && flat.detail.option === "edge_lengths");
   const hubs = caught(make("classic", (o) => (o.hubs = "middle")));
   expect("an unknown hubs is UnknownName", hubs?.code === "UnknownName" && hubs.detail.option === "hubs" && hubs.detail.name === "middle");
   for (const value of ["strong", true, [0.1]]) {
@@ -818,6 +834,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     { budget: 300 },
     { hubs: "outside", clusterSeparation: 1, gravity: 0, gravityGrows: false, pack: null, theta: 0 },
     { edgeWeights: "edgeWeights", edgeWeightPower: 2, pack: 3, gravity: "auto" },
+    { edgeLengths: "edgeLengths" },
   ];
   const graphs: [string, number, Uint32Array][] = [
     ["four nodes", 4, edges],
@@ -838,6 +855,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
           previous: new Float32Array(2 * count).map((_, i) => (i * 19) % 88),
           pinned: new Uint8Array(count).map((_, v) => (v === 0 ? 1 : 0)),
           edgeWeights: new Float32Array(pairs.length / 2).fill(2),
+          edgeLengths: new Float32Array(pairs.length / 2).map((_, e) => 1 + e),
         };
         for (const [key, value] of Object.entries(set)) options[key] = typeof value === "string" && value in fill ? fill[value] : value;
         let run;

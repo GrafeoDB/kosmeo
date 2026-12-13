@@ -251,7 +251,10 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// presets refuse it) with `edge_weight_power` (1), `hubs` (`"neutral"`, `"outside"` for hubs pushed outward, or
 /// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards logarithmic attraction), `gravity` (`"auto"`, 0.05, or a number;
 /// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `gravity_grows` (`True`), `pack` (1: the other
-/// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9). `device`: `"auto"` (the default) or `"cpu"`, both the CPU here (`chosen["device"]`, with `chosen["device_reason"]` `"unsupported"` or `"asked"`); `"gpu"`, which only the browser package reaches, is refused. Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
+/// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9).
+/// `edge_lengths` (`stress`, `kosmeo` and `springs`; the other presets refuse it): per edge, the length to draw it at
+/// beside the others, finite, above 0 and the longest at most 1,000 times the shortest; only their ratios count, and
+/// `kosmeo` keeps its exact engine at every size. `device`: `"auto"` (the default) or `"cpu"`, both the CPU here (`chosen["device"]`, with `chosen["device_reason"]` `"unsupported"` or `"asked"`); `"gpu"`, which only the browser package reaches, is refused. Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
 #[pyfunction(name = "layout")]
 #[pyo3(signature = (
     node_count, edges, preset = None, seed = 7, *, engine = None, captions = None, edge_types = None, start = None,
@@ -263,7 +266,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
     most_hidden_edges = None, simplex_up_to = None,
     equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
-    edge_weights = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
+    edge_weights = None, edge_lengths = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
     gravity_grows = None, pack = Some(1.0), theta = None, tuning = None, restarts = None,
     device = None, on_progress = None
 ))]
@@ -328,6 +331,7 @@ fn layout_graph<'py>(
     ring_weight: Option<f32>,
     group_weight: Option<f32>,
     edge_weights: Option<Vec<f32>>,
+    edge_lengths: Option<Vec<f32>>,
     edge_weight_power: Option<f64>,
     hubs: Option<&str>,
     cluster_separation: Option<f64>,
@@ -375,6 +379,7 @@ fn layout_graph<'py>(
         group,
         size,
         edge_weights,
+        edge_lengths,
         ..GraphInput::new(node_count, pairs::<u32>(edges, "edges")?)
     };
     let defaults = named(preset, engine)?;

@@ -41,6 +41,7 @@ type Arrays = {
   captions?: Float32Array | number[] | null;
   edgeType?: Uint32Array | number[] | null;
   edgeWeights?: Float32Array | number[] | null;
+  edgeLengths?: Float32Array | number[] | null;
   group?: Uint32Array | number[] | null;
   nodeType?: Uint32Array | number[] | null;
   pinned?: Uint8Array | number[] | null;

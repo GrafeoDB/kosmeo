@@ -315,6 +315,11 @@ pub struct Options {
     /// their weights. The other presets refuse it (`Unsupported`), so no weight is silently ignored.
     #[wasm_bindgen(js_name = edgeWeights)]
     pub edge_weights: Option<Vec<f32>>,
+    /// `stress`, `kosmeo` and `springs` only: per edge, the length to draw it at beside the others (finite, above 0,
+    /// the longest at most 1,000 times the shortest); only their ratios count, and parallel edges take the mean. The
+    /// other presets refuse it (`Unsupported`), and `kosmeo` keeps its exact engine at every size.
+    #[wasm_bindgen(js_name = edgeLengths)]
+    pub edge_lengths: Option<Vec<f32>>,
     /// `classic`: each edge's attraction is scaled by its weight to this power, at least 0; 1 when unset.
     #[wasm_bindgen(js_name = edgeWeightPower)]
     pub edge_weight_power: Option<f64>,
@@ -898,6 +903,7 @@ impl Layout {
             edge_type: given.edge_type,
             group: given.group,
             edge_weights: given.edge_weights,
+            edge_lengths: given.edge_lengths,
             ..GraphInput::new(node_count, edges.as_chunks::<2>().0.to_vec())
         };
         let defaults = named(given.preset.as_deref(), given.engine.as_deref())?;
@@ -1076,14 +1082,17 @@ impl Layout {
             ..defaults
         };
         let run = kosmeo::create_layout(&input, &options)?;
+        let engine = kosmeo::engine_for(&input, &options);
         Ok(Self {
             run,
             done: false,
             types: given.types.unwrap_or_default(),
-            engine: kosmeo::engine_of(&options, node_count),
+            engine,
             drags: kosmeo::drags(&options, node_count),
             tuned: tuned(&options.tuning),
-            gives_levels: kosmeo::gives_levels(&options, node_count),
+            // With edge lengths `kosmeo` keeps the exact engine, and `stress` its descent
+            gives_levels: input.edge_lengths.is_none()
+                && kosmeo::gives_levels(&options, node_count),
             device: "cpu",
             device_reason: match options.device {
                 Device::Cpu => "asked",

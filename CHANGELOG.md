@@ -21,6 +21,7 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 - **2D `classic` runs on integer math**: every 2D `classic` layout with edges changes position once, as do the layouts that start from it or refine with it (`kosmeo` from 50 nodes except on forests, also with `detail: "full"`, its coarse path, `grouped`, 2.5D); on 20 test graphs, crossings and overlaps stay level with 0.3.x on average and a layout takes 6 % less time in the browser. The work units in `chosen.budget` count slightly different pairs, so a numeric `budget` can end a run at another iteration.
 - **2D `multilevel` runs on integer math**: every 2D `multilevel` layout with edges changes position once; on 20 test graphs, a layout takes 18 % less time in the WebAssembly build than with the f64 math it replaces, with crossings and overlaps level with it on average. The tree behind its forces uses a theta of 0.7 (0.6 in 0.3.x), and the work units in `chosen.budget` count slightly different pairs.
 - **3D `classic` and `multilevel` run on integer math too**: every 3D layout of theirs with edges changes position once, as do `islands` and `kosmeo` in 3D where it starts from `classic` or draws as it, with crossings, overlaps and stress level with 0.3.x on average over the test graphs. In the WebAssembly build a 3D `classic` layout takes 19 % less time, a 3D `multilevel` one as long as before.
+- **`stress` is laid out by gradient descent**: it moves node pairs towards their hop distance on integer positions instead of annealing, so every `stress` layout changes once, in 2D and 3D; over 20 test graphs stress falls by 41 % and crossings by 74 % on average, while two graphs of hubs with many leaves and a random one of 20,000 nodes get 23 to 35 % more crossings. A unit of its `budget` is one moved pair, and with another term's weight set the annealing runs after the descent.
 - **`classic` centres a given `start` on the origin first**, in 2D and 3D, so the same start gives the same layout wherever it lies.
 - **Size switches happen only under `detail: "auto"`**: with `detail: "full"`, `focus` and `grouped` stay annealed above 1,000 nodes instead of being built, which takes hours on large graphs.
 - **The WebAssembly build is compiled for speed**: `kosmeo` runs 30 % and `classic` 8 % faster in the browser, and the module grows from 414 KB to 467 KB gzipped.
@@ -33,6 +34,10 @@ Speed and scale release: `kosmeo` lays out large graphs on a coarse graph and re
 
 - **`hide` on the presets that place by structure**: `grouped`, `radial`, `focus`, `tree`, `balloon`, `layered` and `circle` (and their 3D forms) refuse it with `Unsupported`; `kosmeo`, `classic`, `multilevel`, `stress` and `springs` take it.
 - **`hideRelayout` and `hideScoreBudget`**: no relayout competes any more, and `chosen.hide` reports only `{ reason }` (Python: `hide_relayout`, `hide_score_budget`, `chosen["hide"]["relayout"]`).
+
+### Fixed
+
+- **Far-off nodes no longer leave overlaps on large graphs**: pulling them in could spend the whole `resultBudget` of an energy preset, so no overlap was cleared; it gets at most half.
 
 ## [0.3.0] - 2026-12-08
 

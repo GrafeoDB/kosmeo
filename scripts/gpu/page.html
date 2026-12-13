@@ -195,6 +195,24 @@ window.device = async () => {
   expect("a device lost inside a level: the CPU's bytes", losing.acted > 0 && lost.hash === cpu.hash && lost.ran.endsWith("unavailable"), lost.error ?? lost.ran);
   await shared.lost;
   same("the run after a lost device", await laid({ device: "gpu" }), "gpu, asked");
+
+  // A GPU that is wrong in an option's kernel only
+  const edgeWeights = Float32Array.from({ length: GRAPH.count }, (_, e) => 1 + (e % 100));
+  const weighted = await laid({ device: "cpu", edgeWeights }), weightedThere = await laid({ device: "gpu", edgeWeights });
+  expect("weights on the GPU: the CPU's bytes", weighted.hash === weightedThere.hash && weightedThere.ran === "gpu, asked", weightedThere.error ?? weightedThere.ran);
+  const { createShaderModule } = GPUDevice.prototype, renewed = await sharedGpu();
+  let broken = 0;
+  GPUDevice.prototype.createShaderModule = function (made) {
+    const code = made.label === "forceAny" ? made.code.replace("prm.pointPull - 8u", "prm.pointPull - 7u") : made.code;
+    broken += code !== made.code;
+    return createShaderModule.call(this, { ...made, code });
+  };
+  renewed.destroy();
+  await renewed.lost;
+  const wrong = await laid({ device: "gpu", edgeWeights });
+  expect("weights on a GPU that gets them wrong: the CPU's bytes", broken === 1 && wrong.hash === weighted.hash && wrong.ran === "cpu, unavailable", wrong.error ?? `${broken}; ${wrong.ran}`);
+  same("a plain graph on that GPU", await laid({ device: "gpu" }), "gpu, asked");
+  GPUDevice.prototype.createShaderModule = createShaderModule;
   return checks;
 };
 window.ready = true;

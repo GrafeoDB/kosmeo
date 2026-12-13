@@ -17,8 +17,8 @@ interface Hooks {
 
 /** The time a slice aims for: short enough for a smooth page, long enough that reading it back costs little. */
 const SLICE_MS = 30;
-/** The iterations of a level's first slice. */
-const FIRST = 4;
+/** The iterations of a level's first slice; one alone under a theta below 0.25, where each is heavy. */
+const FIRST = 4, HEAVY = 64;
 
 /** How deep a tree the kernels first build, and how deep one gets at most: half a position unit a side. */
 const DEPTHS = [16, 30];
@@ -37,6 +37,24 @@ const SELF_CHECK = {
   ],
   hash: 3213434358,
 };
+/**
+ * The same grid for the options' kernels, run before the first level that needs them: fast motion with part LinLog, then
+ * smooth motion with constant gravity, both weighted. Each its first and third constant, gravity over mass, and hash.
+ */
+const OPTION_CHECKS = [
+  [1, 32768, 650, 2720384023],
+  [2, 0, 115, 717139881],
+];
+const OPTION_CONSTANTS = [
+  25, 3, 23, 16, 24, 30, 4294967295, 16, 72733, 8, 92328, 15, 8, 0, 0, 10013, 0, 596022476, 0, 58617, 0, 650, 0, 69298, 0, 369314, 0,
+  4294967295, 4294967295,
+];
+
+/** Whether the plain kernels know a level: gravity that grows, fast motion, linear attraction, no weights. */
+function isPlain(job: Uint32Array): boolean {
+  const c = job.subarray(4);
+  return job[2] === 0 && c[0] === 1 && c[2] === 0 && c[10] === 0 && [16, 4, 8, 16].every((bits, i) => c[5 + i] === bits);
+}
 
 /** The kernels' flag a level failed with. */
 class Flag extends Error {
@@ -55,6 +73,7 @@ class Gpu {
   #device: GPUDevice;
   #pipelines = new Map<string, Promise<GPUComputePipeline>>();
   #lost = false;
+  #options: Promise<boolean> | undefined;
   /** What reading an idle device back takes, in milliseconds: 1 in Chromium, 100 in Firefox, which polls. */
   #idle = 0;
   /** Resolves when the device is lost or given up. */
@@ -66,20 +85,27 @@ class Gpu {
     this.lost = device.lost.then(() => (this.#lost = true));
   }
 
-  /** Whether this GPU gives the CPU's bytes. */
-  async check(): Promise<boolean> {
-    const { side, constants, hash } = SELF_CHECK, n = side * side;
-    const offsets = [0], neighbours: number[] = [], node: number[] = [], start: number[] = [];
+  /** Whether this GPU gives the CPU's bytes, for a plain level or for one of `OPTION_CHECKS`. */
+  async check(option?: number[]): Promise<boolean> {
+    const { side } = SELF_CHECK, n = side * side, [flags, separation, gravity, optionHash] = option ?? [];
+    const constants = option ? [flags, 230, separation, ...OPTION_CONSTANTS] : SELF_CHECK.constants;
+    const offsets = [0], neighbours: number[] = [], pulls: number[] = [], node: number[] = [], start: number[] = [];
     for (let v = 0; v < n; v++) {
       const x = v % side, around = [x + 1 < side && v + 1, v + side < n && v + side, x > 0 && v - 1, v >= side && v - side];
-      neighbours.push(...around.filter((u) => u !== false));
+      for (const u of around) {
+        if (u === false) continue;
+        neighbours.push(u);
+        if (option) pulls.push(150_000 + ((31 * v + 17 * u) % 100) * 290_000);
+      }
       offsets.push(neighbours.length);
-      const mass = 16 * (1 + offsets[v + 1] - offsets[v]);
-      node.push(mass, 160 * mass, Math.round(204.8 * mass));
+      const mass = option ? 65_514 + ((v * 37) % 100) * 4_300 : 16 * (1 + offsets[v + 1] - offsets[v]);
+      node.push(mass, (option ? 2_560 : 160) * mass, option ? gravity * mass : Math.round(204.8 * mass));
       start.push(((v * 1_667) % 4_093 - 2_046) * 97, ((v * 2_741) % 4_093 - 2_046) * 97);
     }
-    const back = await this.run(new Uint32Array([n, neighbours.length, 0, constants.length, ...constants, ...offsets, ...neighbours, ...node, ...start]));
-    return !!back && back.subarray(back.length - 2 * n).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5) === hash;
+    const head = [n, neighbours.length, pulls.length, constants.length];
+    const back = await this.#tried(new Uint32Array([...head, ...constants, ...offsets, ...neighbours, ...pulls, ...node, ...start]), {});
+    const hash = back?.subarray(back.length - 2 * n).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5);
+    return hash === (option ? optionHash : SELF_CHECK.hash);
   }
 
   /** Times two empty round trips. */
@@ -107,6 +133,18 @@ class Gpu {
 
   /** Runs the level `job` describes to its end, or as far as `hooks` lets it; null when it has to run on the CPU. */
   async run(job: Uint32Array, hooks: Hooks = {}): Promise<Uint32Array | null> {
+    if (!isPlain(job)) {
+      this.#options ??= Promise.all(OPTION_CHECKS.map((option) => this.check(option))).then((ok) => ok.every(Boolean));
+      if (!(await this.#options)) {
+        this.failed = "the options' kernels don't give the CPU's bytes";
+        return null;
+      }
+    }
+    return this.#tried(job, hooks);
+  }
+
+  /** `run` without the options' check. */
+  async #tried(job: Uint32Array, hooks: Hooks): Promise<Uint32Array | null> {
     this.failed = undefined;
     for (const depth of DEPTHS) {
       const buffers: GPUBuffer[] = [];
@@ -131,9 +169,7 @@ class Gpu {
     const perNode = take(3 * n), start = take(2 * n);
     if (this.#lost) throw new Error("the device is lost");
     if (c[1] > 0xffff) throw new Error("a theta past 255");
-    // Gravity that grows, fast motion, linear attraction, no weights: what the plain kernels know
-    const smooth = (c[0] & 2) !== 0;
-    const plain = pulls === 0 && c[0] === 1 && c[2] === 0 && c[10] === 0 && [16, 4, 8, 16].every((bits, i) => c[5 + i] === bits);
+    const smooth = (c[0] & 2) !== 0, plain = isPlain(job);
 
     const device = this.#device, cells = 4 * n + 1024, cap = c[15];
     const { STORAGE, UNIFORM, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
@@ -220,8 +256,7 @@ class Gpu {
     const most = Math.min(cap, 4096), posAt = 4 * GLOBALS, costsAt = posAt + 8 * n;
     const staging = make(costsAt + 8 * most, MAP_READ | COPY_DST);
     const costs = new Uint32Array(2 * cap);
-    // Under theta 0 an iteration sums every pair, so the first is timed alone
-    let done = 0, ask = c[1] === 0 ? 1 : Math.min(FIRST, most);
+    let done = 0, ask = c[1] < HEAVY ? 1 : Math.min(FIRST, most);
     for (;;) {
       const begun = performance.now();
       const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
@@ -240,6 +275,7 @@ class Gpu {
       await staging.mapAsync(GPUMapMode.READ);
       const read = new Uint32Array(staging.getMappedRange().slice(0));
       staging.unmap();
+      const took = performance.now() - begun - this.#idle;
       const now = read[AT.iterations];
       if (read[AT.error] !== 0) throw new Flag(read[AT.error]);
       if (now <= done || now > done + ask) throw new Error("the device ran nothing");
@@ -265,7 +301,7 @@ class Gpu {
         return out;
       }
       // Towards SLICE_MS, at most twice as many as before
-      const by = Math.min(2, SLICE_MS / Math.max(performance.now() - begun - this.#idle, 0.1));
+      const by = Math.min(2, SLICE_MS / Math.max(took, 0.1));
       ask = Math.max(1, Math.min(Math.floor(ask * by), most, cap - done));
     }
   }

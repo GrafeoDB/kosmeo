@@ -1342,10 +1342,8 @@ mod tests {
         assert_eq!(a, b);
     }
 
-    /// The browser package's GPU driver runs this level before it trusts a GPU. When this fails, its constants and hash
-    /// have to follow: `SELF_CHECK` in `crates/bindings/wasm/gpu/driver.ts` takes the ones printed here.
-    #[test]
-    fn the_gpu_self_check_s_level_is_the_one_its_driver_knows() {
+    /// The level the browser package's GPU driver runs before it trusts a GPU: a grid of 16 by 16 nodes, 8 iterations.
+    fn self_check_level() -> LevelJob {
         let side = 16_u32;
         let n = side * side;
         let edges = (0..n)
@@ -1360,9 +1358,8 @@ mod tests {
             motion: Motion::Fast,
             ..Settings::inferred(n as usize)
         };
-        let mut run = FixedClassic::new(&graph, None, settings);
         let spread = |v: u32, by: u32| (f64::from(v * by % 4_093) - 2_046.0) * 97.0 / 256.0;
-        let mut p: Vec<[f64; 2]> = (0..n)
+        let p: Vec<[f64; 2]> = (0..n)
             .map(|v| [spread(v, 1_667), spread(v, 2_741)])
             .collect();
         let stop = LevelStop {
@@ -1371,16 +1368,86 @@ mod tests {
             unit: 0,
             allowance: u64::MAX,
         };
-        let job = run.job(&p, &stop);
-        for _ in 0..8 {
+        FixedClassic::new(&graph, None, settings).job(&p, &stop)
+    }
+
+    /// The hash of the positions `job` ends at.
+    fn self_check_hash(job: &LevelJob) -> u32 {
+        let (mut run, stop) = FixedClassic::from_job(job);
+        let mut p: Vec<[f64; 2]> = job
+            .start
+            .iter()
+            .map(|q| q.map(|x| f64::from(x) / 256.0))
+            .collect();
+        for _ in 0..stop.cap {
             run.iterate(&mut p);
         }
-        let hash = run.q.iter().flatten().fold(0x811c_9dc5_u32, |hash, &x| {
+        run.q.iter().flatten().fold(0x811c_9dc5_u32, |hash, &x| {
             (hash ^ x.cast_unsigned()).wrapping_mul(0x0100_0193)
-        });
+        })
+    }
+
+    /// When this fails, the driver's constants and hash have to follow: `SELF_CHECK` in
+    /// `crates/bindings/wasm/gpu/driver.ts` takes the ones printed here.
+    #[test]
+    fn the_gpu_self_check_s_level_is_the_one_its_driver_knows() {
+        let job = self_check_level();
         println!("constants {:?}", job.constants);
         println!("nodes {:?}", [0, 1, 17].map(|v| job.node[v]));
-        assert_eq!(hash, 3_213_434_358);
+        assert_eq!(self_check_hash(&job), 3_213_434_358);
+    }
+
+    /// As above for the kernels of the options, `OPTION_CHECKS` in the driver: the weights, masses and constants are made
+    /// up in the ranges a weighted graph has.
+    #[test]
+    fn the_gpu_self_check_s_options_are_the_ones_its_driver_knows() {
+        let level = self_check_level();
+        let of = |flags: u32, separation: u32, gravity: u32| {
+            let mut job = level.clone();
+            job.constants[..18].copy_from_slice(&[
+                flags,
+                230,
+                separation,
+                25,
+                3,
+                23,
+                16,
+                24,
+                30,
+                u32::MAX,
+                16,
+                72_733,
+                8,
+                92_328,
+                15,
+                8,
+                0,
+                0,
+            ]);
+            // Each the lower half of a wide one
+            for (i, x) in [(20, 596_022_476), (24, 650), (26, 69_298), (28, 369_314)] {
+                job.constants[i] = x;
+            }
+            for (v, node) in (0_u32..).zip(&mut job.node) {
+                let mass = 65_514 + v * 37 % 100 * 4_300;
+                *node = [mass, 2_560 * mass, gravity * mass];
+            }
+            job.pulls = (0_u32..256)
+                .flat_map(|v| {
+                    let at = job.offsets[v as usize] as usize..job.offsets[v as usize + 1] as usize;
+                    job.neighbours[at]
+                        .iter()
+                        .map(move |u| 150_000 + (31 * v + 17 * u) % 100 * 290_000)
+                })
+                .collect();
+            println!("constants {:?}", job.constants);
+            self_check_hash(&job)
+        };
+        // Fast with part LinLog and gravity that grows, then smooth with constant gravity
+        assert_eq!(
+            [of(1, 32_768, 650), of(2, 0, 115)],
+            [2_720_384_023, 717_139_881]
+        );
     }
 
     #[test]

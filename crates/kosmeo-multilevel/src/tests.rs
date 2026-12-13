@@ -947,7 +947,7 @@ fn pins_hold_in_space_and_the_rest_stays_in_the_callers_coordinates() {
 }
 
 #[test]
-fn space_runs_are_the_same_twice_and_in_parts() {
+fn space_runs_are_the_same_in_parts() {
     let graph = kosmeo_test_graphs::clustered(1_000, 3_000);
     let input = GraphInput::new(1_000, graph.edges);
     for preset in PRESETS {

@@ -147,7 +147,7 @@ try {
       // A software GPU is too slow for auto
       if (!has("--software")) {
         const joined = await fresh(true, 4_000, true);
-        const ran = quick ? "gpu, speed" : "cpu, speed";
+        const ran = quick === undefined ? "unmeasured" : quick ? "gpu, speed" : "cpu, speed";
         say("the GPU joins a run that began while it opened, if fast enough", joined.ran === ran && joined.asked, joined);
       }
     }

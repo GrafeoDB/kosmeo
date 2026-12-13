@@ -93,7 +93,7 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// `start` (given positions are read up to scale and run once, without coarsening), `max_iterations` (per level and
 /// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area;
 /// `compactness` sets it instead, at 9^(1 - compactness)). On
-/// `classic` it also honours the edge weights of the input and its force options (`hubs`, `gravity` and the rest); `multilevel` ignores those options and refuses edge weights. It ignores `shape`,
+/// `classic` it also honours the edge weights of the input and its force options (`hubs`, `gravity` and the rest); `multilevel` ignores those options and refuses edge weights. It ignores the input's edge lengths (`kosmeo` refuses them where it draws), `shape`,
 /// `dials`, `term_weights`, `steps_per_node` and `move_cap`.
 ///
 /// In 3D, `previous` and `pinned` are a start: nodes with a previous position start there and pinned ones stay there

@@ -65,7 +65,8 @@ pub use kosmeo_core::{
 /// [`LayoutError::EngineNotEnabled`] when the preset's engine is compiled out, and [`LayoutError::NotImplemented`]
 /// for layouts not built yet. `place: "new"` is refused with [`LayoutError::Unsupported`] on a preset not drawn by
 /// `classic` in 2D, and with [`LayoutError::OptionOutOfRange`] without `previous`. Edge weights
-/// (`GraphInput::edge_weights`) are refused with [`LayoutError::Unsupported`] on a preset not drawn by `classic`; the other
+/// (`GraphInput::edge_weights`) are refused with [`LayoutError::Unsupported`] on a preset not drawn by `classic`, and edge
+/// lengths (`GraphInput::edge_lengths`) on one not drawn by `stress`, `kosmeo` or `springs`; the other
 /// force options (`hubs`, `gravity` and the rest) are ignored there. [`Device::Gpu`] is always refused with
 /// [`LayoutError::Unsupported`]: a host with a GPU runs the levels [`gives_levels`] tells of. Every refusal
 /// happens here: `step` and `result` of a run that started never fail.
@@ -126,7 +127,8 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     } else {
         options
     };
-    let (drawn, _) = route(options, input.node_count as usize);
+    let n = input.node_count as usize;
+    let (drawn, kind) = routed(input, options);
     // Only `classic`'s warm start keeps nodes still and places the rest (with `hide`, on the visible part)
     if options.place == Place::New && drawn != Preset::Classic {
         return Err(LayoutError::Unsupported {
@@ -135,10 +137,9 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         });
     }
     // restarts compares the energy engine's own energy: annealing only (2D or 3D), without hide
-    let annealed = route(options, input.node_count as usize).1 == EngineKind::Energy
+    let annealed = kind == EngineKind::Energy
         && options.hide == Hide::None
-        && !(matches!(drawn, Preset::Focus | Preset::Grouped)
-            && built(options, input.node_count as usize));
+        && !(matches!(drawn, Preset::Focus | Preset::Grouped) && built(options, n));
     if options.restarts > 1 && !annealed {
         return Err(LayoutError::Unsupported {
             option: "restarts",
@@ -152,8 +153,15 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
             layout: options.preset.name_in(options.dimensions),
         });
     }
-    let n = input.node_count as usize;
-    let coarse = coarse_fits(options, n);
+    if input.edge_lengths.is_some()
+        && !matches!(drawn, Preset::Stress | Preset::Kosmeo | Preset::Springs)
+    {
+        return Err(LayoutError::Unsupported {
+            option: "edge_lengths",
+            layout: drawn.name_in(options.dimensions),
+        });
+    }
+    let coarse = (drawn, kind) == (Preset::Kosmeo, EngineKind::Multilevel);
     let (mut drawn, mut reason) = if drawn == options.preset {
         // The coarse path's size reached with an option it has no place for keeps the exact engine, and says so
         let kept = coarse_size(options, n) && !coarse;
@@ -193,7 +201,7 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     let mut run = Drawn {
         inner,
         name: drawn.name_in(options.dimensions),
-        engine: engine_of(options, input.node_count),
+        engine: engine_for(input, options),
         place: options.place.name(),
         gravity: (forces == Preset::Classic).then(|| GravityUse {
             value: options
@@ -266,7 +274,7 @@ pub(crate) const STALLED: &str =
 #[cfg(all(feature = "energy", feature = "multilevel"))]
 pub(crate) const DENSE: &str = "drawn as classic: coarsened, the graph is dense (more than 3 edges per node), with no structure for the energy engine";
 /// The coarse path's size, with an option it has no place for.
-pub(crate) const KEPT_EXACT: &str = "the exact energy engine: a given start, previous positions, pins, restarts, a frame or a numeric budget in 3D has no place in the coarse path";
+pub(crate) const KEPT_EXACT: &str = "the exact energy engine: a given start, previous positions, pins, restarts, a frame, edge lengths or a numeric budget in 3D has no place in the coarse path";
 
 /// Whether `kosmeo` on `n` nodes is past the coarse path's size: under `detail: "auto"` only (Steven, 2026-12-10: no
 /// hidden engine switches), above `tuning.coarse_target` or `exact_below`, whichever is lower.
@@ -440,7 +448,7 @@ impl Engine for Drawn {
 /// The routed preset's engine on `input`.
 pub(crate) fn engine(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
     let layout = options.preset.name();
-    let routed = route(options, input.node_count as usize);
+    let routed = routed(input, options);
     match routed.1 {
         #[cfg(feature = "energy")]
         EngineKind::Energy => kosmeo_energy::create(input, options),
@@ -517,7 +525,24 @@ pub(crate) fn route(options: &LayoutOptions, n: usize) -> (Preset, EngineKind) {
     }
 }
 
-/// The engine [`create_layout`] runs for `options` on `node_count` nodes, named as the result's `chosen.engine`:
+/// [`route`] on `input`: with edge lengths `kosmeo` keeps the exact engine at every size, for the forces that refine its
+/// coarse path have no lengths.
+fn routed(input: &GraphInput, options: &LayoutOptions) -> (Preset, EngineKind) {
+    match route(options, input.node_count as usize) {
+        (Preset::Kosmeo, _) if input.edge_lengths.is_some() => (Preset::Kosmeo, EngineKind::Energy),
+        routed => routed,
+    }
+}
+
+/// [`engine_of`] on `input`, whose edge lengths keep `kosmeo` on the energy engine at every size.
+pub fn engine_for(input: &GraphInput, options: &LayoutOptions) -> &'static str {
+    if routed(input, options).1 == EngineKind::Energy && options.preset == Preset::Kosmeo {
+        return EngineKind::Energy.name();
+    }
+    engine_of(options, input.node_count)
+}
+
+/// The engine [`create_layout`] runs for `options` on `node_count` nodes without edge lengths, named as the result's `chosen.engine`:
 /// `"energy"`, `"force"` or `"layered"`. Known before the run, for a caller that sizes its steps by engine (an
 /// iteration on the force engine, an annealing move on the energy engine).
 pub fn engine_of(options: &LayoutOptions, node_count: u32) -> &'static str {
@@ -1449,6 +1474,112 @@ mod tests {
             layout(&tree, &quick(Preset::Tree)).unwrap().chosen.gravity,
             None
         );
+    }
+
+    /// A ring of `n` whose every other edge should be three times as long as the rest.
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
+    fn long_ring(n: u32) -> GraphInput {
+        GraphInput {
+            edge_lengths: Some((0..n).map(|e| [1.0, 3.0][e as usize % 2]).collect()),
+            // Small enough to leave the short edges their length
+            size: Some(vec![2.0; n as usize]),
+            ..GraphInput::new(n, (0..n).map(|v| [v, (v + 1) % n]).collect())
+        }
+    }
+
+    #[test]
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
+    fn edge_lengths_are_met_by_three_presets_and_refused_by_the_rest() {
+        let refused = |n, options: &LayoutOptions| match create_layout(&long_ring(n), options).err()
+        {
+            Some(LayoutError::Unsupported {
+                option: "edge_lengths",
+                layout,
+            }) => layout,
+            other => panic!("{options:?}: {other:?}"),
+        };
+        for dimensions in [Dimensions::Two, Dimensions::Three] {
+            let space = dimensions == Dimensions::Three;
+            for &preset in Preset::ALL {
+                let options = LayoutOptions {
+                    dimensions,
+                    ..LayoutOptions::preset(preset)
+                };
+                if !matches!(preset, Preset::Stress | Preset::Kosmeo | Preset::Springs) {
+                    assert_eq!(refused(30, &options), preset.name_in(dimensions));
+                    continue;
+                }
+                let p = layout(&long_ring(30), &options).unwrap().positions;
+                let d = dimensions.count();
+                let drawn = |v: usize| {
+                    let u = (v + 1) % 30;
+                    let apart = (0..d).map(|k| {
+                        kosmeo_core::math::powi(f64::from(p[d * v + k] - p[d * u + k]), 2)
+                    });
+                    apart.sum::<f64>().sqrt()
+                };
+                let mean = |from: usize| (from..30).step_by(2).map(drawn).sum::<f64>() / 15.0;
+                let ratio = mean(1) / mean(0);
+                assert!(
+                    (1.8..3.6).contains(&ratio),
+                    "{preset:?} in space {space}: {ratio}"
+                );
+            }
+        }
+        // `classic` draws these, and doesn't take lengths
+        assert_eq!(
+            refused(1_000, &LayoutOptions::preset(Preset::Springs)),
+            "classic"
+        );
+        let fast = LayoutOptions {
+            detail: Detail::Fast,
+            ..LayoutOptions::preset(Preset::Kosmeo)
+        };
+        assert_eq!(refused(1_000, &fast), "classic");
+    }
+
+    #[test]
+    #[cfg(all(feature = "energy", feature = "multilevel"))]
+    fn edge_lengths_keep_kosmeo_exact_past_the_coarse_size() {
+        let (input, options) = (long_ring(400), LayoutOptions::preset(Preset::Kosmeo));
+        assert_eq!(engine_of(&options, 400), "force");
+        assert_eq!(engine_for(&input, &options), "energy");
+        let mut run = create_layout(&input, &options).unwrap();
+        run.finish();
+        let result = run.result();
+        assert_eq!(result.drawn_reason, KEPT_EXACT);
+        assert_eq!(
+            (result.drawn_as, result.chosen.engine),
+            ("kosmeo", "energy")
+        );
+        // Without lengths it is the coarse path's
+        let plain = GraphInput::new(400, input.edges);
+        assert_eq!(engine_for(&plain, &options), "force");
+    }
+
+    #[test]
+    #[cfg(all(feature = "energy", feature = "multilevel"))]
+    fn hide_keeps_the_visible_parts_lengths() {
+        // Every fifth node hangs off the ring on an edge of its own and is hidden
+        let mut input = long_ring(40);
+        input.node_count = 48;
+        input.size = Some(vec![2.0; 48]);
+        input.edges.extend((40..48).map(|v| [5 * (v - 40), v]));
+        input.node_type = Some((0..48).map(|v| u32::from(v >= 40)).collect());
+        if let Some(lengths) = &mut input.edge_lengths {
+            lengths.extend([2.0; 8]);
+        }
+        let options = LayoutOptions {
+            hide: Hide::Types {
+                node: Some(1),
+                edge: None,
+            },
+            ..LayoutOptions::preset(Preset::Stress)
+        };
+        let hidden = layout(&input, &options).unwrap();
+        let alone = layout(&long_ring(40), &LayoutOptions::preset(Preset::Stress)).unwrap();
+        assert_eq!(hidden.positions[..80], alone.positions);
+        assert!(hidden.positions.iter().all(|x| x.is_finite()));
     }
 
     #[test]

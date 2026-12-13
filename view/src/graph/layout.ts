@@ -384,15 +384,16 @@ export function startEngineLayout(
     }
 
     // The app gives a length per edge of its own list: those of the edges the view left out go. Any other count stays as
-    // it is, for kosmeo to refuse
+    // it is, for kosmeo to refuse. A warm start the view itself runs as classic, which takes none, goes without
+    const runs = plain || (warm && !warm.hideMove) ? ENGINE_WARM_PRESET : preset;
     const left = graph.getAttribute("left") as Set<number> | undefined;
-    const lengths = options?.edgeLengths;
-    const edgeLengths = left?.size && lengths?.length === own.length + left.size ? lengths.filter((_, i) => !left.has(i)) : lengths;
+    const { edgeLengths: lengths, ...app } = options ?? {};
+    const edgeLengths = runs !== preset ? null : left?.size && lengths?.length === own.length + left.size ? lengths.filter((_, i) => !left.has(i)) : lengths;
 
     const request: EngineRequest = {
       nodeCount: graph.order,
       edges,
-      preset: plain || (warm && !warm.hideMove) ? ENGINE_WARM_PRESET : preset,
+      preset: runs,
       ...(warm?.hideMove ? { moveKind: "hide" } : {}),
       ...(warm?.placeNew ? { place: "new" as const } : {}),
       previous,
@@ -406,7 +407,7 @@ export function startEngineLayout(
       ...enginePush,
       ...(layers ? { hide: layers.hide, types: [...types.keys()], nodeType: nodeType!, edgeType: edgeType! } : {}),
       ...(options && !plain
-        ? { options: { ...options, ...(edgeLengths ? { edgeLengths } : {}), ...(anyDevice ? { device: "auto" } : {}) } as Record<string, unknown> }
+        ? { options: { ...app, ...(edgeLengths ? { edgeLengths } : {}), ...(anyDevice ? { device: "auto" } : {}) } as Record<string, unknown> }
         : {}),
       capMs: limit,
       progress: !detached && graph.order <= engineProgress.maxNodes,

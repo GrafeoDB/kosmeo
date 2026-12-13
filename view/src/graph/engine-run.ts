@@ -106,6 +106,18 @@ export type EngineFinishing = { finishing: true };
 export type EngineControl = { drag: number; x: number; y: number } | { release: number; unpin: boolean };
 /** A run the time limit ended early, as kosmeo reports it: how far it was, from 0 to 1. */
 export type LayoutStopped = { early: true; fraction: number };
+/** How the kosmeo run that drew a graph went. */
+export interface LayoutRan {
+  /** The preset that drew it: another than the one asked for where kosmeo routed the graph there. */
+  preset: string;
+  device: "cpu" | "gpu";
+  /** Why there, in kosmeo's words: "asked", "size", "speed", "unavailable" or "unsupported" (kosmeo's API docs say which is which). */
+  deviceReason: string;
+  /** The time limit, or an energy run's work budget, ended it before its full schedule; the layout is finished and clean. */
+  cut: boolean;
+  /** From the layout's start to its final positions on screen, in ms. */
+  ms: number;
+}
 /** kosmeo's refusal: its message, and for a KosmeoError its `code` (TooLarge, Unsupported, …) and `detail`. */
 export type EngineFailure = { error: string; code?: string; detail?: unknown };
 /** The worker's first message: its build is loaded, or the page refused WebAssembly (try the JS build). */
@@ -149,6 +161,23 @@ export const gpuOf = async (run: KosmeoLayout, { nodeCount, preset, options }: E
 
 /** Whether a level of the layout ran on the GPU, as its result says. */
 export const onGpu = (result: KosmeoResult): boolean => (result as { chosen?: { device?: string } }).chosen?.device === "gpu";
+
+/** How a run went, from its last message and the preset asked for: all but its time, which the view measures. */
+export function ranOf({ chosen, drawn, stopped }: EngineUpdate, asked: string): Omit<LayoutRan, "ms"> {
+  const { device, deviceReason, engine, budget } = (chosen ?? {}) as {
+    device?: LayoutRan["device"];
+    deviceReason?: string;
+    engine?: string;
+    budget?: { cut: boolean } | null;
+  };
+  // A force level that uses its whole allowance says `cut` too, at the automatic budget: only an energy run's means less
+  return {
+    preset: drawn?.as ?? asked,
+    device: device ?? "cpu",
+    deviceReason: deviceReason ?? "",
+    cut: stopped != null || (engine === "energy" && budget?.cut === true),
+  };
+}
 
 /** A drag or release on the live layout; false where kosmeo refuses it. */
 export function applyControl(run: KosmeoLayout, control: EngineControl): boolean {

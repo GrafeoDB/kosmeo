@@ -20,7 +20,8 @@ import { isSlotContent } from "../page/slot.js";
 import { Tooltip } from "../page/Tooltip.js";
 import type { FlyKeys } from "./fly.js";
 import type { DensityLook, Drawing } from "../graph/density.js";
-import type { LayoutStopped } from "../graph/engine-run.js";
+import type { LayoutRan, LayoutStopped } from "../graph/engine-run.js";
+import { Meter } from "../graph/Meter.js";
 import { hideFor, threeDName } from "./names.js";
 
 /** What `onReady` hands out once the nodes are placed: for tooling and end-to-end tests. */
@@ -108,6 +109,8 @@ export interface GraphView3DProps {
   onLayoutFallback?(fallback: { preset: string; error: string; code?: string; detail?: unknown }): void;
   /** The localStorage key that remembers the fly help was seen, so it opens on the first press only. Default "kosmeo-view-fly-help". */
   flyHelpKey?: string;
+  /** As GraphView's: one line at the stage's foot on how kosmeo laid the graph out. None with `positions`, which run no layout. */
+  meter?: boolean;
 }
 
 /** Fly mode's help: the Fly button's tooltip, and once, the popover its first press opens. */
@@ -211,6 +214,7 @@ function Canvas3D({
   depthCue,
   texts,
   flyHelpKey = "kosmeo-view-fly-help",
+  meter = false,
 }: GraphView3DProps & { result: GraphData; texts: ViewNotes }) {
   const { palette } = useTheme();
   const { registry, version, assignFrom, styles, categoryOf, caption } = useCategories();
@@ -256,6 +260,8 @@ function Canvas3D({
   // The layout state belongs to one graph: a new result starts from "idle"
   const [layoutOf, setLayoutOf] = useState<{ graph: typeof graph | null; state: "running" | "done" }>({ graph: null, state: "running" });
   const layout = layoutOf.graph === graph ? layoutOf.state : "idle";
+  // How the run on show went, set as its final positions are drawn and cleared when another starts
+  const [ran, setRan] = useState<LayoutRan | null>(null);
   const [own, setOwn] = useState<{ graph: typeof graph | null; id: string | null }>({ graph: null, id: null });
   const selected = selectedId !== undefined ? selectedId : own.graph === graph ? own.id : null;
   // Fly mode, kept across results: a new scene starts in it
@@ -325,6 +331,7 @@ function Canvas3D({
     let run: Layout3DRun | null = null;
     // The time limit ended kosmeo's run early: how far it got
     let stoppedEarly: LayoutStopped | null = null;
+    let went: LayoutRan | null = null;
     const edges = graph.mapEdges((_edge, _attrs, source, target): [string, string] => [source, target]);
 
     import("./scene3d.js").then(
@@ -358,7 +365,12 @@ function Canvas3D({
           positions: () => shown.positions(),
           camera: () => shown.camera(),
           fit: () => shown.fit(!reducedMotion),
-          drawing: () => ({ ...shown.drawing(), stopped: stoppedEarly, ...(props.current.fallbackNote ? { fellBack: props.current.fallbackNote } : {}) }),
+          drawing: () => ({
+            ...shown.drawing(),
+            stopped: stoppedEarly,
+            run: went,
+            ...(props.current.fallbackNote ? { fellBack: props.current.fallbackNote } : {}),
+          }),
         };
         if (given) {
           shown.setPositions(given);
@@ -391,6 +403,7 @@ function Canvas3D({
               edgeTypes: graph.mapEdges((_edge, attrs) => (typeof attrs.relType === "string" ? attrs.relType : "")),
             }
           : undefined;
+        const called = performance.now();
         run = startLayout3d(
           nodes,
           edges,
@@ -408,10 +421,17 @@ function Canvas3D({
             if (first || (done && !shown.moved())) shown.fit(!first);
             if (first) props.current.onReady?.(api);
             first = false;
-            if (done) setLayoutOf({ graph, state: "done" });
+            if (!done) return;
+            setLayoutOf({ graph, state: "done" });
+            // After the scene's own frame, which draws them
+            if (end)
+              requestAnimationFrame(() => {
+                if (!cancelled) setRan((went = { ...end.ran, ms: performance.now() - called }));
+              });
           },
         );
         setLayoutOf({ graph, state: "running" });
+        setRan(null);
       },
       () => {
         // The chunk did not arrive (offline, a new deploy): a reload fetches it again
@@ -536,6 +556,7 @@ function Canvas3D({
         onBlur={() => sceneRef.current?.fly(flying)}
       />
       <div ref={labelsRef} className="gu-graph3d-labels" aria-hidden="true" />
+      {meter && !positions ? <Meter run={ran} text={texts.meter} /> : null}
       <div className="gu-graph3d-controls">
         <FlyToggle
           helpKey={flyHelpKey}

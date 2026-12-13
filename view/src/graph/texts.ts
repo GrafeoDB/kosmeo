@@ -1,3 +1,5 @@
+import type { LayoutRan } from "./engine-run.js";
+
 /**
  * The texts of a graph view's own notes. An app passes its own in a view's `notes`; each one it leaves out keeps the
  * default below.
@@ -25,6 +27,8 @@ export interface ViewNotes {
   fallback3d(name: string, failure: { error: string; code?: string }): string;
   /** kosmeo refused classic in 3D too: its reason. */
   layout3dFailed(error: string): string;
+  /** The `meter`'s line: how the layout ran. */
+  meter(run: LayoutRan): string;
   /** A leg of the path between selected nodes, found in the loaded graph: its hops and its ends' captions. */
   pathHops(hops: number, from: string, to: string): string;
   /** A leg with no path in the loaded graph. */
@@ -76,6 +80,8 @@ export const VIEW_NOTES: ViewNotes = {
       ? `${name} in 3D isn't built yet: showing it with classic.`
       : layoutFallback(name, failure.error, "classic"),
   layout3dFailed: (error) => `The 3D layout failed: ${error.replace(/\.$/, "")}.`,
+  meter: ({ preset, device, ms, cut }) =>
+    [preset, device.toUpperCase(), ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`, ...(cut ? ["stopped early"] : [])].join(" · "),
   pathHops: (hops, from, to) => `${hopsText(hops)} from ${from} to ${to}`,
   pathNotLoaded: (from, to) => `${from} and ${to} are not connected in the loaded graph`,
   pathNotConnected: (from, to) => `${from} and ${to} are not connected`,

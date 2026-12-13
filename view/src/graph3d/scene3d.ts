@@ -47,7 +47,7 @@ import { DIM, EDGE_TINT } from "../graph/model.js";
 import { applyInk } from "./ink.js";
 import { autoLinkDistance, captionPlaces, fitDistance, SPHERE_RADIUS, toPositions, type LayoutNode, type Point3 } from "./space.js";
 import { startKosmeo3d } from "./kosmeo3d.js";
-import type { EngineFailure, EngineRequest, LayoutStopped } from "../graph/engine-run.js";
+import { ranOf, type EngineFailure, type EngineRequest, type LayoutStopped } from "../graph/engine-run.js";
 import type { LayerData } from "../graph/layers.js";
 import { LAYOUT_CAP_MS } from "../graph/layout.js";
 import { isTap, PICK_RADIUS, pickNearest, type ScreenPoint } from "./pick.js";
@@ -818,8 +818,8 @@ export const DEFAULT_3D_LAYOUT = "classic";
 /**
  * Lays the nodes out with kosmeo in its worker (on this thread where the page has none), calling `onPositions` as they
  * move (unless `progress` is false: then once, with the final positions) and with `done` set on the last call, which
- * says whether the time limit `capMs` ended it early (LAYOUT_CAP_MS by default; 0 or null: none) and, with `hide`,
- * kosmeo's layers. A `preset` kosmeo refuses is said to `onRefused`, and classic lays the graph out instead; a refused
+ * says how the run went, whether the time limit `capMs` ended it early (LAYOUT_CAP_MS by default; 0 or null: none)
+ * and, with `hide`, kosmeo's layers. A `preset` kosmeo refuses is said to `onRefused`, and classic lays the graph out instead; a refused
  * classic is said to `onFailed`, and nothing is laid out.
  */
 export function startLayout3d(
@@ -840,12 +840,16 @@ export function startLayout3d(
     onRefused?(failure: EngineFailure): void;
     onFailed?(failure: EngineFailure): void;
   },
-  onPositions: (positions: Map<string, Point3>, done: boolean, end?: { stopped: LayoutStopped | null; layers?: LayerData }) => void,
+  onPositions: (positions: Map<string, Point3>, done: boolean, end?: { stopped: LayoutStopped | null; layers?: LayerData; ran: ReturnType<typeof ranOf> }) => void,
 ): Layout3DRun {
   let run: Layout3DRun = startKosmeo3d(
     kosmeoRequest(nodes, edges, preset, capMs || Infinity, progress, hide),
     (update) =>
-      onPositions(toPositions(nodes, update.positions), update.done, update.done ? { stopped: update.stopped ?? null, layers: update.layers } : undefined),
+      onPositions(
+        toPositions(nodes, update.positions),
+        update.done,
+        update.done ? { stopped: update.stopped ?? null, layers: update.layers, ran: ranOf(update, preset) } : undefined,
+      ),
     (failure) => {
       if (preset === DEFAULT_3D_LAYOUT) return onFailed?.(failure);
       onRefused?.(failure);

@@ -4,7 +4,18 @@ import EngineJs from "./engine-js.js";
 import EngineWasm from "./engine-wasm.js";
 import { MainThreadEngine } from "./engine-main.js";
 import { circularLayout } from "./layouts.js";
-import type { EngineControl, EngineFailure, EngineFinishing, EngineReady, EngineRequest, EngineStarted, EngineUpdate, LayoutStopped } from "./engine-run.js";
+import {
+  ranOf,
+  type EngineControl,
+  type EngineFailure,
+  type EngineFinishing,
+  type EngineReady,
+  type EngineRequest,
+  type EngineStarted,
+  type EngineUpdate,
+  type LayoutRan,
+  type LayoutStopped,
+} from "./engine-run.js";
 import type { HideChoice, LayoutEngineOptions } from "./GraphView.js";
 import type { LayerData } from "./layers.js";
 import { LABEL_BOX, PLACED_LABELS_MAX } from "./labels.js";
@@ -25,6 +36,8 @@ export interface LayoutRun {
   timing?(): EngineTiming | null;
   /** The time limit ended this run early, and how far it was; null before it is done, and for a run that ran to its end. */
   stopped?(): LayoutStopped | null;
+  /** How this run went, drawn at `at` (performance.now); null before it is done, and where kosmeo drew nothing. */
+  ran?(at: number): LayoutRan | null;
   /** kosmeo drags this layout live (classic in 2D): known once it starts, false before. */
   canDrag?(): boolean;
   /**
@@ -538,6 +551,7 @@ export function startEngineLayout(
   };
   let timing: EngineTiming | null = null;
   let stoppedEarly: LayoutStopped | null = null;
+  let went: ReturnType<typeof ranOf> | null = null;
 
   // The page's worker when it is free, else one of this run's own (two views laying out at once); none without workers
   const mine = typeof Worker !== "function" || workersRefused ? null : (slot = shared && !shared.busy && !shared.failed ? shared : spawnEngine());
@@ -610,6 +624,7 @@ export function startEngineLayout(
       latest = null;
       write(final);
       stoppedEarly = update.stopped ?? null;
+      went = ranOf(update, sentPreset);
       if (layers && update.layers) layers.onLayers(update.layers);
       const now = performance.now();
       const t = update.timing;
@@ -700,6 +715,7 @@ export function startEngineLayout(
     },
     timing: () => timing,
     stopped: () => stoppedEarly,
+    ran: (at) => went && { ...went, ms: at - called },
     reveal: () => {
       quiet = false;
       // The newest progress so far, drawn with the next one

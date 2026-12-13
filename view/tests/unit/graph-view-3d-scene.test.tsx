@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CategoryProvider, GraphView3D, ThemeProvider, type GraphData, type GraphView3DApi } from "../../src/index.js";
+import { CategoryProvider, GraphView3D, ThemeProvider, type GraphData, type GraphView3DApi, type GraphView3DProps } from "../../src/index.js";
 import { FLY_HELP } from "../../src/graph3d/GraphView3D.js";
 import type { Scene3D } from "../../src/graph3d/scene3d.js";
 
@@ -52,11 +52,11 @@ const graph: GraphData = {
   edges: [{ id: "e", type: "WORKS_AT", source: "a", target: "b", properties: {} }],
 };
 
-function view(onReady?: (api: GraphView3DApi) => void) {
+function view(onReady?: (api: GraphView3DApi) => void, more: Partial<GraphView3DProps> = {}) {
   return render(
     <ThemeProvider>
       <CategoryProvider>
-        <GraphView3D nodes={graph.nodes} edges={graph.edges} onReady={onReady} />
+        <GraphView3D nodes={graph.nodes} edges={graph.edges} onReady={onReady} {...more} />
       </CategoryProvider>
     </ThemeProvider>,
   );
@@ -226,6 +226,29 @@ describe("GraphView3D with a scene", () => {
     const positions = [...(onReady.mock.calls[0][0] as GraphView3DApi).positions().values()];
     expect(positions).toHaveLength(3);
     expect(new Set(positions.map((p) => p.join(","))).size).toBe(3);
+    await act(async () => {});
+  });
+});
+
+describe("GraphView3D's meter", () => {
+  it("says how the layout ran once it is drawn, and drawing() has the same facts", async () => {
+    const onReady = vi.fn();
+    view(onReady, { meter: true });
+    const line = document.querySelector(".gu-graph-meter")!;
+    expect(line).toHaveAttribute("data-waiting");
+    await vi.waitFor(() => expect(line).not.toHaveAttribute("data-waiting"));
+    expect(line).toHaveTextContent(/^classic · CPU · \d+(\.\d)? m?s$/);
+    const { run } = (onReady.mock.calls[0][0] as GraphView3DApi).drawing();
+    expect(run).toMatchObject({ preset: "classic", device: "cpu", cut: false });
+  });
+
+  it("is not there without the prop, nor with positions, which run no layout", async () => {
+    view();
+    await vi.waitFor(() => expect(document.querySelector(".gu-graph3d")).toHaveAttribute("data-layout", "done"));
+    expect(document.querySelector(".gu-graph-meter")).toBeNull();
+    cleanup();
+    view(undefined, { meter: true, positions: new Map([["a", [1, 2, 3]]]) });
+    expect(document.querySelector(".gu-graph-meter")).toBeNull();
     await act(async () => {});
   });
 });

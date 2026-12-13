@@ -37,6 +37,8 @@ import { PLACED_LABELS_MAX, STAGE_PADDING, textMeasure } from "./labels.js";
 import { picksEdges, wireGestures, type GestureView } from "./gestures.js";
 import { matchesHighlight, nearestInDirection, type Direction, type GraphTarget } from "./interaction.js";
 import { Legend } from "./Legend.js";
+import { Meter } from "./Meter.js";
+import type { LayoutRan } from "./engine-run.js";
 import {
   ENGINE_WARM_PRESET,
   LAYOUT_NOTE_ABOVE,
@@ -395,6 +397,12 @@ export interface GraphViewProps {
    * when kosmeo refused that too. The view also says so on the stage.
    */
   onLayoutFallback?(fallback: LayoutFallback): void;
+  /**
+   * One line at the stage's foot on how kosmeo laid the graph out: the preset that drew it, GPU or CPU, the time from
+   * the layout's start to the graph on screen, and "stopped early" where a limit ended it (`notes.meter` writes it).
+   * Default false; `drawing().run` has the same facts either way.
+   */
+  meter?: boolean;
 }
 
 /** The nodes and edges a query matched, by result id, for GraphView's `match`. */
@@ -596,6 +604,7 @@ function GraphCanvas({
   edgeTint,
   nodeScale,
   edgesOnMove,
+  meter = false,
   texts,
 }: GraphViewProps & {
   result: GraphData;
@@ -807,6 +816,8 @@ function GraphCanvas({
   // The last layout kosmeo refused for this graph, and what ran instead
   const [fallbackOf, setFallbackOf] = useState<{ graph: MultiDirectedGraph; fallback: LayoutFallback } | null>(null);
   const fellBack = fallbackOf?.graph === graph ? fallbackOf.fallback : null;
+  // How the run that drew this plan went, set as it is drawn: null where kosmeo drew nothing
+  const [ranOf, setRanOf] = useState<{ plan: LayoutPlan; run: LayoutRan | null } | null>(null);
   // On the lower layer (2.5D) and not raised by the selection: out of the keyboard cursor's reach, as from the pointer's
   const lowered = useMemo(() => {
     if (!layers) return new Set<string>();
@@ -1033,11 +1044,13 @@ function GraphCanvas({
     const tools = floatBox(".gu-graph-tools");
     const zoom = floatBox(".gu-zoom");
     const boxToggle = floatBox(".gu-box-toggle");
+    const meter = floatBox(".gu-graph-meter");
     const note = floatBox(".gu-graph-note");
     const ask = floatBox(".gu-graph-path-ask");
     const views = floatBox(".gu-view-switch", rootRef.current?.parentElement ?? null);
     return [
       ...(legend ? [{ ...legend, edge: "bottom" as const, side: "left" as const }] : []),
+      ...(meter ? [{ ...meter, edge: "bottom" as const, side: "left" as const }] : []),
       ...(tools ? [{ ...tools, edge: "top" as const, side: "right" as const }] : []),
       ...(zoom ? [{ ...zoom, edge: "bottom" as const, side: "right" as const }] : []),
       ...(boxToggle ? [{ ...boxToggle, edge: "bottom" as const, side: "right" as const }] : []),
@@ -1143,6 +1156,9 @@ function GraphCanvas({
     placeHeld();
     // Positions are worth keeping for the next result once the layout has placed them
     let placed = !worker;
+    // How the run went, known on the first frame that draws its final positions
+    let ran: LayoutRan | null = null;
+    let ranKnown = false;
     const key = `${arrangement}:${plan.iterations}:${givenBox ? `${givenBox.x},${givenBox.y},${givenBox.width},${givenBox.height}` : ""}`;
     if (plan.iterations !== null && !still && laidOut.current.get(graph) !== key) {
       if (arrangement === "circular") circularLayout(graph);
@@ -1283,6 +1299,11 @@ function GraphCanvas({
       // Kept outside the canvas, so it outlives a written state between two results
       let drawn = false;
       onFrame = () => {
+        if (worker && placed && !ranKnown) {
+          ranKnown = true;
+          ran = run?.ran?.(performance.now()) ?? null;
+          setRanOf({ plan, run: ran });
+        }
         view.current = { graph, bbox: sigma.getCustomBBox() ?? sigma.getBBox(), camera: sigma.getCamera().getState() };
         placeBadges();
         if (!drawn) {
@@ -1425,7 +1446,7 @@ function GraphCanvas({
           return { x: box.left + at.x, y: box.top + at.y };
         },
         layoutState: () => (layoutNow === "done" ? "done" : plan.hold ? "held" : "running"),
-        drawing: () => ({ ...created.drawing(), edgeTint: tintsEdges(graph, liveRef.current.density ?? {}), stopped: run?.stopped?.() ?? null }),
+        drawing: () => ({ ...created.drawing(), edgeTint: tintsEdges(graph, liveRef.current.density ?? {}), stopped: run?.stopped?.() ?? null, run: ran }),
         showLayers: (data) => {
           if (!gone) setLayersOf(data ? { graph, data } : null);
         },
@@ -1709,10 +1730,12 @@ function GraphCanvas({
   // restyle, and the tools as the app changes them, which the observer catches. It places labels again only when a
   // box moved
   const hasTools = isSlotContent(tools);
+  const ranNow = ranOf?.plan === plan ? ranOf : null;
+  const hasMeter = meter && engine !== null && plan.iterations === null && ranNow?.run !== null;
   useEffect(() => {
     if (layout !== "done") return;
     syncObstacles();
-    const floats = [...(rootRef.current?.querySelectorAll(".gu-legend, .gu-graph-tools") ?? [])];
+    const floats = [...(rootRef.current?.querySelectorAll(".gu-legend, .gu-graph-tools, .gu-graph-meter") ?? [])];
     if (floats.length === 0 || typeof ResizeObserver !== "function") return;
     const watch = new ResizeObserver(() => {
       if (JSON.stringify(obstacles()) !== JSON.stringify(liveRef.current.obstacles ?? [])) syncObstacles();
@@ -1720,7 +1743,7 @@ function GraphCanvas({
     for (const float of floats) watch.observe(float);
     return () => watch.disconnect();
     // shellCover: a drawer that opens or folds moves the band captions keep clear of
-  }, [entries, layout, syncObstacles, obstacles, liveRef, hasTools, shellCover]);
+  }, [entries, layout, syncObstacles, obstacles, liveRef, hasTools, hasMeter, shellCover]);
 
   // The floats along the bottom (the legend, Box select) keep clear of the app's tools and note along the top: the
   // bottom of the lowest, plus a gap, goes on the view as --gu-graph-top-clear, which their heights and room read
@@ -2022,6 +2045,7 @@ function GraphCanvas({
             onFoldChange={onLegendFoldChange}
             defaultFolded={defaultLegendFolded}
           />
+          {hasMeter ? <Meter run={ranNow?.run ?? null} text={texts.meter} /> : null}
           <ZoomControls onZoomIn={() => camera("in")} onZoomOut={() => camera("out")} onFit={() => camera("fit")} />
           {onSelectMany ? (
             <Tooltip content="Box select" side="left" type="label">

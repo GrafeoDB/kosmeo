@@ -55,7 +55,7 @@ export type { GraphMatch, GraphViewApi, GraphViewProps, HideChoice, LayoutEngine
 export { derivedEdgeOf } from "./graph/layers.js";
 export type { LayoutName } from "./graph/layouts.js";
 export type { EnginePreset, LayoutFallback } from "./graph/layout.js";
-export type { LayoutStopped } from "./graph/engine-run.js";
+export type { LayoutRan, LayoutStopped } from "./graph/engine-run.js";
 export { layoutPositions } from "./graph/layout.js";
 export { matchesHighlight, neighbourhood, nodesInBox } from "./graph/interaction.js";
 export type { GraphTarget } from "./graph/interaction.js";

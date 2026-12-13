@@ -804,10 +804,12 @@ describe("a worker slow to load", () => {
     answers.held = true;
     const graph = chain(3);
     let stopped = 0;
+    const before = performance.now();
     const run = startEngineLayout(graph, "classic", () => void stopped++, 100);
     await settle();
     act(() => answers.pending.splice(0).forEach((say) => say()));
     await settle();
+    expect(run.ran!(performance.now())).toBeNull();
     act(() => workers[0].onmessage!({ data: { canDrag: false } }));
     vi.advanceTimersByTime(100);
     act(() => workers[0].onmessage!({ data: { finishing: true } }));
@@ -819,6 +821,11 @@ describe("a worker slow to load", () => {
     expect(stopped).toBe(1);
     expect(graph.getNodeAttribute("n0", "x")).toBe(7);
     expect(run.stopped?.()).toEqual(early);
+    // Timed from the call to when the view says it drew them
+    const ran = run.ran!(before + 1000)!;
+    expect(ran).toMatchObject({ preset: "classic", device: "cpu", cut: true });
+    expect(ran.ms).toBeGreaterThan(900);
+    expect(ran.ms).toBeLessThanOrEqual(1000);
   });
 });
 

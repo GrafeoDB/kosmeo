@@ -93,6 +93,11 @@
   gap: 6px;
 }
 
+/* The meter keeps clear of them */
+.gu-graph3d > .gu-graph-meter {
+  max-width: calc(100% - 140px);
+}
+
 .gu-graph3d-controls .gu-float {
   position: relative;
 }

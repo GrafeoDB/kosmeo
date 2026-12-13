@@ -116,10 +116,8 @@ test("a pick that leaves the dimension unavailable falls back to 2D", () => {
 });
 
 test("2.5D hides each dataset's own pick", () => {
-  assert.deepEqual(DATASETS.map((d: any) => optionsFor({}, graphOf(d.file), "classic", "2.5D", 1).hide), [{ node: "City" }, { node: "City" }, { node: "Disease" }]);
+  assert.deepEqual(DATASETS.map((d: any) => optionsFor({}, graphOf(d.file), "classic", "2.5D", 1).hide), [{ node: ["City"] }, { node: ["City", "Place"] }, { node: ["Disease"] }]);
   assert.equal(optionsFor({}, graphOf("sample"), "classic", "2D", 1).hide, undefined);
-  // Steven: Medium hides City and Place; the engine takes one node type until 0.4.0's several-types work
-  assert.deepEqual(DATASETS.map((d: any) => d.hide), [["City"], ["City", "Place"], ["Disease"]]);
 });
 
 // Each combination's seed-1 positions from the sweep, which the seed test compares against
@@ -138,7 +136,7 @@ test("every combination runs, with frames exactly for the force presets", async 
     assert.equal(r.positions.length, g.nodeType.length * (dim === "3D" ? 3 : 2), at);
     assert.ok(Array.from(r.positions).every(Number.isFinite), `${at}: a non-finite coordinate`);
     assert.equal(frames > 0, FORCE.has(preset), `${at}: frames`);
-    if (dim === "2.5D") assert.equal(r.hidden?.type, d.hide[0], `${at}: the type hidden`);
+    if (dim === "2.5D") assert.deepEqual(r.hiddenTypes.map((h: { type: string }) => h.type), [...d.hide], `${at}: the types hidden`);
     first.set(at, Array.from(r.positions).join(","));
     r.free(); o.free();
   }

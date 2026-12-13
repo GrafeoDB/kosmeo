@@ -144,8 +144,7 @@ export function optionsFor(o, g, preset, dim, seed) {
   o.types = g.types; o.nodeType = new Uint32Array(g.nodeType);
   if (preset === "radial" || preset === "focus") o.mainNode = mainNodeOf(g);
   if (dim === "3D") o.dimensions = 3;
-  // shortcut: the engine hides one node type, so Medium shows City alone; pass every type once 0.4.0 takes several
-  if (dim === "2.5D") o.hide = { node: DATASETS.find((d) => d.file === g.name)?.hide[0] };
+  if (dim === "2.5D") o.hide = { node: DATASETS.find((d) => d.file === g.name)?.hide };
   // a numeric budget is refused in 3D
   // above 300 nodes kosmeo takes its coarse path, about 1 s on Large; a cap there starves classic's refinement
   if (preset === "kosmeo" && dim !== "3D" && g.nodeType.length <= 300) o.budget = KOSMEO_BUDGET;
@@ -374,7 +373,7 @@ export function mount(root, { base }) {
           derived = asked.dim === "2.5D" ? Uint32Array.from(r.derived) : null;
           glide(place(layoutPos), frames ? 100 : GLIDE_MS);
           let hid = "";
-          if (asked.dim === "2.5D" && r.hidden) hid = `, ${r.hidden.type} hidden`;
+          if (asked.dim === "2.5D" && r.hidden) hid = `, ${r.hiddenTypes.map((/** @type {{ type: string }} */ h) => h.type).join(" and ")} hidden`;
           const n = g.nodeType.length.toLocaleString("en-US");
           const line = `${formName(r.drawnAs, asked.dim)}, ${n} nodes: ${count(r.clash, "overlap")}, ${count(r.crossings, "crossing")}${hid}, ${ms} ms${js ? " (JavaScript build)" : ""}`;
           say(line, false);

@@ -2,4 +2,5 @@
 
 pub mod classic;
 pub mod fixed;
+pub mod fixed_spring;
 pub mod spring;

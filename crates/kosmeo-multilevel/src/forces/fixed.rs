@@ -182,7 +182,7 @@ fn mul_shift(a: u64, b: u64, shift: u32) -> u64 {
 }
 
 /// The bits of the largest coordinate's magnitude.
-fn reach(q: &[[i32; 2]]) -> u32 {
+pub(super) fn reach(q: &[[i32; 2]]) -> u32 {
     q.iter()
         .flatten()
         .fold(0, |most, x| most | x.unsigned_abs())

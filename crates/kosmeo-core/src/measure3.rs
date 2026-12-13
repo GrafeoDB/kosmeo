@@ -282,9 +282,16 @@ pub fn clutter(
     budget: &mut Budget,
 ) -> [u32; 2] {
     let reach = radius.iter().copied().fold(0.0, f64::max) + node_gap;
+    let total: f64 = edges
+        .iter()
+        .map(|&[a, b]| distance(&p[a as usize], &p[b as usize]))
+        .sum();
+    // Cells at least this wide, so a mean edge takes at most 512 samples however many gaps it spans (a warm start's
+    // nodes may lie millions of units apart); wider cells only offer more pairs to the exact tests below
+    let widest = total / (256 * edges.len().max(1)) as f64;
     let (mut nodes, mut lines) = (
-        Grid3::new(reach, p.len()),
-        Grid3::new(edge_gap, edges.len()),
+        Grid3::new(reach.max(widest), p.len()),
+        Grid3::new(edge_gap.max(widest), edges.len()),
     );
     for (v, q) in (0..).zip(p) {
         nodes.insert(v, q, q);
@@ -418,6 +425,21 @@ mod tests {
         let p = [[1e300, 0.0, 0.0], [1e300, 0.5, 0.0], [0.0; 3]];
         let pairs = sphere_overlaps(&p, &[1.0; 3], &mut Budget::unlimited());
         assert_eq!(pairs, [[0, 1]]);
+    }
+
+    #[test]
+    fn edges_a_hundred_million_long_are_still_near_each_other_and_a_node() {
+        // Two edges half a unit apart at one spot far from both ends, and a node half a unit from the first
+        let p = [
+            [-5e7, 0.0, 0.0],
+            [5e7, 0.0, 0.0],
+            [-5e7 + 37.0, -3e7, 0.5],
+            [5e7 + 37.0, 3e7, 0.5],
+            [51.0, 0.5, 0.0],
+        ];
+        let edges = [[0, 1], [2, 3]];
+        let found = clutter(&p, &edges, &[0.1; 5], [1.0; 2], &mut Budget::unlimited());
+        assert_eq!(found, [1, 1]);
     }
 
     #[test]

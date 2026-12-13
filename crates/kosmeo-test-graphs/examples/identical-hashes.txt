@@ -35,7 +35,7 @@ multilevel-3d-clustered-1000.txt 921d12aa9ddb325d
 kosmeo-3d-gnm-40.txt 2195ed64c8fda9ae
 kosmeo-3d-gnm-200.txt ad592ae018f6c1c9
 kosmeo-3d-gnm-1000.txt 485a2a867381a030
-stress-3d-gnm-100.txt 54b1fd30d0a1807a
+stress-3d-gnm-100.txt d4a3daa743b6c9ca
 springs-3d-gnm-100.txt f415b2736c7c6bce
 tree-right-240.txt 49dcb23c4e881502
 focus-200.txt 752d27c902739e49

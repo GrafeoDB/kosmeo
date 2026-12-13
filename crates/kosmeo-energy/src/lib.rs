@@ -31,16 +31,20 @@ mod restarts;
 pub mod scene;
 mod space;
 pub mod start;
+#[cfg(test)]
+mod stress_tests;
 pub mod terms;
 pub mod weights;
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::{
-    BudgetUse, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start, WorkBudget,
+    BudgetUse, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start, Term,
+    WorkBudget,
 };
 
 use crate::optimise::anneal::{Annealing, Area, Crossings, Finish, min_area};
+use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
 use crate::presets::PresetStart;
 use crate::scene::Scene;
@@ -304,6 +308,26 @@ pub fn create_with(
             (planar(), "planar")
         }
     };
+    let numeric = match options.budget {
+        WorkBudget::Auto => None,
+        WorkBudget::Units(units) => Some(units),
+    };
+    // Nothing to descend without a pair, or with stress switched off
+    let descent = (settings.descent && n >= 2 && !edgeless && weights.get(Term::Stress) > 0.0)
+        .then(|| {
+            Sgd::new(
+                &prepared.graph,
+                &prepared.pairs,
+                &start,
+                options.seed,
+                numeric,
+            )
+        });
+    let moves = if edgeless || descent.is_some() && plain(&settings, &weights) {
+        0
+    } else {
+        options.steps_per_node
+    };
     // Built once, by the run's first start
     let mut scene = Scene::unbuilt(prepared, start, weights, options.shape, edge_length);
     scene.rings =
@@ -314,7 +338,11 @@ pub fn create_with(
     let large = settings.start == PresetStart::Pivot && n >= exact_below;
     let (area, crossings, reason) = pick.map_or(
         (
-            if large { Area::Floor } else { Area::Schedule },
+            if large || descent.is_some() {
+                Area::Floor
+            } else {
+                Area::Schedule
+            },
             Crossings::Free,
             None,
         ),
@@ -323,10 +351,11 @@ pub fn create_with(
     Ok(Box::new(
         Annealing::new(
             scene,
+            descent,
             area,
             crossings,
             compactness,
-            if edgeless { 0 } else { options.steps_per_node },
+            moves,
             f64::from(options.floor_cap),
             options.seed,
             Finish {
@@ -336,12 +365,9 @@ pub fn create_with(
                 push_cap: options.push_cap.map(f64::from),
                 measures: options.measures.unwrap_or(options.frame.is_none()),
             },
-            match options.budget {
-                WorkBudget::Auto => None,
-                WorkBudget::Units(moves) => {
-                    Some(moves.saturating_sub(bootstrap.map_or(0, |b: BudgetUse| b.units)))
-                }
-            },
+            numeric.map(|units| {
+                units.saturating_sub(bootstrap.map_or(0, |spent: BudgetUse| spent.units))
+            }),
             // The cap bounds `auto` alone: a numeric budget is the caller's bound
             settings
                 .work_cap
@@ -376,6 +402,14 @@ fn weights(settings: &presets::Settings, options: &LayoutOptions) -> Weights {
         .raw(&settings.weights)
         .dials(&options.dials)
         .raw(&options.term_weights)
+}
+
+/// Whether every term but `stress` has the preset's own weight: the descent then leaves the annealing nothing to do.
+fn plain(settings: &presets::Settings, weights: &Weights) -> bool {
+    let own = crate::weights(settings, &LayoutOptions::default());
+    Term::ALL
+        .iter()
+        .all(|&term| term == Term::Stress || weights.get(term) == own.get(term))
 }
 
 /// The first option set that this engine doesn't honour yet. The 3D forms and the built 2D `focus` and `grouped`
@@ -617,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn stress_runs_the_floor_phase_alone_from_exact_below() {
+    fn stress_keeps_one_area_on_both_sides_of_exact_below() {
         let input = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 120));
         let area = |exact_below| {
             let options = LayoutOptions {
@@ -630,7 +664,7 @@ mod tests {
             run.result().chosen.area
         };
         assert_eq!(area(60), Some("floor"));
-        assert_eq!(area(61), Some("schedule"));
+        assert_eq!(area(61), Some("floor"));
     }
 
     #[test]

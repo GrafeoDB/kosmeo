@@ -17,6 +17,7 @@ use kosmeo_core::project::{
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{BudgetUse, Engine, Progress, Step};
 
+use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
 use crate::scene::Scene;
 
@@ -124,6 +125,8 @@ enum Phase {
 #[derive(Debug)]
 pub struct Annealing {
     scene: Scene,
+    /// `stress`: the descent the run begins with. While it runs, `step` and `steps` count its batches.
+    descent: Option<Sgd<2>>,
     start: Vec<Point>,
     seed: u64,
     rng: Rng,
@@ -186,13 +189,15 @@ impl Annealing {
     /// A run from the scene's positions. Below compactness 1 it first learns the size floor (design section 4.4). A
     /// `budget` of moves shortens the schedule to the most moves per node that fit it, so a cut run anneals the whole
     /// schedule faster rather than stopping halfway; below one move per node, the run stops at the budget. `area` sets
-    /// the phases; with [`Crossings::Held`] no move that adds a crossing is kept.
+    /// the phases; with [`Crossings::Held`] no move that adds a crossing is kept. With a `descent`, it runs first, in
+    /// [`Area::Floor`], and the annealing from where it ends; with no steps per node it is the whole run.
     #[allow(
         clippy::too_many_arguments,
         reason = "the run's settings, each its own"
     )]
     pub fn new(
         mut scene: Scene,
+        descent: Option<Sgd<2>>,
         area: Area,
         crossings: Crossings,
         compactness: f64,
@@ -214,6 +219,7 @@ impl Annealing {
         let start = scene.p.clone();
         let mut run = Self {
             scene,
+            descent,
             start,
             seed,
             rng: Rng::new(seed),
@@ -255,10 +261,25 @@ impl Annealing {
         };
         run.planned = run.schedule();
         run.full = run.planned;
-        if let Some(budget) = budget.filter(|&b| b < run.planned) {
+        let descent = run
+            .descent
+            .as_ref()
+            .map(|sgd| (sgd.planned(), sgd.full(), sgd.batches()));
+        let spent = descent.map_or(0, |(planned, ..)| planned);
+        if let Some(budget) = budget
+            .map(|b| b.saturating_sub(spent))
+            .filter(|&b| b < run.planned)
+        {
             run.fit(budget);
         }
-        run.begin();
+        if let Some((planned, full, [round, all])) = descent {
+            run.planned += planned;
+            run.full += full;
+            run.check_every = round;
+            run.steps = all;
+        } else {
+            run.begin();
+        }
         if let Some(work_cap) = work_cap {
             run.cap(work_cap);
         }
@@ -407,6 +428,76 @@ impl Annealing {
         }
     }
 
+    /// One batch of the descent. At three quarters, where the layout has its shape, the run learns the least area with
+    /// room, so the frames ease to the size the result has.
+    fn descend(&mut self) {
+        let Some(sgd) = &mut self.descent else {
+            return;
+        };
+        let done = sgd.batch(&self.scene.prepared.pairs);
+        self.ran = sgd.spent();
+        self.step += 1;
+        if self.step == self.steps - self.steps / 4 {
+            self.place();
+            let before = self.floor;
+            self.learn_floor();
+            self.grew = Some((before, self.step));
+        }
+        if done {
+            self.settle();
+        }
+    }
+
+    /// The descent's positions as the scene's.
+    fn place(&mut self) {
+        if let Some(sgd) = &self.descent {
+            self.scene.reset(sgd.positions());
+        }
+    }
+
+    /// Ends the descent where it is: its positions at an area with room, then the annealing from there, if it has any.
+    fn settle(&mut self) {
+        self.place();
+        self.descent = None;
+        loop {
+            self.scene.rescale(self.floor, 0.0, f64::INFINITY);
+            if !self.grow_floor() {
+                break;
+            }
+        }
+        if self.main_steps() > 0 {
+            self.start = self.scene.p.clone();
+            if let Some(turned) = &mut self.turned {
+                // The turn the descent's frames made, kept
+                (turned.from, turned.over) = (0, 1);
+            }
+            self.begin();
+        } else {
+            self.phase = Phase::Main;
+            let target = self.target();
+            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.phase = Phase::Done;
+        }
+    }
+
+    /// The least floor with room for the positions as they are, of the floors [`Annealing::grow_floor`] would step
+    /// through, found by halving: what fits an area fits a larger one.
+    fn learn_floor(&mut self) {
+        let step = self.scene.prepared.tuning.floor_step;
+        let floors = floors(self.floor, step, self.cap);
+        let (mut low, mut high) = (0, floors.len() - 1);
+        while low < high {
+            let middle = usize::midpoint(low, high);
+            self.scene.rescale(floors[middle], 0.0, f64::INFINITY);
+            if self.has_room() {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        self.floor = floors[low];
+    }
+
     /// The floor phase's moves per node: a rounded share of the run's, at least one unless the run has none.
     fn floor_steps(&self) -> u64 {
         self.share_steps(self.scene.prepared.tuning.floor_phase)
@@ -468,14 +559,25 @@ impl Annealing {
         if self.phase == Phase::Main && self.compactness < 1.0 && self.area != Area::One {
             return false;
         }
+        if self.has_room() {
+            return false;
+        }
+        let grown = (self.floor * self.scene.prepared.tuning.floor_step).min(self.cap);
+        let changed = grown > self.floor;
+        self.floor = grown;
+        changed
+    }
+
+    /// Whether the scene's positions have room, as [`Annealing::grow_floor`] asks.
+    fn has_room(&self) -> bool {
         let prepared = &self.scene.prepared;
         let (graph, boxes, edges) = (&prepared.graph, &prepared.boxes, &prepared.edges);
         let mut budget = Budget::new(ROOM_BUDGET);
         if hard_overlaps(&self.scene.p, graph, boxes, &mut budget) == 0 && !budget.ran_out() {
-            return false;
+            return true;
         }
         let scan = |p: &[Point]| crossings(p, edges, &mut Budget::new(ROOM_BUDGET));
-        let room = scan(&self.scene.p).is_some_and(|before| {
+        scan(&self.scene.p).is_some_and(|before| {
             let line = (0.1 * f64::from(before)).max(2.0);
             let added = |p: &[Point]| {
                 scan(p).is_none_or(|after| f64::from(after.saturating_sub(before)) > line)
@@ -497,14 +599,7 @@ impl Annealing {
                 && hard_overlaps(&copy, graph, boxes, &mut budget) == 0
                 && !budget.ran_out()
                 && scan(&copy).is_some_and(|after| f64::from(after.saturating_sub(before)) <= line)
-        });
-        if room {
-            return false;
-        }
-        let grown = (self.floor * self.scene.prepared.tuning.floor_step).min(self.cap);
-        let changed = grown > self.floor;
-        self.floor = grown;
-        changed
+        })
     }
 
     /// One move: a node jumps (a leaf sometimes into its neighbour's widest gap), kept when the energy falls or by the
@@ -600,7 +695,7 @@ impl Annealing {
             self.flat = self.finished().positions.clone();
             return;
         }
-        let mut p = self.scene.p.clone();
+        let mut p = self.shown();
         // Each frame at the area the run would end at now, so the floor phase and the scale steps don't show, and a
         // growing floor grows the frames smoothly
         if self.sized {
@@ -639,6 +734,14 @@ impl Annealing {
             .collect();
     }
 
+    /// The positions under way, whatever their size.
+    fn shown(&self) -> Vec<Point> {
+        match &self.descent {
+            Some(sgd) => sgd.positions(),
+            None => self.scene.p.clone(),
+        }
+    }
+
     /// Fixes a framed run's turn once its last phase has run half its moves: [`frame_turn`] after the outliers are
     /// pulled in, as `result()` takes it. A floor phase that a main phase follows starts over, so its shape does not
     /// count; in the floor area the floor phase is the last.
@@ -654,7 +757,7 @@ impl Annealing {
         if self.turned.is_some() || self.phase != last || self.step < self.steps / 2 {
             return;
         }
-        let mut p = self.scene.p.clone();
+        let mut p = self.shown();
         pull_outliers(&mut p, &self.scene.prepared.tuning);
         self.turned = Some(Turned {
             angle: frame_turn(&p, frame),
@@ -667,6 +770,15 @@ impl Annealing {
     fn finished(&self) -> &LayoutResult {
         self.finished.get_or_init(|| self.build_result())
     }
+}
+
+/// The sizes from `floor` up to `cap`, each `step` times the one before.
+pub(crate) fn floors(floor: f64, step: f64, cap: f64) -> Vec<f64> {
+    let mut all = vec![floor];
+    while let Some(&last) = all.last().filter(|&&last| last < cap && step > 1.0) {
+        all.push((last * step).min(cap));
+    }
+    all
 }
 
 /// The measures that need the energy's graph: the main node's distance from the centre and the mean sibling distance,
@@ -713,6 +825,11 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point]) {
 impl Engine for Annealing {
     fn step(&mut self, n: u32) -> Step {
         for _ in 0..n {
+            if self.descent.is_some() {
+                self.descend();
+                self.fix_turn();
+                continue;
+            }
             if self
                 .budget
                 .or(self.capped)
@@ -797,7 +914,10 @@ impl Engine for Annealing {
             return;
         }
         self.stopped = Some(self.progress().fraction);
-        if self.sized {
+        if self.descent.is_some() {
+            self.steps_per_node = 0;
+            self.settle();
+        } else if self.sized {
             self.grow_floor();
             self.phase = Phase::Main;
             let target = self.target();

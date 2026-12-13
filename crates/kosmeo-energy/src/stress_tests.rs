@@ -1,0 +1,204 @@
+//! `stress`: the descent as the engine's first phase, in the plane and in space.
+
+use kosmeo_core::{
+    Dimensions, Engine, GraphInput, LayoutOptions, LayoutResult, Preset, Term, WorkBudget,
+};
+use kosmeo_test_graphs::clustered;
+
+use crate::create;
+
+fn options(dimensions: Dimensions) -> LayoutOptions {
+    LayoutOptions {
+        dimensions,
+        ..LayoutOptions::preset(Preset::Stress)
+    }
+}
+
+const BOTH: [Dimensions; 2] = [Dimensions::Two, Dimensions::Three];
+
+fn input() -> GraphInput {
+    GraphInput::new(300, clustered(300, 1_200).edges)
+}
+
+fn start(input: &GraphInput, options: &LayoutOptions) -> Box<dyn Engine> {
+    create(input, options).expect("stress is built")
+}
+
+fn run(input: &GraphInput, options: &LayoutOptions) -> LayoutResult {
+    let mut run = start(input, options);
+    while !run.step(1_000).done {}
+    run.result()
+}
+
+/// The greatest distance from the origin along an axis.
+fn extent(positions: &[f32]) -> f32 {
+    positions.iter().fold(0.0, |most, x| most.max(x.abs()))
+}
+
+#[test]
+fn the_descent_beats_the_annealing_it_replaces() {
+    let flat = run(&input(), &options(Dimensions::Two)).measures;
+    assert_eq!(flat.node_overlaps, 0);
+    // Annealed: stress 0.284 and 43,658 crossings
+    assert!(flat.stress < 0.18, "stress {}", flat.stress);
+    assert!(flat.crossings < 25_000, "{} crossings", flat.crossings);
+    let space = run(&input(), &options(Dimensions::Three)).measures;
+    assert_eq!(space.node_overlaps, 0);
+    assert!(space.stress < 0.18, "stress in space {}", space.stress);
+}
+
+#[test]
+fn stepping_in_pieces_equals_one_run_and_progress_never_falls() {
+    for dimensions in BOTH {
+        let (input, options) = (input(), options(dimensions));
+        let whole = run(&input, &options);
+        let mut pieces = start(&input, &options);
+        let mut last = 0.0;
+        loop {
+            let step = pieces.step(7);
+            assert!(step.fraction >= last && pieces.progress().fraction == step.fraction);
+            assert_eq!(step.done, step.fraction >= 1.0);
+            last = step.fraction;
+            if step.done {
+                break;
+            }
+        }
+        assert_eq!(pieces.result().positions, whole.positions);
+        assert_eq!(pieces.positions(), whole.positions);
+    }
+}
+
+#[test]
+fn frames_grow_into_the_results_size() {
+    let input = input();
+    for options in [
+        options(Dimensions::Two),
+        options(Dimensions::Three),
+        LayoutOptions {
+            frame: Some([1_280.0, 800.0]),
+            ..options(Dimensions::Two)
+        },
+    ] {
+        let mut run = start(&input, &options);
+        let mut last = run.positions().to_vec();
+        // A frame a round or so
+        while !run.step(300).done {
+            last = run.positions().to_vec();
+        }
+        let end = run.result().positions;
+        let grown = extent(&end) / extent(&last);
+        assert!(
+            (0.9..1.1).contains(&grown),
+            "the last frame jumps by {grown}"
+        );
+        // Nor turns: the nodes are where they were, to a tenth of the layout
+        let moved: f32 = end
+            .iter()
+            .zip(&last)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / end.len() as f32;
+        assert!(moved < 0.1 * extent(&end), "nodes jump by {moved}");
+    }
+}
+
+#[test]
+fn a_stopped_run_ends_clean() {
+    for dimensions in BOTH {
+        for steps in [0, 1, 1_000, 6_000] {
+            let mut run = start(&input(), &options(dimensions));
+            run.step(steps);
+            let share = run.progress().fraction;
+            run.finish();
+            let result = run.result();
+            assert!(share < 1.0);
+            assert_eq!(
+                result.measures.node_overlaps, 0,
+                "{dimensions:?} after {steps}"
+            );
+            assert_eq!(result.chosen.stopped, Some(share));
+            assert_eq!(run.progress().fraction, 1.0);
+            assert_eq!(run.positions(), result.positions);
+        }
+    }
+}
+
+#[test]
+fn small_and_edgeless_graphs_lay_out() {
+    for dimensions in BOTH {
+        for (nodes, edges) in [
+            (0, vec![]),
+            (1, vec![]),
+            (2, vec![[0, 1]]),
+            (3, vec![[0, 1]]),
+            (9, vec![]),
+        ] {
+            let result = run(&GraphInput::new(nodes, edges), &options(dimensions));
+            assert!(result.positions.iter().all(|x| x.is_finite()));
+            assert_eq!(result.measures.node_overlaps, 0);
+        }
+    }
+}
+
+#[test]
+fn a_budget_is_in_pair_steps_and_never_passed() {
+    let input = input();
+    let full = run(&input, &options(Dimensions::Two))
+        .chosen
+        .budget
+        .expect("a budget");
+    // 300 nodes in one piece: every pair, 30 times
+    assert_eq!(
+        (full.units, full.planned, full.auto, full.cut),
+        (30 * 44_850, 30 * 44_850, true, false)
+    );
+    for (budget, units) in [(200_000, Some(4 * 44_850)), (1_000, None)] {
+        let cut = LayoutOptions {
+            budget: WorkBudget::Units(budget),
+            ..options(Dimensions::Two)
+        };
+        let result = run(&input, &cut);
+        let used = result.chosen.budget.expect("a budget");
+        assert!(used.units <= budget && used.cut && !used.auto, "{used:?}");
+        assert!(units.is_none_or(|units| units == used.units), "{used:?}");
+        assert_eq!(result.measures.node_overlaps, 0);
+    }
+}
+
+#[test]
+fn another_terms_weight_anneals_from_the_descent() {
+    let input = input();
+    for dimensions in BOTH {
+        let plain = run(&input, &options(dimensions));
+        let length = LayoutOptions {
+            term_weights: vec![(Term::Length, 2_000.0)],
+            ..options(dimensions)
+        };
+        let annealed = run(&input, &length);
+        assert!(
+            annealed.measures.length_mean < plain.measures.length_mean,
+            "{dimensions:?}"
+        );
+        assert!(
+            annealed.chosen.budget.map(|b| b.units) > plain.chosen.budget.map(|b| b.units),
+            "{dimensions:?}"
+        );
+        // The stress weight alone changes nothing: there is nothing to weigh it against
+        let heavier = LayoutOptions {
+            term_weights: vec![(Term::Stress, 5_000.0)],
+            ..options(dimensions)
+        };
+        assert_eq!(run(&input, &heavier).positions, plain.positions);
+    }
+}
+
+#[test]
+fn restarts_keep_the_run_of_lowest_energy() {
+    let options = LayoutOptions {
+        restarts: 3,
+        ..options(Dimensions::Two)
+    };
+    let result = run(&input(), &options);
+    assert_eq!(result.chosen.restarts.map(|[runs, _]| runs), Some(3));
+    assert_eq!(result.measures.node_overlaps, 0);
+}

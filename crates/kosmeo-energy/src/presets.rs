@@ -43,6 +43,9 @@ pub struct Settings {
     pub grouped: Option<GroupSettings>,
     /// The cap on work per move in 2D, read under `budget: "auto"`. `None` never cuts.
     pub work_cap: Option<WorkCap>,
+    /// Whether stochastic gradient descent on stress draws the layout, and annealing only follows it when another
+    /// term than `stress` has another weight than the preset's.
+    pub descent: bool,
 }
 
 /// The cap on work per move: a run past 1.5 W keeps the larger total of W per move over its own plan and over its
@@ -101,6 +104,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
         focus: None,
         grouped: None,
         work_cap: Some(WorkCap::at(work_cap::KOSMEO)),
+        descent: false,
     };
     Ok(match preset {
         Preset::Kosmeo => two_phase(0.5),
@@ -117,6 +121,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
                 per_move: work_cap::SPRINGS,
                 floor_nodes: work_cap::SPRINGS_FLOOR,
             }),
+            descent: false,
         },
         // Stress with light node clearance, from Pivot MDS (after neato)
         Preset::Stress => Settings {
@@ -134,6 +139,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             focus: None,
             grouped: None,
             work_cap: None,
+            descent: true,
         },
         // The rings, the clearances, crossings and angles; no centre or shape pull, which the rings replace
         Preset::Focus => Settings {
@@ -144,6 +150,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             focus: Some(FocusSettings::default()),
             grouped: None,
             work_cap: Some(WorkCap::at(work_cap::FOCUS)),
+            descent: false,
         },
         // The two-phase energy with the group term, from the grouped start
         Preset::Grouped => Settings {
@@ -157,6 +164,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
                 per_move: work_cap::GROUPED,
                 floor_nodes: work_cap::GROUPED_FLOOR,
             }),
+            descent: false,
         },
         other => {
             return Err(LayoutError::NotImplemented {

@@ -27,6 +27,7 @@ use kosmeo_core::{
 use kosmeo_multilevel::run::{Space as Spheres, separate_spheres};
 
 use crate::optimise::anneal::{FLOOR_CHECKS, OUTSIDE, ROOM_SHARE};
+use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
 use crate::presets::{PresetStart, Settings};
 use crate::start::pivot_mds::pivot_mds3;
@@ -434,6 +435,8 @@ impl Area {
 /// A layout in space annealed in steps: [`crate::optimise::anneal::Annealing`] without frames and crossings.
 struct Annealing3 {
     scene: Scene3,
+    /// As the plane's: `stress`'s descent, counted by `step` and `steps` while it runs.
+    descent: Option<Sgd<3>>,
     start: Vec<Point3>,
     seed: u64,
     rng: Rng,
@@ -469,7 +472,8 @@ pub(crate) fn create(
     let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
     let prepared = Prepared::exact_below(input, exact_below, &options.tuning);
     let n = prepared.n();
-    let w = weights_in_space(&crate::weights(settings, options), options);
+    let weights = crate::weights(settings, options);
+    let w = weights_in_space(&weights, options);
     let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
     let length = f64::from(options.edge_length);
     let edgeless = input.edges.is_empty();
@@ -533,13 +537,29 @@ pub(crate) fn create(
         // side they made a slab)
         (scaled(pivot_mds3(&prepared.graph)), "pivot")
     };
+    let descent = (settings.descent && n >= 2 && !edgeless && weights.get(Term::Stress) > 0.0)
+        .then(|| Sgd::new(&prepared.graph, &prepared.pairs, &start, options.seed, None));
+    // As the plane's, with the ball's weight, which has an option of its own
+    let preset = LayoutOptions::preset(options.preset);
+    let own = weights_in_space(&crate::weights(settings, &preset), &preset);
+    let plain = (0..w.len()).all(|term| term == STRESS || w[term] == own[term]);
+    let moves = if edgeless || descent.is_some() && plain {
+        0
+    } else {
+        options.steps_per_node
+    };
     let scene = Scene3::new(prepared, start, w, length);
-    let area = pick.unwrap_or(Area::Schedule);
+    let area = pick.unwrap_or(if descent.is_some() {
+        Area::Floor
+    } else {
+        Area::Schedule
+    });
     let mut run = Annealing3::new(
         scene,
+        descent,
         area,
         compactness,
-        if edgeless { 0 } else { options.steps_per_node },
+        moves,
         f64::from(options.floor_cap),
         options.seed,
         options.result_budget,
@@ -556,6 +576,7 @@ impl Annealing3 {
     )]
     fn new(
         scene: Scene3,
+        descent: Option<Sgd<3>>,
         area: Area,
         compactness: f64,
         steps_per_node: u32,
@@ -569,6 +590,7 @@ impl Annealing3 {
         let start = scene.p.clone();
         let mut run = Self {
             scene,
+            descent,
             start,
             seed,
             rng: Rng::new(seed),
@@ -599,7 +621,12 @@ impl Annealing3 {
             stopped: None,
         };
         run.planned = run.schedule();
-        run.begin();
+        if let Some(sgd) = &run.descent {
+            run.planned += sgd.planned();
+            [run.check_every, run.steps] = sgd.batches();
+        } else {
+            run.begin();
+        }
         run.flatten();
         run
     }
@@ -706,6 +733,69 @@ impl Annealing3 {
         }
     }
 
+    /// As the plane's: one batch, the size learned at three quarters.
+    fn descend(&mut self) {
+        let Some(sgd) = &mut self.descent else {
+            return;
+        };
+        let done = sgd.batch(&self.scene.prepared.pairs);
+        self.ran = sgd.spent();
+        self.step += 1;
+        if self.step == self.steps - self.steps / 4 {
+            self.place();
+            let before = self.floor;
+            self.learn_floor();
+            self.grew = Some((before, self.step));
+        }
+        if done {
+            self.settle();
+        }
+    }
+
+    fn place(&mut self) {
+        if let Some(sgd) = &self.descent {
+            self.scene.reset(sgd.positions());
+        }
+    }
+
+    /// As the plane's: ends the descent at a volume with room, then the annealing from there, if it has any.
+    fn settle(&mut self) {
+        self.place();
+        self.descent = None;
+        loop {
+            self.scene.rescale(self.floor, 0.0, f64::INFINITY);
+            if !self.grow_floor() {
+                break;
+            }
+        }
+        if self.main_steps() > 0 {
+            self.start = self.scene.p.clone();
+            self.begin();
+        } else {
+            self.phase = Phase::Main;
+            let target = self.target();
+            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.phase = Phase::Done;
+        }
+    }
+
+    /// As the plane's: the least floor with room, found by halving.
+    fn learn_floor(&mut self) {
+        let step = cubed(self.scene.prepared.tuning.floor_step);
+        let floors = crate::optimise::anneal::floors(self.floor, step, self.cap);
+        let (mut low, mut high) = (0, floors.len() - 1);
+        while low < high {
+            let middle = usize::midpoint(low, high);
+            self.scene.rescale(floors[middle], 0.0, f64::INFINITY);
+            if self.has_room() {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        self.floor = floors[low];
+    }
+
     /// After a round: is there room? The sphere projection, on a copy, must clear every overlap adding at most
     /// max(2, 10 %) to the clutter; otherwise the floor grows, up to its cap. A count that runs out finds no room.
     /// Returns whether it grew.
@@ -713,12 +803,22 @@ impl Annealing3 {
         if self.phase == Phase::Main && self.compactness < 1.0 && self.area != Area::One {
             return false;
         }
+        if self.has_room() {
+            return false;
+        }
+        let grown = (self.floor * cubed(self.scene.prepared.tuning.floor_step)).min(self.cap);
+        let changed = grown > self.floor;
+        self.floor = grown;
+        changed
+    }
+
+    fn has_room(&self) -> bool {
         let radius = &self.scene.prepared.boxes.radius;
         let mut budget = Budget::new(ROOM_BUDGET);
         if measure3::sphere_overlaps(&self.scene.p, radius, &mut budget).is_empty()
             && !budget.ran_out()
         {
-            return false;
+            return true;
         }
         let before = self.scene.clutter(&self.scene.p);
         let mut copy = self.scene.p.clone();
@@ -730,20 +830,13 @@ impl Annealing3 {
             Spheres::default(),
             &mut budget,
         );
-        let room = measure3::sphere_overlaps(&copy, radius, &mut budget).is_empty()
+        measure3::sphere_overlaps(&copy, radius, &mut budget).is_empty()
             && !budget.ran_out()
             && before
                 .zip(self.scene.clutter(&copy))
                 .is_some_and(|(before, after)| {
                     f64::from(after.saturating_sub(before)) <= (0.1 * f64::from(before)).max(2.0)
-                });
-        if room {
-            return false;
-        }
-        let grown = (self.floor * cubed(self.scene.prepared.tuning.floor_step)).min(self.cap);
-        let changed = grown > self.floor;
-        self.floor = grown;
-        changed
+                })
     }
 
     /// One move: a node jumps (a leaf sometimes to the far side of its neighbour), kept when the energy falls or by the
@@ -827,7 +920,10 @@ impl Annealing3 {
             self.flat = self.finished().positions.clone();
             return;
         }
-        let mut p = self.scene.p.clone();
+        let mut p = match &self.descent {
+            Some(sgd) => sgd.positions(),
+            None => self.scene.p.clone(),
+        };
         if self.sized {
             let floor = self.grew.map_or(self.floor, |(old, at)| {
                 let ease = (self.step.saturating_sub(at) as f64 / self.check_every as f64).min(1.0);
@@ -1070,7 +1166,11 @@ impl Engine for Annealing3 {
             if self.phase == Phase::Done {
                 break;
             }
-            self.anneal_one();
+            if self.descent.is_some() {
+                self.descend();
+            } else {
+                self.anneal_one();
+            }
         }
         self.flatten();
         Step {
@@ -1126,7 +1226,10 @@ impl Engine for Annealing3 {
             return;
         }
         self.stopped = Some(self.progress().fraction);
-        if self.sized {
+        if self.descent.is_some() {
+            self.steps_per_node = 0;
+            self.settle();
+        } else if self.sized {
             self.grow_floor();
             self.phase = Phase::Main;
             let target = self.target();

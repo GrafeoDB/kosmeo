@@ -231,7 +231,7 @@ With WebGPU, `runLayout` hands whole levels of `classic` and `multilevel` to the
 
 Before its first level, a GPU lays out a small graph with a known result, and one that gets it wrong is treated as none. After a level the GPU can't finish (a lost device, a graph past its memory), that level and the rest of the run are the CPU's. A drag takes the run back to the CPU, which holds the node, and a run with `frame` whose graph is too small for coarser levels stays there.
 
-`chosen.device` is `"gpu"` once a level ran there, else `"cpu"`, and `chosen.deviceReason` says why: `"asked"`, `"size"` (too few nodes), `"speed"`, `"unavailable"` (no GPU, or it failed) or `"unsupported"` (the layout doesn't run there). `"speed"` or `"asked"` with `"cpu"` means no level went there: the GPU was still opening or waking or is too slow, a drag came first, or the run was one of those that stay on the CPU. In Rust and Python, and on a `Layout` stepped directly, every run is on the CPU, and `device: "gpu"` is refused with `Unsupported`.
+`chosen.device` is `"gpu"` once a level ran there, else `"cpu"`, and `chosen.deviceReason` says why: `"asked"`, `"size"` (too few nodes), `"speed"`, `"unavailable"` (no GPU, or it failed) or `"unsupported"` (the layout doesn't run there). `"speed"` or `"asked"` with `"cpu"` means no level went there: the GPU was still opening, waking or compiling its kernels, or is too slow, a drag came first, or the run was one of those that stay on the CPU. In Rust and Python, and on a `Layout` stepped directly, every run is on the CPU, and `device: "gpu"` is refused with `Unsupported`.
 
 A caller with a step loop of its own uses `gpuLevels` from `kosmeo/gpu`, on a `Layout` made without `device: "gpu"`:
 

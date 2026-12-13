@@ -383,6 +383,12 @@ export function startEngineLayout(
       edges[at++] = index.get(graph.target(edge))!;
     }
 
+    // The app gives a length per edge of its own list: those of the edges the view left out go. Any other count stays as
+    // it is, for kosmeo to refuse
+    const left = graph.getAttribute("left") as Set<number> | undefined;
+    const lengths = options?.edgeLengths;
+    const edgeLengths = left?.size && lengths?.length === own.length + left.size ? lengths.filter((_, i) => !left.has(i)) : lengths;
+
     const request: EngineRequest = {
       nodeCount: graph.order,
       edges,
@@ -399,7 +405,9 @@ export function startEngineLayout(
       frame: framed,
       ...enginePush,
       ...(layers ? { hide: layers.hide, types: [...types.keys()], nodeType: nodeType!, edgeType: edgeType! } : {}),
-      ...(options && !plain ? { options: { ...options, ...(anyDevice ? { device: "auto" } : {}) } as Record<string, unknown> } : {}),
+      ...(options && !plain
+        ? { options: { ...options, ...(edgeLengths ? { edgeLengths } : {}), ...(anyDevice ? { device: "auto" } : {}) } as Record<string, unknown> }
+        : {}),
       capMs: limit,
       progress: !detached && graph.order <= engineProgress.maxNodes,
       progressMs: graph.order > engineProgress.fewAbove ? engineProgress.fewMs : graph.order > engineProgress.everyAbove ? engineProgress.everyMs : 0,

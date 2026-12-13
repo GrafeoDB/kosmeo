@@ -26,7 +26,8 @@ const categorisedWith = new WeakMap<MultiDirectedGraph, CategoryOf>();
 /**
  * The result graph: each node once (however many rows repeat it), an edge only when both ends are in the result,
  * parallel edges and self-loops kept. Each node's `category` is `of(node)` (default: its first label) and its `label` is
- * `caption(node)` (default: `displayName`). Never throws on a malformed result.
+ * `caption(node)` (default: `displayName`). Never throws on a malformed result. The graph's `left` attribute holds the
+ * places in `result.edges` of the edges left out.
  */
 export function buildGraph<T extends GraphData>(result: T, of: CategoryOf = categoryOf, caption: CaptionOf = displayName): MultiDirectedGraph {
   const graph = new MultiDirectedGraph();
@@ -40,10 +41,15 @@ export function buildGraph<T extends GraphData>(result: T, of: CategoryOf = cate
       ...seedPosition(graph.order),
     });
   }
-  for (const e of result.edges) {
-    if (graph.hasEdge(e.id) || !graph.hasNode(e.source) || !graph.hasNode(e.target)) continue;
+  const left = new Set<number>();
+  for (const [at, e] of result.edges.entries()) {
+    if (graph.hasEdge(e.id) || !graph.hasNode(e.source) || !graph.hasNode(e.target)) {
+      left.add(at);
+      continue;
+    }
     graph.addDirectedEdgeWithKey(e.id, e.source, e.target, { type: "arrow", relType: e.type, size: 1 });
   }
+  graph.setAttribute("left", left);
   graph.forEachNode((id) => graph.setNodeAttribute(id, "size", nodeSize(graph.degree(id))));
   return graph;
 }

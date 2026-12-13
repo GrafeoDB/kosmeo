@@ -61,7 +61,8 @@ pub fn order_with(
     };
     if (4..=sift_up_to).contains(&n) {
         let mut busiest: Vec<usize> = (0..n).collect();
-        busiest.sort_by_key(|&v| (Reverse(near[v].len()), v));
+        // In index order already, so equal degrees stay so
+        kosmeo_core::sort::nodes(&mut busiest, &mut |a, b| near[b].len().cmp(&near[a].len()));
         for _ in 0..ROUNDS {
             let mut gained = false;
             for &v in &busiest {
@@ -240,7 +241,7 @@ fn depth_first(near: &[Vec<u32>], main: Option<usize>) -> Vec<u32> {
                 .copied()
                 .filter(|&w| !seen[w as usize])
                 .collect();
-            next.sort_unstable_by(|a, b| b.cmp(a));
+            kosmeo_core::sort::ids(&mut next, &mut |a, b| b.cmp(&a));
             stack.extend(next.into_iter().map(|w| w as usize));
         }
     }

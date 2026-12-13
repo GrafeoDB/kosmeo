@@ -165,7 +165,7 @@ fn vertical(
             if ws.is_empty() {
                 continue;
             }
-            ws.sort_by_key(|&w| position[w]);
+            kosmeo_core::sort::nodes(&mut ws, &mut |a, b| position[a].cmp(&position[b]));
             let middle = ws.len() - 1;
             for i in middle / 2..=middle.div_ceil(2) {
                 let w = ws[i];

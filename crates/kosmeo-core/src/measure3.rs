@@ -204,7 +204,10 @@ pub(crate) fn cubes(p: &[Point3], cell: f64) -> (Vec<[i64; 3]>, Vec<u32>) {
     let keys: Vec<[i64; 3]> = p.iter().map(key).collect();
     let mut order: Vec<u32> =
         (0..u32::try_from(p.len()).expect("point counts fit in u32")).collect();
-    order.sort_unstable_by_key(|&v| (keys[v as usize], v));
+    // In index order already, so equal cubes stay so
+    crate::sort::ids(&mut order, &mut |a, b| {
+        keys[a as usize].cmp(&keys[b as usize])
+    });
     (keys, order)
 }
 

@@ -1,6 +1,7 @@
 //! The pure parts of the 2.5D mode (design section 8): which nodes and edges a type hides, the auto score and choice,
 //! where hidden nodes sit and the derived edges through them. The facade's wrapper engine runs them around any engine.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::geometry::Point;
@@ -18,6 +19,11 @@ pub const HIDDEN_OPACITY: f32 = 0.25;
 /// [`cost`] orders them.
 pub fn candidates(input: &GraphInput) -> Vec<HiddenType> {
     candidates_within(input, 0.5, 0.5)
+}
+
+/// One sort for both orders, as in [`crate::sort`].
+fn order(kinds: &mut [HiddenType], compare: &mut dyn FnMut(&HiddenType, &HiddenType) -> Ordering) {
+    kinds.sort_by(compare);
 }
 
 /// The edges each type would hide, by type index: an edge type its own, a node type every edge at one of its nodes
@@ -64,7 +70,7 @@ pub fn cost(input: &GraphInput, kinds: &[HiddenType]) -> Vec<HiddenType> {
             HiddenType { score, ..*kind }
         })
         .collect();
-    costed.sort_by(|x, y| {
+    order(&mut costed, &mut |x, y| {
         y.score
             .total_cmp(&x.score)
             .then(x.hidden_nodes.cmp(&y.hidden_nodes))
@@ -122,7 +128,9 @@ pub fn candidates_within(input: &GraphInput, most_nodes: f64, most_edges: f64) -
             .take(MAX_CANDIDATES)
             .map(|k| HiddenType { score: 0.0, ..k })
             .collect();
-        all.sort_by_key(|k| (!k.node, k.type_index));
+        order(&mut all, &mut |x, y| {
+            (!x.node, x.type_index).cmp(&(!y.node, y.type_index))
+        });
     }
     all
 }

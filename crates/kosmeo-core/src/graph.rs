@@ -115,8 +115,13 @@ impl Graph {
             nodes.sort_unstable();
             found.push(nodes);
         }
-        found.sort_by_key(|nodes| (std::cmp::Reverse(nodes.len()), nodes[0]));
-        found
+        // Found by lowest index, so equal sizes stay so
+        let mut order: Vec<usize> = (0..found.len()).collect();
+        crate::sort::nodes(&mut order, &mut |a, b| found[b].len().cmp(&found[a].len()));
+        order
+            .into_iter()
+            .map(|i| std::mem::take(&mut found[i]))
+            .collect()
     }
 
     /// Every distinct undirected edge once, as `[low, high]`, in index order.

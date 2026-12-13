@@ -123,7 +123,9 @@ fn assign(
                 graph.pagerank()
             };
             let mut order: Vec<usize> = (0..n).filter(|&v| v != focus).collect();
-            order.sort_by(|&a, &b| score[b].total_cmp(&score[a]).then(a.cmp(&b)));
+            kosmeo_core::sort::nodes(&mut order, &mut |a, b| {
+                score[b].total_cmp(&score[a]).then(a.cmp(&b))
+            });
             let (mut k, mut room) = (0_u32, 0_usize);
             for v in order {
                 if room == 0 {

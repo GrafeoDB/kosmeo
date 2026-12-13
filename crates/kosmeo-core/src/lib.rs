@@ -40,6 +40,7 @@ pub mod planar;
 pub mod project;
 pub mod rng;
 pub mod shape;
+pub mod sort;
 pub mod sphere;
 pub mod warm;
 

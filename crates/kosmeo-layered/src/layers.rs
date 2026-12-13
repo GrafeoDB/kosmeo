@@ -452,7 +452,7 @@ impl Tree {
             .filter(|&v| self.inside[v] && v != root)
             .collect();
         order.retain(|&v| self.parent_edge[v] != NONE);
-        order.sort_by_key(|&v| self.lim[v]);
+        kosmeo_core::sort::nodes(&mut order, &mut |a, b| self.lim[a].cmp(&self.lim[b]));
         for child in order {
             let up = self.parent_edge[child];
             let (up_tail, up_head, weight) = dag.edges[up];

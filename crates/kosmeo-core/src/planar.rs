@@ -724,7 +724,9 @@ impl<'a> Lr<'a> {
         self.ordered.clone_from(&self.out);
         for v in 0..self.n {
             let segment = self.start[v]..self.start[v] + self.out_count[v];
-            self.ordered[segment].sort_by_key(|&h| self.nesting[h as usize]);
+            crate::sort::ids(&mut self.ordered[segment], &mut |a, b| {
+                self.nesting[a as usize].cmp(&self.nesting[b as usize])
+            });
         }
     }
 

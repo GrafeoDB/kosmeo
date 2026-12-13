@@ -136,7 +136,9 @@ fn plane(
     for nodes in on.iter_mut().skip(1) {
         let count = nodes.len() as f64;
         at = (at + spacing).max(count * width / std::f64::consts::PI);
-        nodes.sort_by(|&a, &b| turn[a].total_cmp(&turn[b]).then(a.cmp(&b)));
+        kosmeo_core::sort::nodes(nodes, &mut |a, b| {
+            turn[a].total_cmp(&turn[b]).then(a.cmp(&b))
+        });
         // The angle at which two nodes on this ring are a width apart (the chord, not the arc)
         let least = 2.0 * math::asin((width / (2.0 * at)).min(1.0));
         let gap: Vec<f64> = (0..nodes.len())

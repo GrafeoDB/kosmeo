@@ -323,7 +323,9 @@ pub(crate) fn bubble(
             continue;
         }
         let mut kids: Vec<usize> = children[v].iter().map(|&c| c as usize).collect();
-        kids.sort_by(|&a, &b| balloon[b].total_cmp(&balloon[a]).then(a.cmp(&b)));
+        kosmeo_core::sort::nodes(&mut kids, &mut |a, b| {
+            balloon[b].total_cmp(&balloon[a]).then(a.cmp(&b))
+        });
         // Off the root the biggest child carries straight on and the rest ring the node at right angles: sharing one
         // sphere, every fork would double the balloon (2^depth on a deep tree)
         let trunk = v != root;

@@ -158,7 +158,7 @@ pub(crate) fn smallest_by_jacobi(graph: &Graph, nodes: &[usize]) -> [Vec<f64>; 2
         }
     }
     let mut order: Vec<usize> = (0..size).collect();
-    order.sort_by(|&left, &right| {
+    kosmeo_core::sort::nodes(&mut order, &mut |left, right| {
         matrix[left][left]
             .total_cmp(&matrix[right][right])
             .then(left.cmp(&right))

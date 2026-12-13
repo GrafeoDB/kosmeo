@@ -19,6 +19,7 @@
 
 pub mod cluster;
 pub mod coarsen;
+pub mod course;
 pub mod forces;
 pub mod run;
 pub mod space;

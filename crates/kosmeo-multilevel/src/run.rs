@@ -23,6 +23,7 @@ use kosmeo_core::{
 };
 
 use crate::coarsen::{Level, coarsen};
+use crate::course::{Course, Rate};
 use crate::forces::classic::Settings;
 use crate::forces::fixed::{FixedClassic, LevelStop};
 use crate::forces::fixed_spring::{FixedSpring, SPRING};
@@ -207,8 +208,8 @@ pub struct Run<const D: usize> {
     /// The input graph and the coarser levels above it, finest first.
     graph: Graph,
     levels: Vec<Level>,
-    /// The level being laid out: 0 is the input graph, `levels.len()` the coarsest.
-    level: usize,
+    /// Which level is being laid out, and the budget: 0 is the input graph, `levels.len()` the coarsest.
+    course: Course,
     /// Per input node, its node on the current level.
     ancestor: Vec<u32>,
     /// On a coarse level, the level's edges with the input edges each stands for, built when a frame first asks.
@@ -228,11 +229,7 @@ pub struct Run<const D: usize> {
     /// Whether `result()` takes the full measures.
     measures: bool,
     rng: Rng,
-    iterations: u32,
-    /// The iterations of every level and candidate so far.
-    total_iterations: u32,
-    /// Candidates still to run after this one, and the best finished so far with its crossings and nodes on edges.
-    left: u32,
+    /// The best candidate finished so far, with its crossings and nodes on edges.
     best: Option<((u32, u32), Vec<[f64; D]>, Option<Turned>)>,
     /// With a frame, in the plane and not warm: the turn onto the frame's long side, fixed once on the finest level so
     /// its frames and the result turn alike (see [`Turned`]).
@@ -241,32 +238,8 @@ pub struct Run<const D: usize> {
     finished: std::cell::OnceCell<LayoutResult>,
     /// A run ended by [`Engine::finish`]: the share of its work it ran.
     stopped: Option<f32>,
-    ran: u64,
     done: bool,
     energy: f64,
-    /// The budget in units, for every candidate together.
-    budget: u64,
-    /// Units spent so far, by every candidate, and by this one.
-    spent: u64,
-    spent_here: u64,
-    /// This candidate's share of the budget: what was left when it began, over the candidates still to run.
-    share: u64,
-    /// What the current level may spend, planned at its start, and what it has spent.
-    allowance: u64,
-    spent_level: u64,
-    /// The units of the last iteration of the current level (0 before its first).
-    last: u64,
-    /// Per level (0 the finest), its iterations as planned: run on the finished levels, estimated on the current one
-    /// and the finer ones. For `expected_iterations`.
-    limits: Vec<u32>,
-    /// The iterations of the candidates before this one.
-    before: u32,
-    /// This candidate's progress denominator: its units as currently estimated, never falling; and the finished
-    /// candidates' denominators, summed.
-    estimate: u64,
-    estimated: u64,
-    /// The fraction shown so far, never falling.
-    shown: f32,
     /// Whether the budget ended a level before convergence or its cap.
     cut: bool,
     /// The positions as `positions()` hands them out, built when first asked for after a step: a caller that steps
@@ -300,11 +273,7 @@ pub struct Run<const D: usize> {
 #[derive(Debug, Clone)]
 struct Taken<const D: usize> {
     p: Vec<[f64; D]>,
-    total_iterations: u32,
-    ran: u64,
-    spent: u64,
-    spent_here: u64,
-    estimate: u64,
+    course: Course,
 }
 
 /// A relax reopened after done around the nodes dragged or unpinned since (T4): those within [`DRAG_HOPS`] hops move,
@@ -426,13 +395,15 @@ impl<const D: usize> Run<D> {
         if parts.len() < 2 || input.edges.is_empty() || finish.pack.is_none() {
             parts.clear();
         }
-        let plan_budget = plan.budget;
+        let budget = match plan.budget {
+            WorkBudget::Auto => kosmeo_core::options::AUTO_UNITS,
+            WorkBudget::Units(units) => units,
+        };
         let mut run = Self {
-            left: plan.candidates.max(1) - 1,
+            course: Course::new(plan.candidates, budget),
             plan,
             graph,
             levels: Vec::new(),
-            level: 0,
             ancestor: Vec::new(),
             framing: std::cell::OnceCell::new(),
             p: Vec::new(),
@@ -449,31 +420,13 @@ impl<const D: usize> Run<D> {
             push_cap: finish.push_cap,
             measures: finish.measures,
             rng: Rng::new(seed),
-            iterations: 0,
-            total_iterations: 0,
             best: None,
             turned: None,
             finished: std::cell::OnceCell::new(),
             stopped: None,
-            ran: 0,
             // Under two nodes, or without edges, there are no forces to balance: the start is the result
             done: n < 2 || input.edges.is_empty(),
             energy: 0.0,
-            budget: match plan_budget {
-                WorkBudget::Auto => kosmeo_core::options::AUTO_UNITS,
-                WorkBudget::Units(units) => units,
-            },
-            spent: 0,
-            spent_here: 0,
-            share: 0,
-            allowance: 0,
-            spent_level: 0,
-            last: 0,
-            limits: Vec::new(),
-            before: 0,
-            estimate: 0,
-            estimated: 0,
-            shown: 0.0,
             cut: false,
             flat: std::cell::OnceCell::new(),
             warmed: None,
@@ -511,7 +464,7 @@ impl<const D: usize> Run<D> {
             Begin::Coarse { levels, p } => {
                 // Centred, and read up to scale: the coarsest level's mean edge length becomes the plan's unit
                 // Moved out on the last start (the coarse path has one); a restart needs them again
-                self.levels = if self.left == 0 {
+                self.levels = if self.course.left == 0 {
                     std::mem::take(levels)
                 } else {
                     levels.clone()
@@ -621,107 +574,33 @@ impl<const D: usize> Run<D> {
             }
         };
         self.p = start;
-        self.level = self.levels.len();
         self.turned = None;
+        self.course.start(
+            (0..=self.levels.len())
+                .map(|l| {
+                    let graph = self.graph_at(l);
+                    let cap = self.plan.stop.cap_of(graph.node_count());
+                    Rate::new(cap, graph.node_count(), graph.edge_count())
+                })
+                .collect(),
+        );
         let first = if self.settled() {
             crate::GIVEN_STEP
         } else {
             crate::COARSEST_STEP
         };
         self.forces = self.forces_at(first);
-        self.iterations = 0;
         self.trace();
-        // Each candidate gets an equal share of what is left when it starts
-        self.share = self.budget.saturating_sub(self.spent) / u64::from(self.left + 1);
-        self.spent_here = 0;
-        self.estimated = self.estimated.saturating_add(self.estimate);
-        self.estimate = 0;
-        self.before = self.total_iterations;
-        self.limits = vec![0; self.levels.len() + 1];
-        self.replan();
         self.update_progress();
     }
 
-    /// The iteration cap of level `l` from [`Stop`]: what the level gets when the budget doesn't bind.
-    fn full(&self, l: usize) -> u32 {
-        // A cap of 0 runs one iteration, as it always has
-        self.plan.stop.cap_of(self.graph_at(l).node_count()).max(1)
-    }
-
-    /// Units one iteration of level `l` is expected to cost: the current level's last iteration once it has run one,
-    /// else [`UNSEEN`] per node and edge.
-    fn cost(&self, l: usize) -> u64 {
-        if l == self.level && self.last > 0 {
-            return self.last;
-        }
-        let graph = self.graph_at(l);
-        ((graph.node_count() + graph.edge_count()) as u64)
-            .saturating_mul(UNSEEN)
-            .max(1)
-    }
-
-    /// Plans the current level with what is left of this candidate's share, coarse levels first: the finer levels
-    /// keep their part of [`fit`]'s plan at their expected cost, and the current level may spend the rest.
-    fn replan(&mut self) {
-        self.last = 0;
-        self.spent_level = 0;
-        let left = self.share.saturating_sub(self.spent_here);
-        let order: Vec<usize> = (0..=self.level).rev().collect();
-        let full: Vec<u32> = order.iter().map(|&l| self.full(l)).collect();
-        let cost: Vec<u64> = order.iter().map(|&l| self.cost(l)).collect();
-        let fitted = fit(&full, &cost, left);
-        let finer: u64 = fitted
-            .iter()
-            .zip(&cost)
-            .skip(1)
-            .map(|(&i, &c)| u64::from(i).saturating_mul(c))
-            .sum();
-        self.allowance = left.saturating_sub(finer);
-        for (&l, &iterations) in order.iter().zip(&fitted) {
-            self.limits[l] = iterations;
-        }
-        self.limits[self.level] = self.expected_here();
-    }
-
-    /// The iterations the current level is expected to run: what its allowance pays for at its expected cost, up to
-    /// its cap.
-    fn expected_here(&self) -> u32 {
-        let paid = self.allowance.saturating_sub(self.spent_level) / self.cost(self.level);
-        let more = u32::try_from(paid).unwrap_or(u32::MAX);
-        self.iterations
-            .saturating_add(more)
-            .min(self.full(self.level))
-    }
-
-    /// The progress after a change: this candidate's denominator is its share, or less when its plan is expected to
-    /// spend less, and never falls; the fraction never falls either.
+    /// The progress after a change.
     fn update_progress(&mut self) {
         if self.done {
-            self.shown = 1.0;
-            return;
-        }
-        let here = self.cost(self.level).saturating_mul(u64::from(
-            self.full(self.level).saturating_sub(self.iterations),
-        ));
-        let ahead = self.allowance.saturating_sub(self.spent_level).min(here)
-            + (0..self.level)
-                .map(|l| u64::from(self.limits[l]).saturating_mul(self.cost(l)))
-                .sum::<u64>();
-        self.limits[self.level] = self.expected_here();
-        let estimate = self.share.min(self.spent_here.saturating_add(ahead));
-        self.estimate = self.estimate.max(estimate).max(self.spent_here);
-        let candidates = self.plan.candidates.max(1);
-        #[allow(clippy::cast_precision_loss, reason = "a share from 0 to 1")]
-        let within = if self.estimate == 0 {
-            0.0
+            self.course.shown = 1.0;
         } else {
-            self.spent_here as f64 / self.estimate as f64
-        };
-        let index = candidates - 1 - self.left;
-        #[allow(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
-        let fraction = ((f64::from(index) + within) / f64::from(candidates)) as f32;
-        // Below 1 until done: f32 rounding must not report a run done early
-        self.shown = self.shown.max(fraction.min(0.999_999));
+            self.course.update();
+        }
     }
 
     fn graph_at(&self, level: usize) -> &Graph {
@@ -753,7 +632,7 @@ impl<const D: usize> Run<D> {
 
     /// Fresh forces for the current level; a spring run starts with `step`, and from a settled start only cools.
     fn forces_at(&self, step: f64) -> Forces<D> {
-        let graph = self.graph_at(self.level);
+        let graph = self.graph_at(self.course.level);
         match self.plan.model {
             Model::Classic(settings) => {
                 let weight = self.weighted.as_deref().map(|w| self.level_weights(w));
@@ -789,10 +668,10 @@ impl<const D: usize> Run<D> {
     /// parallel and reversed edges merge, a coarse edge is every input edge between its two merged nodes, and loops
     /// drop out. All weights 1 is the same run as no weights.
     fn level_weights(&self, weighted: &[([u32; 2], f64)]) -> Vec<f64> {
-        let edges = self.graph_at(self.level).edges();
+        let edges = self.graph_at(self.course.level).edges();
         let mut sum = vec![(0.0, 0.0); edges.len()];
         let up = |v: u32| {
-            self.levels[..self.level]
+            self.levels[..self.course.level]
                 .iter()
                 .fold(v, |at, level| level.parent[at as usize])
         };
@@ -814,7 +693,7 @@ impl<const D: usize> Run<D> {
     fn trace(&mut self) {
         self.ancestor = (0..self.graph.node_count())
             .map(|v| {
-                self.levels[..self.level]
+                self.levels[..self.course.level]
                     .iter()
                     .fold(index(v), |at, level| level.parent[at as usize])
             })
@@ -859,7 +738,7 @@ impl<const D: usize> Run<D> {
         if !under_way {
             // The allowance is checked between iterations: a level overshoots it by at most the iteration that
             // crossed it
-            if self.spent_level >= self.allowance {
+            if self.course.spent_level >= self.course.allowance {
                 self.cut = true;
                 self.finish_level();
                 self.update_progress();
@@ -880,7 +759,7 @@ impl<const D: usize> Run<D> {
             }
         };
         self.energy = moved.energy_q16 as f64 / 65_536.0;
-        self.tally(cost);
+        self.course.tally(cost, self.p.len());
         // A warm run's pinned nodes don't move, so the mean is over the ones that do
         let free = if self.warmed.is_some() { self.free } else { n };
         let settled = self.level_stop().settled(&moved, free);
@@ -888,20 +767,9 @@ impl<const D: usize> Run<D> {
         evaluated
     }
 
-    /// Counts an iteration of the current level that took `cost` units.
-    fn tally(&mut self, cost: u64) {
-        self.iterations += 1;
-        self.total_iterations = self.total_iterations.saturating_add(1);
-        self.ran += self.p.len() as u64;
-        self.spent = self.spent.saturating_add(cost);
-        self.spent_here = self.spent_here.saturating_add(cost);
-        self.spent_level = self.spent_level.saturating_add(cost);
-        self.last = cost;
-    }
-
     /// After an iteration: ends the level if it `settled` or is at its cap.
     fn end_iteration(&mut self, settled: bool) {
-        if settled || self.iterations >= self.full(self.level) {
+        if settled || self.course.iterations >= self.course.cap() {
             self.finish_level();
         }
         self.update_progress();
@@ -916,24 +784,17 @@ impl<const D: usize> Run<D> {
         )]
         let tolerance = (self.plan.stop.tolerance * 65_536.0).round().max(0.0) as u32;
         LevelStop {
-            cap: self.full(self.level),
+            cap: self.course.cap(),
             tolerance,
             unit: kosmeo_fixed::quantise(self.plan.unit).unsigned_abs(),
-            allowance: self.allowance,
+            allowance: self.course.allowance,
         }
     }
 
     /// Puts a handed-out level's counts back to its start.
     fn rewind(&mut self) {
         if let Some(taken) = &self.taken {
-            self.total_iterations = taken.total_iterations;
-            self.ran = taken.ran;
-            self.spent = taken.spent;
-            self.spent_here = taken.spent_here;
-            self.estimate = taken.estimate;
-            self.iterations = 0;
-            self.spent_level = 0;
-            self.last = 0;
+            self.course.rewind(&taken.course);
         }
     }
 
@@ -954,7 +815,7 @@ impl<const D: usize> Run<D> {
             if i > 0 {
                 self.update_progress();
             }
-            self.tally(cost);
+            self.course.tally(cost, self.p.len());
         }
     }
 
@@ -979,10 +840,10 @@ impl<const D: usize> Run<D> {
         let cost = forces.evaluations();
         self.energy = moved.energy_q16 as f64 / 65_536.0;
         let moved = moved.moved_q16 as f64 / 65_536.0;
-        self.total_iterations = self.total_iterations.saturating_add(1);
-        self.ran += self.p.len() as u64;
-        self.spent = self.spent.saturating_add(cost);
-        self.estimated = self.estimated.saturating_add(cost);
+        self.course.total_iterations = self.course.total_iterations.saturating_add(1);
+        self.course.ran += self.p.len() as u64;
+        self.course.spent = self.course.spent.saturating_add(cost);
+        self.course.estimated = self.course.estimated.saturating_add(cost);
         reopen.iterations += 1;
         let unit = self.done_unit.unwrap_or(self.plan.unit);
         if moved / reopen.moving.max(1) as f64 / unit < self.plan.stop.tolerance
@@ -1044,7 +905,7 @@ impl<const D: usize> Run<D> {
         }
         let n = self.graph.node_count();
         let unit = self.done_unit.unwrap_or_else(|| {
-            mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit)
+            mean_edge(self.graph_at(self.course.level), &self.p).unwrap_or(self.plan.unit)
         });
         self.done_unit = Some(unit);
         let shrink = unit / mean_edge(&self.graph, &base).unwrap_or(self.edge_length);
@@ -1104,7 +965,7 @@ impl<const D: usize> Run<D> {
                 std::array::from_fn(|axis| (at[axis] - centre[axis]) * shrink)
             })
             .collect();
-        self.level = 0;
+        self.course.level = 0;
         self.trace();
         let weight = self.weighted.as_deref().map(|w| self.level_weights(w));
         let settings = Settings {
@@ -1135,14 +996,14 @@ impl<const D: usize> Run<D> {
     /// the finer level at its parent's spot, spread by the growth in nodes, plus a little jitter so merged pairs come
     /// apart.
     fn finish_level(&mut self) {
-        self.limits[self.level] = self.iterations;
-        if self.level == 0 {
+        self.course.limits[self.course.level] = self.course.iterations;
+        if self.course.level == 0 {
             self.finish_candidate();
             return;
         }
         #[cfg(test)]
         let before = self.coarse_frame();
-        let level = &self.levels[self.level - 1];
+        let level = &self.levels[self.course.level - 1];
         // The spread grows with the nodes per area, or per volume in space
         let ratio = level.parent.len() as f64 / self.p.len() as f64;
         let grow = if D == 2 {
@@ -1205,14 +1066,14 @@ impl<const D: usize> Run<D> {
             );
         });
         self.p = p;
-        self.level -= 1;
-        self.iterations = 0;
+        self.course.level -= 1;
+        self.course.iterations = 0;
         self.forces = self.forces_at(crate::FINER_STEP);
         self.trace();
-        self.replan();
+        self.course.replan();
         #[cfg(test)]
         {
-            let after = if self.level == 0 {
+            let after = if self.course.level == 0 {
                 self.output()
             } else {
                 self.coarse_frame()
@@ -1253,8 +1114,8 @@ impl<const D: usize> Run<D> {
                 self.best = Some(((count, hits), self.p.clone(), self.turned));
             }
         }
-        if self.left > 0 {
-            self.left -= 1;
+        if self.course.left > 0 {
+            self.course.left -= 1;
             self.begin();
         } else {
             if let Some((_, best, turned)) = self.best.take() {
@@ -1267,7 +1128,8 @@ impl<const D: usize> Run<D> {
 
     /// The scale from internal units to the output's: the mean edge length becomes `edge_length`.
     fn scale(&self) -> f64 {
-        self.edge_length / mean_edge(self.graph_at(self.level), &self.p).unwrap_or(self.plan.unit)
+        self.edge_length
+            / mean_edge(self.graph_at(self.course.level), &self.p).unwrap_or(self.plan.unit)
     }
 
     /// The positions of the input nodes, in output units and centred on the origin: on a coarse level, each at its
@@ -1429,7 +1291,7 @@ impl<const D: usize> Run<D> {
     /// The frame as drawn before a held node is put at its target, and the turn and stretch on the finest level of a
     /// framed run. A held node is left out of the outliers' pull, so the frame maps it as it maps the rest.
     fn frame(&self) -> (Vec<[f64; D]>, Option<(f64, f64)>) {
-        let mut p = if self.level == 0 {
+        let mut p = if self.course.level == 0 {
             self.output()
         } else {
             self.coarse_frame()
@@ -1438,10 +1300,10 @@ impl<const D: usize> Run<D> {
         if let (Some(turned), Some(frame), true, None) = (
             self.turned,
             self.frame,
-            D == 2 && self.level == 0,
+            D == 2 && self.course.level == 0,
             &self.reopen,
         ) {
-            let ease = (f64::from(self.iterations.saturating_sub(turned.from))
+            let ease = (f64::from(self.course.iterations.saturating_sub(turned.from))
                 / f64::from(turned.over))
             .min(1.0);
             let mut flat: Vec<Point> = p.iter().map(cast).collect();
@@ -1484,7 +1346,7 @@ impl<const D: usize> Run<D> {
             .unwrap_or_else(|| vec![false; self.p.len()]);
         if self.targets.iter().any(Option::is_some) {
             let (frame, shaped) = self.frame();
-            let scale = match (self.level, self.warmed) {
+            let scale = match (self.course.level, self.warmed) {
                 (0, Some(warmed)) => 1.0 / warmed.shrink,
                 (0, None) => self.scale(),
                 _ => self.coarse_scale(),
@@ -1531,19 +1393,19 @@ impl<const D: usize> Run<D> {
         if D != 2
             || self.warmed.is_some()
             || self.turned.is_some()
-            || self.level != 0
+            || self.course.level != 0
             || self.done
             || self.reopen.is_some()
         {
             return;
         }
-        let plan = self.limits.first().copied().unwrap_or(0);
-        if self.levels.is_empty() && self.iterations < (plan / TURN_AT).min(TURN_BY) {
+        let plan = self.course.limits.first().copied().unwrap_or(0);
+        if self.levels.is_empty() && self.course.iterations < (plan / TURN_AT).min(TURN_BY) {
             return;
         }
         self.turned = Some(Turned {
             angle: self.turn_now(frame),
-            from: self.iterations,
+            from: self.course.iterations,
             over: (plan / EASE_OVER).clamp(1, EASE_BY),
         });
     }
@@ -1598,7 +1460,7 @@ impl<const D: usize> Run<D> {
         } else {
             Measures::default()
         };
-        m.steps = u32::try_from(self.ran).unwrap_or(u32::MAX);
+        m.steps = u32::try_from(self.course.ran).unwrap_or(u32::MAX);
         LayoutResult {
             positions: p.iter().flatten().map(|&x| narrow(x)).collect(),
             layer: vec![0; n],
@@ -1858,66 +1720,6 @@ fn room(
     }
 }
 
-/// Force evaluations per node and edge expected of an iteration on a level that hasn't run yet: on the high side
-/// (gnm 9,001's finest level measured 21.7, middle levels 1 to 5), so the plan keeps enough for the finer levels.
-pub const UNSEEN: u64 = 24;
-
-/// Steps of the factor [`fit`] scales the caps by.
-const FIT_STEPS: u64 = 1 << 16;
-
-/// Iterations per level that fit `units`, levels in `full`'s order (the coarsest first), each costing its `cost` per
-/// iteration: `full` itself when it fits; else every level's full count scaled by one factor (at least one
-/// iteration), the largest that fits; and when even one each doesn't fit, one for each level in order while they
-/// last. Whole numbers only, so every platform plans the same.
-pub fn fit(full: &[u32], cost: &[u64], units: u64) -> Vec<u32> {
-    let total = |k: u64| -> u64 {
-        full.iter().zip(cost).fold(0_u64, |sum, (&f, &c)| {
-            sum.saturating_add(scaled(f, k).saturating_mul(c))
-        })
-    };
-    let scaled_by = |k: u64| -> Vec<u32> {
-        full.iter()
-            .map(|&f| u32::try_from(scaled(f, k)).unwrap_or(u32::MAX))
-            .collect()
-    };
-    if total(FIT_STEPS) <= units {
-        return full.to_vec();
-    }
-    if total(0) <= units {
-        // The largest k with total(k) within units: total(0) fits, total(FIT_STEPS) doesn't
-        let (mut low, mut high) = (0, FIT_STEPS);
-        while high - low > 1 {
-            let mid = u64::midpoint(low, high);
-            if total(mid) <= units {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        return scaled_by(low);
-    }
-    let mut left = units;
-    full.iter()
-        .zip(cost)
-        .map(|(&f, &c)| {
-            let one = f > 0 && c <= left;
-            if one {
-                left -= c;
-            }
-            u32::from(one)
-        })
-        .collect()
-}
-
-/// `full` iterations scaled by `k` of [`FIT_STEPS`], rounded down, at least one (none when `full` is none).
-fn scaled(full: u32, k: u64) -> u64 {
-    if full == 0 {
-        0
-    } else {
-        (u64::from(full) * k / FIT_STEPS).max(1)
-    }
-}
-
 fn index(value: usize) -> u32 {
     u32::try_from(value).expect("node counts fit in u32")
 }
@@ -1949,24 +1751,27 @@ impl<const D: usize> Engine for Run<D> {
     fn progress(&self) -> Progress {
         let levels = self.levels.len() + 1;
         let planned = self
+            .course
             .limits
             .iter()
             .fold(0_u32, |sum, &limit| sum.saturating_add(limit));
         let expected = self
+            .course
             .before
-            .saturating_add(planned.saturating_mul(self.left + 1));
+            .saturating_add(planned.saturating_mul(self.course.left + 1));
         Progress {
-            fraction: self.shown,
-            iterations: self.total_iterations,
+            fraction: self.course.shown,
+            iterations: self.course.total_iterations,
             // A finished run's plan is what it ran, none for a run done at create
             expected_iterations: Some(match &self.reopen {
-                _ if self.done => self.total_iterations,
+                _ if self.done => self.course.total_iterations,
                 Some(reopen) => self
+                    .course
                     .total_iterations
                     .saturating_add(self.tuning.drag_cap.saturating_sub(reopen.iterations)),
                 None => expected,
             }),
-            level: u32::try_from(self.levels.len() - self.level).unwrap_or(u32::MAX),
+            level: u32::try_from(self.levels.len() - self.course.level).unwrap_or(u32::MAX),
             levels: u32::try_from(levels).unwrap_or(u32::MAX),
         }
     }
@@ -1984,8 +1789,8 @@ impl<const D: usize> Engine for Run<D> {
             || self.targets.iter().any(Option::is_some);
         if turns
             || held
-            || self.iterations > 0
-            || self.allowance == 0
+            || self.course.iterations > 0
+            || self.course.allowance == 0
             || self.p.len() < at_least as usize
         {
             return None;
@@ -1998,11 +1803,7 @@ impl<const D: usize> Engine for Run<D> {
         };
         self.taken = Some(Taken {
             p: self.p.clone(),
-            total_iterations: self.total_iterations,
-            ran: self.ran,
-            spent: self.spent,
-            spent_here: self.spent_here,
-            estimate: self.estimate,
+            course: self.course.clone(),
         });
         Some(job)
     }
@@ -2026,8 +1827,8 @@ impl<const D: usize> Engine for Run<D> {
         }
         self.replay(&run.costs);
         let ended = run.settled
-            || self.iterations >= self.full(self.level)
-            || self.spent_level >= self.allowance;
+            || self.course.iterations >= self.course.cap()
+            || self.course.spent_level >= self.course.allowance;
         match (&mut self.forces, &run.state) {
             (Forces::Fixed(forces), Some(state)) => forces.resume(state),
             (Forces::FixedSpring(forces), Some(state)) => forces.resume(state),
@@ -2048,8 +1849,8 @@ impl<const D: usize> Engine for Run<D> {
     /// Units spent (exact), the progress denominators summed as `planned`, and whether the budget ended a level.
     fn budget(&self) -> Option<BudgetUse> {
         Some(BudgetUse {
-            units: self.spent,
-            planned: self.estimated.saturating_add(self.estimate),
+            units: self.course.spent,
+            planned: self.course.estimated.saturating_add(self.course.estimate),
             auto: self.plan.budget == WorkBudget::Auto,
             cut: self.cut,
         })
@@ -2080,9 +1881,9 @@ impl<const D: usize> Engine for Run<D> {
             self.done = true;
             return;
         }
-        self.stopped = Some(self.shown);
+        self.stopped = Some(self.course.shown);
         self.done = true;
-        self.shown = 1.0;
+        self.course.shown = 1.0;
     }
 
     /// Running: the node is held at its target from the next iteration (on a coarse level its node there), the rest
@@ -2272,7 +2073,7 @@ impl<const D: usize> Run<D> {
         } else {
             Measures::default()
         };
-        m.steps = u32::try_from(self.ran).unwrap_or(u32::MAX);
+        m.steps = u32::try_from(self.course.ran).unwrap_or(u32::MAX);
         LayoutResult {
             positions: p
                 .iter()

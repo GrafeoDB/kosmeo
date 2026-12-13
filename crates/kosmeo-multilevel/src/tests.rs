@@ -1115,7 +1115,7 @@ fn tiny_graphs_and_given_starts_lay_out_in_space() {
 
 #[test]
 fn the_plan_fits_the_units_coarse_levels_first() {
-    use crate::run::fit;
+    use crate::course::fit;
     // Two levels, the coarsest first: 100 iterations at 10 units, 30 at 1,000
     let (full, cost) = ([100, 30], [10, 1_000]);
     assert_eq!(fit(&full, &cost, 31_000), vec![100, 30]);

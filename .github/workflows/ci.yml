@@ -495,7 +495,7 @@ jobs:
       - name: Copy the package into the site
         run: |
           mkdir -p docs/assets/kosmeo
-          cp -r crates/bindings/wasm/pkg/asset crates/bindings/wasm/pkg/js crates/bindings/wasm/pkg/runner.js docs/assets/kosmeo/
+          cp -r crates/bindings/wasm/pkg/asset crates/bindings/wasm/pkg/gpu crates/bindings/wasm/pkg/js crates/bindings/wasm/pkg/runner.js docs/assets/kosmeo/
       - run: uvx zensical build
 
   # The one required check: red when any job that ran failed or was cancelled; skipped jobs are fine

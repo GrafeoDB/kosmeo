@@ -618,6 +618,49 @@ fn main() {
             index
         }));
     }
+    // `clear_overlaps` on the same graph: boxes with captions in the plane, and spheres the projection left meeting
+    for (name, dimensions, extra) in [
+        ("classic-clear-clustered-1000.txt", 2, ""),
+        (
+            "classic-3d-clear-clustered-1000.txt",
+            3,
+            " dimensions=3 edgeLength=20 project=false",
+        ),
+    ] {
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let nodes = 1_000_u32;
+            let edges = clustered(1_000, 4_000).edges;
+            let captions = captions_of(nodes);
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let base = LayoutOptions {
+                clear_overlaps: kosmeo::Switch::On,
+                ..LayoutOptions::named("classic").expect("a known preset")
+            };
+            let options = if dimensions == 3 {
+                LayoutOptions {
+                    dimensions: kosmeo::Dimensions::Three,
+                    edge_length: 20.0,
+                    project: false,
+                    ..base
+                }
+            } else {
+                base
+            };
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(nodes, edges)
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            assert_eq!(result.measures.node_overlaps, 0, "{name}");
+            _ = writeln!(
+                index,
+                "{name} classic {nodes} {:016x} clearOverlaps=true{extra}",
+                hash(&result.positions)
+            );
+            index
+        }));
+    }
     // `kosmeo`, `stress` and `springs` in 3D, their energy annealed in space: `kosmeo` below the band (3D Pivot MDS)
     // and above it (`classic`'s 3D result), `stress` and `springs` from 3D Pivot MDS
     for (name, preset, nodes, edges) in [

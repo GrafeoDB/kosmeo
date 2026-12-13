@@ -239,34 +239,69 @@ pub fn sphere_overlaps_of(
         return Vec::new();
     }
     let (keys, order) = cubes(p, cell);
+    // The spheres in cube order, so a cube's neighbours lie side by side
+    let near: Vec<(Point3, f64, u32)> = order
+        .iter()
+        .map(|&v| (p[v as usize], radius[v as usize], v))
+        .collect();
+    // Where each cube's spheres start, and the end; and each sphere's cube
+    let mut starts = Vec::new();
+    let mut cube = vec![0; p.len()];
+    let mut last = None;
+    for (at, &v) in order.iter().enumerate() {
+        if last != Some(keys[v as usize]) {
+            last = Some(keys[v as usize]);
+            starts.push(at);
+        }
+        cube[v as usize] = starts.len() - 1;
+    }
+    let count = starts.len();
+    starts.push(p.len());
+    // Per cube, the spheres of the three cubes along z in each of the nine columns around it: one stretch of the
+    // order, whose ends only move forward from a cube to the next
+    let mut stretches = vec![[(0, 0); 9]; count];
+    for (column, (dx, dy)) in (-1..=1)
+        .flat_map(|x| (-1..=1).map(move |y| (x, y)))
+        .enumerate()
+    {
+        let (mut from, mut to) = (0, 0);
+        for at in 0..count {
+            let [x, y, z] = keys[order[starts[at]] as usize];
+            let key = |at: usize| keys[order[starts[at]] as usize];
+            while from < count && key(from) < [x + dx, y + dy, z - 1] {
+                from += 1;
+            }
+            while to < count && key(to) <= [x + dx, y + dy, z + 1] {
+                to += 1;
+            }
+            stretches[at][column] = (starts[from], starts[to]);
+        }
+    }
     let mut pairs = Vec::new();
     let on = |v: usize| active.is_none_or(|marks| marks[v]);
     for a in (0..p.len()).filter(|&a| on(a)) {
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let target = [keys[a][0] + dx, keys[a][1] + dy, keys[a][2] + dz];
-                    let start = order.partition_point(|&v| keys[v as usize] < target);
-                    for &b in order[start..]
-                        .iter()
-                        .take_while(|&&v| keys[v as usize] == target)
-                    {
-                        if !budget.spend(1) {
-                            pairs.sort_unstable();
-                            return pairs;
-                        }
-                        let b = b as usize;
-                        // Each pair once: from its lower end when both are searched, else from the searched one
-                        let once = if on(b) { b > a } else { b != a };
-                        if once && distance(&p[a], &p[b]) < radius[a] + radius[b] {
-                            pairs.push([
-                                u32::try_from(a.min(b)).expect("fits"),
-                                u32::try_from(a.max(b)).expect("fits"),
-                            ]);
-                        }
+        let around = &stretches[cube[a]];
+        let wanted = around.iter().map(|(from, to)| to - from).sum();
+        let mut paid = budget.spend_each(wanted);
+        for &(from, to) in around {
+            let here = &near[from..to.min(from + paid)];
+            paid -= here.len();
+            for &(q, size, b) in here {
+                if distance(&p[a], &q) < radius[a] + size {
+                    let b = b as usize;
+                    // Each pair once: from its lower end when both are searched, else from the searched one
+                    let once = if on(b) { b > a } else { b != a };
+                    if once {
+                        pairs.push([
+                            u32::try_from(a.min(b)).expect("fits"),
+                            u32::try_from(a.max(b)).expect("fits"),
+                        ]);
                     }
                 }
             }
+        }
+        if budget.ran_out() {
+            break;
         }
     }
     pairs.sort_unstable();
@@ -490,6 +525,51 @@ mod tests {
             }
             count
         }
+
+        pub fn sphere_overlaps_of(
+            p: &[Point3],
+            radius: &[f64],
+            active: Option<&[bool]>,
+            budget: &mut Budget,
+        ) -> Vec<[u32; 2]> {
+            let cell = 2.0 * radius.iter().copied().fold(0.0, f64::max);
+            if p.len() < 2 || cell <= 0.0 {
+                return Vec::new();
+            }
+            let (keys, order) = cubes(p, cell);
+            let mut pairs = Vec::new();
+            let on = |v: usize| active.is_none_or(|marks| marks[v]);
+            for a in (0..p.len()).filter(|&a| on(a)) {
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            let target = [keys[a][0] + dx, keys[a][1] + dy, keys[a][2] + dz];
+                            let start = order.partition_point(|&v| keys[v as usize] < target);
+                            for &b in order[start..]
+                                .iter()
+                                .take_while(|&&v| keys[v as usize] == target)
+                            {
+                                if !budget.spend(1) {
+                                    pairs.sort_unstable();
+                                    return pairs;
+                                }
+                                let b = b as usize;
+                                // Each pair once: from its lower end when both are searched, else from the searched one
+                                let once = if on(b) { b > a } else { b != a };
+                                if once && distance(&p[a], &p[b]) < radius[a] + radius[b] {
+                                    pairs.push([
+                                        u32::try_from(a.min(b)).expect("fits"),
+                                        u32::try_from(a.max(b)).expect("fits"),
+                                    ]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            pairs.sort_unstable();
+            pairs
+        }
     }
 
     /// Nodes in a cube of `side`, every seventh on another's spot, with edges between any two of them and radii from
@@ -516,6 +596,25 @@ mod tests {
 
     /// Budgets that cut a count short in many places, and one that doesn't.
     const BUDGETS: [u64; 8] = [0, 1, 57, 400, 1_111, 6_000, 20_011, u64::MAX];
+
+    #[test]
+    fn the_overlaps_and_their_checks_are_those_of_a_candidate_at_a_time() {
+        for (seed, side) in [(1, 0.0), (2, 40.0), (3, 150.0), (4, 1_500.0), (5, 1e200)] {
+            let (p, _, radius) = scattered(seed, 120, 0, side);
+            let some: Vec<bool> = (0..p.len()).map(|v| v % 5 < 2).collect();
+            for active in [None, Some(&some[..])] {
+                for checks in BUDGETS {
+                    let (mut one, mut other) = (Budget::new(checks), Budget::new(checks));
+                    assert_eq!(
+                        sphere_overlaps_of(&p, &radius, active, &mut one),
+                        reference::sphere_overlaps_of(&p, &radius, active, &mut other),
+                        "seed {seed}, {checks} checks"
+                    );
+                    assert_eq!(one, other, "seed {seed}, {checks} checks");
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_clutter_and_its_checks_are_those_of_a_candidate_at_a_time() {

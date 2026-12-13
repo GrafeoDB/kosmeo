@@ -377,7 +377,8 @@ def spectral_start(g, normalised=False):
                 vals, vecs = np.linalg.eigh(lap)
             Q = vecs[:, 1:3].copy()
             for j in range(2):
-                if Q[np.argmax(np.abs(Q[:, j])), j] < 0: Q[:, j] *= -1
+                size = np.abs(Q[:, j])   # a tie (a grid's corners) goes to the first, not to the last bits
+                if Q[np.argmax(size >= size.max() * (1 - 1e-6)), j] < 0: Q[:, j] *= -1
             Q = (Q - Q.mean(0)) / np.maximum(Q.std(0), 1e-12)
         Q = Q * math.sqrt(k)
         lo, hi = Q.min(0), Q.max(0)

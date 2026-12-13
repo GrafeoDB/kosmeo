@@ -771,7 +771,9 @@ impl<const D: usize> Run<D> {
         self.course.tally(cost, self.p.len());
         // A warm run's pinned nodes don't move, so the mean is over the ones that do
         let free = if self.warmed.is_some() { self.free } else { n };
-        let settled = self.level_stop().settled(&moved, free);
+        let settled = self
+            .level_stop()
+            .settled(&moved, free, self.course.iterations);
         self.end_iteration(settled);
         evaluated
     }

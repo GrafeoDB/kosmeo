@@ -614,6 +614,28 @@ fn a_level_change_moves_no_node_in_the_frames_further_than_a_frame_does_on_avera
 }
 
 #[test]
+fn no_level_ends_at_its_second_iteration() {
+    // LinLog's finer levels start far from their balance: the first iteration throws the merged pairs apart, and the
+    // second is all damping
+    let input = GraphInput::new(1_000, kosmeo_test_graphs::clustered(1_000, 4_000).edges);
+    let options = LayoutOptions {
+        cluster_separation: 1.0,
+        ..LayoutOptions::preset(Preset::Classic)
+    };
+    let mut engine = create(&input, &options).expect("built");
+    let mut ran = vec![0_u32; engine.progress().levels as usize];
+    loop {
+        let level = engine.progress().level as usize;
+        let done = engine.step(1).done;
+        ran[level] += 1;
+        if done {
+            break;
+        }
+    }
+    assert!(ran.iter().all(|&count| count > 2), "{ran:?}");
+}
+
+#[test]
 fn the_level_below_an_edgeless_one_starts_at_its_frame() {
     // Pairs and paths of 8 coarsen to a node each, so every edge of the next level starts jitter-short
     for path in [2, 8] {
@@ -2098,7 +2120,7 @@ fn elsewhere<const D: usize>(engine: &mut dyn Engine, away: Away) -> u32 {
             loop {
                 let (moved, cost) = forces.iterate(&mut p);
                 costs.push(cost);
-                let settled = stop.settled(&moved, p.len());
+                let settled = stop.settled(&moved, p.len(), u32::try_from(costs.len()).unwrap());
                 let ended = settled
                     || costs.len() >= stop.cap as usize
                     || costs.iter().sum::<u64>() >= stop.allowance;

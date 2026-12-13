@@ -720,7 +720,7 @@ fn take(at: u32) -> vec2<u32> { return vec2<u32>(atomicExchange(&g[at], 0u), ato
   let iteration = atomicAdd(&g[ITER], 1u); costs[iteration] = cost;
   let spent = add(load2(SPENT), cost); atomicStore(&g[SPENT], spent.x); atomicStore(&g[SPENT + 1u], spent.y);
   var mean = div(length, vec2<u32>(max(prm.edges, 1u), 0u)); if (all(mean == vec2<u32>(0u))) { mean = vec2<u32>(prm.unit, 0u); }
-  let settled = lessU(shlU(u(moved), 8u), mulU(u(mul(prm.tolerance, prm.n)), mean));
+  let settled = iteration != 1u && lessU(shlU(u(moved), 8u), mulU(u(mul(prm.tolerance, prm.n)), mean));
   if (settled) { atomicStore(&g[SETTLED], 1u); }
   if (settled || iteration + 1u >= prm.cap || !less(spent, prm.allowance)) { atomicStore(&g[DONE], 1u); }
 }`,

@@ -77,15 +77,18 @@ pub struct LevelStop {
 }
 
 impl LevelStop {
-    /// Whether an iteration that moved `free` nodes by `moved` has settled.
-    pub fn settled(&self, moved: &Moved, free: usize) -> bool {
+    /// Whether the `iteration`th, counted from 1, has settled: it moved `free` nodes by `moved`. The second never has: it
+    /// is damped by the change from the first one's force, which throws merged nodes apart from next to one spot, so
+    /// its move says nothing of the forces left.
+    pub fn settled(&self, moved: &Moved, free: usize, iteration: u32) -> bool {
         let length = if moved.length_q8 > 0 {
             u128::from(moved.length_q8)
         } else {
             u128::from(self.unit)
         };
         // moved / free / length < tolerance, all in Q8 and Q16
-        u128::from(moved.moved_q16) << 8 < u128::from(self.tolerance) * free as u128 * length
+        iteration != 2
+            && u128::from(moved.moved_q16) << 8 < u128::from(self.tolerance) * free as u128 * length
     }
 }
 

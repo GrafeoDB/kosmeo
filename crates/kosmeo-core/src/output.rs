@@ -66,6 +66,10 @@ pub struct Measures {
     pub edge_edge: u32,
     /// Edge pairs at a node closer than the minimum angle.
     pub angle: u32,
+    /// 2D: the smallest angle between two edges of a node over the even share of its degree (360 degrees over its
+    /// neighbours), the mean over the nodes with two neighbours or more: from 0 (edges on top of each other) to 1
+    /// (every node's edges spread evenly, or no such node). 0 in 3D, where it isn't measured.
+    pub angular_resolution: f32,
     /// Mean edge length, in L.
     pub length_mean: f32,
     /// Sum of squared edge lengths, in L².

@@ -568,6 +568,18 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
 }
 
 {
+  // A path of three by classic is near straight and evenly long; the angles are measured in 2D only
+  const path = new Uint32Array([0, 1, 1, 2]);
+  for (const dimensions of [2, 3]) {
+    const layout = new Layout(3, path, Object.assign(new Options(), { preset: "classic", dimensions }));
+    while (!layout.step(1000)) {}
+    const { angularResolution, spread } = layout.result();
+    expect(`angularResolution in ${dimensions}D is ${angularResolution}`, dimensions === 2 ? angularResolution > 0.5 && angularResolution <= 1 : angularResolution === 0);
+    expect(`spread in ${dimensions}D is ${spread}`, spread >= 0 && spread < 0.5);
+  }
+}
+
+{
   // kosmeo, stress and springs in 3D anneal their own energy in space
   const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
   for (const preset of ["kosmeo", "stress", "springs"]) {

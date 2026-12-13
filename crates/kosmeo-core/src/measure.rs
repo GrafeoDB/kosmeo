@@ -10,6 +10,7 @@ use crate::math;
 use crate::output::Measures;
 use crate::pairs::Pairs;
 use crate::shape::Shape;
+use std::f64::consts::TAU;
 
 /// A node closer than its radius plus this to an edge it doesn't touch sits on that edge (the lab's `R + 3`).
 pub const EDGE_CLEARANCE: f64 = 3.0;
@@ -235,22 +236,41 @@ pub fn measure(
     budget.reclaim(&overlaps);
     measure_crossings(&mut m, p, &edges, boxes.edge_gap, budget);
     m.partial = overlaps.ran_out() || budget.ran_out();
-    for v in 0..n {
-        // Edges at v closer than the minimum angle
-        let around = graph.neighbours(v);
-        if around.len() > 1 {
-            let mut turns: Vec<f64> = around
-                .iter()
-                .map(|&u| math::atan2(p[u as usize][1] - p[v][1], p[u as usize][0] - p[v][0]))
-                .collect();
-            turns.sort_by(f64::total_cmp);
-            let wrap = turns[0] + std::f64::consts::TAU - turns[turns.len() - 1];
-            let gaps = turns.windows(2).map(|w| w[1] - w[0]).chain([wrap]);
-            m.angle += count_u32(gaps.filter(|gap| gap.to_degrees() < MIN_ANGLE).count());
-        }
-    }
+    measure_angles(&mut m, p, graph);
     measure_lengths(&mut m, p, graph, pairs, &edges, edge_length);
     m
+}
+
+/// The angles between neighbouring edges of each node: how many are below [`MIN_ANGLE`], and the angular resolution.
+fn measure_angles(m: &mut Measures, p: &[Point], graph: &Graph) {
+    let (mut shares, mut counted) = (0.0, 0_u32);
+    let mut turns: Vec<f64> = Vec::new();
+    for v in 0..p.len() {
+        let around = graph.neighbours(v);
+        if around.len() < 2 {
+            continue;
+        }
+        turns.clear();
+        turns.extend(
+            around
+                .iter()
+                .map(|&u| math::atan2(p[u as usize][1] - p[v][1], p[u as usize][0] - p[v][0])),
+        );
+        turns.sort_by(f64::total_cmp);
+        let wrap = turns[0] + TAU - turns[turns.len() - 1];
+        let mut least = wrap;
+        for gap in turns.windows(2).map(|w| w[1] - w[0]).chain([wrap]) {
+            m.angle += u32::from(gap.to_degrees() < MIN_ANGLE);
+            least = least.min(gap);
+        }
+        shares += least * around.len() as f64 / TAU;
+        counted += 1;
+    }
+    m.angular_resolution = if counted > 0 {
+        narrow(shares / f64::from(counted))
+    } else {
+        1.0
+    };
 }
 
 /// The bounding box per node, and the shape's area per node with the farthest gauge and the share beyond 1.
@@ -599,6 +619,54 @@ mod tests {
         }
     }
 
+    fn resolution(n: u32, edges: Vec<[u32; 2]>, p: &[Point]) -> f32 {
+        let (graph, boxes) = setup(n, edges);
+        let pairs = Pairs::all(&graph);
+        // Not a count, so a spent budget doesn't touch it
+        let m = measure(
+            p,
+            &graph,
+            &pairs,
+            &boxes,
+            Shape::Circle,
+            55.0,
+            &mut Budget::new(0),
+        );
+        m.angular_resolution
+    }
+
+    #[test]
+    fn angular_resolution_is_the_smallest_angle_over_the_even_one() {
+        let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-6, "{got}, not {want}");
+        // A cross: four edges at 90 degrees, the even share of four; its leaves have one neighbour and don't count
+        let star = || vec![[0, 1], [0, 2], [0, 3], [0, 4]];
+        let cross = [
+            [0.0, 0.0],
+            [50.0, 0.0],
+            [0.0, 80.0],
+            [-50.0, 0.0],
+            [0.0, -20.0],
+        ];
+        close(resolution(5, star(), &cross), 1.0);
+        // One arm turned to 45 degrees from the next: half the even share
+        let mut bent = cross;
+        bent[2] = [30.0, 30.0];
+        close(resolution(5, star(), &bent), 0.5);
+        // Either side of the turn from 180 to -180 degrees: 90 degrees between two edges, whose even share is 180
+        let wrap = [[0.0, 0.0], [-10.0, 10.0], [-10.0, -10.0]];
+        close(resolution(3, vec![[0, 1], [0, 2]], &wrap), 0.5);
+        // A right triangle with equal legs: 90, 45 and 45 degrees of 180
+        let triangle = [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]];
+        close(
+            resolution(3, vec![[0, 1], [1, 2], [2, 0]], &triangle),
+            1.0 / 3.0,
+        );
+        // Two edges on top of each other, and no node with two neighbours
+        let folded = [[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]];
+        close(resolution(3, vec![[0, 1], [0, 2]], &folded), 0.0);
+        close(resolution(2, vec![[0, 1]], &folded[..2]), 1.0);
+    }
+
     #[test]
     fn two_boxes_on_top_of_each_other_clash() {
         let (graph, boxes) = setup(2, vec![]);
@@ -665,6 +733,19 @@ mod tests {
         );
         assert!(m.stress.abs() < 1e-9);
         assert!((m.length_sum - 3.0).abs() < 1e-6);
+        assert!(m.spread.abs() < 1e-9);
+        // Edges of 10 and 30: a deviation of 10 on a mean of 20
+        let (graph, boxes) = setup(3, vec![[0, 1], [1, 2]]);
+        let m = measure(
+            &[[0.0, 0.0], [10.0, 0.0], [10.0, 30.0]],
+            &graph,
+            &Pairs::all(&graph),
+            &boxes,
+            Shape::Circle,
+            55.0,
+            &mut Budget::unlimited(),
+        );
+        assert!((m.spread - 0.5).abs() < 1e-6, "{}", m.spread);
     }
 
     #[test]

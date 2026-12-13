@@ -117,6 +117,16 @@ def test_groups_and_dimensions_are_checked():
         kosmeo.layout(4, EDGES, "classic", dimensions=4)
 
 
+def test_the_measures_hold_angular_resolution_and_the_spread_of_edge_lengths():
+    # A star of three by classic: near 120 degrees apart and evenly long
+    star = [(0, 1), (0, 2), (0, 3)]
+    flat = kosmeo.layout(4, star, "classic")["measures"]
+    assert 0.8 < flat["angular_resolution"] <= 1.0 and 0.0 <= flat["spread"] < 0.2
+    # The angles are measured in the plane only
+    space = kosmeo.layout(4, star, "classic", dimensions=3)["measures"]
+    assert space["angular_resolution"] == 0.0 and 0.0 <= space["spread"] < 0.2
+
+
 def test_the_result_names_the_preset_that_drew_it():
     out = kosmeo.layout(4, EDGES, "tree")
     assert (out["drawn_as"], out["drawn_reason"]) == ("tree", "")

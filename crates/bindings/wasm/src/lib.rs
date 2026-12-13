@@ -215,8 +215,8 @@ pub struct Options {
     /// without edges is pushed without a cap when unset, and its captions are separated too.
     #[wasm_bindgen(js_name = pushCap)]
     pub push_cap: Option<f32>,
-    /// Whether `result()` takes the full measures (`crossings`, `clash`, `missed`): unset, without a frame yes and with
-    /// one no, where `result()` has to be quick.
+    /// Whether `result()` takes the full measures (`crossings`, `clash`, `angularResolution`, `spread`, `missed`): unset,
+    /// without a frame yes and with one no, where `result()` has to be quick.
     pub measures: Option<bool>,
     /// The candidate checks `result()` may spend; 4,000,000 when unset.
     #[wasm_bindgen(js_name = resultBudget)]
@@ -1245,6 +1245,8 @@ impl Layout {
             positions: result.positions,
             crossings: result.measures.crossings,
             clash: result.measures.node_overlaps,
+            angular_resolution: result.measures.angular_resolution,
+            spread: result.measures.spread,
             missed: result
                 .missed
                 .iter()
@@ -1386,6 +1388,12 @@ pub struct Finished {
     pub crossings: u32,
     /// Node boxes that overlap.
     pub clash: u32,
+    /// 2D: the smallest angle between two edges of a node over the even share of its degree (360 degrees over its
+    /// neighbours), the mean over the nodes with two neighbours or more: 0 to 1, higher is better. 0 in 3D.
+    #[wasm_bindgen(js_name = angularResolution)]
+    pub angular_resolution: f32,
+    /// How uneven edge lengths are: their standard deviation over their mean, 0 when all are equally long.
+    pub spread: f32,
     /// The goals the layout missed, as `"Goal: count"`.
     pub missed: Vec<String>,
     /// Per node: 0 visible, -1 the first hidden layer.

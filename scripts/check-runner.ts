@@ -76,6 +76,8 @@ const print = (r: any): string =>
     positions: hex(r.positions),
     crossings: r.crossings,
     clash: r.clash,
+    angularResolution: r.angularResolution,
+    spread: r.spread,
     missed: r.missed,
     layer: hex(r.layer),
     opacity: hex(r.opacity),

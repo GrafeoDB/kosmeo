@@ -193,6 +193,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
         ("edge_edge", f64::from(m.edge_edge)),
         ("label", f64::from(m.caption)),
         ("angle", f64::from(m.angle)),
+        ("angular_resolution", f64::from(m.angular_resolution)),
         ("stress", f64::from(m.stress)),
         ("spread", f64::from(m.spread)),
         ("area", f64::from(m.area)),

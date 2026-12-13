@@ -927,7 +927,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   };
   const plain = finished(make("classic"));
   expect("chosen has no tuning or restarts by default", !("tuning" in plain.chosen) && !("restarts" in plain.chosen));
-  // crossingWork: the crossing candidates per move an "auto" energy run in 2D counted at create, absent elsewhere
+  // crossingWork: the work per move of an "auto" energy run that counts crossings in 2D, absent elsewhere
   const counted = finished(make("kosmeo"));
   expect("an auto energy run reports chosen.crossingWork", Number.isInteger(counted.chosen.crossingWork) && counted.chosen.crossingWork >= 0);
   const uncounted = [plain, finished(make("stress")), finished(make("kosmeo", (o) => (o.dimensions = 3)))];

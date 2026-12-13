@@ -195,7 +195,7 @@ pub struct Options {
     pub max_iterations: Option<u32>,
     /// The work the layout may do: `"auto"` (the default) or a positive whole number of work units, the same on
     /// every machine. A unit is one force evaluation on `classic` and `multilevel` (`"auto"` is 92,000,000, about
-    /// 9,001 nodes' run), one annealing move on the energy presets (`"auto"` keeps their schedule). The layouts placed
+    /// 9,001 nodes' run), one annealing move on the energy presets (`"auto"` keeps their schedule up to a cap on its work). Those placed
     /// at once (`tree`, `layered`, `radial`, `balloon`, `circle`) refuse a number. A force run checks it between
     /// iterations, so it may pass it by the one iteration that crossed it; `result().chosen.budget` reports the work.
     pub budget: JsValue,
@@ -1484,8 +1484,8 @@ impl Finished {
     /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`); `stopped` by a run ended early with `finish()`: the
     /// share of its planned work it ran; `layering` by `layered` and `stack`: how nodes were put on layers; `goals`
     /// always: the goals the options set (terms with a dial or weight, then `compactness`), by what the drawing layout
-    /// does with each; `crossingWork` only by an energy run in 2D under `budget: "auto"`: the crossing candidates a
-    /// move gathers on average, counted at create, that decides whether the run is cut.
+    /// does with each; `crossingWork` only by an energy run that counts crossings, in 2D under `budget: "auto"`: the
+    /// work a move did on average, in grid entries looked at and node pairs compared, the units of the cap that cuts it.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)

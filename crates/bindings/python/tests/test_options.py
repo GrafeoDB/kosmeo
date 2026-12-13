@@ -243,7 +243,7 @@ def test_errors_carry_a_code_and_their_values():
 
 
 def test_crossing_work_is_reported_by_the_counting_runs_only():
-    # The crossing candidates per move an "auto" energy run in 2D counted at create
+    # The work per move of an "auto" energy run that counts crossings in 2D
     counted = kosmeo.layout(4, EDGES, "kosmeo")["chosen"]
     assert isinstance(counted["crossing_work"], int) and counted["crossing_work"] >= 0
     assert "crossing_work" not in kosmeo.layout(4, EDGES, "classic")["chosen"]

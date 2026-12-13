@@ -263,25 +263,12 @@ pub fn create_with(
         {
             let classic = LayoutOptions {
                 seed: options.seed,
-                // A numeric budget bounds the whole call: classic takes a fixed share, the annealing the rest
-                budget: match options.budget {
-                    WorkBudget::Units(units) => WorkBudget::Units((units / BOOTSTRAP_SHARE).max(1)),
-                    WorkBudget::Auto => WorkBudget::Auto,
-                },
                 ..LayoutOptions::preset(Preset::Classic)
             };
-            let mut run = kosmeo_multilevel::create(input, &classic)?;
-            while !run.step(1000).done {}
-            bootstrap = run.budget().filter(|_| classic.budget != WorkBudget::Auto);
-            let p = run
-                .result()
-                .positions
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
-                .collect();
-            (p, "classic")
+            let (flat, spent) = classic_start(input, options.budget, classic)?;
+            bootstrap = spent;
+            let flat = flat.as_chunks::<2>().0;
+            (flat.iter().map(|q| q.map(f64::from)).collect(), "classic")
         }
         _ if pick.is_some() => (planar(), "planar"),
         // Both are O(n + m) plus the pivot start, so they stay at any size
@@ -323,10 +310,6 @@ pub fn create_with(
             (planar(), "planar")
         }
     };
-    let numeric = match options.budget {
-        WorkBudget::Auto => None,
-        WorkBudget::Units(units) => Some(units),
-    };
     // Nothing to descend without a pair, or with stress switched off
     let descent = (settings.descent && n >= 2 && !edgeless && weights.get(Term::Stress) > 0.0)
         .then(|| {
@@ -335,7 +318,7 @@ pub fn create_with(
                 &prepared.pairs,
                 &start,
                 options.seed,
-                numeric,
+                numeric(options.budget),
             )
         });
     let moves = if edgeless || descent.is_some() && plain(&settings, &weights) {
@@ -381,9 +364,7 @@ pub fn create_with(
                 push_cap: options.frame_push().map(f64::from),
                 measures: options.measures.unwrap_or(options.frame.is_none()),
             },
-            numeric.map(|units| {
-                units.saturating_sub(bootstrap.map_or(0, |spent: BudgetUse| spent.units))
-            }),
+            left(options.budget, bootstrap),
             // The cap bounds `auto` alone: a numeric budget is the caller's bound
             settings
                 .work_cap
@@ -392,6 +373,35 @@ pub fn create_with(
         .started(started, reason)
         .after(bootstrap),
     ))
+}
+
+/// The units of a numeric budget.
+fn numeric(budget: WorkBudget) -> Option<u64> {
+    match budget {
+        WorkBudget::Auto => None,
+        WorkBudget::Units(units) => Some(units),
+    }
+}
+
+/// The units of a numeric budget left once the classic start spent its share.
+fn left(budget: WorkBudget, spent: Option<BudgetUse>) -> Option<u64> {
+    numeric(budget).map(|units| units.saturating_sub(spent.map_or(0, |spent| spent.units)))
+}
+
+/// `classic`'s layout of `input` as the start of a run on `budget`, and what it spent of a numeric one: that bounds
+/// the whole call, so `classic` takes a fixed share of it and the annealing the rest.
+fn classic_start(
+    input: &GraphInput,
+    budget: WorkBudget,
+    mut classic: LayoutOptions,
+) -> Result<(Vec<f32>, Option<BudgetUse>)> {
+    if let Some(units) = numeric(budget) {
+        classic.budget = WorkBudget::Units((units / BOOTSTRAP_SHARE).max(1));
+    }
+    let mut run = kosmeo_multilevel::create(input, &classic)?;
+    while !run.step(1000).done {}
+    let spent = run.budget().filter(|_| budget != WorkBudget::Auto);
+    Ok((run.result().positions, spent))
 }
 
 /// Under a numeric budget, the classic start of `start: Auto` from the band's edge takes one unit in this many.
@@ -790,125 +800,88 @@ mod tests {
         assert_eq!(count(&result.positions), start);
     }
 
-    /// `kosmeo` on gnm(`n`, `m`) for 40 moves per node, with W `work_cap` over the references' floor and the options
-    /// given, run to the end.
-    fn capped(
-        graph: [u32; 2],
-        work_cap: Option<u64>,
-        options: LayoutOptions,
-    ) -> kosmeo_core::LayoutResult {
-        let cap = work_cap.map(|per_move| presets::WorkCap {
-            per_move,
-            floor_nodes: optimise::anneal::REFERENCE_NODES,
-        });
-        capped_at(graph, cap, options)
-    }
-
-    /// As [`capped`], with the whole cap given.
-    fn capped_at(
-        [n, m]: [u32; 2],
-        work_cap: Option<presets::WorkCap>,
-        options: LayoutOptions,
-    ) -> kosmeo_core::LayoutResult {
-        let input = GraphInput::new(n, kosmeo_test_graphs::gnm(n, m));
+    /// `preset` on gnm(60, 240) for 40 moves per node with this cap on its work, run to the end.
+    fn capped(work_cap: Option<u64>, options: LayoutOptions) -> kosmeo_core::LayoutResult {
+        let input = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 240));
         let settings = presets::Settings {
             work_cap,
-            ..presets::settings(Preset::Kosmeo).unwrap()
+            ..presets::settings(options.preset).unwrap()
         };
         let options = LayoutOptions {
             steps_per_node: 40,
             ..options
         };
         let mut run = create_with(&input, &options, settings).unwrap();
-        while !run.step(1_000).done {}
-        run.result()
+        let mut last = 0.0;
+        loop {
+            let step = run.step(10);
+            assert!(step.fraction >= last, "{} after {last}", step.fraction);
+            last = step.fraction;
+            if step.done {
+                return run.result();
+            }
+        }
     }
 
     #[test]
-    fn a_run_past_the_work_cap_keeps_the_larger_total_of_w_per_move() {
-        let kosmeo = || LayoutOptions::preset(Preset::Kosmeo);
-        let graph = [60, 240];
-        let free = capped(graph, None, kosmeo());
-        // Never cut, the count is still read: work per move from the start drawn at the target area
-        let wide = capped(graph, Some(u64::MAX), kosmeo());
-        let work = wide.chosen.crossing_work.unwrap();
-        assert!(work > 0);
-        assert_eq!(wide.positions, free.positions);
-        let full = free.chosen.budget.unwrap().planned;
-        // Past 3/2 W per move, a graph under the references' 999 nodes keeps what a reference run spends: here that
-        // covers the whole plan, so nothing changes
-        let past = (2 * work).div_ceil(3) - 1;
-        assert!(work * 2 > past * 3);
-        assert_eq!(
-            capped(graph, Some(past), kosmeo()).positions,
-            free.positions
-        );
-        // With W a twentieth of the work, the reference's total no longer covers it: the plan keeps
-        // full x W x 999 / (n x work) moves, still `auto`, and says it was cut
-        let w = work / 20;
-        let cut = capped(graph, Some(w), kosmeo());
-        let used = cut.chosen.budget.unwrap();
-        assert!(used.auto && used.cut, "{used:?}");
-        let kept = full * w * 999 / (u64::from(graph[0]) * work);
-        assert!(
-            used.planned <= kept && used.planned * 2 >= kept,
-            "{used:?} against {kept}"
-        );
-        assert_eq!(cut.chosen.crossing_work, Some(work));
-        // Counts, never times: the same graph and options decide the same every time
-        assert_eq!(capped(graph, Some(w), kosmeo()), cut);
-        // A number budget is the caller's bound: never cut by the cap
-        let numeric = LayoutOptions {
-            budget: WorkBudget::Units(full),
-            ..kosmeo()
+    fn a_run_past_its_cap_skips_moves_and_ends_by_it() {
+        for preset in [
+            Preset::Kosmeo,
+            Preset::Springs,
+            Preset::Focus,
+            Preset::Grouped,
+        ] {
+            let auto = || LayoutOptions::preset(preset);
+            let free = capped(None, auto());
+            let full = free.chosen.budget.unwrap();
+            assert!(full.auto && !full.cut && full.units == full.planned);
+            assert_eq!(free.chosen.crossing_work, None);
+            // Within its cap a run is the one without a cap, and reports what its moves took
+            let wide = capped(Some(u64::MAX), auto());
+            assert_eq!(wide.positions, free.positions, "{preset:?}");
+            let work = wide.chosen.crossing_work.unwrap() * full.units;
+            let fits = capped(Some(2 * work), auto());
+            assert_eq!(fits.positions, free.positions, "{preset:?}");
+            // Past it, fewer moves of the same plan, and it says so
+            let cap = work / 2;
+            let cut = capped(Some(cap), auto());
+            let used = cut.chosen.budget.unwrap();
+            assert!(used.auto && used.cut, "{preset:?}: {used:?}");
+            assert_eq!(used.planned, full.planned);
+            assert!(used.units < full.units * 3 / 4, "{preset:?}: {used:?}");
+            // What it did stays under the cap, but for the last move and the room checks at the end
+            let did = cut.chosen.crossing_work.unwrap() * used.units;
+            assert!(
+                did > cap / 2 && did < cap * 5 / 4,
+                "{preset:?}: {did} of {cap}"
+            );
+            // Counted, never timed: the same every run
+            assert_eq!(capped(Some(cap), auto()), cut);
+        }
+    }
+
+    #[test]
+    fn a_number_budget_is_never_cut_by_the_cap() {
+        let numeric = || LayoutOptions {
+            budget: WorkBudget::Units(1_000),
+            ..LayoutOptions::preset(Preset::Springs)
         };
-        let bound = capped(graph, Some(1), numeric.clone());
-        assert_eq!(bound.positions, capped(graph, None, numeric).positions);
+        let bound = capped(Some(1), numeric());
+        assert_eq!(bound.positions, capped(None, numeric()).positions);
         assert_eq!(bound.chosen.crossing_work, None);
     }
 
     #[test]
-    fn a_smaller_floor_keeps_that_share_of_a_cut_run() {
-        let kosmeo = || LayoutOptions::preset(Preset::Kosmeo);
-        let graph = [60, 240];
-        let work = capped(graph, Some(u64::MAX), kosmeo())
-            .chosen
-            .crossing_work
-            .unwrap();
-        let w = work / 20;
-        let at = |floor_nodes| {
-            capped_at(
-                graph,
-                Some(presets::WorkCap {
-                    per_move: w,
-                    floor_nodes,
-                }),
-                kosmeo(),
-            )
-            .chosen
-            .budget
-            .unwrap()
-        };
-        let (reference, smaller) = (at(999), at(500));
-        assert!(smaller.cut, "{smaller:?}");
-        // The cut plan scales with the floor's node count: 500 of 999, within the plan's halving
-        let kept = reference.planned * 500 / 999;
-        assert!(
-            smaller.planned <= kept && smaller.planned * 2 >= kept,
-            "{smaller:?} against {kept}"
-        );
-        // springs keeps seven tenths of the references' floor and grouped 0.85, measured in Node; the others keep it
-        // whole
-        let floor = |preset| {
-            presets::settings(preset)
-                .unwrap()
-                .work_cap
-                .map(|c| c.floor_nodes)
-        };
-        assert_eq!(floor(Preset::Springs), Some(699));
-        assert_eq!(floor(Preset::Grouped), Some(849));
-        for preset in [Preset::Kosmeo, Preset::Focus] {
-            assert_eq!(floor(preset), Some(999), "{preset:?}");
+    fn every_energy_preset_has_a_cap() {
+        for preset in [
+            Preset::Kosmeo,
+            Preset::Springs,
+            Preset::Stress,
+            Preset::Focus,
+            Preset::Grouped,
+        ] {
+            let settings = presets::settings(preset).unwrap();
+            assert!(settings.work_cap.is_some(), "{preset:?}");
         }
     }
 

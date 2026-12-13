@@ -48,6 +48,11 @@ impl Budget {
         checks
     }
 
+    /// The checks left; 0 once it ran out.
+    pub fn left(&self) -> u64 {
+        self.left
+    }
+
     /// Whether the budget ran out, so the work it paid for stopped early.
     pub fn ran_out(&self) -> bool {
         self.ran_out

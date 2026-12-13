@@ -138,8 +138,8 @@ pub struct Chosen {
     pub area: Option<&'static str>,
     /// `start: Auto`: why it picked its start and area, `"size"` or `"forest"`.
     pub start_reason: Option<&'static str>,
-    /// The energy presets in 2D under `budget: "auto"` with a cap on work per move: the crossing candidates a move
-    /// gathers on average, counted at create; the cap is decided on it.
+    /// The energy presets that count crossings, in 2D under `budget: "auto"`: the work a move did on average, in grid
+    /// entries looked at and node pairs compared, the setup's share included. The run's cap counts in the same units.
     pub crossing_work: Option<u64>,
     /// The iterative engines: the work the run did against its budget (`budget`); `None` for the layouts placed at
     /// create.
@@ -220,11 +220,12 @@ pub struct GravityUse {
 pub struct BudgetUse {
     /// Units spent.
     pub units: u64,
-    /// Units the plan allotted at create: the budget, or less when the preset's own caps need less.
+    /// Units the plan allotted at create: the budget, or less when the preset's own caps need less. An annealing run
+    /// cut by its cap under `auto` keeps its whole schedule here, and `units` says how much of it ran.
     pub planned: u64,
     /// Whether the budget was `auto`.
     pub auto: bool,
-    /// Whether the budget, not convergence or an iteration cap, ended the run (or a level of it) early.
+    /// Whether the budget, not convergence or an iteration cap, shortened the run or a level of it.
     pub cut: bool,
 }
 

@@ -1,213 +1,154 @@
-//! The work probe: per graph and energy preset in 2D, the crossing work a move does at the start positions and
-//! the time a run takes today, so the binding list of the cap on work per move can be read off before calibrating.
+//! Quality against work: each energy preset at a few caps on its work, the table its default cap
+//! (`presets::WORK_CAP`) is read off.
 //!
-//! cargo run --release -p kosmeo-energy --example work_probe -- docs/assets/graphs [presets] [count]
+//! cargo run --release -p kosmeo-energy --example work_probe -- GRAPHS PRESETS CAPS [3d]
 //!
-//! `presets` is a comma-separated list (the four that count crossings when left out). With `count`, only the counts:
-//! no run is timed.
+//! `GRAPHS` is a comma-separated list of `gnm-NODES-EDGES`, `clustered-NODES-EDGES`, `tree-NODES` and the names in
+//! `docs/assets/graphs`; `PRESETS` the presets; `CAPS` the caps in millions of units, `auto` for the preset's own. Every
+//! run is annealed, whatever its size (`detail: "full"`), and ends by its cap, so none runs away.
 //!
-//! Graphs: the references (999 nodes at 4 edges per node, gnm and clustered), the lab's seven, the generated graphs
-//! the pinned hashes use, a 5,000-node gnm and clustered graph, and every graph in the folder. Runs whose moves count
-//! no crossings (`stress`, and `focus` and `grouped` built at create) are skipped: they never bind.
-//!
-//! Per row: nodes, edges; `work`, the exact crossing candidates per move the cap reads (`chosen.crossing_work` of an
-//! uncut run), and that over the references' most for the preset (W is that most); then the run as the preset ships
-//! it: create time, its own `crossing_work`, planned moves, whether the cap cut them, the
-//! mean time of the first moves and the run time that extrapolates to (an upper estimate: early moves are the
-//! dearest).
+//! Per run: the moves made of those planned, the work done, the time of create, of the dearest `step(1)` and of the
+//! run (rough: they follow the machine), and the result measured in full: crossings, node overlaps and stress, in 3D
+//! the near node-edge and edge-edge pairs for the crossings.
 use std::time::Instant;
 
-use kosmeo_core::{GraphInput, LayoutOptions, Preset};
-use kosmeo_test_graphs::{SAMPLE, clustered, gnm};
+use kosmeo_core::boxes::Boxes;
+use kosmeo_core::budget::Budget;
+use kosmeo_core::options::{Detail, Tuning};
+use kosmeo_core::pairs::{EXACT_CAP, Pairs};
+use kosmeo_core::{Dimensions, Graph, GraphInput, LayoutOptions, Preset, measure, measure3};
 
-/// Moves timed per run; the run's time is extrapolated from them.
-const TIMED: u32 = 300;
-/// Timing stops early past this many seconds.
-const SAMPLE_LIMIT: f64 = 20.0;
-/// The presets whose 2D moves count crossings.
-const COUNTING: [Preset; 4] = [
-    Preset::Kosmeo,
-    Preset::Focus,
-    Preset::Grouped,
-    Preset::Springs,
-];
-
-/// A run of `preset` on `input` with the preset's settings, never cut when `uncut` (the count is still read); no
-/// projection or measures, so `result()` at create is cheap.
-fn run(
-    input: &GraphInput,
-    preset: Preset,
-    uncut: bool,
-) -> kosmeo_core::Result<Box<dyn kosmeo_core::Engine>> {
-    let options = LayoutOptions {
-        preset,
-        seed: 7,
-        project: false,
-        measures: Some(false),
-        ..LayoutOptions::default()
+/// The graph named `name`.
+fn graph(name: &str) -> GraphInput {
+    let number = |at: usize| -> u32 {
+        let part = name.split('-').nth(at).expect("a count in the name");
+        part.parse().expect("a whole number")
     };
-    let mut settings = kosmeo_energy::presets::settings(preset)?;
-    if uncut {
-        settings.work_cap = settings
-            .work_cap
-            .map(|cap| kosmeo_energy::presets::WorkCap {
-                per_move: u64::MAX,
-                ..cap
-            });
-    }
-    kosmeo_energy::create_with(input, &options, settings)
-}
-
-/// A graph file of docs/assets/graphs: its node count and edges.
-fn read_graph(text: &str) -> (u32, Vec<[u32; 2]>) {
-    let nums = |key: &str| -> Vec<u32> {
-        let at = text.find(&format!("\"{key}\":[")).expect("the key") + key.len() + 4;
-        let end = at + text[at..].find(']').expect("a closed list");
-        text[at..end]
-            .split(',')
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| s.trim().parse().expect("a number"))
-            .collect()
-    };
-    let n = u32::try_from(nums("nodeType").len()).expect("small");
-    (n, nums("edges").chunks(2).map(|c| [c[0], c[1]]).collect())
-}
-
-/// Stops with the usage line and why.
-fn usage(why: &str) -> ! {
-    eprintln!(
-        "{why}
-usage: work_probe [graphs folder] [preset,preset,...] [count]"
-    );
-    std::process::exit(2)
-}
-
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let count = args.iter().any(|a| a == "count");
-    let rest: Vec<&String> = args.iter().filter(|a| *a != "count").collect();
-    if rest.len() > 2 {
-        usage("too many arguments");
-    }
-    let presets: Vec<Preset> = rest.get(1).map_or(COUNTING.to_vec(), |list| {
-        list.split(',')
-            .map(|name| {
-                name.parse()
-                    .unwrap_or_else(|_| usage(&format!("unknown preset {name}")))
-            })
-            .collect()
-    });
-    let plain = |n: u32, edges: Vec<[u32; 2]>| GraphInput::new(n, edges);
-    let mut graphs: Vec<(String, GraphInput)> = vec![
-        ("gnm-999".into(), plain(999, gnm(999, 3996))),
-        (
-            "clustered-999".into(),
-            plain(999, clustered(999, 3996).edges),
-        ),
-    ];
-    graphs.extend(
-        kosmeo_test_graphs::lab()
-            .into_iter()
-            .map(|g| (format!("lab-{}", g.name), g.input)),
-    );
-    graphs.push(("sample".into(), plain(34, SAMPLE.to_vec())));
-    for (n, m) in [
-        (40, 80),
-        (60, 120),
-        (60, 150),
-        (200, 500),
-        (300, 900),
-        (1_000, 4_000),
-    ] {
-        graphs.push((format!("gnm-{n}-{m}"), plain(n, gnm(n, m))));
-    }
-    graphs.push((
-        "clustered-1000-4000".into(),
-        plain(1_000, clustered(1_000, 4_000).edges),
-    ));
-    graphs.push(("gnm-5000".into(), plain(5_000, gnm(5_000, 20_000))));
-    graphs.push((
-        "clustered-5000".into(),
-        plain(5_000, clustered(5_000, 20_000).edges),
-    ));
-    if let Some(folder) = rest.first() {
-        let mut files: Vec<_> = std::fs::read_dir(folder)
-            .unwrap_or_else(|e| usage(&format!("{folder}: {e}")))
-            .map(|e| e.expect("an entry").path())
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .collect();
-        files.sort();
-        for path in files {
-            let (n, edges) = read_graph(&std::fs::read_to_string(&path).expect("a graph file"));
-            let name = path
-                .file_stem()
-                .expect("a name")
-                .to_string_lossy()
-                .into_owned();
-            graphs.push((name, plain(n, edges)));
+    match name.split('-').next() {
+        Some("gnm") => GraphInput::new(number(1), kosmeo_test_graphs::gnm(number(1), number(2))),
+        Some("clustered") => {
+            let edges = kosmeo_test_graphs::clustered(number(1), number(2)).edges;
+            GraphInput::new(number(1), edges)
+        }
+        Some("tree") => GraphInput::new(number(1), kosmeo_test_graphs::deep_tree(number(1))),
+        _ => {
+            let path = format!("docs/assets/graphs/{name}.json");
+            let text = std::fs::read_to_string(&path).expect("a graph of docs/assets/graphs");
+            let numbers = |key: &str| -> Vec<u32> {
+                let at = text.find(&format!("\"{key}\":[")).expect("the key") + key.len() + 4;
+                let end = at + text[at..].find(']').expect("a closed list");
+                let items = text[at..end].split(',').filter(|s| !s.trim().is_empty());
+                items.map(|s| s.trim().parse().expect("a number")).collect()
+            };
+            let nodes = u32::try_from(numbers("nodeType").len()).expect("small");
+            let edges = numbers("edges").chunks(2).map(|c| [c[0], c[1]]).collect();
+            GraphInput::new(nodes, edges)
         }
     }
-    // The references' most work per move, per preset: the first two graphs, measured before any row is printed
-    let reference: Vec<u64> = presets
+}
+
+/// The result's positions measured without a budget: crossings (or the near pairs in 3D), overlaps and stress.
+fn measured(input: &GraphInput, flat: &[f32], space: bool) -> String {
+    let graph = Graph::new(input);
+    let boxes = Boxes::new(input, &Tuning::DEFAULT);
+    let (pairs, mut budget) = (Pairs::of(&graph), Budget::unlimited());
+    if space {
+        let p: Vec<_> = flat
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| q.map(f64::from))
+            .collect();
+        let gaps = [boxes.clearance, boxes.edge_gap];
+        let m = measure3::measure(&p, &graph, &pairs, &boxes.radius, gaps, 55.0, &mut budget);
+        return format!(
+            "{}+{}\t{}\t{:.4}",
+            m.node_edge, m.edge_edge, m.node_overlaps, m.stress
+        );
+    }
+    let p: Vec<_> = flat
+        .as_chunks::<2>()
+        .0
         .iter()
-        .map(|&preset| {
-            graphs[..2]
-                .iter()
-                .filter_map(|(_, input)| run(input, preset, true).ok())
-                .filter_map(|uncut| uncut.result().chosen.crossing_work)
-                .max()
-                .unwrap_or(0)
-        })
+        .map(|q| q.map(f64::from))
         .collect();
+    let shape = kosmeo_core::Shape::default();
+    let m = measure::measure(&p, &graph, &pairs, &boxes, shape, 55.0, &mut budget);
+    format!("{}\t{}\t{:.4}", m.crossings, m.node_overlaps, m.stress)
+}
+
+#[allow(clippy::cast_precision_loss, reason = "counts for reading")]
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [graphs, presets, caps, rest @ ..] = &args[..] else {
+        eprintln!("usage: work_probe GRAPHS PRESETS CAPS [3d]");
+        std::process::exit(2)
+    };
+    let space = rest.iter().any(|word| word == "3d");
     println!(
-        "graph	preset	nodes	edges	work	over_ref	create_s	run_work	planned	cut	ms_per_move	run_s"
+        "graph\tpreset\tnodes\tedges\tcap_M\tmoves\tplanned\twork_M\tcreate_s\tstep_s\trun_s\tcrossings\toverlaps\tstress"
     );
-    for (name, input) in &graphs {
-        let n = input.node_count;
-        for (p, &preset) in presets.iter().enumerate() {
-            let built = matches!(preset, Preset::Focus | Preset::Grouped)
-                && n > kosmeo_core::pairs::PLANNED_LIMIT;
-            if !COUNTING.contains(&preset) || built {
-                continue;
-            }
-            let row = format!("{name}	{}	{n}	{}", preset.name(), input.edges.len());
-            let work = match run(input, preset, true) {
-                Ok(uncut) => uncut.result().chosen.crossing_work.unwrap_or(0),
-                Err(e) => {
-                    // The message in the last column
-                    println!("{row}	-	-	-	-	-	-	-	refused: {e}");
-                    continue;
+    for name in graphs.split(',') {
+        let input = graph(name);
+        for preset in presets.split(',') {
+            let preset: Preset = preset.parse().expect("a preset");
+            for cap in caps.split(',') {
+                let options = LayoutOptions {
+                    preset,
+                    dimensions: if space {
+                        Dimensions::Three
+                    } else {
+                        Dimensions::Two
+                    },
+                    detail: Detail::Full,
+                    // springs compares every pair, so it ends with the exact mode
+                    exact_below: if preset == Preset::Springs {
+                        EXACT_CAP
+                    } else {
+                        LayoutOptions::default().exact_below
+                    },
+                    measures: Some(false),
+                    ..LayoutOptions::default()
+                };
+                let mut settings =
+                    kosmeo_energy::presets::settings(preset).expect("an energy preset");
+                if cap != "auto" {
+                    let millions: u64 = cap.parse().expect("a cap in millions of units");
+                    settings.work_cap = Some(millions * 1_000_000);
                 }
-            };
-            #[allow(clippy::cast_precision_loss, reason = "a ratio for reading")]
-            let over = work as f64 / reference[p].max(1) as f64;
-            if count {
-                println!("{row}	{work}	{over:.2}");
-                continue;
-            }
-            let t = Instant::now();
-            let mut engine = run(input, preset, false).expect("created above");
-            let create = t.elapsed().as_secs_f64();
-            let chosen = engine.result().chosen;
-            let used = chosen.budget.expect("an energy run reports its budget");
-            let t = Instant::now();
-            let mut timed = 0;
-            while timed < TIMED && t.elapsed().as_secs_f64() < SAMPLE_LIMIT {
-                timed += 1;
-                if engine.step(1).done {
-                    break;
+                let start = Instant::now();
+                let mut run = match kosmeo_energy::create_with(&input, &options, settings) {
+                    Ok(run) => run,
+                    Err(refused) => {
+                        println!("{name}\t{}\trefused: {refused}", preset.name());
+                        continue;
+                    }
+                };
+                let create = start.elapsed().as_secs_f64();
+                let (start, mut longest) = (Instant::now(), 0.0_f64);
+                loop {
+                    let step = Instant::now();
+                    let done = run.step(1).done;
+                    longest = longest.max(step.elapsed().as_secs_f64());
+                    if done {
+                        break;
+                    }
                 }
+                let took = start.elapsed().as_secs_f64();
+                let result = run.result();
+                let used = result.chosen.budget.expect("an energy run has a budget");
+                let work = result.chosen.crossing_work.unwrap_or(0) * used.units;
+                println!(
+                    "{name}\t{}\t{}\t{}\t{cap}\t{}\t{}\t{:.0}\t{create:.2}\t{longest:.3}\t{took:.1}\t{}",
+                    preset.name(),
+                    input.node_count,
+                    input.edges.len(),
+                    used.units,
+                    used.planned,
+                    work as f64 / 1e6,
+                    measured(&input, &result.positions, space),
+                );
             }
-            let per_move = t.elapsed().as_secs_f64() / f64::from(timed.max(1));
-            #[allow(clippy::cast_precision_loss, reason = "a time for reading")]
-            let run_s = create + per_move * used.planned as f64;
-            println!(
-                "{row}	{work}	{over:.2}	{create:.2}	{}	{}	{}	{:.3}	{run_s:.0}",
-                chosen.crossing_work.map_or("-".into(), |w| w.to_string()),
-                used.planned,
-                used.cut,
-                per_move * 1e3,
-            );
         }
     }
 }

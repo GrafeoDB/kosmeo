@@ -150,13 +150,13 @@ impl Grid {
         query: &Rect,
         rect_of: impl Fn(u32) -> Rect,
         mut found: impl FnMut(u32),
-    ) -> usize {
+    ) -> u64 {
         let [x0, x1, y0, y1] = self.cover(query);
         let mut looked = 0;
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let cell = &self.cells[y * self.columns + x];
-                looked += cell.len();
+                looked += cell.len() as u64;
                 for &id in cell {
                     let item = rect_of(id);
                     if !meets(query, &item) {
@@ -400,7 +400,7 @@ impl Segments {
         reach: f64,
         rect_of: impl Fn(u32) -> Rect,
         found: impl FnMut(u32),
-    ) -> usize {
+    ) -> u64 {
         let mut ids = Vec::new();
         self.strip(a, b, reach, |c| ids.extend_from_slice(&self.grid.cells[c]));
         Self::hand_over(ids, &grow(segment_rect(a, b), reach), rect_of, found)
@@ -414,7 +414,7 @@ impl Segments {
         query: &Rect,
         rect_of: impl Fn(u32) -> Rect,
         found: impl FnMut(u32),
-    ) -> usize {
+    ) -> u64 {
         let [x0, x1, y0, y1] = self.grid.cover(query);
         let mut ids = Vec::new();
         for y in y0..=y1 {
@@ -430,8 +430,8 @@ impl Segments {
         query: &Rect,
         rect_of: impl Fn(u32) -> Rect,
         mut found: impl FnMut(u32),
-    ) -> usize {
-        let looked = ids.len();
+    ) -> u64 {
+        let looked = ids.len() as u64;
         in_order_once(ids, |id| {
             if meets(query, &rect_of(id)) {
                 found(id);

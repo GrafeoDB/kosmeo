@@ -225,9 +225,10 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// `result_budget` (candidate checks for the result's projection and measures). `budget`: `"auto"` (the default) or a
 /// positive int of work units, the same on every machine: force evaluations on `classic` and `multilevel` (`"auto"` is
 /// 92,000,000, about a 9,001-node run; a force run may pass a number by the one iteration that crossed it), annealing
-/// moves on the energy presets (`"auto"` keeps their schedule); the layouts placed at once refuse a number. The
+/// moves on the energy presets (`"auto"` keeps their schedule up to a cap on its counted work); `tree`, `layered`,
+/// `radial`, `balloon` and `circle`, placed at once, refuse a number. The
 /// result's `chosen["budget"]` is `{"units", "planned", "auto", "cut"}`, or `None` for those layouts; an energy
-/// run in 2D under `"auto"` adds `chosen["crossing_work"]`, the crossing candidates per move it counted at create.
+/// run that counts crossings, in 2D under `"auto"`, adds `chosen["crossing_work"]`, the work a move did on average.
 /// `clear_overlaps` (`False` by default): the node overlaps the finish leaves are cleared on every preset, the layout
 /// growing and boxes pushed apart; with a `frame` it is an uncapped push, unless `push_cap` is set.
 /// A warm start (`classic`): `previous`

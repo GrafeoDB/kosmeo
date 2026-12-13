@@ -639,8 +639,9 @@ pub fn auto_gravity(dimensions: Dimensions) -> f64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkBudget {
     /// The library's budget: on the force engine [`AUTO_UNITS`], set so a 9,001-node graph takes the time it took
-    /// before the budget; the annealing engine keeps its own schedule (`steps_per_node`). Graphs that converge sooner
-    /// stop sooner. The default.
+    /// before the budget. The annealing engine keeps its own schedule (`steps_per_node`) up to a cap on the work of its
+    /// moves, counted as the grid entries looked at and the node pairs compared, its setup included: a run past it
+    /// skips moves, cooling by its work, and ends by the cap. Graphs that converge sooner stop sooner. The default.
     #[default]
     Auto,
     /// At most this many units, planned across the run so a cut run is the best layout for that work. Above 0. The

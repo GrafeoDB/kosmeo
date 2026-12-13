@@ -130,8 +130,8 @@ impl Scene {
     }
 
     /// Adds `looked` units to the work done.
-    pub(crate) fn spend(&self, looked: usize) {
-        self.work.set(self.work.get() + looked as u64);
+    pub(crate) fn spend(&self, looked: u64) {
+        self.work.set(self.work.get() + looked);
     }
 
     /// Node `u`'s box where it is now.
@@ -155,43 +155,6 @@ impl Scene {
     pub(crate) fn counts_crossings(&self) -> bool {
         let on = |term: Term| self.weights.get(term) != 0.0;
         self.held || on(Term::Cross) || on(Term::CrossAngle) || on(Term::EdgeEdge)
-    }
-
-    /// The crossing candidates every edge's query gathers, summed (each pair counted from both edges), with the
-    /// layout grown or shrunk about its centre to `area`: what the cap on work per move reads.
-    /// Counts only; the scene is unchanged.
-    pub(crate) fn gathered_at(&self, area: f64) -> u64 {
-        if !self.counts_crossings() {
-            return 0;
-        }
-        let n = self.p.len().max(1) as f64;
-        let centre = [
-            self.p.iter().map(|q| q[0]).sum::<f64>() / n,
-            self.p.iter().map(|q| q[1]).sum::<f64>() / n,
-        ];
-        let scale = (area / self.shape.area(&self.p).max(1e-9)).sqrt();
-        let at = |q: Point| {
-            [
-                centre[0] + (q[0] - centre[0]) * scale,
-                centre[1] + (q[1] - centre[1]) * scale,
-            ]
-        };
-        let ends: Vec<[Point; 2]> = (0..self.prepared.edges.len())
-            .map(|e| self.edge_ends(e).map(at))
-            .collect();
-        let delta = self.prepared.tuning.delta_edge_edge * self.edge_length;
-        let grid = Segments::new(&ends, self.edge_length);
-        let mut total = 0;
-        for &[a, b] in &ends {
-            grid.near_segment(
-                a,
-                b,
-                delta,
-                |f| segment_rect(ends[f as usize][0], ends[f as usize][1]),
-                |_| total += 1,
-            );
-        }
-        total
     }
 
     /// Both grids from the current positions, cells one edge length wide, and the sums ready to be filled.
@@ -347,7 +310,7 @@ impl Scene {
             clippy::cast_sign_loss,
             reason = "a pair count, far below 2^52"
         )]
-        self.spend(below as usize);
+        self.spend(below as u64);
         let unit = above / below;
         if below > 0.0 && unit > 0.0 {
             unit
@@ -403,7 +366,7 @@ impl Scene {
             add!(w.get(Term::Stability) * terms::stability::stability(self, v) / norm.nodes);
         }
         if on(Term::Sibling) {
-            self.spend(self.prepared.siblings[v].len());
+            self.spend(self.prepared.siblings[v].len() as u64);
             add!(w.get(Term::Sibling) * terms::sibling::sibling(self, v) / norm.sibling);
         }
         if let Some(rings) = &self.rings
@@ -414,7 +377,7 @@ impl Scene {
         if let Some(groups) = &self.groups
             && groups.weight != 0.0
         {
-            self.spend(groups.centre.len());
+            self.spend(groups.centre.len() as u64);
             add!(groups.weight * terms::group::group(self, groups, v) / norm.nodes);
         }
         if on(Term::Stress) {
@@ -434,7 +397,7 @@ impl Scene {
             add!(w.get(Term::NodeEdge) * (pairs(sums::NODE_EDGE) as f64 / sums::Q) / norm.nodes);
         }
         if on(Term::Repel) {
-            self.spend(self.prepared.n());
+            self.spend(self.prepared.n() as u64);
             add!(w.get(Term::Repel) * terms::stress::repel(self, v) / norm.all_pairs);
         }
         let mut crossings = 0;
@@ -659,37 +622,6 @@ mod tests {
         }
         assert!(slices > 10, "{slices}");
         assert_eq!(scene.sums, whole);
-    }
-
-    #[test]
-    fn a_build_counts_the_candidates_the_edge_queries_gather() {
-        let scene = crowded(5, 80, 400, 300.0);
-        let delta = scene.prepared.tuning.delta_edge_edge * scene.edge_length;
-        let mut want = 0_u64;
-        for e in 0..scene.prepared.edges.len() {
-            let [a, b] = scene.edge_ends(e);
-            scene.edge_grid.near_segment(
-                a,
-                b,
-                delta,
-                |f| scene.edge_rect(f as usize),
-                |_| want += 1,
-            );
-        }
-        assert!(want > 0);
-        let area = scene.shape.area(&scene.p);
-        assert_eq!(scene.gathered_at(area), want);
-        // Counted on a copy: the scene is unchanged, and shrunk to a quarter its edges gather more of each other
-        let before = scene.p.clone();
-        assert!(scene.gathered_at(area / 4.0) > want);
-        assert_eq!(scene.p, before);
-        // ... and what a layout really shrunk to that area gathers
-        let mut shrunk = scene.clone();
-        shrunk.rescale(area / 4.0, 0.0, f64::INFINITY);
-        assert_eq!(
-            scene.gathered_at(area / 4.0),
-            shrunk.gathered_at(shrunk.shape.area(&shrunk.p))
-        );
     }
 
     #[test]

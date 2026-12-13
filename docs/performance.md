@@ -102,7 +102,7 @@ A graph whose coarse graph keeps more than 3 edges per node is drawn as `classic
 
 ## On the GPU
 
-From 0.4.0, `runLayout` can hand whole levels of 2D `classic` and `multilevel` to the GPU, with the same positions to the byte ([`device`](api.md#gpu)). Call to result through `runLayout`, the least of 7 warm runs on a desktop with an RTX 4090, graphs with 4 edges per node:
+From 0.4.0, `runLayout` can hand whole levels of 2D `classic` and `multilevel` to the GPU, with the same positions to the byte ([`device`](api.md#gpu)). Each time is how long a call to `runLayout` takes until it returns the result: the shortest of 7 runs on a page whose GPU is already open, on a desktop with an RTX 4090, for graphs with 4 edges per node:
 
 | Graph | Chrome, `"cpu"` | Chrome, `"auto"` | Firefox, `"cpu"` | Firefox, `"auto"` |
 | --- | ---: | ---: | ---: | ---: |

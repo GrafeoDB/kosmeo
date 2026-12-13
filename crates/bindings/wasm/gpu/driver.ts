@@ -152,14 +152,15 @@ class Gpu {
 
   /**
    * Works until an iteration on 4,096 nodes takes at most `most` milliseconds: a GPU idle for a few seconds has a
-   * fraction of its speed for the first 0.2 s of work. False when that hasn't done it.
+   * fraction of its speed for the first 0.2 s of work. False when that hasn't done it, undefined when the work
+   * failed and says nothing about the speed.
    */
-  async wake(most: number): Promise<boolean> {
+  async wake(most: number): Promise<boolean | undefined> {
     const [plain] = CHECKS.plain;
     // Queued at once, as a gap between them while the page is busy lets the GPU sleep on
     for (const submits of [1, 8, 8]) {
       const job = grid({ ...plain, constants: plain.constants.with(CAP, submits * 16) }, 64);
-      if (!(await this.#tried(job, { timed: submits }))) return false;
+      if (!(await this.#tried(job, { timed: submits }))) return undefined;
       if (this.#took <= most * 16) return true;
       // No sleeping GPU but a software one, which would be at it for seconds
       if (this.#took > 30 * 16) return false;

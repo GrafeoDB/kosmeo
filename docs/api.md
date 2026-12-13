@@ -225,7 +225,7 @@ With WebGPU, `runLayout` hands whole levels of 2D `classic` and `multilevel` to 
 
 | `device` | Where the run goes |
 | --- | --- |
-| `"auto"` | The GPU for levels of at least 3,000 nodes, the CPU for the rest. A run starts on the CPU and moves over at its next level once the GPU, in the background, has opened (at the first run) and reached its speed, which one that was idle takes a moment for. Without a GPU, or with one too slow to gain anything (most integrated ones), the run stays on the CPU |
+| `"auto"` | The GPU for levels of at least 3,000 nodes, the CPU for the rest. A run starts on the CPU and moves over at its next level once the GPU is ready. It opens in the background at the first run, and a GPU that was idle first needs a moment of work to reach full speed. Without a GPU, or with one too slow to gain anything (most integrated ones), the run stays on the CPU |
 | `"cpu"` | The CPU |
 | `"gpu"` | The GPU for levels of any size, waiting for it to open. Rejects with `Unsupported` (option `device`) when there is none or the layout doesn't run there |
 

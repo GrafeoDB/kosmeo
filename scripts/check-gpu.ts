@@ -110,6 +110,9 @@ try {
       if (here.chosen !== there.chosen) console.log(`      ${here.chosen}\n      ${there.chosen}`);
     }
     if (!names.length || names.includes("device")) {
+      // Chrome on Windows gives the fast GPU whatever it is asked for, so under --low-power the adapter itself says whether
+      // `auto` should use it; before device(), which replaces `wake`
+      const quick = !has("--low-power") || (await page.evaluate(() => (window as any).quick()));
       for (const [what, ok, got] of await page.evaluate(() => (window as any).device())) {
         failed += ok ? 0 : 1;
         console.log(`${ok ? "ok  " : "FAIL"}  device: ${what}${ok ? "" : ` (${got})`}`);
@@ -120,14 +123,14 @@ try {
         if (!gpu) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }));
         let asked = false;
         await page.exposeFunction("adapterAsked", () => void (asked = true));
-        await page.addInitScript(() => {
+        await page.addInitScript((low) => {
           const { GPU } = globalThis as any;
           const request = GPU?.prototype.requestAdapter;
-          if (request) GPU.prototype.requestAdapter = function (...args: unknown[]) {
+          if (request) GPU.prototype.requestAdapter = function (options: object) {
             (window as any).adapterAsked();
-            return request.apply(this, args);
+            return request.call(this, low ? { ...options, powerPreference: "low-power" } : options);
           };
-        });
+        }, has("--low-power"));
         await page.goto(`http://127.0.0.1:${port}/page/page.html`);
         await page.waitForFunction("window.ready", undefined, { timeout: 30_000 });
         const ran = await page.evaluate(([n, slow]) => (window as any).auto(n, slow), [nodes, slow] as const);
@@ -144,8 +147,7 @@ try {
       // A software GPU is too slow for auto
       if (!has("--software")) {
         const joined = await fresh(true, 4_000, true);
-        // An integrated GPU is too slow for auto
-        const ran = has("--low-power") ? "cpu, speed" : "gpu, speed";
+        const ran = quick ? "gpu, speed" : "cpu, speed";
         say("the GPU joins a run that began while it opened, if fast enough", joined.ran === ran && joined.asked, joined);
       }
     }

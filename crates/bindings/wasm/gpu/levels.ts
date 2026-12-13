@@ -57,8 +57,10 @@ export async function gpuLevels(layout: Levels, nodeCount: number, device?: stri
       gpu = undefined;
       // The run starts on the CPU while the GPU opens and wakes: the levels from then on go there
       openGpu().then(async (opened) => {
-        if (opened && !slow) slow = !(await opened.wake(AUTO_PACE));
-        gpu = slow ? null : opened;
+        const awake = opened && !slow && (await opened.wake(AUTO_PACE));
+        // Undefined when it couldn't be measured: the next run tries again
+        if (awake === false) slow = true;
+        gpu = awake ? opened : null;
         missing = !opened;
       });
     }

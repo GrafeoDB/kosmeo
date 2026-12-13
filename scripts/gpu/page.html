@@ -66,6 +66,7 @@ window.open_ = async (options) => {
   gpu = await openGpu(options);
   return gpu && gpu.adapter;
 };
+window.quick = () => gpu.wake(1);
 window.run = async (graph) => {
   const cpu = make(graph);
   do {

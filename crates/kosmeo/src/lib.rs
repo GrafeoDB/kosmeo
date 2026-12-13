@@ -49,7 +49,7 @@ pub use kosmeo_core::engine::{LevelJob, LevelRun, LevelState};
 pub use kosmeo_core::options::AUTO_UNITS;
 pub use kosmeo_core::options::{AUTO_GRAVITY, AUTO_GRAVITY_3D, TUNING, Tuning};
 pub use kosmeo_core::{
-    BudgetUse, Chosen, CircleStart, Detail, DialUse, Dimensions, Engine, EngineKind, Field,
+    BudgetUse, Chosen, CircleStart, Detail, Device, DialUse, Dimensions, Engine, EngineKind, Field,
     FocusRings, Goal, GoalUse, Goals, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs,
     LayoutError, LayoutOptions, LayoutResult, Measures, MissedGoal, Motion, MoveCap, MoveKind,
     Place, Preset, Progress, Result, Shape, Start, Step, Switch, Term, TreeDirection, TreeStyle,
@@ -84,6 +84,13 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
             option: "main_node",
             value: f64::from(node),
             range: "a node index below the node count",
+        });
+    }
+    // A GPU is reached through `Engine::take_level`, by a host that has one
+    if options.device == Device::Gpu {
+        return Err(LayoutError::Unsupported {
+            option: "device",
+            layout: options.preset.name_in(options.dimensions),
         });
     }
     // 2.5D lays its hidden layer with forces under the visible part: the presets that place by structure refuse it
@@ -212,6 +219,15 @@ pub(crate) struct Shown {
 /// included, with or without `hide`.
 pub fn drags(options: &LayoutOptions, n: u32) -> bool {
     route(options, n as usize).0 == Preset::Classic && options.dimensions == Dimensions::Two
+}
+
+/// Whether a run of `options` on `n` nodes hands out levels ([`Engine::take_level`]), so a GPU can run them: `classic`
+/// in 2D and `kosmeo`'s coarse path, without `hide` and from no previous positions.
+pub fn gives_levels(options: &LayoutOptions, n: u32) -> bool {
+    (drags(options, n)
+        || (coarse_fits(options, n as usize) && options.dimensions == Dimensions::Two))
+        && options.hide == Hide::None
+        && options.previous.is_none()
 }
 
 /// The steps a trivial graph's 2.5D run takes at most to say done at create.

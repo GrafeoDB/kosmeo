@@ -1,5 +1,6 @@
 // Checks that `classic`'s levels give the same bytes on the GPU as on the CPU: lays out a few graphs both ways in a
-// browser, every level from 200 nodes on the GPU. Prints the adapter; without one it fails, unless --allow-none.
+// browser, every level from 200 nodes on the GPU; then ("device") what `runLayout`'s device option promises. Prints the
+// adapter; without one it fails, unless --allow-none.
 // Run after build-wasm: node scripts/check-gpu.ts [--firefox] [--low-power] [--software] [--allow-none]
 // [--browser=PATH] [--pkg=DIR] [NAME ...]
 import { createServer } from "node:http";
@@ -91,6 +92,36 @@ try {
       const ran = levels.map((l: any) => `${l.nodes}:${l.iterations ?? `failed ${l.failed}`}`).join(" ");
       console.log(`${ok ? "ok  " : "FAIL"}  ${graph.name}  cpu ${here.hash}  gpu ${there.hash}  levels ${ran}`);
       if (here.chosen !== there.chosen) console.log(`      ${here.chosen}\n      ${there.chosen}`);
+    }
+    if (!names.length || names.includes("device")) {
+      for (const [what, ok, got] of await page.evaluate(() => (window as any).device())) {
+        failed += ok ? 0 : 1;
+        console.log(`${ok ? "ok  " : "FAIL"}  device: ${what}${ok ? "" : ` (${got})`}`);
+      }
+      // The first run of a fresh page under auto, with WebGPU and without
+      const fresh = async (gpu: boolean, nodes: number): Promise<{ ran: string; driver: boolean }> => {
+        const page = await browser.newPage();
+        if (!gpu) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }));
+        let driver = false;
+        page.on("request", (r) => (driver ||= r.url().endsWith("/gpu/driver.js")));
+        await page.goto(`http://127.0.0.1:${port}/page/page.html`);
+        await page.waitForFunction("window.ready", undefined, { timeout: 30_000 });
+        const ran = await page.evaluate((n) => (window as any).auto(n), nodes);
+        await page.close();
+        return { ran, driver };
+      };
+      const say = (what: string, ok: boolean, { ran }: { ran: string }): void => {
+        failed += ok ? 0 : 1;
+        console.log(`${ok ? "ok  " : "FAIL"}  device: ${what} (${ran})`);
+      };
+      const without = await fresh(false, 2_500), small = await fresh(true, 1_000);
+      say("auto without WebGPU loads no driver", without.ran === "cpu, unavailable" && !without.driver, without);
+      say("auto on a small graph loads no driver", small.ran === "cpu, size" && !small.driver, small);
+      // A software GPU and Firefox's (over two seconds) open too slowly: the CPU is done by then
+      if (!has("--software") && !has("--firefox")) {
+        const joined = await fresh(true, 20_000);
+        say("the GPU joins a run that began while it opened", joined.ran === "gpu, speed" && joined.driver, joined);
+      }
     }
   } else if (!has("--allow-none")) failed++;
 } finally {

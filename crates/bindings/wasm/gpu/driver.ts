@@ -1,6 +1,6 @@
 // Runs a level of `classic` on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
 // bytes the CPU would have. Whatever goes wrong (no WebGPU, a limit, a kernel's flag, a lost device) is a null: the
-// level then runs on the CPU. No DOM, so it runs in a Worker too.
+// level then runs on the CPU. No DOM, so it runs in a Worker too. The package's public types are in driver.d.ts.
 import { AT, DEEP, GLOBALS, GROUP, KERNELS } from "./kernels.js";
 
 /** What a slice shows: the positions, every iteration's units so far (two words each, as `levelFrame` takes them). */
@@ -15,6 +15,13 @@ interface Hooks {
   onSlice?: (slice: Slice) => "go" | "hand back" | "drop" | Promise<"go" | "hand back" | "drop">;
 }
 
+/** The part of a Layout a level goes through. */
+interface Levels {
+  takeLevel(atLeast: number): Uint32Array | undefined;
+  levelFrame(positions: Int32Array, costs: Uint32Array): void;
+  giveLevel(words: Uint32Array): void;
+}
+
 /** The time a slice aims for: short enough for a smooth page, long enough that reading it back costs little. */
 const SLICE_MS = 30;
 /** The iterations of a level's first slice. */
@@ -24,6 +31,19 @@ const FIRST = 4;
 const DEPTHS = [16, 30];
 /** The kernels with an `Any` form, for the options the plain one leaves out. */
 const OPTIONS = ["force", "move"];
+
+/**
+ * A level with a known end, run before a GPU is trusted: a grid of 16 by 16 nodes, 8 iterations. The constants and the
+ * hash of its positions are the CPU's, held by a test in kosmeo-multilevel's fixed.rs.
+ */
+const SELF_CHECK = {
+  side: 16,
+  constants: [
+    1, 230, 0, 17, 3, 16, 4, 8, 16, 0, 0, 65536, 16, 65536, 16, 8, 0, 0, 10013, 0, 52429, 0, 58617, 0, 65536, 0, 65536, 0, 65536, 0,
+    4294967295, 4294967295,
+  ],
+  hash: 3213434358,
+};
 
 /** The kernels' flag a level failed with. */
 class Flag extends Error {
@@ -44,11 +64,29 @@ class Gpu {
   #lost = false;
   /** What reading an idle device back takes, in milliseconds: 1 in Chromium, 100 in Firefox, which polls. */
   #idle = 0;
+  /** Resolves when the device is lost or given up. */
+  readonly lost: Promise<unknown>;
 
   constructor(adapter: string, device: GPUDevice) {
     this.adapter = adapter;
     this.#device = device;
-    device.lost.then(() => (this.#lost = true));
+    this.lost = device.lost.then(() => (this.#lost = true));
+  }
+
+  /** Whether this GPU gives the CPU's bytes. */
+  async check(): Promise<boolean> {
+    const { side, constants, hash } = SELF_CHECK, n = side * side;
+    const offsets = [0], neighbours: number[] = [], node: number[] = [], start: number[] = [];
+    for (let v = 0; v < n; v++) {
+      const x = v % side, around = [x + 1 < side && v + 1, v + side < n && v + side, x > 0 && v - 1, v >= side && v - side];
+      neighbours.push(...around.filter((u) => u !== false));
+      offsets.push(neighbours.length);
+      const mass = 16 * (1 + offsets[v + 1] - offsets[v]);
+      node.push(mass, 160 * mass, Math.round(204.8 * mass));
+      start.push(((v * 1_667) % 4_093 - 2_046) * 97, ((v * 2_741) % 4_093 - 2_046) * 97);
+    }
+    const back = await this.run(new Uint32Array([n, neighbours.length, 0, constants.length, ...constants, ...offsets, ...neighbours, ...node, ...start]));
+    return !!back && back.subarray(back.length - 2 * n).reduce((h, x) => Math.imul(h ^ x, 0x01000193) >>> 0, 0x811c9dc5) === hash;
   }
 
   /** Times two empty round trips. */
@@ -184,7 +222,8 @@ class Gpu {
       }
       return [pipeline, group, count];
     });
-    const invalid = await device.popErrorScope(), full = await device.popErrorScope();
+    // Both at once: another run's scopes may open while this one waits
+    const [invalid, full] = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
     if (invalid || full) throw new Error((invalid ?? full)!.message);
 
     // One read per slice: the globals, the positions, then the units of at most `most` iterations
@@ -278,7 +317,7 @@ class Gpu {
   }
 }
 
-/** The GPU with the plain kernels compiled; null where there is none, or none that can run them. */
+/** The GPU with the plain kernels compiled; null where there is none, or none that gives the CPU's bytes. */
 export async function openGpu(options: { adapter?: "high-performance" | "low-power" } = {}): Promise<Gpu | null> {
   try {
     const powerPreference = options.adapter ?? "high-performance";
@@ -294,8 +333,50 @@ export async function openGpu(options: { adapter?: "high-performance" | "low-pow
     // The options' kernels when a level first needs them
     await Promise.all(Object.keys(KERNELS).filter((name) => !name.endsWith("Any")).map((name) => gpu.pipeline(name)));
     await gpu.warm();
-    return gpu;
+    if (await gpu.check()) return gpu;
+    gpu.destroy();
   } catch {
-    return null;
+    // As without a GPU
   }
+  return null;
+}
+
+let shared: Promise<Gpu | null> | undefined;
+
+/** The page's GPU, opened once and shared by its runs; opened again after it was lost. */
+export function sharedGpu(): Promise<Gpu | null> {
+  return (shared ??= openGpu().then((gpu) => {
+    gpu?.lost.then(() => (shared = undefined));
+    return gpu;
+  }));
+}
+
+/**
+ * Runs the level `layout` is about to start on `gpu`, if it has `atLeast` nodes: null when it hands none out, false
+ * when the level stays on the CPU after all. `next` is asked after every slice, with the layout showing it.
+ */
+export async function levelOnGpu(
+  layout: Levels,
+  gpu: Gpu,
+  atLeast: number,
+  next?: () => "go" | "hand back" | "drop",
+): Promise<boolean | null> {
+  const job = layout.takeLevel(atLeast);
+  if (!job) return null;
+  // An error in `next` is the caller's, not a failed level
+  let thrown: { error: unknown } | undefined;
+  const run = await gpu.run(job, {
+    onSlice({ positions, costs }) {
+      try {
+        layout.levelFrame(positions, costs);
+        return next?.() ?? "go";
+      } catch (error) {
+        thrown = { error };
+        return "drop";
+      }
+    },
+  });
+  if (thrown) throw thrown.error;
+  if (run) layout.giveLevel(run);
+  return run !== null;
 }

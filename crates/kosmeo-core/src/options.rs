@@ -363,6 +363,29 @@ impl FromStr for Detail {
 }
 
 named_enum! {
+    /// What runs the layout. The bytes are the same either way.
+    Device {
+        /// The GPU where the host has one that is faster, else the CPU.
+        Auto = "auto",
+        /// The CPU.
+        Cpu = "cpu",
+        /// The GPU. Only the browser package's `runLayout` reaches one, so [`LayoutOptions`] with it are refused.
+        Gpu = "gpu",
+    }
+}
+
+impl FromStr for Device {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "device",
+            name: text.to_owned(),
+        })
+    }
+}
+
+named_enum! {
     /// Which way `tree` grows.
     TreeDirection {
         /// Down, or to the right when the frame draws that with fewer overlaps and nodes on edges.
@@ -825,6 +848,8 @@ pub struct LayoutOptions {
     /// The energy presets: runs from `seed` to `seed + restarts - 1`, the one of lowest energy kept and reported in
     /// `chosen.restarts`; 1 (the default) is one run. A whole number from 1 to 100.
     pub restarts: u32,
+    /// What runs the layout: `Auto` (the default) and `Cpu` are the CPU here; `Gpu` is refused.
+    pub device: Device,
 }
 
 impl Default for LayoutOptions {
@@ -887,6 +912,7 @@ impl Default for LayoutOptions {
             result_budget: crate::budget::RESULT_BUDGET,
             tuning: Tuning::DEFAULT,
             restarts: 1,
+            device: Device::Auto,
         }
     }
 }

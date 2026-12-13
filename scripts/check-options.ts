@@ -451,6 +451,17 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
       kosmeoError(refused, "InvalidOption") && refused.detail.option === option && refused.detail.expected === expected,
     );
   }
+  // Only runLayout reaches the GPU
+  const gpu = caught(make("classic", (o) => (o.device = "gpu")));
+  expect('device "gpu" on a Layout is Unsupported', kosmeoError(gpu, "Unsupported") && gpu.detail.option === "device" && gpu.detail.layout === "classic");
+  const tpu = caught(make("classic", (o) => (o.device = "tpu")));
+  expect("an unknown device is refused by name", kosmeoError(tpu, "UnknownName") && tpu.detail.option === "device" && tpu.detail.name === "tpu");
+  for (const [device, reason] of [[undefined, "unsupported"], ["auto", "unsupported"], ["cpu", "asked"]] as const) {
+    const run = make("classic", (o) => (o.device = device))() as any;
+    while (!run.step(1000)) {}
+    const { chosen } = run.result();
+    expect(`device ${device} on a Layout reports the CPU, ${reason}`, chosen.device === "cpu" && chosen.deviceReason === reason);
+  }
   const nan = caught(make("tree", (o) => (o.edgeLength = Number.NaN)));
   expect("a NaN float is refused as out of range", kosmeoError(nan, "OptionOutOfRange") && nan.detail.option === "edge_length");
   expect("null and undefined still clear a field", caught(make("tree", (o) => ((o.seed = null), (o.size = undefined)))) === null);

@@ -84,7 +84,8 @@ const print = (r: any): string =>
     group: r.group && hex(r.group),
     drawnAs: r.drawnAs,
     drawnReason: r.drawnReason,
-    chosen: r.chosen,
+    // Where it ran is the one thing a runLayout may report otherwise than a direct run
+    chosen: { ...r.chosen, device: undefined, deviceReason: undefined },
     hidden: r.hidden,
     hideCandidates: r.hideCandidates,
     hiddenTypes: r.hiddenTypes,
@@ -212,6 +213,42 @@ for (const [what, n, edges, preset, resumeFrom, code] of [
     isKosmeoError(outcome.error) && outcome.error.code === code && frames === 0 && stepped.size === before && live() === 0,
   );
   expect(`b. ${what}: the caller's options keep no previous`, o.previous === undefined);
+}
+// device: Node has no WebGPU, so "gpu" is refused, on a layout that never runs there too, and "auto" says why
+for (const preset of ["classic", "layered"]) {
+  const o = options(preset);
+  o.device = "gpu";
+  const outcome = await settle(runLayout(30, graph(30), o));
+  expect(
+    `b. device "gpu" on ${preset} rejects with the Unsupported KosmeoError, no run left`,
+    isKosmeoError(outcome.error) && outcome.error.code === "Unsupported" && outcome.error.detail.option === "device" &&
+      outcome.error.detail.layout === preset && live() === 0,
+  );
+  expect(`b. device "gpu" on ${preset}: the caller's options are as they came`, o.device === "gpu");
+}
+// The options may be freed, and the control read, once runLayout has been called
+{
+  const o = options("classic");
+  o.device = "gpu";
+  const control: any = {};
+  const run = settle(runLayout(30, graph(30), o, { control }));
+  o.free();
+  expect('b. device "gpu": the control is filled at the call', control.canDrag === true);
+  const { error } = await run;
+  expect('b. device "gpu" with options freed after the call is still Unsupported', isKosmeoError(error) && error.code === "Unsupported");
+}
+for (const [preset, n, device, reason] of [
+  ["classic", 300, undefined, "size"],
+  ["classic", 3000, "auto", "unavailable"],
+  ["classic", 3000, "cpu", "asked"],
+  ["tree", 3000, "auto", "unsupported"],
+] as const) {
+  const o = options(preset);
+  o.device = device;
+  const result = await runLayout(n, graph(n), o);
+  const { device: ran, deviceReason } = result.chosen;
+  result.free();
+  expect(`b. ${preset} of ${n} nodes under device ${device}: the CPU, ${reason}`, ran === "cpu" && deviceReason === reason);
 }
 // A sliceMs that would never yield is refused before a run is created
 for (const sliceMs of [Number.NaN, Number.POSITIVE_INFINITY]) {

@@ -86,6 +86,10 @@
       "types": "./layered/asset/index.d.ts",
       "default": "./layered/asset/index.js"
     },
+    "./gpu": {
+      "types": "./gpu/driver.d.ts",
+      "default": "./gpu/driver.js"
+    },
     "./entries": {
       "types": "./entries.d.ts",
       "default": "./entries.js"

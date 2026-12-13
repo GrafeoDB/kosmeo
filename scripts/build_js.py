@@ -263,6 +263,32 @@ strip_types(BINDING / "runner.ts", pkg / "runner.js")
 (pkg / "gpu").mkdir(exist_ok=True)
 for module in ("driver", "kernels"):
     strip_types(BINDING / "gpu" / f"{module}.ts", pkg / "gpu" / f"{module}.js")
+(pkg / "gpu" / "driver.d.ts").write_text(
+    """/** A GPU that gives the CPU's bytes, from `sharedGpu`. */
+export interface Gpu {
+  /** The adapter's name, for a report. */
+  readonly adapter: string;
+  /** Resolves when the device is lost or given up. */
+  readonly lost: Promise<unknown>;
+}
+/** The page's GPU, opened once and shared by its runs; null where there is no WebGPU adapter that gives the CPU's bytes. */
+export function sharedGpu(): Promise<Gpu | null>;
+/**
+ * For a caller that steps a `Layout` itself; `runLayout` does this under `device`. Call it before each `step`: runs the
+ * level the layout is about to start on `gpu`, if it has `atLeast` nodes. Resolves to null when there is no such level,
+ * to false when the level couldn't run there (the next `step` runs it), and to true when it ran: then call it again
+ * before the next `step`. After every slice, with the layout showing it, `next` says whether to go on, to hand the
+ * level back as it stands, or to drop it.
+ */
+export function levelOnGpu(
+  layout: import("../kosmeo.js").Layout,
+  gpu: Gpu,
+  atLeast: number,
+  next?: () => "go" | "hand back" | "drop",
+): Promise<boolean | null>;
+""",
+    encoding="utf-8",
+)
 RUNNER_TYPES = """
 /** How far a run is, as `Layout.progress()` gives it. */
 export interface Progress {
@@ -314,9 +340,10 @@ export interface RunControl {
   release(node: number, unpin?: boolean): void;
 }
 /**
- * Lays out a graph in slices, yielding to the event loop between them: the constructor's arguments, then how to run.
+ * Lays out a graph in slices, on the GPU where `options.device` and the page allow it, yielding to the event loop between them: the constructor's arguments, then how to run.
  * Resolves to the same result as `new Layout(...)`, stepped to done, `result()`; the caller frees it. Rejects with the
- * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite), or with an AbortError. A `stop` resolves
+ * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite, Unsupported for `device: "gpu"` where no
+ * GPU can run the layout), or with an AbortError. A `stop` resolves
  * early with the result of the work done.
  */
 export function runLayout(

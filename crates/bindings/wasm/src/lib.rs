@@ -26,9 +26,9 @@
 use std::fmt::Write as _;
 
 use kosmeo::{
-    Chosen, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
-    LayoutOptions, LevelJob, LevelRun, LevelState, Preset, Switch, TUNING, Term, Tuning,
-    WorkBudget,
+    Chosen, Device, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide,
+    LayoutError, LayoutOptions, LevelJob, LevelRun, LevelState, Preset, Switch, TUNING, Term,
+    Tuning, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -345,6 +345,10 @@ pub struct Options {
     pub pack: JsValue,
     /// `classic`: the Barnes-Hut accuracy, tested per leaf, at least 0 (0 sums every pair); 0.9 when unset.
     pub theta: Option<f64>,
+    /// What runs the layout, to the same bytes: `"auto"` (the default) is the GPU where the page has one that is
+    /// faster for this graph, else the CPU; `"cpu"`; or `"gpu"`, refused without a WebGPU adapter and on layouts the
+    /// GPU doesn't run. Only `runLayout` reaches the GPU: a `Layout` runs on the CPU and refuses `"gpu"`.
+    pub device: Option<String>,
     /// The type to put on a lower layer (2.5D): `null` or unset for none, `"auto"`, or `{ node?, edge? }` with type
     /// names from `types`. The graph is laid out without it, then `classic` places it underneath; `kosmeo`,
     /// `classic`, `multilevel`, `stress` and `springs` take it, the other presets refuse it.
@@ -537,7 +541,13 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
 /// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { reason } | null,
 /// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
 /// gravity: { value, auto } | null, start: { name, area, reason } | null, stopped: { early, fraction } | null }`. `hide` is `null` without hidden types.
-fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> String {
+fn chosen_json(
+    chosen: &Chosen,
+    reason: &str,
+    hidden: bool,
+    tuning: &str,
+    (device, why): (&str, &str),
+) -> String {
     let leaf = chosen
         .block_width
         .map_or("null".to_owned(), |w| format!("{{\"blockWidth\":{w}}}"));
@@ -619,10 +629,12 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> Str
         .crossing_work
         .map_or(String::new(), |work| format!(",\"crossingWork\":{work}"));
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{}{tuning}{restarts}{work}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{},\"device\":{},\"deviceReason\":{}{tuning}{restarts}{work}}}",
         quoted(chosen.engine),
         quoted(chosen.place),
-        chosen.drag
+        chosen.drag,
+        quoted(device),
+        quoted(why)
     )
 }
 
@@ -810,6 +822,11 @@ pub struct Layout {
     drags: bool,
     /// `chosen.tuning`'s JSON member, empty when no key is set away from its default.
     tuned: String,
+    gives_levels: bool,
+    /// `chosen.device`: `"gpu"` once a level ran there.
+    device: &'static str,
+    /// Why it ran where it did (`chosen.deviceReason`).
+    device_reason: String,
 }
 
 #[wasm_bindgen]
@@ -930,6 +947,12 @@ impl Layout {
             tuning: tuning_of(&given.tuning)?,
             restarts: given.restarts.unwrap_or(defaults.restarts),
             theta: given.theta.unwrap_or(defaults.theta),
+            device: given
+                .device
+                .as_deref()
+                .map(str::parse)
+                .transpose()?
+                .unwrap_or(defaults.device),
             previous: given.previous,
             pinned: given
                 .pinned
@@ -1039,6 +1062,13 @@ impl Layout {
             engine: kosmeo::engine_of(&options, node_count),
             drags: kosmeo::drags(&options, node_count),
             tuned: tuned(&options.tuning),
+            gives_levels: kosmeo::gives_levels(&options, node_count),
+            device: "cpu",
+            device_reason: match options.device {
+                Device::Cpu => "asked",
+                Device::Auto | Device::Gpu => "unsupported",
+            }
+            .to_owned(),
         })
     }
 
@@ -1100,6 +1130,18 @@ impl Layout {
         self.done = self.run.step(0).done;
     }
 
+    /// Whether the run hands out levels, so a GPU can run them.
+    #[wasm_bindgen(getter, js_name = givesLevels, skip_typescript)]
+    pub fn gives_levels(&self) -> bool {
+        self.gives_levels
+    }
+
+    /// Why the run is where it is, for `chosen.deviceReason`.
+    #[wasm_bindgen(js_name = setDeviceReason, skip_typescript)]
+    pub fn set_device_reason(&mut self, reason: String) {
+        self.device_reason = reason;
+    }
+
     /// The level the run is about to start, for the GPU driver, in the words of [`job_words`]; `undefined` when this
     /// level stays here. A `step` before `giveLevel` starts it again here.
     #[wasm_bindgen(js_name = takeLevel, skip_typescript)]
@@ -1120,6 +1162,7 @@ impl Layout {
     pub fn give_level(&mut self, words: &[u32]) {
         if let Some(run) = run_of(words) {
             self.run.give_level(run);
+            self.device = "gpu";
         }
     }
 
@@ -1191,6 +1234,7 @@ impl Layout {
                 result.drawn_reason,
                 !result.hidden.is_empty(),
                 &self.tuned,
+                (self.device, &self.device_reason),
             ),
             drawn_as: result.drawn_as.to_owned(),
             drawn_reason: result.drawn_reason.to_owned(),
@@ -1360,7 +1404,8 @@ impl Finished {
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
     /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null,
     /// layering: "longest-path" | "breadth" | null, stopped: { early, fraction } | null, goals: { honoured, fixed,
-    /// ignored }, crossingWork? }`.
+    /// ignored }, device: "cpu" | "gpu", deviceReason: "asked" | "size" | "speed" | "unavailable" | "unsupported",
+    /// crossingWork? }`.
     /// Each part is set by the layouts it applies to; `budget` by the iterative ones: the units spent (exact), the
     /// units planned, whether the budget was `"auto"`, and whether the budget, not convergence, ended the run;
     /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `start` by the energy presets: the

@@ -507,3 +507,16 @@ def test_the_energy_start_is_reported_and_auto_picks_by_size():
     assert kosmeo.layout(4, EDGES, "tree")["chosen"]["stopped"] is None
     fast = kosmeo.layout(40, ring, "kosmeo", detail="fast", exact_below=10)
     assert fast["chosen"]["engine"] == "force"
+
+
+def test_device_is_the_cpu_here():
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    for device, reason in [(None, "unsupported"), ("auto", "unsupported"), ("cpu", "asked")]:
+        chosen = kosmeo.layout(30, ring, "classic", device=device)["chosen"]
+        assert (chosen["device"], chosen["device_reason"]) == ("cpu", reason)
+    with pytest.raises(NotImplementedError) as refused:
+        kosmeo.layout(30, ring, "classic", device="gpu")
+    assert coded(refused) == ("Unsupported", {"option": "device", "layout": "classic"})
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(30, ring, "classic", device="tpu")
+    assert coded(unknown) == ("UnknownName", {"option": "device", "name": "tpu"})

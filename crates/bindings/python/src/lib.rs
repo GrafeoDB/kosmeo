@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use layout::{
-    Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
-    Measures, Preset, Start, Switch, TUNING, Term, Tuning, WorkBudget,
+    Device, Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
+    LayoutOptions, Measures, Preset, Start, Switch, TUNING, Term, Tuning, WorkBudget,
 };
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
@@ -250,7 +250,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// presets refuse it) with `edge_weight_power` (1), `hubs` (`"neutral"`, `"outside"` for hubs pushed outward, or
 /// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards logarithmic attraction), `gravity` (`"auto"`, 0.05, or a number;
 /// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `gravity_grows` (`True`), `pack` (1: the other
-/// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9). Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
+/// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9). `device`: `"auto"` (the default) or `"cpu"`, both the CPU here (`chosen["device"]`, with `chosen["device_reason"]` `"unsupported"` or `"asked"`); `"gpu"`, which only the browser package reaches, is refused. Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
 #[pyfunction(name = "layout")]
 #[pyo3(signature = (
     node_count, edges, preset = None, seed = 7, *, engine = None, captions = None, edge_types = None, start = None,
@@ -264,7 +264,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
     edge_weights = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
     gravity_grows = None, pack = Some(1.0), theta = None, tuning = None, restarts = None,
-    on_progress = None
+    device = None, on_progress = None
 ))]
 #[allow(
     clippy::too_many_arguments,
@@ -336,6 +336,7 @@ fn layout_graph<'py>(
     theta: Option<f64>,
     tuning: Option<BTreeMap<String, Bound<'py, PyAny>>>,
     restarts: Option<i64>,
+    device: Option<&str>,
     on_progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     // A negative count would fail as an uncoded conversion before the core's range check
@@ -402,6 +403,11 @@ fn layout_graph<'py>(
         theta: theta.unwrap_or(defaults.theta),
         tuning: tuning_of(tuning)?,
         restarts: restarts.unwrap_or(defaults.restarts),
+        device: device
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.device),
         previous: previous.map(|p| p.into_iter().flat_map(|(x, y)| [x, y]).collect()),
         pinned,
         anchor,
@@ -624,6 +630,9 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("start", py.None())?,
     }
+    chosen.set_item("device", "cpu")?;
+    let asked = options.device == Device::Cpu;
+    chosen.set_item("device_reason", if asked { "asked" } else { "unsupported" })?;
     // `layout()` runs to the end, so a run is never stopped here; the key keeps the shape of the other bindings
     chosen.set_item("stopped", py.None())?;
     let goals = PyDict::new(py);

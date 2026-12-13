@@ -4,8 +4,8 @@
 #![cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
 
 use kosmeo::{
-    Dimensions, Engine, FocusRings, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Shape,
-    Switch,
+    Device, Dimensions, Engine, FocusRings, GraphInput, Hide, LayoutError, LayoutOptions, Preset,
+    Shape, Switch,
 };
 
 /// A ring of 19 with a chord from every third node: crossings to remove, degree to rank, a tree to grow.
@@ -439,4 +439,98 @@ fn where_a_step_is_one_move_n_steps_of_one_are_one_step_of_n() {
             "{preset:?}"
         );
     }
+}
+
+#[test]
+fn a_run_here_is_always_on_the_cpu() {
+    for device in [Device::Auto, Device::Cpu] {
+        let options = LayoutOptions {
+            device,
+            ..quick(Preset::Classic)
+        };
+        assert!(kosmeo::create_layout(&ring(), &options).is_ok());
+    }
+    for &preset in Preset::ALL {
+        let options = LayoutOptions {
+            device: Device::Gpu,
+            ..quick(preset)
+        };
+        assert_eq!(
+            kosmeo::create_layout(&ring(), &options).err(),
+            Some(LayoutError::Unsupported {
+                option: "device",
+                layout: preset.name_in(options.dimensions),
+            })
+        );
+    }
+    assert_eq!(
+        "tpu".parse::<Device>(),
+        Err(LayoutError::UnknownName {
+            option: "device",
+            name: "tpu".into(),
+        })
+    );
+}
+
+#[test]
+fn gives_levels_says_whether_a_run_hands_any_out() {
+    let hands_out = |input: &GraphInput, options: &LayoutOptions| {
+        let mut run = kosmeo::create_layout(input, options).expect("a layout");
+        loop {
+            if run.take_level(0).is_some() {
+                return true;
+            }
+            if run.step(1).done {
+                return false;
+            }
+        }
+    };
+    let mut cases: Vec<(GraphInput, LayoutOptions)> = Preset::ALL
+        .iter()
+        .flat_map(|&preset| {
+            [Dimensions::Two, Dimensions::Three].map(|dimensions| {
+                let options = LayoutOptions {
+                    dimensions,
+                    ..quick(preset)
+                };
+                (ring(), options)
+            })
+        })
+        .collect();
+    let classic = quick(Preset::Classic);
+    cases.extend(
+        [
+            LayoutOptions {
+                hide: Hide::Auto,
+                ..classic.clone()
+            },
+            LayoutOptions {
+                previous: Some(vec![1.0; 38]),
+                ..classic.clone()
+            },
+            LayoutOptions {
+                pinned: Some(vec![true; 19]),
+                previous: Some(vec![1.0; 38]),
+                ..classic
+            },
+        ]
+        .map(|options| (ring(), options)),
+    );
+    // `kosmeo`'s coarse path: an energy phase, then classic's levels
+    let grid: Vec<[u32; 2]> = (0..400)
+        .flat_map(|v| [[v, v + 1], [v, v + 20]])
+        .filter(|&[v, u]| u < 400 && (u != v + 1 || u % 20 != 0))
+        .collect();
+    cases.push((GraphInput::new(400, grid), quick(Preset::Kosmeo)));
+    let mut given = 0;
+    for (input, options) in &cases {
+        // A layout that doesn't take the dimensions
+        if kosmeo::create_layout(input, options).is_err() {
+            continue;
+        }
+        let says = kosmeo::gives_levels(options, input.node_count);
+        assert_eq!(says, hands_out(input, options), "{options:?}");
+        given += u32::from(says);
+    }
+    assert_eq!(given, 2, "classic and the coarse path");
 }

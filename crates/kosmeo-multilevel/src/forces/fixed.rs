@@ -1333,6 +1333,47 @@ mod tests {
         assert_eq!(a, b);
     }
 
+    /// The browser package's GPU driver runs this level before it trusts a GPU. When this fails, its constants and hash
+    /// have to follow: `SELF_CHECK` in `crates/bindings/wasm/gpu/driver.ts` takes the ones printed here.
+    #[test]
+    fn the_gpu_self_check_s_level_is_the_one_its_driver_knows() {
+        let side = 16_u32;
+        let n = side * side;
+        let edges = (0..n)
+            .flat_map(|v| {
+                [(v % side + 1 < side, v + 1), (v + side < n, v + side)]
+                    .map(|(is, u)| is.then_some([v, u]))
+            })
+            .flatten()
+            .collect();
+        let graph = Graph::new(&GraphInput::new(n, edges));
+        let settings = Settings {
+            motion: Motion::Fast,
+            ..Settings::inferred(n as usize)
+        };
+        let mut run = FixedClassic::new(&graph, None, settings);
+        let spread = |v: u32, by: u32| (f64::from(v * by % 4_093) - 2_046.0) * 97.0 / 256.0;
+        let mut p: Vec<[f64; 2]> = (0..n)
+            .map(|v| [spread(v, 1_667), spread(v, 2_741)])
+            .collect();
+        let stop = LevelStop {
+            cap: 8,
+            tolerance: 0,
+            unit: 0,
+            allowance: u64::MAX,
+        };
+        let job = run.job(&p, &stop);
+        for _ in 0..8 {
+            run.iterate(&mut p);
+        }
+        let hash = run.q.iter().flatten().fold(0x811c_9dc5_u32, |hash, &x| {
+            (hash ^ x.cast_unsigned()).wrapping_mul(0x0100_0193)
+        });
+        println!("constants {:?}", job.constants);
+        println!("nodes {:?}", [0, 1, 17].map(|v| job.node[v]));
+        assert_eq!(hash, 3_213_434_358);
+    }
+
     #[test]
     fn a_huge_hub_stays_finite() {
         let n = 20_001_u32;

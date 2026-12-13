@@ -402,7 +402,7 @@ jobs:
       - run: node scripts/check-bundlers.ts
       # `classic`'s levels on the GPU give the CPU's bytes: on Chromium's software adapter, as the
       # runner has no GPU; a few graphs that reach every kernel, where the whole list takes minutes
-      - run: node scripts/check-gpu.ts --software uniform-1000 "weights 1 to 100" "every option" "half the nodes" "5 nodes"
+      - run: node scripts/check-gpu.ts --software uniform-1000 "weights 1 to 100" "every option" "half the nodes" "5 nodes" device
 
   # The kit's Playwright tests, in three shards beside the kit's job: in Playwright's image through Docker
   # (view/scripts/e2e.sh), the renderer and fonts the baselines were written with. The container installs its own

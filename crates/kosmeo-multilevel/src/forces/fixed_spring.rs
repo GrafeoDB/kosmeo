@@ -1,12 +1,14 @@
-//! `multilevel`'s force model on integers: the forces of [`super::spring`] on Q8 positions and Q16 forces, so the same
-//! steps run on the GPU and give the same bytes.
+//! `multilevel`'s force model, the spring-electrical one of Hu (2005): attraction `d² / K` along edges, repulsion
+//! `C K² / d` between every pair by Barnes-Hut, a weak pull towards the centre, and every node moved a common step along
+//! its force, the step set by Hu's adaptive cooling. On integers, Q8 positions and Q16 forces, so the same steps run on
+//! the GPU and give the same bytes.
 //!
 //! The natural spring length K is [`SPRING`] layout units, so a position has 4,096 steps of it. Per-run constants (the
 //! centre's pull, the first step) are computed once in f64 and quantised; every iteration is integer only. Where the
-//! integer form approximates the f64 formulas:
+//! integer form approximates the formulas:
 //!
 //! - Repulsion is the integer tree's (an 8-bit mantissa per pair, see [`kosmeo_fixed::pair_term`]), a cell opened for a
-//!   leaf's nodes together, under a theta of 0.7 for 0.6.
+//!   leaf's nodes together, under a theta of 0.7.
 //! - An edge's length is the floor square root, its pull cut towards 0, so both ends get the same one.
 //! - The centre is floored to a Q8 unit.
 //! - A move's direction comes from the force's 30 leading bits; what a move leaves below a Q8 unit joins the next one.
@@ -18,17 +20,20 @@ use kosmeo_core::Graph;
 use kosmeo_core::engine::{LevelJob, LevelState};
 use kosmeo_fixed::{Lists, Tree, floor, isqrt, quantise, to_f64};
 
-use super::fixed::{LevelStop, Moved, adjacency, less, mean_edge, plus, reach};
-use super::spring::GRAVITY;
+use super::fixed::{LevelStop, Moved, adjacency, flat, less, mean_edge, plus, raised, reach};
 
 /// The natural spring length K in layout units.
 pub const SPRING: f64 = 16.0;
 /// The bit of a job's first constant that marks a spring level; the GPU driver's `kindOf` reads it too.
 pub(crate) const SPRING_LEVEL: u32 = 4;
-/// `C K²`, the repulsion's strength, in Q8.
+/// A weak pull towards the centre, over the square root of the node count: without it components and nodes without
+/// edges drift ever further apart (107 edge lengths for two rings and five lone nodes). Chosen on the lab graphs and
+/// clustered 1,000 / 4,000, where it also lowered crossings (199,035 to 194,670) and stress.
+const GRAVITY: f64 = 0.3;
+/// `C K²`, the repulsion's strength, in Q8, with Hu's C at 0.2.
 const REPEL: u32 = 13_107;
-/// Theta 0.7 in Q8. The f64 model's is 0.6, per node; opening cells for a leaf's nodes together sums 1.2 times the pairs
-/// of that at 0.6 and as many at 0.7, for layouts as good.
+/// Theta 0.7 in Q8, the side over the distance at which a cell opens for a leaf's nodes together: as many pairs, and
+/// layouts as good, as 0.6 tested per node.
 const THETA: u32 = 179;
 /// What an edge's length times a distance, both in Q8, is divided by for a pull in Q16: K in Q8, over 2^8.
 const STIFF: i64 = 16;
@@ -345,11 +350,11 @@ impl<const D: usize> FixedSpring<D> {
     }
 }
 
-impl FixedSpring {
+impl<const D: usize> FixedSpring<D> {
     /// The level starting at `p`, as a job in the words [`super::fixed::FixedClassic::job`] has, marked by its first
     /// constant: each node has mass 1, the one repulsion and the one gravity (Q32), the first wide constant is the step. A run that holds nodes has no job.
-    pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
-        debug_assert!(!self.under_way() && !self.fixed.contains(&true));
+    pub fn job(&self, p: &[[f64; D]], stop: &LevelStop) -> LevelJob {
+        debug_assert!(D == 2 && !self.under_way() && !self.fixed.contains(&true));
         let n = self.mass.len();
         let (offsets, neighbours, _) = adjacency(n, &self.edges);
         let degree = offsets.windows(2).map(|at| at[1] - at[0]).max();
@@ -367,7 +372,7 @@ impl FixedSpring {
             neighbours,
             pulls: Vec::new(),
             node: vec![[1, REPEL, self.gravity]; n],
-            start: p.iter().map(|q| q.map(quantise)).collect(),
+            start: p.iter().map(|&q| flat(q).map(quantise)).collect(),
             constants,
         }
     }
@@ -375,8 +380,8 @@ impl FixedSpring {
     /// Goes on from `state`, a level's that ran elsewhere.
     pub fn resume(&mut self, state: LevelState) {
         self.energy = state.force.iter().map(|&force| squared(force)).sum();
-        self.force = state.force;
-        self.rest = state.rest;
+        self.force = state.force.into_iter().map(raised).collect();
+        self.rest = state.rest.into_iter().map(raised).collect();
         self.step = state.speed;
         self.progress = u32::try_from(state.efficiency).unwrap_or(0);
     }
@@ -430,9 +435,11 @@ mod tests {
     use kosmeo_core::{GraphInput, math, rng::Rng};
 
     use super::*;
-    use crate::forces::fixed::tests::first_move_apart;
+    use crate::forces::fixed::tests::off_course;
     use crate::forces::fixed::{self_check_grid, self_check_hash};
-    use crate::forces::spring::{REPULSION, Spring};
+
+    /// Hu's C.
+    const REPULSION: f64 = 0.2;
 
     fn star(leaves: u32) -> Graph {
         Graph::new(&GraphInput::new(
@@ -486,18 +493,57 @@ mod tests {
         assert!(balance.abs() < 0.01, "{d}");
     }
 
+    /// How far off the formulas' way the first move goes from `start` drawn `smaller` times as small, see [`off_course`]:
+    /// the size at which an edge pulls about as hard as the rest push, or the test sees only one of them.
+    fn first_move_off<const D: usize>(graph: &Graph, start: &[[f64; D]], smaller: f64) -> f64 {
+        let start: Vec<[f64; D]> = start.iter().map(|q| q.map(|x| x / smaller)).collect();
+        let mut end = start.clone();
+        FixedSpring::new(graph, SPRING).iterate(&mut end);
+        let n = start.len();
+        // In units of K, where attraction is d² and repulsion C / d
+        let in_k =
+            |p: &[[f64; D]]| -> Vec<[f64; D]> { p.iter().map(|q| q.map(|x| x / SPRING)).collect() };
+        let gravity = GRAVITY / (n as f64).sqrt();
+        off_course(
+            &graph.edges(),
+            [&in_k(&start), &in_k(&end)],
+            |_, _, d| REPULSION / (d * d),
+            |d| d,
+            |_| gravity,
+        )
+    }
+
     #[test]
-    fn it_moves_as_the_f64_model_does() {
+    fn the_first_move_follows_the_formulas() {
         let graph = clustered(1_000, 3_000);
-        let start = scattered(1_000);
-        let mut p = start.clone();
-        let mut q: Vec<[f64; 2]> = start.iter().map(|at| at.map(|x| x / SPRING)).collect();
-        FixedSpring::new(&graph, SPRING).iterate(&mut p);
-        Spring::new(1_000, 1.0).iterate(&mut q, &graph);
-        // Each moved a whole step, so this is the angle between the two
-        for (v, (p, q)) in p.iter().zip(&q).enumerate() {
-            let apart = math::hypot(p[0] / SPRING - q[0], p[1] / SPRING - q[1]);
-            assert!(apart < 0.02, "node {v}: {apart}");
+        let off = [
+            first_move_off(&graph, &scattered(1_000), 8.0),
+            first_move_off(&graph, &in_ball(1_000), 2.5),
+        ];
+        assert!(off.iter().all(|&off| off < 0.04), "{off:?}");
+    }
+
+    #[test]
+    fn an_iteration_in_parts_is_the_whole_one() {
+        let (graph, start) = (clustered(3_000, 9_000), in_ball(3_000));
+        let [mut whole, mut parts] = [(); 2].map(|()| FixedSpring::new(&graph, SPRING));
+        let (mut p, mut q) = (start.clone(), start);
+        for _ in 0..10 {
+            let want = whole.iterate(&mut p);
+            let (mut summed, before) = (0, q.clone());
+            let got = loop {
+                let (count, ended) = parts.iterate_part(&mut q, 100);
+                summed += count;
+                if let Some(ended) = ended {
+                    assert!(!parts.under_way(), "the iteration has ended");
+                    break ended;
+                }
+                assert!(parts.under_way(), "one is under way between its parts");
+                assert_eq!(q, before, "no node moves before it ends");
+            };
+            assert_eq!((summed, got), (3_000, want));
+            assert_eq!(whole.evaluations(), parts.evaluations());
+            assert_eq!(p, q);
         }
     }
 
@@ -584,24 +630,6 @@ mod tests {
         (0..n)
             .map(|_| crate::space::in_ball(&mut rng, radius).map(|x| to_f64(quantise(x))))
             .collect()
-    }
-
-    #[test]
-    fn the_first_move_in_space_is_the_f64_one() {
-        let apart = first_move_apart(
-            |graph, p| {
-                let mut q: Vec<[f64; 3]> = p.iter().map(|at| at.map(|x| x / SPRING)).collect();
-                Spring::new(1_000, 1.0).iterate(&mut q, graph);
-                for (to, from) in p.iter_mut().zip(&q) {
-                    *to = from.map(|x| x * SPRING);
-                }
-            },
-            |graph, p| {
-                FixedSpring::new(graph, SPRING).iterate(p);
-            },
-            200.0,
-        );
-        assert!(apart < 0.02, "{apart}");
     }
 
     #[test]

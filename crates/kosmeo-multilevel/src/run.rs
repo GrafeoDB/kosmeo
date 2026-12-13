@@ -363,6 +363,16 @@ fn sunflower<const D: usize>(i: u32, count: u32, unit: f64) -> [f64; D] {
     spot
 }
 
+/// How far a level of `coarse` nodes spreads as it becomes one of `fine`: by the nodes per area, or per volume in space.
+fn growth<const D: usize>(fine: usize, coarse: usize) -> f64 {
+    let ratio = fine as f64 / coarse as f64;
+    if D == 2 {
+        ratio.sqrt()
+    } else {
+        math::powf(ratio, 1.0 / D as f64)
+    }
+}
+
 /// The radius of a ball start of `count` nodes, `unit` the edge length: `ball` L cbrt(n), grafeo-ui's at 1.
 fn ball_radius(unit: f64, ball: f64, count: usize) -> f64 {
     ball * unit * math::powf(count as f64, 1.0 / 3.0)
@@ -1011,13 +1021,7 @@ impl<const D: usize> Run<D> {
         #[cfg(test)]
         let before = self.coarse_frame();
         let level = &self.levels[self.course.level - 1];
-        // The spread grows with the nodes per area, or per volume in space
-        let ratio = level.parent.len() as f64 / self.p.len() as f64;
-        let grow = if D == 2 {
-            ratio.sqrt()
-        } else {
-            math::powf(ratio, 1.0 / D as f64)
-        };
+        let grow = growth::<D>(level.parent.len(), self.p.len());
         // A coarse path folds many nodes into one parent (a hub's leaves; classic's pairing gives at most two): more
         // than SPREAD_FROM start on a sunflower around the parent, not on one spot the forces would blow apart
         let mut count = vec![0_u32; self.p.len()];
@@ -1133,8 +1137,21 @@ impl<const D: usize> Run<D> {
         }
     }
 
+    /// At the start of the level below an edgeless one, where every edge is only jitter long: the edgeless level's
+    /// scale over the growth between the two, so the frame stays until the forces give the edges a length.
+    fn carried_scale(&self) -> Option<f64> {
+        let coarser = &self.levels.get(self.course.level)?.graph;
+        (!self.done && self.course.iterations == 0 && coarser.edge_count() == 0).then(|| {
+            let grown = growth::<D>(self.p.len(), coarser.node_count());
+            self.edge_length / (self.plan.unit * grown)
+        })
+    }
+
     /// The scale from internal units to the output's: the mean edge length becomes `edge_length`.
     fn scale(&self) -> f64 {
+        if let Some(scale) = self.carried_scale() {
+            return scale;
+        }
         self.edge_length
             / mean_edge(self.graph_at(self.course.level), &self.p).unwrap_or(self.plan.unit)
     }
@@ -1254,6 +1271,9 @@ impl<const D: usize> Run<D> {
 
     /// The scale of a coarse level's frame (see [`Self::coarse_frame`]).
     fn coarse_scale(&self) -> f64 {
+        if let Some(scale) = self.carried_scale() {
+            return scale;
+        }
         let links = self.framing.get_or_init(|| self.framing());
         let (mut sum, mut total) = (0.0, 0);
         for &([a, b], count) in links {

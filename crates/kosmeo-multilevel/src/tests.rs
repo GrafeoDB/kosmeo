@@ -614,6 +614,34 @@ fn a_level_change_moves_no_node_in_the_frames_further_than_a_frame_does_on_avera
 }
 
 #[test]
+fn the_level_below_an_edgeless_one_starts_at_its_frame() {
+    // Pairs and paths of 8 coarsen to a node each, so every edge of the next level starts jitter-short
+    for path in [2, 8] {
+        let n = 400;
+        let edges = (0..n)
+            .filter(|v| v % path != path - 1)
+            .map(|v| [v, v + 1])
+            .collect();
+        let input = GraphInput::new(n, edges);
+        for preset in PRESETS {
+            for dimensions in [Dimensions::Two, Dimensions::Three] {
+                let options = LayoutOptions {
+                    dimensions,
+                    ..LayoutOptions::preset(preset)
+                };
+                crate::run::FRAME_JUMPS.with_borrow_mut(Vec::clear);
+                run(&input, &options);
+                let jump = crate::run::FRAME_JUMPS.take()[0];
+                assert!(
+                    jump < 1.0,
+                    "{preset:?} {dimensions:?}, paths of {path}: the first level change moved a node {jump} L"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn place_new_keeps_every_kept_node_bit_identical_in_every_frame_and_the_result() {
     let input = ringed(120);
     let (first, grown, previous) = expansion(&input, 7, 30);

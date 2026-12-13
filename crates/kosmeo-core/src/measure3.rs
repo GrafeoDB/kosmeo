@@ -6,7 +6,7 @@ use crate::budget::Budget;
 use crate::geometry::{Point, cross};
 use crate::graph::Graph;
 use crate::grid::{Grid, Rect, segment_rect};
-use crate::grid3::{Grid3, point_segment, segment_segment};
+use crate::grid3::{Still3, point_segment, segment_segment};
 use crate::math;
 use crate::output::Measures;
 use crate::pairs::Pairs;
@@ -292,38 +292,33 @@ pub fn clutter(
     // Cells at least this wide, so a mean edge takes at most 512 samples however many gaps it spans (a warm start's
     // nodes may lie millions of units apart); wider cells only offer more pairs to the exact tests below
     let widest = total / (256 * edges.len().max(1)) as f64;
-    let (mut nodes, mut lines) = (
-        Grid3::new(reach.max(widest), p.len()),
-        Grid3::new(edge_gap.max(widest), edges.len()),
+    let mut nodes = Still3::new(reach.max(widest), p.iter().map(|q| [q, q]));
+    let mut lines = Still3::new(
+        edge_gap.max(widest),
+        edges.iter().map(|&[a, b]| [&p[a as usize], &p[b as usize]]),
     );
-    for (v, q) in (0..).zip(p) {
-        nodes.insert(v, q, q);
-    }
-    for (e, &[a, b]) in (0..).zip(edges) {
-        lines.insert(e, &p[a as usize], &p[b as usize]);
-    }
     let mut count = [0, 0];
     let mut near = Vec::new();
-    for (i, &[a, b]) in edges.iter().enumerate() {
+    for (i, &[a, b]) in (1..).zip(edges) {
         if budget.ran_out() {
             break;
         }
         let (pa, pb) = (&p[a as usize], &p[b as usize]);
-        nodes.near(pa, pb, reach, &mut near);
+        nodes.near(pa, pb, reach, 0, &mut near);
+        pay(&mut near, budget);
         for &v in &near {
             count[0] += u32::from(
-                budget.spend(1)
-                    && v != a
+                v != a
                     && v != b
                     && point_segment(&p[v as usize], pa, pb) < radius[v as usize] + node_gap,
             );
         }
-        lines.near(pa, pb, edge_gap, &mut near);
-        for &j in near.iter().filter(|&&j| j as usize > i) {
+        lines.near(pa, pb, edge_gap, i, &mut near);
+        pay(&mut near, budget);
+        for &j in &near {
             let [c, d] = edges[j as usize];
             count[1] += u32::from(
-                budget.spend(1)
-                    && a != c
+                a != c
                     && a != d
                     && b != c
                     && b != d
@@ -332,6 +327,15 @@ pub fn clutter(
         }
     }
     count
+}
+
+/// Spends a check on each of the candidates `near`; when they don't all fit, the first by id are kept.
+fn pay(near: &mut Vec<u32>, budget: &mut Budget) {
+    let paid = budget.spend_each(near.len());
+    if paid < near.len() {
+        near.sort_unstable();
+        near.truncate(paid);
+    }
 }
 
 /// Measures a 3D layout at `p`: the view crossings, their separation in depth and the thickness, sphere overlaps (in
@@ -422,6 +426,114 @@ mod tests {
     use super::*;
     use crate::input::GraphInput;
     use crate::measure::crossings;
+
+    /// The counts as they were taken first, a candidate at a time: what the faster ones must equal, the checks they
+    /// spend included.
+    mod reference {
+        use super::super::*;
+        use crate::grid3::Grid3;
+
+        pub fn clutter(
+            p: &[Point3],
+            edges: &[[u32; 2]],
+            radius: &[f64],
+            [node_gap, edge_gap]: [f64; 2],
+            budget: &mut Budget,
+        ) -> [u32; 2] {
+            let reach = radius.iter().copied().fold(0.0, f64::max) + node_gap;
+            let total: f64 = edges
+                .iter()
+                .map(|&[a, b]| distance(&p[a as usize], &p[b as usize]))
+                .sum();
+            // Cells at least this wide, so a mean edge takes at most 512 samples however many gaps it spans (a warm start's
+            // nodes may lie millions of units apart); wider cells only offer more pairs to the exact tests below
+            let widest = total / (256 * edges.len().max(1)) as f64;
+            let (mut nodes, mut lines) = (
+                Grid3::new(reach.max(widest), p.len()),
+                Grid3::new(edge_gap.max(widest), edges.len()),
+            );
+            for (v, q) in (0..).zip(p) {
+                nodes.insert(v, q, q);
+            }
+            for (e, &[a, b]) in (0..).zip(edges) {
+                lines.insert(e, &p[a as usize], &p[b as usize]);
+            }
+            let mut count = [0, 0];
+            let mut near = Vec::new();
+            for (i, &[a, b]) in edges.iter().enumerate() {
+                if budget.ran_out() {
+                    break;
+                }
+                let (pa, pb) = (&p[a as usize], &p[b as usize]);
+                nodes.near(pa, pb, reach, &mut near);
+                for &v in &near {
+                    count[0] += u32::from(
+                        budget.spend(1)
+                            && v != a
+                            && v != b
+                            && point_segment(&p[v as usize], pa, pb)
+                                < radius[v as usize] + node_gap,
+                    );
+                }
+                lines.near(pa, pb, edge_gap, &mut near);
+                for &j in near.iter().filter(|&&j| j as usize > i) {
+                    let [c, d] = edges[j as usize];
+                    count[1] += u32::from(
+                        budget.spend(1)
+                            && a != c
+                            && a != d
+                            && b != c
+                            && b != d
+                            && segment_segment(pa, pb, &p[c as usize], &p[d as usize]) < edge_gap,
+                    );
+                }
+            }
+            count
+        }
+    }
+
+    /// Nodes in a cube of `side`, every seventh on another's spot, with edges between any two of them and radii from
+    /// 2 to 12.
+    fn scattered(
+        seed: u64,
+        n: usize,
+        m: usize,
+        side: f64,
+    ) -> (Vec<Point3>, Vec<[u32; 2]>, Vec<f64>) {
+        let mut rng = crate::rng::Rng::new(seed);
+        let mut p: Vec<Point3> = (0..n)
+            .map(|_| std::array::from_fn(|_| (rng.next_f64() - 0.5) * side))
+            .collect();
+        for v in (7..n).step_by(7) {
+            p[v] = p[v - 7];
+        }
+        let edges = (0..m)
+            .map(|_| [(); 2].map(|()| u32::try_from(rng.below(n)).expect("small")))
+            .collect();
+        let radius = (0..n).map(|_| 2.0 + 10.0 * rng.next_f64()).collect();
+        (p, edges, radius)
+    }
+
+    /// Budgets that cut a count short in many places, and one that doesn't.
+    const BUDGETS: [u64; 8] = [0, 1, 57, 400, 1_111, 6_000, 20_011, u64::MAX];
+
+    #[test]
+    fn the_clutter_and_its_checks_are_those_of_a_candidate_at_a_time() {
+        for (seed, side) in [(1, 0.0), (2, 40.0), (3, 300.0), (4, 1_500.0), (5, 4e7)] {
+            let (p, edges, radius) = scattered(seed, 90, 160, side);
+            for gaps in [[3.0, 4.0], [0.0, 0.0], [25.0, 1.0], [1.0, 60.0]] {
+                for checks in BUDGETS {
+                    let (mut one, mut other) = (Budget::new(checks), Budget::new(checks));
+                    assert_eq!(
+                        clutter(&p, &edges, &radius, gaps, &mut one),
+                        reference::clutter(&p, &edges, &radius, gaps, &mut other),
+                        "seed {seed}, gaps {gaps:?}, {checks} checks"
+                    );
+                    assert_eq!(one, other, "seed {seed}, gaps {gaps:?}, {checks} checks");
+                }
+            }
+        }
+    }
 
     #[test]
     fn spheres_past_any_cube_index_still_overlap() {

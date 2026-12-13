@@ -99,28 +99,36 @@ try {
         console.log(`${ok ? "ok  " : "FAIL"}  device: ${what}${ok ? "" : ` (${got})`}`);
       }
       // The first run of a fresh page under auto, with WebGPU and without
-      const fresh = async (gpu: boolean, nodes: number): Promise<{ ran: string; driver: boolean }> => {
+      const fresh = async (gpu: boolean, nodes: number): Promise<{ ran: string; asked: boolean }> => {
         const page = await browser.newPage();
         if (!gpu) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }));
-        let driver = false;
-        page.on("request", (r) => (driver ||= r.url().endsWith("/gpu/driver.js")));
+        let asked = false;
+        await page.exposeFunction("adapterAsked", () => void (asked = true));
+        await page.addInitScript(() => {
+          const { GPU } = globalThis as any;
+          const request = GPU?.prototype.requestAdapter;
+          if (request) GPU.prototype.requestAdapter = function (...args: unknown[]) {
+            (window as any).adapterAsked();
+            return request.apply(this, args);
+          };
+        });
         await page.goto(`http://127.0.0.1:${port}/page/page.html`);
         await page.waitForFunction("window.ready", undefined, { timeout: 30_000 });
         const ran = await page.evaluate((n) => (window as any).auto(n), nodes);
         await page.close();
-        return { ran, driver };
+        return { ran, asked };
       };
       const say = (what: string, ok: boolean, { ran }: { ran: string }): void => {
         failed += ok ? 0 : 1;
         console.log(`${ok ? "ok  " : "FAIL"}  device: ${what} (${ran})`);
       };
       const without = await fresh(false, 2_500), small = await fresh(true, 1_000);
-      say("auto without WebGPU loads no driver", without.ran === "cpu, unavailable" && !without.driver, without);
-      say("auto on a small graph loads no driver", small.ran === "cpu, size" && !small.driver, small);
+      say("auto without WebGPU runs on the CPU", without.ran === "cpu, unavailable", without);
+      say("auto on a small graph opens no GPU", small.ran === "cpu, size" && !small.asked, small);
       // A software GPU and Firefox's (over two seconds) open too slowly: the CPU is done by then
       if (!has("--software") && !has("--firefox")) {
         const joined = await fresh(true, 20_000);
-        say("the GPU joins a run that began while it opened", joined.ran === "gpu, speed" && joined.driver, joined);
+        say("the GPU joins a run that began while it opened", joined.ran === "gpu, speed" && joined.asked, joined);
       }
     }
   } else if (!has("--allow-none")) failed++;

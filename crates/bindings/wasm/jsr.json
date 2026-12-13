@@ -15,7 +15,7 @@
     "./layered": "./layered/wasm.js",
     "./layered/wasm": "./layered/wasm.js",
     "./layered/asset": "./layered/asset/index.js",
-    "./gpu": "./gpu/driver.js",
+    "./gpu": "./gpu/levels.js",
     "./entries": "./entries.js",
     "./graphology": "./graphology.js",
     "./cytoscape": "./cytoscape.js",

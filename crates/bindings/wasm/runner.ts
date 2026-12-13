@@ -1,11 +1,13 @@
 // The runner of the kosmeo package: runLayout drives a Layout in chunks of the engine's own unit, yields to the event
 // loop between slices, posts frames, stops on an AbortSignal and ends early, with a result, on a stop signal. The clock is read here, between chunks; the engine
 // reads none, so the final result is the same bytes as a direct create, step to done, result(), whatever the slicing.
-// Under `device` "auto" or "gpu" a layout's levels may run on the GPU, to the same bytes: gpu/driver.js, loaded only then.
+// Under `device` "auto" or "gpu" a layout's levels may run on the GPU, to the same bytes: gpu/levels.ts.
 // No DOM: the same loop runs on the main thread, in a Worker and in Node. Each entry binds it to its own classes
 // (build_js.py writes them, and emits this file into the package as runner.js with its types stripped: erasable
 // syntax only, so the JavaScript is this file with the types blanked out). The package's public types are in the
 // entries' .d.ts, which build_js.py writes.
+
+import { gpuLevels } from "./gpu/levels.js";
 
 /** How far a run is, as `Layout.progress()` gives it. */
 interface Progress {
@@ -74,37 +76,6 @@ declare const scheduler: { yield?: () => Promise<void> } | undefined;
 // are batched. A force engine's chunk is step(1): one iteration, or on a `multilevel` level past 2,048 nodes one part
 // of it (at most 2,048 nodes' forces), so its slices stay short at any size.
 const ENERGY_MOVES = 16;
-
-// Under `device` "auto", the nodes a graph and a level need for the GPU.
-// shortcut: a guess; set it from measured runs before 0.4.0 ships
-const AUTO_NODES = 2_000;
-
-type Driver = typeof import("./gpu/driver.js");
-type Gpu = NonNullable<Awaited<ReturnType<Driver["sharedGpu"]>>>;
-
-// The GPU an earlier run opened, until it is lost
-let open: [Driver, Gpu] | null = null;
-
-// The driver and its GPU; null without WebGPU (nothing is loaded then) or without an adapter that can run the kernels
-async function openGpu(): Promise<[Driver, Gpu] | null> {
-  if (!(globalThis.navigator as { gpu?: unknown } | undefined)?.gpu) return null;
-  try {
-    const driver = await import("./gpu/driver.js");
-    const gpu = await driver.sharedGpu();
-    if (!gpu) return null;
-    gpu.lost.then(() => (open = null));
-    return (open = [driver, gpu]);
-  } catch {
-    return null;
-  }
-}
-
-const noGpu = (preset: string | null | undefined, why: string) =>
-  Object.assign(new Error(`device "gpu": ${why}`), {
-    name: "KosmeoError",
-    code: "Unsupported",
-    detail: { option: "device", layout: preset ?? "kosmeo" },
-  });
 
 const aborted = () => new DOMException("the layout was aborted", "AbortError");
 
@@ -179,7 +150,6 @@ export function runner(classes: () => LayoutClass) {
     const layout = create(classes(), nodeCount, edges, options, resumeFrom);
     // Read here: the caller may free them once this function waits
     const { preset, device } = options;
-    let over = false;
     try {
       // Set by a drag: the level comes back, as nodes are held here
       let moved = false;
@@ -193,32 +163,8 @@ export function runner(classes: () => LayoutClass) {
         };
         control.release = (node, unpin) => layout.release(node, unpin);
       }
-      const asked = device === "gpu";
-      const atLeast = asked ? 0 : AUTO_NODES;
-      let gpu: [Driver, Gpu] | null = null;
-      let opening = false;
-      if (asked) {
-        if (!layout.givesLevels) throw noGpu(preset, "this layout doesn't run on the GPU");
-        gpu = open ?? (await openGpu());
-        if (!gpu) throw noGpu(preset, "no WebGPU adapter here that runs kosmeo");
-        if (signal?.aborted) throw aborted();
-        layout.setDeviceReason("asked");
-      } else if (device !== "cpu" && layout.givesLevels) {
-        layout.setDeviceReason(nodeCount < atLeast ? "size" : "speed");
-        if (nodeCount >= atLeast) {
-          gpu = open;
-          // The run starts here while it opens: the levels from then on go there
-          if (!gpu) {
-            opening = true;
-            openGpu().then((opened) => {
-              if (over) return;
-              opening = false;
-              gpu = opened;
-              if (!opened) layout.setDeviceReason("unavailable");
-            });
-          }
-        }
-      }
+      const gpu = await gpuLevels(layout, nodeCount, device, preset);
+      if (signal?.aborted) throw aborted();
       const energy = layout.engine === "energy";
       let chunk = 1;
       const framing = frames && typeof onFrame === "function";
@@ -242,26 +188,17 @@ export function runner(classes: () => LayoutClass) {
           layout.finish();
           break;
         }
-        if (gpu) {
-          const [driver, on]: [Driver, Gpu] = gpu;
-          moved = false;
-          const ran = await driver.levelOnGpu(layout, on, atLeast, () => {
-            if (signal?.aborted) return "drop";
-            show();
-            return moved || stop?.aborted ? "hand back" : "go";
-          });
-          if (signal?.aborted) throw aborted();
-          if (ran !== null) slice = performance.now();
-          if (ran) {
-            show();
-            // The next level starts at once: a step would start it here
-            continue;
-          }
-          // A level it couldn't run, a lost device: the rest runs here
-          if (ran === false) {
-            gpu = null;
-            layout.setDeviceReason("unavailable");
-          }
+        moved = false;
+        const ran = await gpu.level(() => {
+          if (signal?.aborted) return "drop";
+          show();
+          return moved || stop?.aborted ? "hand back" : "go";
+        });
+        if (signal?.aborted) throw aborted();
+        if (ran) {
+          show();
+          // The next level starts at once: a step would start it here
+          continue;
         }
         const began = performance.now();
         if (layout.step(chunk)) break;
@@ -274,15 +211,14 @@ export function runner(classes: () => LayoutClass) {
         show();
         if (signal?.aborted) throw aborted();
         if (performance.now() - slice >= sliceMs) {
-          await pause(opening);
+          await pause(gpu.opening);
           if (signal?.aborted) throw aborted();
           slice = performance.now();
         }
       }
       return layout.result();
     } finally {
-      over = true;
-      const closed = () => {
+      const over = () => {
         throw Object.assign(new Error("the run is over: drag a finished layout with a Layout of your own"), {
           name: "KosmeoError",
           code: "InvalidState",
@@ -293,7 +229,7 @@ export function runner(classes: () => LayoutClass) {
       if (control) {
         for (const name of ["drag", "release"] as const) {
           try {
-            control[name] = closed;
+            control[name] = over;
           } catch {}
         }
       }

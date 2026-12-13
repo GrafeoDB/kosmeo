@@ -1,0 +1,99 @@
+// Where a run's levels go: what `device` asks for, the page's GPU opened in the background, and every level handed over
+// and taken back. For `runLayout` and for a caller with a step loop of its own (`kosmeo/gpu`). The package's public
+// types are in levels.d.ts, which build_js.py writes.
+import { sharedGpu } from "./driver.js";
+
+/** The part of a Layout a level goes through. */
+interface Levels {
+  readonly givesLevels: boolean;
+  setDeviceReason(reason: string): void;
+  takeLevel(atLeast: number): Uint32Array | undefined;
+  levelFrame(positions: Int32Array, costs: Uint32Array): void;
+  giveLevel(words: Uint32Array): void;
+}
+
+type Next = () => "go" | "hand back" | "drop";
+type Gpu = NonNullable<Awaited<ReturnType<typeof sharedGpu>>>;
+
+// Under `device` "auto", the nodes a graph and a level need for the GPU.
+// shortcut: a guess; set it from measured runs before 0.4.0 ships
+const AUTO_NODES = 2_000;
+
+// The GPU an earlier run opened, until it is lost
+let open: Gpu | undefined;
+
+// Null without WebGPU or without an adapter that gives the CPU's bytes
+async function openGpu(): Promise<Gpu | null> {
+  const gpu = await sharedGpu();
+  if (!gpu) return null;
+  gpu.lost.then(() => (open = undefined));
+  return (open = gpu);
+}
+
+/** The GPU side of one run of `layout`, made without the `device` "gpu" a Layout refuses. */
+export async function gpuLevels(layout: Levels, nodeCount: number, device?: string | null, preset?: string | null) {
+  const asked = device === "gpu", atLeast = asked ? 0 : AUTO_NODES;
+  // Null: the run stays on the CPU from here on; undefined: not open yet
+  let gpu: Gpu | null | undefined = null;
+  // Set when the GPU asked for wasn't there; said at the next level(), when the layout is sure to live
+  let missing = false;
+  if (asked) {
+    gpu = layout.givesLevels ? (open ?? (await openGpu())) : null;
+    if (!gpu) {
+      const why = layout.givesLevels ? "no WebGPU adapter here that runs kosmeo" : "this layout doesn't run on the GPU";
+      throw Object.assign(new Error(`device "gpu": ${why}`), {
+        name: "KosmeoError",
+        code: "Unsupported",
+        detail: { option: "device", layout: preset ?? "kosmeo" },
+      });
+    }
+    layout.setDeviceReason("asked");
+  } else if (device !== "cpu" && layout.givesLevels) {
+    layout.setDeviceReason(nodeCount < atLeast ? "size" : "speed");
+    if (nodeCount >= atLeast) {
+      gpu = open;
+      // The run starts on the CPU while it opens: the levels from then on go there
+      if (!gpu) {
+        openGpu().then((opened) => {
+          gpu = opened;
+          missing = !opened;
+        });
+      }
+    }
+  }
+  return {
+    get opening(): boolean {
+      return gpu === undefined;
+    },
+    async level(next?: Next): Promise<boolean> {
+      if (missing) layout.setDeviceReason("unavailable");
+      missing = false;
+      const job = gpu ? layout.takeLevel(atLeast) : undefined;
+      if (!gpu || !job) return false;
+      // An error in `next` is the caller's, not a failed level
+      let dropped = false, thrown: { error: unknown } | undefined;
+      const run = await gpu.run(job, {
+        onSlice({ positions, costs }) {
+          try {
+            layout.levelFrame(positions, costs);
+            const then = next?.() ?? "go";
+            dropped = then === "drop";
+            return then;
+          } catch (error) {
+            thrown = { error };
+            return "drop";
+          }
+        },
+      });
+      if (thrown) throw thrown.error;
+      if (dropped) return false;
+      if (run) layout.giveLevel(run);
+      else {
+        // A level it couldn't run, a lost device: the rest runs on the CPU
+        gpu = null;
+        layout.setDeviceReason("unavailable");
+      }
+      return run !== null;
+    },
+  };
+}

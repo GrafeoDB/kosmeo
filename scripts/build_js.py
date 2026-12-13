@@ -48,6 +48,9 @@ def strip_types(source: Path, out: Path) -> None:
     # The types leave blanks behind: trailing spaces and empty lines, which ship for nothing
     lines = [line.rstrip() for line in out.read_text(encoding="utf-8").splitlines()]
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n") + "\n"
+    # Vite 5 to 7 bundle an app's worker as an IIFE, which refuses to split off a chunk
+    if re.search(r"\bimport\(", text):
+        sys.exit(f"{source}: a dynamic import stops an app that runs kosmeo in its own worker from building")
     out.write_text(text, encoding="utf-8")
 
 
@@ -261,31 +264,33 @@ BINDING = Path(__file__).parent.parent / "crates/bindings/wasm"
 strip_types(BINDING / "runner.ts", pkg / "runner.js")
 # The GPU driver and its kernels
 (pkg / "gpu").mkdir(exist_ok=True)
-for module in ("driver", "kernels"):
+for module in ("levels", "driver", "kernels"):
     strip_types(BINDING / "gpu" / f"{module}.ts", pkg / "gpu" / f"{module}.js")
-(pkg / "gpu" / "driver.d.ts").write_text(
-    """/** A GPU that gives the CPU's bytes, from `sharedGpu`. */
-export interface Gpu {
-  /** The adapter's name, for a report. */
-  readonly adapter: string;
-  /** Resolves when the device is lost or given up. */
-  readonly lost: Promise<unknown>;
+(pkg / "gpu" / "levels.d.ts").write_text(
+    """/** The GPU side of one run. */
+export interface GpuLevels {
+  /**
+   * Whether a GPU is still opening behind the run. Yield to the page's other tasks then (a MessageChannel message, not
+   * `scheduler.yield`), or it can't.
+   */
+  readonly opening: boolean;
+  /**
+   * Call it before each `step`: runs the level the layout is about to start on the GPU, if it goes there. True when it
+   * did: then call it again before the next `step`. False: `step`. After every slice, with the layout showing it, `next`
+   * says whether to go on, to hand the level back as it stands (`level` is then true), or to drop it (false).
+   */
+  level(next?: () => "go" | "hand back" | "drop"): Promise<boolean>;
 }
-/** The page's GPU, opened once and shared by its runs; null where there is no WebGPU adapter that gives the CPU's bytes. */
-export function sharedGpu(): Promise<Gpu | null>;
 /**
- * For a caller that steps a `Layout` itself; `runLayout` does this under `device`. Call it before each `step`: runs the
- * level the layout is about to start on `gpu`, if it has `atLeast` nodes. Resolves to null when there is no such level,
- * to false when the level couldn't run there (the next `step` runs it), and to true when it ran: then call it again
- * before the next `step`. After every slice, with the layout showing it, `next` says whether to go on, to hand the
- * level back as it stands, or to drop it.
+ * For a caller that steps a `Layout` itself; `runLayout` does all this. `device` and `preset` are the options' own, the
+ * Layout made without the `device` "gpu" it refuses. Rejects for "gpu" where none can run the layout (Unsupported).
  */
-export function levelOnGpu(
+export function gpuLevels(
   layout: import("../kosmeo.js").Layout,
-  gpu: Gpu,
-  atLeast: number,
-  next?: () => "go" | "hand back" | "drop",
-): Promise<boolean | null>;
+  nodeCount: number,
+  device?: string | null,
+  preset?: string | null,
+): Promise<GpuLevels>;
 """,
     encoding="utf-8",
 )

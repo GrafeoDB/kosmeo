@@ -1,6 +1,6 @@
 // Runs a level of `classic` on the GPU: takes the words of `Layout.takeLevel()`, gives those of `giveLevel()`, the same
 // bytes the CPU would have. Whatever goes wrong (no WebGPU, a limit, a kernel's flag, a lost device) is a null: the
-// level then runs on the CPU. No DOM, so it runs in a Worker too. The package's public types are in driver.d.ts.
+// level then runs on the CPU. No DOM, so it runs in a Worker too.
 import { AT, DEEP, GLOBALS, GROUP, KERNELS } from "./kernels.js";
 
 /** What a slice shows: the positions, every iteration's units so far (two words each, as `levelFrame` takes them). */
@@ -13,13 +13,6 @@ interface Slice {
 /** Called after each slice but the last: go on, hand the level back as it stands, or give it up. */
 interface Hooks {
   onSlice?: (slice: Slice) => "go" | "hand back" | "drop" | Promise<"go" | "hand back" | "drop">;
-}
-
-/** The part of a Layout a level goes through. */
-interface Levels {
-  takeLevel(atLeast: number): Uint32Array | undefined;
-  levelFrame(positions: Int32Array, costs: Uint32Array): void;
-  giveLevel(words: Uint32Array): void;
 }
 
 /** The time a slice aims for: short enough for a smooth page, long enough that reading it back costs little. */
@@ -349,34 +342,4 @@ export function sharedGpu(): Promise<Gpu | null> {
     gpu?.lost.then(() => (shared = undefined));
     return gpu;
   }));
-}
-
-/**
- * Runs the level `layout` is about to start on `gpu`, if it has `atLeast` nodes: null when it hands none out, false
- * when the level stays on the CPU after all. `next` is asked after every slice, with the layout showing it.
- */
-export async function levelOnGpu(
-  layout: Levels,
-  gpu: Gpu,
-  atLeast: number,
-  next?: () => "go" | "hand back" | "drop",
-): Promise<boolean | null> {
-  const job = layout.takeLevel(atLeast);
-  if (!job) return null;
-  // An error in `next` is the caller's, not a failed level
-  let thrown: { error: unknown } | undefined;
-  const run = await gpu.run(job, {
-    onSlice({ positions, costs }) {
-      try {
-        layout.levelFrame(positions, costs);
-        return next?.() ?? "go";
-      } catch (error) {
-        thrown = { error };
-        return "drop";
-      }
-    },
-  });
-  if (thrown) throw thrown.error;
-  if (run) layout.giveLevel(run);
-  return run !== null;
 }

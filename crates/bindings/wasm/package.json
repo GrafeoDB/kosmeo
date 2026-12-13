@@ -87,8 +87,8 @@
       "default": "./layered/asset/index.js"
     },
     "./gpu": {
-      "types": "./gpu/driver.d.ts",
-      "default": "./gpu/driver.js"
+      "types": "./gpu/levels.d.ts",
+      "default": "./gpu/levels.js"
     },
     "./entries": {
       "types": "./entries.d.ts",

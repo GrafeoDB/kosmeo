@@ -23,7 +23,16 @@ pub struct GraphInput {
     /// Per edge, its weight, finite and at least 0 (`classic` only; 1 for every edge when `None`). Parallel edges are
     /// drawn as one, with the mean of their weights.
     pub edge_weights: Option<Vec<f32>>,
+    /// Per edge, the length it should be drawn at, against the other edges' (`stress`, `kosmeo` and `springs` only):
+    /// finite, above 0, the longest at most [`LENGTH_SPREAD`] times the shortest. Only their ratios count: one length
+    /// for every edge asks for nothing. Parallel edges are drawn as one, with the mean of their
+    /// lengths; a self-loop's counts for nothing.
+    pub edge_lengths: Option<Vec<f32>>,
 }
+
+/// The longest of [`GraphInput::edge_lengths`] is at most this many times the shortest: drawn at the size of a page,
+/// a shorter edge is under its nodes.
+pub const LENGTH_SPREAD: f32 = 1_000.0;
 
 impl GraphInput {
     /// A graph of `node_count` nodes and these edges, with no types, sizes or captions.
@@ -41,7 +50,8 @@ impl GraphInput {
     ///
     /// [`LayoutError::EdgeOutOfRange`] for the first edge that names a missing node, and
     /// [`LayoutError::LengthMismatch`] for the first array of the wrong length, and [`LayoutError::OptionOutOfRange`]
-    /// (option `edge_weights`) for a weight that is negative or not finite.
+    /// (option `edge_weights` or `edge_lengths`) for a weight that is negative or not finite, and for a length that
+    /// isn't above 0, isn't finite, or is more than [`LENGTH_SPREAD`] times the shortest.
     pub fn check(&self) -> Result<()> {
         for (edge, pair) in self.edges.iter().enumerate() {
             if let Some(&node) = pair.iter().find(|&&node| node >= self.node_count) {
@@ -85,6 +95,19 @@ impl GraphInput {
                 value: f64::from(w),
                 range: "finite, at least 0",
             });
+        }
+        if let Some(lengths) = &self.edge_lengths {
+            check_len("edge_lengths", "edge", edges, Some(lengths.len()))?;
+            let above = lengths.iter().copied().filter(|l| *l > 0.0);
+            let shortest = above.fold(f32::MAX, f32::min);
+            let fits = |l: f32| l > 0.0 && l / LENGTH_SPREAD <= shortest;
+            if let Some(&l) = lengths.iter().find(|l| !fits(**l)) {
+                return Err(LayoutError::OptionOutOfRange {
+                    option: "edge_lengths",
+                    value: f64::from(l),
+                    range: "finite, above 0, at most 1,000 times the shortest",
+                });
+            }
         }
         check_len(
             "caption",
@@ -150,6 +173,45 @@ mod tests {
             })
         ));
         assert_eq!(weighted(vec![0.0, 2.5]).check(), Ok(()));
+    }
+
+    #[test]
+    fn lengths_of_the_wrong_number_sign_or_spread_are_refused() {
+        let long = |lengths: Vec<f32>| {
+            GraphInput {
+                edge_lengths: Some(lengths),
+                ..GraphInput::new(3, vec![[0, 1], [1, 2]])
+            }
+            .check()
+        };
+        assert!(matches!(
+            long(vec![1.0]),
+            Err(LayoutError::LengthMismatch {
+                what: "edge_lengths",
+                ..
+            })
+        ));
+        for (lengths, refused) in [
+            ([1.0, 0.0], 0.0),
+            ([-2.0, 1.0], -2.0),
+            ([1.0, f32::INFINITY], f64::INFINITY),
+            ([0.5, 501.0], 501.0),
+        ] {
+            assert!(
+                matches!(
+                    long(lengths.to_vec()),
+                    Err(LayoutError::OptionOutOfRange { option: "edge_lengths", value, .. }) if value == refused
+                ),
+                "{lengths:?}"
+            );
+        }
+        assert!(matches!(
+            long(vec![f32::NAN, 1.0]),
+            Err(LayoutError::OptionOutOfRange { value, .. }) if value.is_nan()
+        ));
+        assert_eq!(long(vec![0.5, 500.0]), Ok(()));
+        // Any unit will do: only the ratios count
+        assert_eq!(long(vec![3e30, 2e33]), Ok(()));
     }
 
     #[test]

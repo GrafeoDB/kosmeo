@@ -238,12 +238,15 @@ fn build(input: &GraphInput, options: &LayoutOptions) -> Result<(HideRun, Option
             budget,
             ..options.clone()
         };
+        // `classic` takes no lengths: the visible part keeps its own, the faint layer behind goes without
+        let mut whole = input.clone();
+        whole.edge_lengths = None;
         // The sheets are laid out now, so they show from the first frame; they spend from the underlay's share
-        run.lay_sheets(input, &under);
+        run.lay_sheets(&whole, &under);
         if let (WorkBudget::Units(all), Some(used)) = (under.budget, run.sheet_work) {
             under.budget = WorkBudget::Units(all.saturating_sub(used.units).max(1));
         }
-        run.pending = Some(Box::new((input.clone(), under)));
+        run.pending = Some(Box::new((whole, under)));
         run.span = shown;
     }
     // The first frame too holds the hidden nodes that have a previous position, and shows the sheets
@@ -344,7 +347,7 @@ fn pick<T: Copy>(values: &[T], keep: &[usize]) -> Vec<T> {
 }
 
 /// The subgraph of `input` on the nodes `keep` and the edges `edges` (both ends kept), renumbered in `keep`'s order,
-/// with everything they carry: types, sizes, captions, groups and weights.
+/// with everything they carry: types, sizes, captions, groups, weights and lengths.
 fn subgraph(input: &GraphInput, keep: &[usize], edges: &[usize]) -> GraphInput {
     let mut index = vec![u32::MAX; input.node_count as usize];
     for (i, &v) in keep.iter().enumerate() {
@@ -362,6 +365,7 @@ fn subgraph(input: &GraphInput, keep: &[usize], edges: &[usize]) -> GraphInput {
         caption: input.caption.as_deref().map(|c| pick(c, keep)),
         group: input.group.as_deref().map(|g| pick(g, keep)),
         edge_weights: input.edge_weights.as_deref().map(|w| pick(w, edges)),
+        edge_lengths: input.edge_lengths.as_deref().map(|l| pick(l, edges)),
     }
 }
 
@@ -1135,6 +1139,7 @@ mod tests {
             caption: Some(vec![[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [4.0, 4.0]]),
             group: Some(vec![0, 1, 2, 3]),
             edge_weights: Some(vec![0.5, 1.5, 2.5]),
+            edge_lengths: Some(vec![1.0, 2.0, 3.0]),
             ..GraphInput::new(4, vec![[0, 1], [1, 2], [2, 3]])
         };
         // Nodes 1, 2 and 3 with the edges between them, renumbered from 0
@@ -1145,6 +1150,7 @@ mod tests {
         assert_eq!(part.caption, Some(vec![[2.0, 2.0], [3.0, 3.0], [4.0, 4.0]]));
         assert_eq!(part.group, Some(vec![1, 2, 3]));
         assert_eq!(part.edge_weights, Some(vec![1.5, 2.5]));
+        assert_eq!(part.edge_lengths, Some(vec![2.0, 3.0]));
     }
 
     #[cfg(feature = "multilevel")]

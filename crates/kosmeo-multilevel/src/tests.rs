@@ -1,13 +1,15 @@
 //! The engine's tests: determinism, the corners of section 12, the options, and quality on the lab's seven graphs.
 
 use kosmeo_core::boxes::Boxes;
-use kosmeo_core::engine::LevelRun;
+use kosmeo_core::engine::{LevelJob, LevelRun, LevelState};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::hard_overlaps;
 use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult, WorkBudget};
 
 use super::*;
+use crate::forces::fixed::{FixedClassic, LevelStop, Moved};
+use crate::forces::fixed_spring::FixedSpring;
 use crate::run::{DRAG_CAP, DRAG_HOPS};
 
 const PRESETS: [Preset; 2] = [Preset::Classic, Preset::Multilevel];
@@ -1997,6 +1999,39 @@ enum Away {
     Dropped(usize),
 }
 
+/// Forces built from a job alone, as a GPU's are.
+enum Far {
+    Classic(Box<FixedClassic>),
+    Spring(FixedSpring),
+}
+
+impl Far {
+    fn of(job: &LevelJob) -> (Self, LevelStop) {
+        if job.constants[0] & 4 == 4 {
+            let (forces, stop) = FixedSpring::from_job(job);
+            (Self::Spring(forces), stop)
+        } else {
+            let (forces, stop) = FixedClassic::from_job(job);
+            (Self::Classic(Box::new(forces)), stop)
+        }
+    }
+
+    /// One iteration: what it did and the units it took.
+    fn iterate(&mut self, p: &mut [Point]) -> (Moved, u64) {
+        match self {
+            Self::Classic(forces) => (forces.iterate(p), forces.evaluations()),
+            Self::Spring(forces) => (forces.iterate(p), forces.evaluations()),
+        }
+    }
+
+    fn state(&self) -> LevelState {
+        match self {
+            Self::Classic(forces) => forces.state(),
+            Self::Spring(forces) => forces.state(),
+        }
+    }
+}
+
 /// Runs `engine` to the end, with every level it hands out run by forces built from the job alone, as a GPU's are;
 /// returns the levels it handed out.
 fn elsewhere(engine: &mut dyn Engine, away: Away) -> u32 {
@@ -2004,7 +2039,7 @@ fn elsewhere(engine: &mut dyn Engine, away: Away) -> u32 {
     loop {
         while let Some(job) = engine.take_level(0) {
             levels += 1;
-            let (mut forces, stop) = crate::forces::fixed::FixedClassic::from_job(&job);
+            let (mut forces, stop) = Far::of(&job);
             let mut p: Vec<Point> = job
                 .start
                 .iter()
@@ -2012,8 +2047,8 @@ fn elsewhere(engine: &mut dyn Engine, away: Away) -> u32 {
                 .collect();
             let mut costs = Vec::new();
             loop {
-                let moved = forces.iterate(&mut p);
-                costs.push(forces.evaluations());
+                let (moved, cost) = forces.iterate(&mut p);
+                costs.push(cost);
                 let settled = stop.settled(&moved, p.len());
                 let ended = settled
                     || costs.len() >= stop.cap as usize
@@ -2063,14 +2098,28 @@ fn takeable() -> Vec<(&'static str, GraphInput, LayoutOptions)> {
         ),
         ..GraphInput::new(1_000, clustered.clone())
     };
+    let clustered = GraphInput::new(1_000, clustered);
     let gnm = GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 4_000));
-    vec![
-        ("gnm", gnm.clone(), classic.clone()),
+    // Until the swap drops the feature
+    let spring = [
+        ("multilevel gnm", gnm.clone(), WorkBudget::Auto),
+        ("multilevel clustered", clustered.clone(), WorkBudget::Auto),
         (
-            "clustered",
-            GraphInput::new(1_000, clustered),
-            classic.clone(),
+            "multilevel under a budget that cuts levels",
+            gnm.clone(),
+            WorkBudget::Units(2_000_000),
         ),
+    ]
+    .map(|(name, input, budget)| {
+        let options = LayoutOptions {
+            budget,
+            ..LayoutOptions::preset(Preset::Multilevel)
+        };
+        (name, input, options)
+    });
+    let mut runs = vec![
+        ("gnm", gnm.clone(), classic.clone()),
+        ("clustered", clustered, classic.clone()),
         ("weighted", weighted.clone(), classic.clone()),
         (
             "every option",
@@ -2103,7 +2152,11 @@ fn takeable() -> Vec<(&'static str, GraphInput, LayoutOptions)> {
                 ..classic
             },
         ),
-    ]
+    ];
+    if crate::FIXED_SPRING {
+        runs.extend(spring);
+    }
+    runs
 }
 
 /// Each of [`takeable`] with its levels run as `away` says ends exactly as it does here.
@@ -2139,6 +2192,42 @@ fn a_level_dropped_elsewhere_is_done_again_alike() {
     }
 }
 
+#[cfg(feature = "fixed-spring")]
+#[test]
+fn a_settled_start_s_level_run_elsewhere_gives_the_same_bytes() {
+    let input = GraphInput::new(1_000, kosmeo_test_graphs::clustered(1_000, 4_000).edges);
+    let multilevel = LayoutOptions::preset(Preset::Multilevel);
+    let options = LayoutOptions {
+        start: Start::Given(run(&input, &multilevel).positions),
+        ..multilevel
+    };
+    for away in [Away::Whole, Away::Back(3)] {
+        let mut there = create(&input, &options).expect("built");
+        assert_eq!(elsewhere(&mut *there, away), 1);
+        assert_eq!(there.result(), run(&input, &options));
+    }
+}
+
+#[cfg(feature = "fixed-spring")]
+#[test]
+fn no_multilevel_level_is_handed_out_between_parts() {
+    let input = GraphInput::new(5_000, kosmeo_test_graphs::clustered(5_000, 15_000).edges);
+    let options = LayoutOptions::preset(Preset::Multilevel);
+    let mut engine = create(&input, &options).expect("built");
+    let (mut before, mut parts) = ((0, 0), 0);
+    while parts < 10 && !engine.step(1).done {
+        let at = engine.progress();
+        let now = (at.iterations, at.level);
+        // A level without iterations would have moved on to the next
+        if now == before {
+            assert!(engine.take_level(0).is_none(), "an iteration under way");
+            parts += 1;
+        }
+        before = now;
+    }
+    assert_eq!(parts, 10);
+}
+
 #[test]
 fn a_run_that_is_not_the_level_s_is_refused() {
     let (_, input, options) = takeable().swap_remove(0);
@@ -2168,7 +2257,7 @@ fn frames_of_a_level_elsewhere_show_its_positions() {
     let mut here = create(&input, &options).expect("built");
     let mut there = create(&input, &options).expect("built");
     let job = there.take_level(0).expect("hands out its coarsest level");
-    let (mut forces, _) = crate::forces::fixed::FixedClassic::from_job(&job);
+    let (mut forces, _) = Far::of(&job);
     let mut p: Vec<Point> = job
         .start
         .iter()
@@ -2176,8 +2265,7 @@ fn frames_of_a_level_elsewhere_show_its_positions() {
         .collect();
     let mut costs = Vec::new();
     for _ in 0..5 {
-        forces.iterate(&mut p);
-        costs.push(forces.evaluations());
+        costs.push(forces.iterate(&mut p).1);
         here.step(1);
         let q: Vec<[i32; 2]> = p.iter().map(|q| q.map(kosmeo_fixed::quantise)).collect();
         there.level_frame(&q, &costs);
@@ -2212,7 +2300,9 @@ fn runs_that_stay_here_hand_out_no_level() {
         assert!(engine.take_level(0).is_none(), "{name}");
     };
     let start: Vec<f32> = run(&input, &options).positions;
-    none("multilevel", &LayoutOptions::preset(Preset::Multilevel));
+    if !crate::FIXED_SPRING {
+        none("multilevel", &LayoutOptions::preset(Preset::Multilevel));
+    }
     none(
         "space",
         &LayoutOptions {

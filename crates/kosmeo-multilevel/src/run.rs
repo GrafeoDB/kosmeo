@@ -2095,7 +2095,7 @@ impl<const D: usize> Engine for Run<D> {
         }
     }
 
-    /// Levels of 2D `classic`, unless nodes are held or the start is warm. A framed run without coarser levels stays
+    /// Levels in 2D, unless nodes are held or the start is warm. A framed run without coarser levels stays
     /// here too: it fixes its turn from its positions midway (see [`Run::fix_turn`]).
     fn take_level(&mut self, at_least: u32) -> Option<LevelJob> {
         // `D` is known when compiled, so the 3D run carries none of this
@@ -2107,9 +2107,6 @@ impl<const D: usize> Engine for Run<D> {
         let held = self.warmed.is_some()
             || self.reopen.is_some()
             || self.targets.iter().any(Option::is_some);
-        let Forces::Fixed(forces) = &self.forces else {
-            return None;
-        };
         if turns
             || held
             || self.iterations > 0
@@ -2118,8 +2115,12 @@ impl<const D: usize> Engine for Run<D> {
         {
             return None;
         }
-        let p: Vec<Point> = self.p.iter().map(cast).collect();
-        let job = forces.job(&p, &self.level_stop());
+        let (p, stop): (Vec<Point>, _) = (self.p.iter().map(cast).collect(), self.level_stop());
+        let job = match &self.forces {
+            Forces::Fixed(forces) => forces.job(&p, &stop),
+            Forces::FixedSpring(forces) if !forces.under_way() => forces.job(&p, &stop),
+            _ => return None,
+        };
         self.taken = Some(Taken {
             p: self.p.clone(),
             total_iterations: self.total_iterations,
@@ -2155,6 +2156,7 @@ impl<const D: usize> Engine for Run<D> {
             || self.spent_level >= self.allowance;
         match (&mut self.forces, run.state) {
             (Forces::Fixed(forces), Some(state)) => forces.resume(state),
+            (Forces::FixedSpring(forces), Some(state)) => forces.resume(state),
             _ if ended => {}
             _ => {
                 self.put_back();

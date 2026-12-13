@@ -536,5 +536,6 @@ fn gives_levels_says_whether_a_run_hands_any_out() {
         assert_eq!(says, hands_out(input, options), "{options:?}");
         given += u32::from(says);
     }
-    assert_eq!(given, 2, "classic and the coarse path");
+    let spring = u32::from(cfg!(feature = "fixed-spring"));
+    assert_eq!(given, 2 + spring, "classic, the coarse path and multilevel");
 }

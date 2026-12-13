@@ -15,15 +15,16 @@
 //! exact sum in 128 bits.
 
 use kosmeo_core::Graph;
+use kosmeo_core::engine::{LevelJob, LevelState};
 use kosmeo_fixed::{Lists, Tree, isqrt, quantise, to_f64};
 
-use super::fixed::{Moved, reach};
+use super::fixed::{LevelStop, Moved, adjacency, reach};
 use super::spring::GRAVITY;
 
 /// The natural spring length K in layout units.
 pub const SPRING: f64 = 16.0;
 /// `C K²`, the repulsion's strength, in Q8.
-const REPEL: i64 = 13_107;
+const REPEL: u32 = 13_107;
 /// Theta 0.7 in Q8. The f64 model's is 0.6, per node; opening cells for a leaf's nodes together sums 1.2 times the pairs
 /// of that at 0.6 and as many at 0.7, for layouts as good.
 const THETA: u32 = 179;
@@ -49,7 +50,7 @@ pub struct FixedSpring {
     most: i64,
     mass: Vec<u32>,
     /// The centre's pull per unit of distance, in Q32.
-    gravity: i64,
+    gravity: u32,
     /// In Q16 of a Q8 unit.
     step: u64,
     /// The last iteration's sum of squared forces, in Q32.
@@ -87,6 +88,12 @@ fn lead(v: [i64; 2]) -> [i64; 2] {
     }
 }
 
+/// The sum of a force's squares.
+fn squared(force: [i64; 2]) -> u128 {
+    let square = |x: i64| u128::from(x.unsigned_abs()).pow(2);
+    square(force[0]) + square(force[1])
+}
+
 impl FixedSpring {
     /// A run over `graph`, starting with this step in layout units.
     pub fn new(graph: &Graph, step: f64) -> Self {
@@ -103,7 +110,7 @@ impl FixedSpring {
             reason = "small constants"
         )]
         let (gravity, step) = (
-            (GRAVITY / (n.max(1) as f64).sqrt() * 65_536.0 * 65_536.0).round() as i64,
+            (GRAVITY / (n.max(1) as f64).sqrt() * 65_536.0 * 65_536.0).round() as u32,
             (step * 256.0 * 65_536.0).round() as u64,
         );
         Self {
@@ -129,6 +136,41 @@ impl FixedSpring {
             adaptive: false,
             ..Self::new(graph, step)
         }
+    }
+
+    /// The level starting at `p`, as a job in the words [`super::fixed::FixedClassic::job`] has, marked by its first
+    /// constant: each node has mass 1, the one repulsion and the one gravity (Q32), the first wide constant is the step.
+    pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
+        debug_assert!(!self.under_way());
+        let n = self.mass.len();
+        let (offsets, neighbours, _) = adjacency(n, &self.edges);
+        let degree = offsets.windows(2).map(|at| at[1] - at[0]).max();
+        let mut constants = vec![0; 32];
+        constants[0] = 4 | u32::from(!self.adaptive) << 3;
+        constants[1] = THETA;
+        constants[4] = degree.unwrap_or(0).bit_width();
+        constants[15..18].copy_from_slice(&[stop.cap, stop.tolerance, stop.unit]);
+        for (at, x) in [(18, self.step), (30, stop.allowance)] {
+            #[allow(clippy::cast_possible_truncation, reason = "its two halves")]
+            constants[at..at + 2].copy_from_slice(&[x as u32, (x >> 32) as u32]);
+        }
+        LevelJob {
+            offsets,
+            neighbours,
+            pulls: Vec::new(),
+            node: vec![[1, REPEL, self.gravity]; n],
+            start: p.iter().map(|q| q.map(quantise)).collect(),
+            constants,
+        }
+    }
+
+    /// Goes on from `state`, a level's that ran elsewhere.
+    pub fn resume(&mut self, state: LevelState) {
+        self.energy = state.force.iter().map(|&force| squared(force)).sum();
+        self.force = state.force;
+        self.rest = state.rest;
+        self.step = state.speed;
+        self.progress = u32::try_from(state.efficiency).unwrap_or(0);
     }
 
     /// The force evaluations of the last iteration: tree node-body pairs, plus one per node and one per edge.
@@ -226,12 +268,12 @@ impl FixedSpring {
             centre = [0, 1].map(|axis| centre[axis] + i64::from(at[axis]));
         }
         let n = i64::try_from(self.q.len().max(1)).expect("a node count");
-        let centre = centre.map(|x| x.div_euclid(n));
+        let (centre, gravity) = (centre.map(|x| x.div_euclid(n)), i64::from(self.gravity));
         for (force, at) in self.force.iter_mut().zip(&self.q) {
             *force = [0, 1].map(|axis| {
                 // Below 2^58 and 2^60
-                let push = (force[axis] * REPEL) >> 8;
-                push - (((i64::from(at[axis]) - centre[axis]) * self.gravity) >> 24)
+                let push = (force[axis] * i64::from(REPEL)) >> 8;
+                push - (((i64::from(at[axis]) - centre[axis]) * gravity) >> 24)
             });
         }
         let near = self.near();
@@ -257,10 +299,7 @@ impl FixedSpring {
             if force == [0, 0] {
                 continue;
             }
-            energy += force
-                .iter()
-                .map(|x| u128::from(x.unsigned_abs()).pow(2))
-                .sum::<u128>();
+            energy += squared(force);
             moved = moved.saturating_add(self.step);
             let way = lead(force);
             #[allow(clippy::cast_sign_loss, reason = "a sum of squares")]
@@ -306,10 +345,54 @@ impl FixedSpring {
 }
 
 #[cfg(test)]
+impl FixedSpring {
+    /// The run a job describes, built from the job alone, and its stop rule.
+    ///
+    /// # Panics
+    ///
+    /// If the job isn't a spring level's.
+    pub fn from_job(job: &LevelJob) -> (Self, LevelStop) {
+        let n = job.node.len();
+        let node = |v: usize| u32::try_from(v).expect("a node");
+        let edges = (0..n)
+            .flat_map(|v| {
+                let at = job.offsets[v] as usize..job.offsets[v + 1] as usize;
+                job.neighbours[at].iter().map(move |&u| [node(v), u])
+            })
+            .filter(|[v, u]| v < u)
+            .collect();
+        let graph = Graph::new(&kosmeo_core::GraphInput::new(node(n), edges));
+        let wide = |i: usize| u64::from(job.constants[i]) | u64::from(job.constants[i + 1]) << 32;
+        assert!(job.pulls.is_empty() && job.constants[1] == THETA);
+        assert!(job.node.iter().all(|x| [x[0], x[1]] == [1, REPEL]));
+        let run = Self {
+            most: 1 << (62 - job.constants[4]).min(50),
+            gravity: job.node[0][2],
+            step: wide(18),
+            adaptive: job.constants[0] & 8 == 0,
+            ..Self::new(&graph, 0.0)
+        };
+        (run, LevelStop::of(&job.constants))
+    }
+
+    /// What the next iteration needs, to hand a level back.
+    pub fn state(&self) -> LevelState {
+        LevelState {
+            force: self.force.clone(),
+            rest: self.rest.clone(),
+            convergence: Vec::new(),
+            speed: self.step,
+            efficiency: u64::from(self.progress),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use kosmeo_core::{GraphInput, math, rng::Rng};
 
     use super::*;
+    use crate::forces::fixed::{self_check_grid, self_check_hash};
     use crate::forces::spring::{REPULSION, Spring};
 
     fn star(leaves: u32) -> Graph {
@@ -410,6 +493,34 @@ mod tests {
         )));
         assert!(finite(&settle(&bare, &[[0.0; 2]; 1_000], 50)));
         assert!(finite(&settle(&bare, &scattered(1_000), 200)));
+    }
+
+    /// When this fails, the driver's constants and hash have to follow: `CHECKS.spring` in
+    /// `crates/bindings/wasm/gpu/driver.ts` takes the ones printed here.
+    #[test]
+    fn the_gpu_self_check_s_level_is_the_one_its_driver_knows() {
+        let (graph, start) = self_check_grid();
+        let stop = LevelStop {
+            cap: 40,
+            tolerance: 0,
+            unit: 0,
+            allowance: u64::MAX,
+        };
+        // Long enough to overshoot: the step both shrinks and grows
+        let job = FixedSpring::new(&graph, 8.0 * SPRING).job(&start, &stop);
+        println!("constants {:?}", job.constants);
+        println!("node {:?}", job.node[0]);
+        let (mut run, stop) = FixedSpring::from_job(&job);
+        let mut p = start;
+        let (mut grew, mut shrank) = (0, 0);
+        for _ in 0..stop.cap {
+            let before = run.step;
+            run.iterate(&mut p);
+            grew += u32::from(run.step > before);
+            shrank += u32::from(run.step < before);
+        }
+        assert!(grew > 0 && shrank > 0, "{grew}, {shrank}");
+        assert_eq!(self_check_hash(&run.q), 3_936_277_002);
     }
 
     #[test]

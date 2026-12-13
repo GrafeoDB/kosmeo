@@ -86,7 +86,7 @@ pub struct LevelState {
     pub rest: Vec<[i32; 2]>,
     /// Per node, its convergence factor (smooth motion).
     pub convergence: Vec<u32>,
-    /// The global speed and efficiency (fast motion).
+    /// The global speed and efficiency (fast motion); a spring level's next step and its better iterations in a row.
     pub speed: u64,
     /// See `speed`.
     pub efficiency: u64,

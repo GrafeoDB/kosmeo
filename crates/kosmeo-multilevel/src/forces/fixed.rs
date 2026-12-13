@@ -89,6 +89,32 @@ impl LevelStop {
     }
 }
 
+/// Each node's neighbours as a [`LevelJob`] lists them: the offsets, the neighbours, and per edge the entries of its
+/// first and second end.
+pub fn adjacency(n: usize, edges: &[[u32; 2]]) -> (Vec<u32>, Vec<u32>, Vec<[usize; 2]>) {
+    let mut offsets = vec![0_u32; n + 1];
+    for &end in edges.iter().flatten() {
+        offsets[end as usize + 1] += 1;
+    }
+    for v in 0..n {
+        offsets[v + 1] += offsets[v];
+    }
+    let mut next = offsets.clone();
+    let mut neighbours = vec![0; 2 * edges.len()];
+    let entries = edges
+        .iter()
+        .map(|&[a, b]| {
+            [(a, b), (b, a)].map(|(v, u)| {
+                let entry = next[v as usize] as usize;
+                next[v as usize] += 1;
+                neighbours[entry] = u;
+                entry
+            })
+        })
+        .collect();
+    (offsets, neighbours, entries)
+}
+
 /// A `classic` run on integers between iterations, in 2D.
 #[derive(Debug, Clone)]
 pub struct FixedClassic {
@@ -503,25 +529,12 @@ impl FixedClassic {
     pub fn job(&self, p: &[[f64; 2]], stop: &LevelStop) -> LevelJob {
         debug_assert!(!self.walk_moving && self.share.is_empty() && !self.fixed.contains(&true));
         let n = self.mass.len();
-        let mut offsets = vec![0_u32; n + 1];
-        for &end in self.edges.iter().flatten() {
-            offsets[end as usize + 1] += 1;
-        }
-        for v in 0..n {
-            offsets[v + 1] += offsets[v];
-        }
-        let mut next = offsets.clone();
-        let mut neighbours = vec![0; 2 * self.edges.len()];
+        let (offsets, neighbours, entries) = adjacency(n, &self.edges);
         let plain = self.point.pull == 16 && self.pull.iter().flatten().all(|&x| x == 1 << 16);
         let mut pulls = vec![0; if plain { 0 } else { neighbours.len() }];
-        for (&[a, b], pull) in self.edges.iter().zip(&self.pull) {
-            for (v, u, at) in [(a, b, pull[0]), (b, a, pull[1])] {
-                let entry = next[v as usize] as usize;
-                next[v as usize] += 1;
-                neighbours[entry] = u;
-                if let Some(pull) = pulls.get_mut(entry) {
-                    *pull = at;
-                }
+        if !plain {
+            for (entry, &pull) in entries.iter().flatten().zip(self.pull.iter().flatten()) {
+                pulls[*entry] = pull;
             }
         }
         let (point, pace) = (&self.point, &self.pace);
@@ -921,6 +934,19 @@ impl FixedClassic {
 }
 
 #[cfg(test)]
+impl LevelStop {
+    /// The stop rule among a job's constants.
+    pub fn of(constants: &[u32]) -> Self {
+        Self {
+            cap: constants[15],
+            tolerance: constants[16],
+            unit: constants[17],
+            allowance: u64::from(constants[30]) | u64::from(constants[31]) << 32,
+        }
+    }
+}
+
+#[cfg(test)]
 impl FixedClassic {
     /// The run a job describes, built from the job alone, and its stop rule.
     ///
@@ -1000,13 +1026,7 @@ impl FixedClassic {
             unscale: wide(5),
             ..Self::new(&graph, None, Settings::inferred(n))
         };
-        let stop = LevelStop {
-            cap: words(15),
-            tolerance: words(16),
-            unit: words(17),
-            allowance: wide(6),
-        };
-        (run, stop)
+        (run, LevelStop::of(&job.constants))
     }
 
     /// What the next iteration needs, to hand a level back.
@@ -1019,6 +1039,35 @@ impl FixedClassic {
             efficiency: self.efficiency,
         }
     }
+}
+
+/// The graph and start the browser package's GPU driver checks a GPU with: a grid of 16 by 16 nodes.
+#[cfg(test)]
+pub fn self_check_grid() -> (Graph, Vec<[f64; 2]>) {
+    let side = 16_u32;
+    let n = side * side;
+    let edges = (0..n)
+        .flat_map(|v| {
+            [(v % side + 1 < side, v + 1), (v + side < n, v + side)]
+                .map(|(is, u)| is.then_some([v, u]))
+        })
+        .flatten()
+        .collect();
+    let spread = |v: u32, by: u32| (f64::from(v * by % 4_093) - 2_046.0) * 97.0 / 256.0;
+    (
+        Graph::new(&kosmeo_core::GraphInput::new(n, edges)),
+        (0..n)
+            .map(|v| [spread(v, 1_667), spread(v, 2_741)])
+            .collect(),
+    )
+}
+
+/// The hash the driver takes of the positions a level ends at.
+#[cfg(test)]
+pub fn self_check_hash(q: &[[i32; 2]]) -> u32 {
+    q.iter().flatten().fold(0x811c_9dc5_u32, |hash, &x| {
+        (hash ^ x.cast_unsigned()).wrapping_mul(0x0100_0193)
+    })
 }
 
 #[cfg(test)]
@@ -1342,26 +1391,13 @@ mod tests {
         assert_eq!(a, b);
     }
 
-    /// The level the browser package's GPU driver runs before it trusts a GPU: a grid of 16 by 16 nodes, 8 iterations.
+    /// The level the browser package's GPU driver runs before it trusts a GPU: 8 iterations.
     fn self_check_level() -> LevelJob {
-        let side = 16_u32;
-        let n = side * side;
-        let edges = (0..n)
-            .flat_map(|v| {
-                [(v % side + 1 < side, v + 1), (v + side < n, v + side)]
-                    .map(|(is, u)| is.then_some([v, u]))
-            })
-            .flatten()
-            .collect();
-        let graph = Graph::new(&GraphInput::new(n, edges));
+        let (graph, p) = self_check_grid();
         let settings = Settings {
             motion: Motion::Fast,
-            ..Settings::inferred(n as usize)
+            ..Settings::inferred(p.len())
         };
-        let spread = |v: u32, by: u32| (f64::from(v * by % 4_093) - 2_046.0) * 97.0 / 256.0;
-        let p: Vec<[f64; 2]> = (0..n)
-            .map(|v| [spread(v, 1_667), spread(v, 2_741)])
-            .collect();
         let stop = LevelStop {
             cap: 8,
             tolerance: 0,
@@ -1372,7 +1408,7 @@ mod tests {
     }
 
     /// The hash of the positions `job` ends at.
-    fn self_check_hash(job: &LevelJob) -> u32 {
+    fn hash_of(job: &LevelJob) -> u32 {
         let (mut run, stop) = FixedClassic::from_job(job);
         let mut p: Vec<[f64; 2]> = job
             .start
@@ -1382,22 +1418,20 @@ mod tests {
         for _ in 0..stop.cap {
             run.iterate(&mut p);
         }
-        run.q.iter().flatten().fold(0x811c_9dc5_u32, |hash, &x| {
-            (hash ^ x.cast_unsigned()).wrapping_mul(0x0100_0193)
-        })
+        self_check_hash(&run.q)
     }
 
-    /// When this fails, the driver's constants and hash have to follow: `SELF_CHECK` in
+    /// When this fails, the driver's constants and hash have to follow: `CHECKS.plain` in
     /// `crates/bindings/wasm/gpu/driver.ts` takes the ones printed here.
     #[test]
     fn the_gpu_self_check_s_level_is_the_one_its_driver_knows() {
         let job = self_check_level();
         println!("constants {:?}", job.constants);
         println!("nodes {:?}", [0, 1, 17].map(|v| job.node[v]));
-        assert_eq!(self_check_hash(&job), 3_213_434_358);
+        assert_eq!(hash_of(&job), 3_213_434_358);
     }
 
-    /// As above for the kernels of the options, `OPTION_CHECKS` in the driver: the weights, masses and constants are made
+    /// As above for the kernels of the options, `CHECKS.options` in the driver: the weights, masses and constants are made
     /// up in the ranges a weighted graph has.
     #[test]
     fn the_gpu_self_check_s_options_are_the_ones_its_driver_knows() {
@@ -1441,7 +1475,7 @@ mod tests {
                 })
                 .collect();
             println!("constants {:?}", job.constants);
-            self_check_hash(&job)
+            hash_of(&job)
         };
         // Fast with part LinLog and gravity that grows, then smooth with constant gravity
         assert_eq!(

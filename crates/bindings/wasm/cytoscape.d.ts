@@ -65,9 +65,9 @@ type EngineOptions = {
  * engine name. Each node is laid out as the rectangle of its bounding box (with `nodeDimensionsIncludeLabels`, its
  * label's too), kept clear of the others; the layered presets (`layered`, `tree`, `radial`, `balloon`, `circle` and
  * their 3D names) keep a circle of half its diagonal clear instead, and with mixed sizes `radial` (and by about 1 px
- * `layered` and `tree` on graphs that aren't trees) can still overlap until 0.4.0. Setting `size`, `captions` or
- * `tuning.captionGap` hands that to the engine as given. The run is asynchronous: `layoutstart`, `layoutready` and
- * `layoutstop` fire when the positions are applied, as with Cytoscape's discrete layouts. A refusal goes to
+ * `layered` and `tree` on graphs that aren't trees) can still overlap, unless `clearOverlaps` is true. Setting
+ * `size`, `captions` or `tuning.captionGap` hands that to the engine as given. The run is asynchronous: `layoutstart`,
+ * `layoutready` and `layoutstop` fire when the positions are applied, as with Cytoscape's discrete layouts. A refusal goes to
  * `error(e)` (a KosmeoError for the engine's own), or is thrown as an unhandled rejection without one; 2D only.
  */
 export default function register(cytoscape: (type: string, name: string, extension: unknown) => unknown): void;

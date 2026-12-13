@@ -202,3 +202,28 @@ fn restarts_keep_the_run_of_lowest_energy() {
     assert_eq!(result.chosen.restarts.map(|[runs, _]| runs), Some(3));
     assert_eq!(result.measures.node_overlaps, 0);
 }
+
+/// 30 hubs in a ring with 20 leaves each, and a path of 30 nodes hanging off the first.
+fn hubs() -> GraphInput {
+    let mut edges = Vec::new();
+    for hub in 0..30 {
+        edges.push([hub, (hub + 1) % 30]);
+        edges.extend((0..20).map(|leaf| [hub, 30 + 20 * hub + leaf]));
+    }
+    edges.push([0, 630]);
+    edges.extend((630..659).map(|v| [v, v + 1]));
+    GraphInput::new(660, edges)
+}
+
+#[test]
+fn the_tail_fix_leaves_the_projection_a_budget() {
+    // One far node's tries cost more than the whole budget, a pass over the nodes a small part of it
+    for dimensions in BOTH {
+        let options = LayoutOptions {
+            result_budget: 100_000,
+            ..options(dimensions)
+        };
+        let result = run(&hubs(), &options);
+        assert_eq!(result.measures.node_overlaps, 0, "in {dimensions:?}");
+    }
+}

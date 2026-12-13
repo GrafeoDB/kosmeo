@@ -36,6 +36,9 @@ pub const FLOOR_CHECKS: usize = 24;
 pub(crate) const OUTSIDE: f64 = 1.05;
 /// A room check's projection spends this share of [`ROOM_BUDGET`] at most.
 pub(crate) const ROOM_SHARE: u64 = 10;
+/// The share of the projection's budget the tail fix may spend: on a large graph a few far nodes' tries cost more than
+/// all of it, and the overlaps would stay.
+pub(crate) const TAIL_SHARE: f64 = 0.5;
 /// A room check counts the crossings its projection added every this many passes, and gives up once they pass the
 /// line.
 const ROOM_EVERY: u32 = 4;
@@ -964,13 +967,9 @@ impl Annealing {
             (true, None) => {
                 // Not on rings: there the distance from the focus is what the drawing says
                 if self.scene.rings.is_none() {
-                    pull_tail(
-                        &mut p,
-                        &prepared.edges,
-                        boxes,
-                        &prepared.tuning,
-                        &mut moving,
-                    );
+                    let mut tail = moving.split(TAIL_SHARE);
+                    pull_tail(&mut p, &prepared.edges, boxes, &prepared.tuning, &mut tail);
+                    moving.reclaim(&tail);
                 }
                 project(&mut p, graph, boxes, None, &vec![false; n], &mut moving);
             }

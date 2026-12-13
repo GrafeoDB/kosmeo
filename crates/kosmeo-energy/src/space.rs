@@ -26,7 +26,7 @@ use kosmeo_core::{
 };
 use kosmeo_multilevel::run::{Space as Spheres, separate_spheres};
 
-use crate::optimise::anneal::{FLOOR_CHECKS, OUTSIDE, ROOM_SHARE};
+use crate::optimise::anneal::{FLOOR_CHECKS, OUTSIDE, ROOM_SHARE, TAIL_SHARE};
 use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
 use crate::presets::{PresetStart, Settings};
@@ -953,7 +953,9 @@ impl Annealing3 {
             prepared.tuning.delta_node_edge * self.scene.edge_length,
             prepared.tuning.delta_edge_edge * self.scene.edge_length,
         ];
-        pull_tail(&mut p, prepared, gaps, &mut moving);
+        let mut tail = moving.split(TAIL_SHARE);
+        pull_tail(&mut p, prepared, gaps, &mut tail);
+        moving.reclaim(&tail);
         separate_spheres(
             &mut p,
             radius,

@@ -120,7 +120,9 @@ export function GraphStage({
           <MenuItem
             value="auto"
             description={
-              nothing ? `Nothing worth hiding: drawn as ${dimension === "3d" ? "one layer" : "2D"}` : "kosmeo picks the type that removes the most crossings"
+              nothing
+                ? `Nothing worth hiding: drawn as ${dimension === "3d" ? "one layer" : "2D"}`
+                : "kosmeo picks the type that takes out the most nodes and relationships"
             }
           >
             auto

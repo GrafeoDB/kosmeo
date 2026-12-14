@@ -99,9 +99,9 @@ export interface GraphView3DProps {
   /** Fog in the background colour, so the far side of the graph reads as behind: "auto" (default, on) or "off". */
   depthCue?: DensityLook["depthCue"];
   /**
-   * A node or relationship type kosmeo lays behind the rest, drawn faint: "auto" lets kosmeo pick the type that removes
-   * the most crossings; a list hides several; null (default) draws one layer. Selecting a node draws its neighbours whole. Needs a kosmeo
-   * `layout`; a change lays the graph out again from the start.
+   * A node or relationship type kosmeo lays behind the rest, drawn faint: "auto" lets kosmeo pick the type that takes
+   * out the most nodes and relationships; a list hides several; null (default) draws one layer. Selecting a node draws
+   * its neighbours whole. Needs a kosmeo `layout`; a change lays the graph out again from the start.
    */
   hide?: HideChoice | null;
   /** What `hide` did, each time kosmeo has laid the graph out with it: every type behind, and the first of them, or null when none was. */

@@ -389,8 +389,8 @@ export interface GraphViewProps {
   onHideChange?(hide: HideChoice | null): void;
   /**
    * What `hide` did, each time kosmeo has laid out the 2.5D view: every type on the lower layer, node types first, and
-   * the first of them, or null when nothing was worth hiding (with "auto", no type removed enough crossings), so the
-   * view draws as 2D does.
+   * the first of them, or null when nothing was worth hiding (with "auto", every type takes out more than half of the
+   * nodes or of the relationships), so the view draws as 2D does.
    */
   onHideResult?(result: { hidden: HiddenType | null; hiddenTypes: HiddenType[] }): void;
   /**

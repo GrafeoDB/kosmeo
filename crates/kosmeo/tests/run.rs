@@ -397,24 +397,32 @@ fn the_chunks_a_run_is_stepped_in_never_change_its_result() {
 #[test]
 fn a_mid_run_kosmeo_frame_starts_a_warm_run() {
     let (input, _) = framed();
-    let mut run = kosmeo::create_layout(&input, &quick(Preset::Kosmeo)).unwrap();
-    while run.progress().fraction < 0.4 {
-        run.step(16);
+    let (mut warm, mut cold) = (0, 0);
+    for seed in 1..=12 {
+        let start = LayoutOptions {
+            seed,
+            ..quick(Preset::Kosmeo)
+        };
+        let mut run = kosmeo::create_layout(&input, &start).unwrap();
+        while run.progress().fraction < 0.4 {
+            run.step(16);
+        }
+        let scratch = LayoutOptions {
+            seed,
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let options = LayoutOptions {
+            previous: Some(run.positions().to_vec()),
+            ..scratch.clone()
+        };
+        let result = kosmeo::layout(&input, &options).unwrap();
+        assert!(result.positions.iter().all(|x| x.is_finite()));
+        warm += result.measures.crossings;
+        cold += kosmeo::layout(&input, &scratch).unwrap().measures.crossings;
     }
-    let options = LayoutOptions {
-        previous: Some(run.positions().to_vec()),
-        ..LayoutOptions::preset(Preset::Classic)
-    };
-    let warm = kosmeo::layout(&input, &options).unwrap();
-    assert!(warm.positions.iter().all(|x| x.is_finite()));
-    let cold = kosmeo::layout(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
-    // The work done so far carries over: classic from the frame crosses no more than classic from scratch
-    assert!(
-        warm.measures.crossings <= cold.measures.crossings,
-        "{} > {}",
-        warm.measures.crossings,
-        cold.measures.crossings
-    );
+    // The work done so far carries over: classic from the frames crosses no more than classic from scratch, over the
+    // seeds together (either may win on one)
+    assert!(warm <= cold, "{warm} > {cold}");
 }
 
 /// Where `step(1)` n times is `step(n)`: on the energy engine a step is one annealing move, and the layered engine and

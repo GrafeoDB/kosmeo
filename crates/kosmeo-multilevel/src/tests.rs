@@ -410,6 +410,15 @@ fn a_tangled_graph_grows_until_its_boxes_are_apart() {
 }
 
 #[test]
+fn a_graph_too_tangled_to_clear_still_gets_its_nodes_apart() {
+    let input = GraphInput::new(500, kosmeo_test_graphs::clustered(500, 2_000).edges);
+    for preset in PRESETS {
+        let m = run(&input, &LayoutOptions::preset(preset)).measures;
+        assert_eq!(m.node_overlaps, 0, "{preset:?}");
+    }
+}
+
+#[test]
 fn a_frame_clears_the_box_overlaps_as_drawn() {
     // grafeo-ui's case: sizes in pixels and a stage the layout is fitted to; the result is measured as drawn
     let input = GraphInput {

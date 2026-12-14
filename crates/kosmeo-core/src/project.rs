@@ -10,6 +10,7 @@ use crate::geometry::{Point, cross, point_segment};
 use crate::graph::Graph;
 use crate::grid::{Grid, Rect, grow, segment_rect};
 use crate::math;
+use crate::measure::crossings;
 use crate::options::Tuning;
 use crate::output::{Goal, Measures, MissedGoal};
 use crate::shape::Shape;
@@ -17,10 +18,9 @@ use crate::shape::Shape;
 /// How far past touching the projection moves a node, so the measures' strict tests pass.
 pub(crate) const GAP: f64 = 1.0;
 /// From this pass on the projection is cycling (a converging one is done long before): a node near several edges then
-/// moves by the sum of their pushes at once, which takes it out of a wedge between two edges instead of from one edge
-/// onto the other.
+/// goes to the nearest spot clear of all of them at once, instead of from one edge onto the other.
 const CYCLE_FROM: u32 = 50;
-/// The most passes over the overlaps before the projection gives up and reports what is left.
+/// The most passes over overlapping boxes before the projection gives up and reports what is left.
 pub const MAX_PASSES: u32 = 200;
 
 /// What the projection did.
@@ -28,7 +28,7 @@ pub const MAX_PASSES: u32 = 200;
 pub struct Projection {
     /// Nodes pushed onto the shape's outline.
     pub pushed: u32,
-    /// Passes over the overlaps, up to 200.
+    /// Passes over the overlaps, up to [`MAX_PASSES`].
     pub passes: u32,
     /// Whether the work budget ran out before the overlaps were cleared.
     pub cut_short: bool,
@@ -36,7 +36,8 @@ pub struct Projection {
 
 /// Projects `p` in place (design section 7): with `push`, nodes outside the shape of that area are moved onto its
 /// outline first; then overlapping boxes are moved apart and nodes moved off edges they don't touch, pass after pass,
-/// until none is left, 200 passes have run or `budget` runs out (each candidate checked spends one). Nodes marked
+/// until none is left, [`MAX_PASSES`] have run or `budget` runs out (each candidate checked
+/// spends one). Nodes marked
 /// `fixed` never move.
 pub fn project(
     p: &mut [Point],
@@ -779,7 +780,7 @@ fn clear_edges(
                     .iter()
                     .any(|&e| off_target(p, edges[e], v, clear).is_some());
                 if let Some(spot) = stuck
-                    .then(|| escape_spot(p, edges, &grid, &rects, v, clear))
+                    .then(|| escape_spot(p, edges, &grid, &rects, v, clear, budget))
                     .flatten()
                 {
                     p[v] = spot;
@@ -812,6 +813,17 @@ fn clear_edges(
         }
     }
     moved
+}
+
+/// Crossings per edge past which the nodes are left on the edges they lie on: at no scale is there room between so many
+/// edges, and pushing nodes about only adds crossings. Of the test graphs up to 2,000 edges, those that could be
+/// cleared have up to 4.3 an edge.
+const TANGLED: u64 = 6;
+
+/// Whether the edges cross too often for [`project`] to take the nodes off them; also where counting the crossings
+/// takes more than `budget`.
+pub fn tangled(p: &[Point], edges: &[[u32; 2]], budget: &mut Budget) -> bool {
+    crossings(p, edges, budget).is_none_or(|count| u64::from(count) > TANGLED * edges.len() as u64)
 }
 
 /// Where node `v` goes to be just past `clear` from edge `a`-`b`, or `None` if it is clear already or touches it.
@@ -859,7 +871,7 @@ fn off_edge(p: &mut [Point], edge: [u32; 2], v: usize, clear: f64) -> bool {
 }
 
 /// For a cycling projection: the first spot for node `v`, on rings of 16 directions widening by half its clearance,
-/// that is at least `clear` from every edge it doesn't touch, or `None` within eight rings.
+/// that is at least `clear` from every edge it doesn't touch, or `None` within eight rings or past the budget.
 fn escape_spot(
     p: &[Point],
     edges: &[[u32; 2]],
@@ -867,6 +879,7 @@ fn escape_spot(
     rects: &[Rect],
     v: usize,
     clear: f64,
+    budget: &mut Budget,
 ) -> Option<Point> {
     let step = f64::midpoint(clear, GAP);
     let turns: [Point; 16] = std::array::from_fn(|turn| {
@@ -877,17 +890,21 @@ fn escape_spot(
         let radius = step * f64::from(ring);
         for [cos, sin] in turns {
             let spot = [p[v][0] + radius * cos, p[v][1] + radius * sin];
-            let mut free = true;
+            let (mut free, mut seen) = (true, 0);
             grid.visit(
                 &grow([spot[0], spot[0], spot[1], spot[1]], clear),
                 |e| rects[e as usize],
                 |e| {
+                    seen += 1;
                     let [a, b] = edges[e as usize].map(|x| x as usize);
                     if free && a != v && b != v && point_segment(spot, p[a], p[b]) < clear {
                         free = false;
                     }
                 },
             );
+            if !budget.spend(seen) {
+                return None;
+            }
             if free {
                 return Some(spot);
             }
@@ -1188,6 +1205,38 @@ mod tests {
             &mut Budget::new(10_000),
         );
         assert_eq!(p, again);
+    }
+
+    #[test]
+    fn the_search_for_a_free_spot_is_paid_for() {
+        // So many edges that most nodes are wedged and few spots are free
+        let (start, graph, boxes, _) = crowded(5, 60, 200, 200.0);
+        let spent = |escape: bool| {
+            let mut budget = Budget::new(u64::MAX);
+            let free = vec![false; start.len()];
+            let mut p = start.clone();
+            clear_edges(&mut p, &graph.edges(), &boxes, &free, escape, &mut budget);
+            u64::MAX - budget.left()
+        };
+        // Without the search a pass asks for the edges near each node once, so checks at most every edge for each
+        assert!(spent(true) > 60 * 200, "{}", spent(true));
+    }
+
+    #[test]
+    fn only_a_drawing_full_of_crossings_is_tangled() {
+        let ask = |n: u32| {
+            let all: Vec<[u32; 2]> = (0..n).flat_map(|a| (0..a).map(move |b| [b, a])).collect();
+            let p: Vec<Point> = (0..n)
+                .map(|v| {
+                    let turn = std::f64::consts::TAU * f64::from(v) / f64::from(n);
+                    [500.0 * math::cos(turn), 500.0 * math::sin(turn)]
+                })
+                .collect();
+            tangled(&p, &all, &mut Budget::unlimited())
+        };
+        // Every node joined to every other, on a circle: 210 crossings on 45 edges, 1,001 on 91
+        assert!(!ask(10));
+        assert!(ask(14));
     }
 
     #[test]

@@ -14,7 +14,7 @@ use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::{
     MAX_PASSES, OUTLIER_SHARE, fill_frame, fit_scale, frame_turn, missed, pack_components, project,
-    project_in_frame, project_until, pull_outliers, stretch, turn,
+    project_in_frame, project_until, pull_outliers, stretch, tangled, turn,
 };
 use kosmeo_core::rng::Rng;
 use kosmeo_core::warm::Warm;
@@ -1720,11 +1720,11 @@ fn pack<const D: usize>(p: &mut [[f64; D]], parts: &[Vec<usize>], gap: f64) {
 
 /// How much the layout grows before the projection, and whether that makes room (the energy engine's room check,
 /// design section 4.4): by steps of 10 % up to `cap`, until the projection, tried on a copy, clears every overlap it
-/// handles while adding at most max(2, 10 %) crossings. Without edges in `graph` (large graphs), until at most 1 % of
-/// the nodes' boxes clash instead. A uniform scale keeps every crossing and angle. Spends `budget`; once it runs out
-/// the growth stops where it is, without room. A scale is given up as soon as its projection has added too many
-/// crossings (counted every [`ROOM_EVERY`] passes). With room, the third value is the projection that showed it, if one
-/// ran.
+/// handles while adding at most max(2, 10 %) crossings. Without edges in `graph` (large and tangled graphs), until at
+/// most 1 % of the nodes' boxes clash instead. A uniform scale keeps every crossing and angle. Spends `budget`; once it
+/// runs out the growth stops there, without room. With edges the largest scale is tried right after the first: without
+/// room there, none between has it. A scale is given up as soon as its projection has added too many crossings (counted
+/// every [`ROOM_EVERY`] passes). With room, the third value is the projection that showed it, if one ran.
 fn room(
     p: &[Point],
     graph: &Graph,
@@ -1736,8 +1736,7 @@ fn room(
 ) -> (f64, bool, Option<Vec<Point>>) {
     let fixed = vec![false; p.len()];
     let edges = graph.edges();
-    let mut grow = 1.0;
-    loop {
+    let try_at = |grow: f64, budget: &mut Budget| {
         let mut q: Vec<Point> = p.iter().map(|q| [q[0] * grow, q[1] * grow]).collect();
         let fits = if graph.edge_count() > 0 {
             let mut scans = budget.split(SCAN_SHARE);
@@ -1757,12 +1756,39 @@ fn room(
         } else {
             hard_overlaps(&q, edgeless, boxes, budget) as usize * 100 <= p.len()
         };
-        let fits = fits && !budget.ran_out();
-        if fits || budget.ran_out() || grow * step > cap {
-            return (grow, fits, (fits && graph.edge_count() > 0).then_some(q));
+        (fits && !budget.ran_out()).then_some(q)
+    };
+    let with_edges = graph.edge_count() > 0;
+    if let Some(q) = try_at(1.0, budget) {
+        return (1.0, true, with_edges.then_some(q));
+    }
+    let mut most = 1.0;
+    while most * step <= cap {
+        most *= step;
+    }
+    if budget.ran_out() || most == 1.0 {
+        return (1.0, false, None);
+    }
+    let largest = if with_edges {
+        match try_at(most, budget) {
+            Some(q) => Some(q),
+            None => return (most, false, None),
+        }
+    } else {
+        None
+    };
+    let mut grow = step;
+    while grow < most {
+        if let Some(q) = try_at(grow, budget) {
+            return (grow, true, with_edges.then_some(q));
+        }
+        if budget.ran_out() && !with_edges {
+            return (grow, false, None);
         }
         grow *= step;
     }
+    let fits = with_edges || try_at(most, budget).is_some();
+    (most, fits, largest)
 }
 
 /// The share of the budget one scale of [`room`] may spend on counting crossings.
@@ -2075,11 +2101,12 @@ impl<const D: usize> Run<D> {
                 );
             }
         } else if let Some(cap) = self.project {
-            // shortcut: above FULL_PROJECTION edges only the node boxes are moved apart; moving nodes off edges runs
-            // all 200 passes on a tangled layout (91 s at 1,000 nodes / 4,000 edges), until core's projection caps
-            // its own work
+            // On a large or tangled graph only the node boxes are moved apart: there is no room between the edges
             let edgeless = Graph::new(&GraphInput::new(index(n), Vec::new()));
-            let full = self.graph.edge_count() <= FULL_PROJECTION;
+            let mut scans = budget.split(SCAN_SHARE);
+            let small = self.graph.edge_count() <= FULL_PROJECTION;
+            let full = small && !tangled(&p, &self.graph.edges(), &mut scans);
+            budget.reclaim(&scans);
             let graph = if full { &self.graph } else { &edgeless };
             let (grow, fits, placed) = room(
                 &p,
@@ -2097,7 +2124,7 @@ impl<const D: usize> Run<D> {
             // leaves overlaps; those are reported in `missed` instead
             if let Some(placed) = placed {
                 p = placed;
-            } else if full || fits {
+            } else if small || fits {
                 project(
                     &mut p,
                     graph,

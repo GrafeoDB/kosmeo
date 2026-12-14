@@ -175,7 +175,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 | `dragHops` / `drag_hops` | 3 | whole, 1 to 10 | A drag after done: the hops around the dragged node that relax |
 | `dragRegion` / `drag_region` | 1,000 | whole, 1 to 1,000,000 | A drag after done: the most nodes that relax, in whole rings past the first |
 | `dragCap` / `drag_cap` | 100 | whole, 1 to 100,000 | A drag after done: the most iterations a drag or an unpin reopens |
-| `pivots` / `pivots` | 50 | whole, 1 to 1,000 | The energy engine from `exactBelow` nodes: the pivots the stress pairs are measured from |
+| `pivots` / `pivots` | 50 | whole, 1 to 1,000 | The energy engine from `exactBelow` nodes: the pivots the stress pairs are measured from. `stress` without other goals takes more below 10,000 nodes: as many times this as the graph is smaller |
 | `seedGap` / `seed_gap` | 2.5 | 0.01 to 100 | `place: "new"`: the gap between the rings new nodes are seeded on around a node, in its sizes |
 | `firstRing` / `first_ring` | 4 | 0 to 100 | `place: "new"`: the first seed ring's radius, in the node's sizes |
 | `beside` / `beside` | 0.5 | 0 to 100 | `place: "new"`: how far apart new nodes with no placed neighbour are seeded, in edge lengths |

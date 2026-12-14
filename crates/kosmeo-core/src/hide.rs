@@ -21,9 +21,14 @@ pub fn candidates(input: &GraphInput) -> Vec<HiddenType> {
     candidates_within(input, 0.5, 0.5)
 }
 
-/// One sort for both orders, as in [`crate::sort`].
-fn order(kinds: &mut [HiddenType], compare: &mut dyn FnMut(&HiddenType, &HiddenType) -> Ordering) {
-    kinds.sort_by(compare);
+/// `kinds` in the order of `compare`, by a sort of their places ([`crate::sort`]).
+fn order(
+    kinds: &[HiddenType],
+    compare: &mut dyn FnMut(&HiddenType, &HiddenType) -> Ordering,
+) -> Vec<HiddenType> {
+    let mut places: Vec<usize> = (0..kinds.len()).collect();
+    crate::sort::nodes(&mut places, &mut |a, b| compare(&kinds[a], &kinds[b]));
+    places.into_iter().map(|i| kinds[i]).collect()
 }
 
 /// The edges each type would hide, by type index: an edge type its own, a node type every edge at one of its nodes
@@ -55,7 +60,7 @@ fn taken(input: &GraphInput) -> (BTreeMap<u32, usize>, BTreeMap<u32, usize>) {
 pub fn cost(input: &GraphInput, kinds: &[HiddenType]) -> Vec<HiddenType> {
     let (by_node, by_edge) = taken(input);
     let whole = (input.node_count as usize + input.edges.len()).max(1);
-    let mut costed: Vec<HiddenType> = kinds
+    let costed: Vec<HiddenType> = kinds
         .iter()
         .map(|kind| {
             let edges = if kind.node { &by_node } else { &by_edge };
@@ -70,14 +75,13 @@ pub fn cost(input: &GraphInput, kinds: &[HiddenType]) -> Vec<HiddenType> {
             HiddenType { score, ..*kind }
         })
         .collect();
-    order(&mut costed, &mut |x, y| {
+    order(&costed, &mut |x, y| {
         y.score
             .total_cmp(&x.score)
             .then(x.hidden_nodes.cmp(&y.hidden_nodes))
             .then(y.node.cmp(&x.node))
             .then(x.type_index.cmp(&y.type_index))
-    });
-    costed
+    })
 }
 
 /// [`candidates`] with the shares of nodes and edges a type may hide and still be eligible (the options
@@ -124,12 +128,12 @@ pub fn candidates_within(input: &GraphInput, most_nodes: f64, most_edges: f64) -
         .collect();
     if all.len() > MAX_CANDIDATES {
         // The costliest kept, by the measure `auto` picks with
-        all = cost(input, &all)
+        let costliest: Vec<HiddenType> = cost(input, &all)
             .into_iter()
             .take(MAX_CANDIDATES)
             .map(|k| HiddenType { score: 0.0, ..k })
             .collect();
-        order(&mut all, &mut |x, y| {
+        all = order(&costliest, &mut |x, y| {
             (!x.node, x.type_index).cmp(&(!y.node, y.type_index))
         });
     }

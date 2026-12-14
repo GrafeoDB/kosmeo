@@ -447,8 +447,10 @@ fn fit(
             low = middle + 1;
         }
     }
-    found.sort_by(|a, b| ((a[0] - offset) / a[1]).total_cmp(&((b[0] - offset) / b[1])));
-    Some(found)
+    let slope: Vec<f64> = found.iter().map(|q| (q[0] - offset) / q[1]).collect();
+    let mut order: Vec<usize> = (0..count).collect();
+    kosmeo_core::sort::nodes(&mut order, &mut |a, b| slope[a].total_cmp(&slope[b]));
+    Some(order.into_iter().map(|i| found[i]).collect())
 }
 
 /// Up to `count` leaves in `rows` fan rows, filled from the deepest up (see [`fan`]).

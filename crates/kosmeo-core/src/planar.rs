@@ -157,7 +157,7 @@ impl Embedding {
             cw: vec![NONE; 2 * edges.len()],
             ccw: vec![NONE; 2 * edges.len()],
             first: vec![NONE; n],
-            edges: edges.iter().map(|&[a, b]| (a.min(b), a.max(b))).collect(),
+            edges: crate::sort::set(edges.iter().map(|&[a, b]| (a.min(b), a.max(b)))),
         }
     }
 

@@ -57,7 +57,7 @@ The layered presets and `circle` are placed at create, so their fraction is 1 fr
 | `DialOutOfRange` | A dial is outside 0 to 1 |
 | `OptionOutOfRange` | A numeric option is outside its range, including a `main_node` past the last node |
 | `Unsupported` | An option the preset's engine doesn't honour yet |
-| `TooLarge` | More nodes than the preset's engine takes: focus or group settings on another preset in 2D from 1,000 (Rust `create_with`), `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, the presets the energy engine draws past 20,000; `stress` under `detail: "auto"` past 1,000,000, and past 20,000 with another term's weight set |
+| `TooLarge` | More nodes than the preset's engine takes: focus or group settings on another preset in 2D from 1,000 (Rust `create_with`), `springs` with `detail: "full"` from the lower of `exactBelow` and 5,000, a run the energy engine anneals past 20,000 (`stress` with another term's weight set and every preset under `detail: "full"` included); `stress`, `focus`, `grouped`, `orbit` and `islands` past 1,000,000 |
 | `NotImplemented` | A layout not built yet |
 | `EngineNotEnabled` | The preset's engine is compiled out |
 | `NoPrevious` | A pinned or anchor node without a `previous` position |

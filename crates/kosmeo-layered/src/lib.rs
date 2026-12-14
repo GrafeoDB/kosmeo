@@ -824,7 +824,13 @@ fn rows_once(
         // The tidy walk places a subtree the same alone or in the whole tree, so its walk of the part serves every
         // subtree; dot-style coordinates don't, so compact without blocks walks each subtree on its own
         let separable = plan.is_some() || options.tree_style == TreeStyle::Tidy;
-        let x = if separable { walk(*root) } else { Vec::new() };
+        let x = if separable {
+            walk(*root)
+        } else if band.is_some() {
+            trees::tidy::place(&laid.children, *root, &wide, gap)
+        } else {
+            Vec::new()
+        };
         let sub = |top: usize| {
             if separable {
                 return std::borrow::Cow::Borrowed(x.as_slice());
@@ -851,6 +857,7 @@ fn rows_once(
                 &laid.children,
                 &wide,
                 *root,
+                &x,
                 &sub,
                 &block_of,
                 length,

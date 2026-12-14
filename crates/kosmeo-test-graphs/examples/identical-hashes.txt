@@ -7,7 +7,7 @@ stress-gnm-20100.txt ecbc5ab8b4574956
 classic-warm-expand-320.txt 964207ae94143f03
 classic-warm-slider-300.txt a5e8c389a444a433
 tree-tidy-300.txt c4aa6425b1dcbc32
-tree-compact-300.txt 95a730465fa563ff
+tree-compact-300.txt 7848f1eb74a9830d
 layered-dag-300.txt 08e654f5dabab938
 radial-300.txt fc557179ef32c15a
 balloon-300.txt aaf2da2ba8e78b88

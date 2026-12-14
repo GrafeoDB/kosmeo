@@ -113,24 +113,11 @@ impl Shape {
     }
 }
 
-/// The least width any walk can give the subtree under `top`: its widest layer packed side by side, `gap` apart.
-fn least_width(children: &[Vec<u32>], wide: &[f64], top: usize, gap: f64) -> f64 {
-    let (mut layer, mut widest) = (vec![top], 0.0_f64);
-    while !layer.is_empty() {
-        let packed: f64 = layer.iter().map(|&v| 2.0 * wide[v] + gap).sum();
-        widest = widest.max(packed - gap);
-        layer = layer
-            .iter()
-            .flat_map(|&v| children[v].iter().map(|&c| c as usize))
-            .collect();
-    }
-    widest
-}
-
 /// The tree under `root` with its children's subtrees in bands under it, at most `band` wide where the subtrees allow,
 /// the children in order. Each subtree is placed by `walk` from its own root (x per node, only the subtree's relative
 /// positions read, so one walk of the whole tree can serve; `wide` each node's half width), or
-/// banded the same way when it comes out wider than `band`. A node with a leaf block (`block_of`) isn't banded.
+/// banded the same way when it comes out wider than `band`. `tidy` is the tidy walk of the whole tree: a subtree wider
+/// than the band there is banded without a walk of its own, which can cost a whole solve at every level. A node with a leaf block (`block_of`) isn't banded.
 /// Positions for the nodes under `root` (the root at the origin, y up, layers
 /// `length` apart), `None` when one band holds every child.
 #[allow(
@@ -141,6 +128,7 @@ pub fn banded<'a>(
     children: &[Vec<u32>],
     wide: &[f64],
     root: usize,
+    tidy: &[f64],
     walk: &dyn Fn(usize) -> std::borrow::Cow<'a, [f64]>,
     block_of: &dyn Fn(usize) -> Option<usize>,
     length: f64,
@@ -157,16 +145,15 @@ pub fn banded<'a>(
         .map(|&c| {
             let c = c as usize;
             let bands = || {
-                banded(children, wide, c, walk, block_of, length, gap, band)
+                banded(children, wide, c, tidy, walk, block_of, length, gap, band)
                     .map(|p| Shape::placed(children, wide, c, &p, length))
             };
-            // A subtree surely wider than the band is banded without a walk of its own, which can cost a whole solve
-            let sure = least_width(children, wide, c, gap) > band + 1.0;
-            if sure && let Some(shape) = bands() {
+            let too_wide = Shape::new(children, wide, c, tidy).width() > band;
+            if too_wide && let Some(shape) = bands() {
                 return shape;
             }
             let shape = Shape::new(children, wide, c, &walk(c));
-            if !sure
+            if !too_wide
                 && shape.width() > band
                 && let Some(shape) = bands()
             {
@@ -310,17 +297,61 @@ mod tests {
         children.resize(17, Vec::new());
         let wide = vec![7.0; children.len()];
         let (gap, band) = (27.5, 200.0);
+        let tidy = crate::trees::tidy::place(&children, 0, &wide, gap);
         let asked = std::cell::RefCell::new(Vec::new());
         let walk = |top: usize| {
             asked.borrow_mut().push(top);
-            let x = crate::trees::tidy::place(&children, top, &wide, gap);
-            let width = Shape::new(&children, &wide, top, &x).width();
-            assert!(least_width(&children, &wide, top, gap) <= width + 1e-9);
-            std::borrow::Cow::Owned(x)
+            std::borrow::Cow::Borrowed(tidy.as_slice())
         };
-        banded(&children, &wide, 0, &walk, &|_| None, 55.0, gap, band).expect("bands");
+        banded(
+            &children,
+            &wide,
+            0,
+            &tidy,
+            &walk,
+            &|_| None,
+            55.0,
+            gap,
+            band,
+        )
+        .expect("bands");
         let asked = asked.into_inner();
         assert!(asked.contains(&2) && !asked.contains(&1), "{asked:?}");
+    }
+
+    #[test]
+    fn a_tree_that_steps_aside_at_every_level_is_walked_once() {
+        // Twelve nodes in a chain, each with three leaves left of the next: no row wider than four nodes, the whole
+        // tree far wider than the band
+        let mut children: Vec<Vec<u32>> = Vec::new();
+        for v in 0..12 {
+            children.push(vec![12 + 3 * v, 13 + 3 * v, 14 + 3 * v]);
+            if v < 11 {
+                children[v as usize].push(v + 1);
+            }
+        }
+        children.resize(48, Vec::new());
+        let wide = vec![7.0; children.len()];
+        let (gap, band) = (27.5, 200.0);
+        let tidy = crate::trees::tidy::place(&children, 0, &wide, gap);
+        let walked = std::cell::Cell::new(0);
+        let walk = |top: usize| {
+            walked.set(walked.get() + Shape::new(&children, &wide, top, &tidy).nodes.len());
+            std::borrow::Cow::Borrowed(tidy.as_slice())
+        };
+        banded(
+            &children,
+            &wide,
+            0,
+            &tidy,
+            &walk,
+            &|_| None,
+            55.0,
+            gap,
+            band,
+        )
+        .expect("bands");
+        assert!(walked.get() <= 48, "{} nodes walked", walked.get());
     }
 
     #[test]
@@ -331,10 +362,20 @@ mod tests {
         children.resize(13 + 72, Vec::new());
         let wide = vec![7.0; children.len()];
         let (length, gap) = (55.0, 27.5);
-        let walk = |top: usize| {
-            std::borrow::Cow::Owned(crate::trees::tidy::place(&children, top, &wide, gap))
-        };
-        let p = banded(&children, &wide, 0, &walk, &|_| None, length, gap, 1_200.0).expect("bands");
+        let tidy = crate::trees::tidy::place(&children, 0, &wide, gap);
+        let walk = |_| std::borrow::Cow::Borrowed(tidy.as_slice());
+        let p = banded(
+            &children,
+            &wide,
+            0,
+            &tidy,
+            &walk,
+            &|_| None,
+            length,
+            gap,
+            1_200.0,
+        )
+        .expect("bands");
         let span = |p: &[Point]| {
             let xs = p.iter().map(|q| q[0]);
             xs.clone().fold(f64::NEG_INFINITY, f64::max) - xs.fold(f64::INFINITY, f64::min)

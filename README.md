@@ -136,7 +136,7 @@ result.free();
 
 - **Presets:** 12 standard layouts. Force-directed and energy: `kosmeo`, `classic` (the classic force-directed look), `stress` (drawn distances follow hop distances), `springs` (spring forces from a spectral start) and `multilevel` (spring-electrical forces on a coarsened hierarchy).
 - **Recipes:** a preset plus a few options, as JSON files to copy or load, checked with every release: one per standard layout, and looks such as `spectral`, `compact`, `smooth` and the tidy tree. See [recipes](recipes/README.md).
-- **Structured layouts:** `layered`, `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group), annealed below 1,000 nodes (slow above a few hundred) and built from 1,000 up to 20,000.
+- **Structured layouts:** `layered`, `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group), annealed below 1,000 nodes (slow above a few hundred) and built from 1,000 up to 1,000,000.
 - **Runs without blocking:** `runLayout` steps a layout in slices on the main thread, in a Worker or in Node, with frames, abort and resume, and gives the same result bytes as a direct run.
 - **A work budget:** `budget` ("auto", or a number of work units: force evaluations on the force presets, annealing moves on the energy ones) bounds the work the same way on every machine; large force layouts stop at it, coarse levels first.
 - **Adding nodes:** `place: "new"` adds nodes to a drawn layout without moving the others; each new node lands within 2 edge lengths of its anchor.

@@ -17,11 +17,13 @@ use crate::shape::Shape;
 
 /// How far past touching the projection moves a node, so the measures' strict tests pass.
 pub(crate) const GAP: f64 = 1.0;
-/// From this pass on the projection is cycling (a converging one is done long before): a node near several edges then
-/// goes to the nearest spot clear of all of them at once, instead of from one edge onto the other.
-const CYCLE_FROM: u32 = 50;
+/// From this pass on the projection is taken to be cycling: by then the nodes that still move are wedged between edges,
+/// and come off one only to land on another. Each then goes to the nearest spot clear of all of them at once.
+const CYCLE_FROM: u32 = 5;
 /// The most passes over overlapping boxes before the projection gives up and reports what is left.
 pub const MAX_PASSES: u32 = 200;
+/// The same for passes that move nodes off edges too: what they haven't cleared by then they rarely clear.
+const EDGE_PASSES: u32 = 40;
 
 /// What the projection did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -36,7 +38,7 @@ pub struct Projection {
 
 /// Projects `p` in place (design section 7): with `push`, nodes outside the shape of that area are moved onto its
 /// outline first; then overlapping boxes are moved apart and nodes moved off edges they don't touch, pass after pass,
-/// until none is left, [`MAX_PASSES`] have run or `budget` runs out (each candidate checked
+/// until none is left, the passes are used up (200, or 40 with edges) or `budget` runs out (each candidate checked
 /// spends one). Nodes marked
 /// `fixed` never move.
 pub fn project(
@@ -77,7 +79,12 @@ pub fn project_until(
     // found (999 nodes: 6 became 44); the box-only passes end with none
     let mut finish = budget.split(FINISH_SHARE);
     let mut moved = 0;
-    for pass in 1..=MAX_PASSES {
+    let passes = if edges.is_empty() {
+        MAX_PASSES
+    } else {
+        EDGE_PASSES
+    };
+    for pass in 1..=passes {
         done.passes = pass;
         let escape = pass >= CYCLE_FROM;
         moved = separate_boxes(p, boxes, fixed, budget)
@@ -1205,6 +1212,20 @@ mod tests {
             &mut Budget::new(10_000),
         );
         assert_eq!(p, again);
+    }
+
+    #[test]
+    fn a_projection_that_goes_round_in_circles_gets_out_soon() {
+        // Nodes wedged between edges: moving them off one edge at a time puts them back on another
+        for seed in [1, 2, 4, 5, 6, 8] {
+            let (mut p, graph, boxes, _) = crowded(seed, 30, 40, 500.0);
+            let free = vec![false; p.len()];
+            let mut budget = Budget::unlimited();
+            let done = project(&mut p, &graph, &boxes, None, &free, &mut budget);
+            let left = hard_overlaps(&p, &graph, &boxes, &mut Budget::unlimited());
+            assert!(done.passes <= 15, "seed {seed}: {} passes", done.passes);
+            assert_eq!(left, 0, "seed {seed}");
+        }
     }
 
     #[test]

@@ -131,6 +131,12 @@ pub fn pair_term<const D: usize>(along: [i32; D], mass: u64) -> [i64; D] {
 const LANES: usize = 8;
 /// Batches summed in f64 before the sums move to whole numbers: 2^13 terms of at most [`TERM_CAP`].
 const FLUSH: usize = (1 << 13) / LANES;
+/// From this many nodes threads share the leaves: below it starting them costs what they save.
+#[cfg(not(target_arch = "wasm32"))]
+const SHARED_FROM: usize = 2_000;
+/// The ranges the leaves are shared in: more than there are threads, so one that started late does less.
+#[cfg(not(target_arch = "wasm32"))]
+const SHARES: usize = 16;
 
 /// A leaf's bodies for [`Bodies::repulsion`]: positions and masses as f64, which holds each exactly.
 #[derive(Debug, Clone)]
@@ -435,7 +441,46 @@ impl<const D: usize> Tree<D> {
     /// walk per leaf: a cell counts as one body for all of a leaf's nodes when its side over its distance to the leaf's
     /// bounding box is below theta, and a cell holding the leaf never does. Returns the node-body pairs on the leaves' lists (the force budget's units).
     pub fn repulsions(&self, out: &mut [[i64; D]]) -> u64 {
-        self.repulsions_part(&mut self.lists(), usize::MAX, out).1
+        let mut lists = self.lists();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.nodes.len() >= SHARED_FROM {
+            return self.shared_repulsions(&lists, out);
+        }
+        self.repulsions_part(&mut lists, usize::MAX, out).1
+    }
+
+    /// [`Tree::repulsions`], the leaves shared between threads.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn shared_repulsions(&self, lists: &Lists<D>, out: &mut [[i64; D]]) -> u64 {
+        let share = self.nodes.len().div_ceil(SHARES);
+        // The cells' nodes follow each other in the leaves' order, so a range of cells has a range of nodes
+        let mut ranges = Vec::with_capacity(SHARES);
+        let (mut from, mut nodes) = (0, 0);
+        for (at, cell) in self.cells.iter().enumerate() {
+            nodes += (cell.nodes[1] - cell.nodes[0]) as usize;
+            if nodes >= share || at + 1 == self.cells.len() {
+                ranges.push(from..at + 1);
+                (from, nodes) = (at + 1, 0);
+            }
+        }
+        let sums = crate::side_by_side(ranges, |range| {
+            let mut bodies = Bodies::room(self.cells.len() + self.nodes.len());
+            let (mut forces, mut pairs) = (Vec::with_capacity(2 * share), 0);
+            for at in range {
+                pairs += self.leaf(at, [&lists.cells, &lists.nodes], &mut bodies, |v, force| {
+                    forces.push((v, force));
+                });
+            }
+            (forces, pairs)
+        });
+        let mut pairs = 0;
+        for (forces, count) in sums {
+            for (v, force) in forces {
+                out[v as usize] = force;
+            }
+            pairs += count;
+        }
+        pairs
     }
 
     /// The start of a sum in parts.
@@ -473,58 +518,73 @@ impl<const D: usize> Tree<D> {
             bodies,
             next,
         } = lists;
-        let (mut summed, mut pairs) = (0, 0_u64);
+        let (mut summed, mut pairs) = (0, 0);
         while summed < most && *next < self.cells.len() {
             let at = *next;
-            let leaf = &self.cells[at];
             *next += 1;
-            if leaf.nodes[0] == leaf.nodes[1] {
-                continue;
-            }
-            let own = &self.nodes[leaf.nodes[0] as usize..leaf.nodes[1] as usize];
-            let (low, high) = bounds(own);
-            let mut count = 0;
-            let mut i = 0;
-            while i < self.cells.len() {
-                let cell = &self.cells[i];
-                // How far the centre lies outside the box, per axis: below 2^29, so the squares fit
-                let mut d2 = 0;
-                for axis in 0..D {
-                    let c = cell.centre[axis];
-                    let x = i64::from((low[axis] - c).max(c - high[axis]).max(0));
-                    d2 += x * x;
-                }
-                #[allow(clippy::cast_sign_loss, reason = "a sum of squares")]
-                let d2 = d2 as u64;
-                let holds = i <= at && at < cell.skip as usize;
-                if !holds && d2 > cell.far_from {
-                    bodies.put(count, cells, i);
-                    count += 1;
-                    i = cell.skip as usize;
-                } else if cell.nodes[0] < cell.nodes[1] {
-                    let [from, to] = cell.nodes.map(|v| v as usize);
-                    for batch in (from..to).step_by(LANES) {
-                        bodies.put_batch(count + batch - from, nodes, batch);
-                    }
-                    count += to - from;
-                    i = cell.skip as usize;
-                } else {
-                    i += 1;
-                }
-            }
-            // Widened first: 65,536 nodes on one spot are past 32 bits, and a budget goes by this in WASM too
-            pairs += own.len() as u64 * count as u64;
-            summed += own.len();
-            let whole = bodies.pad(count);
-            for node in own {
-                out[node.index as usize] = if self.capped {
-                    bodies.repulsion::<true>(whole, node.at)
-                } else {
-                    bodies.repulsion::<false>(whole, node.at)
-                };
-            }
+            let [from, to] = self.cells[at].nodes;
+            summed += (to - from) as usize;
+            pairs += self.leaf(at, [cells, nodes], bodies, |v, force| {
+                out[v as usize] = force;
+            });
         }
         (summed, pairs)
+    }
+
+    /// The walk for cell `at`, if it is a leaf: each of its nodes' index and repulsion to `put`. Returns the pairs.
+    fn leaf(
+        &self,
+        at: usize,
+        [cells, nodes]: [&Bodies<D>; 2],
+        bodies: &mut Bodies<D>,
+        mut put: impl FnMut(u32, [i64; D]),
+    ) -> u64 {
+        let leaf = &self.cells[at];
+        let own = &self.nodes[leaf.nodes[0] as usize..leaf.nodes[1] as usize];
+        if own.is_empty() {
+            return 0;
+        }
+        let (low, high) = bounds(own);
+        let mut count = 0;
+        let mut i = 0;
+        while i < self.cells.len() {
+            let cell = &self.cells[i];
+            // How far the centre lies outside the box, per axis: below 2^29, so the squares fit
+            let mut d2 = 0;
+            for axis in 0..D {
+                let c = cell.centre[axis];
+                let x = i64::from((low[axis] - c).max(c - high[axis]).max(0));
+                d2 += x * x;
+            }
+            #[allow(clippy::cast_sign_loss, reason = "a sum of squares")]
+            let d2 = d2 as u64;
+            let holds = i <= at && at < cell.skip as usize;
+            if !holds && d2 > cell.far_from {
+                bodies.put(count, cells, i);
+                count += 1;
+                i = cell.skip as usize;
+            } else if cell.nodes[0] < cell.nodes[1] {
+                let [from, to] = cell.nodes.map(|v| v as usize);
+                for batch in (from..to).step_by(LANES) {
+                    bodies.put_batch(count + batch - from, nodes, batch);
+                }
+                count += to - from;
+                i = cell.skip as usize;
+            } else {
+                i += 1;
+            }
+        }
+        let whole = bodies.pad(count);
+        for node in own {
+            let force = if self.capped {
+                bodies.repulsion::<true>(whole, node.at)
+            } else {
+                bodies.repulsion::<false>(whole, node.at)
+            };
+            put(node.index, force);
+        }
+        // Widened first: 65,536 nodes on one spot are past 32 bits, and a budget goes by this in WASM too
+        own.len() as u64 * count as u64
     }
 
     /// Node `v`'s repulsion by its own walk from `at` (a cell counts as one body when its side over its distance to it is

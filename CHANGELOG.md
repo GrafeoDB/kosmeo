@@ -2,6 +2,73 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.4.0] - Unreleased
+
+GPU release: where the browser has WebGPU, the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` run on it, with the same positions as on the CPU. Every `classic`, `multilevel` and `stress` layout with edges changes position once, in 2D and 3D, and so do `kosmeo` from 50 nodes except on forests and every layout with `hide`; above 300 nodes `kosmeo` takes a coarse path, and `detail: "full"` keeps its exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
+
+### Added
+
+- **`kosmeo` takes a coarse path on large graphs**: under `detail: "auto"`, above `tuning.coarseTarget` nodes (300 by default, or `exactBelow` when lower) the graph is coarsened to about that many nodes, the energy engine lays out the coarse graph and `classic`'s forces refine it down to every node. On a 2,890-node graph it takes 1.09 s in the browser instead of 22.9 s, with 186 crossings and no overlaps against `classic`'s 6,358 and 1,001.
+- **Force layouts run on the GPU**: with WebGPU, `runLayout` hands the large levels of `classic`, `multilevel` and `kosmeo`'s coarse path to the GPU, in 2D and 3D, with the same positions to the byte; `device` is `"auto"` (default), `"cpu"` or `"gpu"`, and `chosen.device` says where a run went. On an RTX 4090 a warm 2D run takes 5 to 27 % less time from 4,000 nodes; `"auto"` leaves a GPU that is no faster alone, and never waits for one to get ready.
+- **`stress` runs on the GPU**: from `exactBelow` nodes its descent goes there under the same `device` option, to the same bytes in 2D and 3D. On an RTX 4090 that part takes a fifth to a third of its CPU time from 9,000 nodes.
+- **`focus`, `grouped`, `orbit` and `islands` lay out up to 1,000,000 nodes**: the limit was 20,000, and stays for `focus` and `grouped` with `detail: "full"`. Natively a graph of 100,000 nodes and 400,000 edges takes 0.4 s as `focus`, 1 s as `orbit` and 2 to 4 s as `grouped` or `islands`.
+- **`stress` lays out up to 1,000,000 nodes**: the limit was 20,000. Natively 100,000 nodes and 400,000 edges take about 6 s and 260 MB; `detail: "full"` and other term weights than the preset's keep the old limit.
+- **`kosmeo/gpu`**: `gpuLevels` does the same for a caller that steps a `Layout` itself.
+- **Edges take a target length**: `edgeLengths` (Python `edge_lengths`) gives each edge a length relative to the others, on `stress`, `kosmeo` and `springs` in 2D and 3D; the `stress` measure then compares with the shortest paths over them. The other presets refuse it with `Unsupported`, and `kosmeo` keeps its exact engine with lengths, so `stress` is the faster choice on large graphs.
+- **`hide` takes several types**: `hide: { node: ["City", "Place"], edge: "KNOWS" }` lays the graph out without all of them and places them underneath in one pass; one name works as before, and `hiddenTypes` (Python `hidden_types`) lists every type hidden.
+- **`tuning.coarseTarget`**: the size where the coarse path starts, from 50 to 20,000 (Python `coarse_target`).
+- **Overlaps can be cleared on every preset**: `clearOverlaps: true` (Rust and Python `clear_overlaps`) grows the layout and pushes apart the nodes that still meet, in 2D and 3D; on 14 graphs of 249 to 7,920 nodes none is left, with at most 2 % more crossings in nearly every case. It is off by default, and a `frame` too small for its nodes keeps some overlaps.
+- **Rows and rings keep their shape when overlaps are cleared**: `layered` and `tree` grow across and down separately, `radial`, `balloon` and `circle` evenly, so no node leaves its row or ring.
+- **A numeric `budget` works in 3D and on built `focus` and `grouped`**: it was refused as `Unsupported`. Built `grouped` shares it between its runs; built `focus` is placed at once and spends none.
+- **Angular resolution is a measure**: `angularResolution` on a JS result (`angular_resolution` in Rust and Python) says how evenly a 2D layout spreads each node's edges, from 0 to 1.
+- **JS results say when a count is an estimate**: `partial` is true when the result budget ran out, so `crossings` is an estimate and `clash` a lower bound, as in Rust and Python.
+- **JS results hold the spread of edge lengths**: `spread`, which Rust and Python had, is 0 when all edges are equally long.
+- **A loosely attached hidden type lies behind as its own layer**: a hidden part where fewer than half its nodes link to the rest is laid out on its own, fitted into the graph's extent and centred behind it, instead of hanging off one node as a cluster.
+
+### Changed
+
+- **Dense graphs draw as `classic` under `kosmeo`'s coarse path**: a graph whose coarse graph keeps more than 3 edges per node, or that won't coarsen to `tuning.coarseTarget` nodes, is drawn by `classic`, and `drawnReason` says so.
+- **`detail: "fast"` draws `kosmeo` as `classic` above `tuning.coarseTarget` nodes**, not from 1,000, so `fast` is never slower than the default.
+- **2D `classic` runs on integer math**: every 2D `classic` layout with edges changes position once, as do the layouts that start from it or refine with it (`kosmeo` from 50 nodes except on forests, also with `detail: "full"`, its coarse path, `grouped`, 2.5D); on 20 test graphs, crossings and overlaps stay level with 0.3.x on average and a layout takes 6 % less time in the browser. The work units in `chosen.budget` count slightly different pairs, so a numeric `budget` can end a run at another iteration.
+- **2D `multilevel` runs on integer math**: every 2D `multilevel` layout with edges changes position once; on 20 test graphs, a layout takes 18 % less time in the WebAssembly build than with the f64 math it replaces, with crossings and overlaps level with it on average. The tree behind its forces uses a theta of 0.7 (0.6 in 0.3.x), and the work units in `chosen.budget` count slightly different pairs.
+- **3D `classic` and `multilevel` run on integer math too**: every 3D layout of theirs with edges changes position once, as do `islands` and `kosmeo` in 3D where it starts from `classic` or draws as it, with crossings, overlaps and stress level with 0.3.x on average over the test graphs. In the WebAssembly build a 3D `classic` layout takes 19 % less time, a 3D `multilevel` one as long as before.
+- **`stress` is laid out by gradient descent**: it moves node pairs towards their hop distance on integer positions instead of annealing, so every `stress` layout changes once, in 2D and 3D; over 20 test graphs stress falls by 41 % and crossings by 74 % on average, while a graph of 252 nodes with many leaves and a random one of 20,000 nodes get 20 to 30 % more crossings. A unit of its `budget` is one moved pair, and with another term's weight set the annealing runs after the descent.
+- **`stress` keeps long paths and rings open**: the finished layout grows until nine in ten edges clear the nodes at their ends, so clearing overlaps no longer folds it up. A path of 900 nodes is drawn as one line, in 2D and 3D.
+- **`stress` draws graphs of 1,000 to 10,000 nodes closer to the exact result**: without other goals it measures from as many times `tuning.pivots` as the graph is smaller than 10,000 nodes, and at every size from `exactBelow` up the last rounds draw new pivots. On nine graphs of 1,000 to 8,000 nodes that gives 22 % fewer crossings and 58 % fewer nodes on edges than the fixed 50 for about half again the time.
+- **`classic` centres a given `start` on the origin first**, in 2D and 3D, so the same start gives the same layout wherever it lies.
+- **Size switches happen only under `detail: "auto"`**: with `detail: "full"`, `focus` and `grouped` stay annealed above 1,000 nodes instead of being built, up to the cap on their work.
+- **The WebAssembly build is compiled for speed**: `kosmeo` runs 30 % and `classic` 8 % faster in the browser, and the module grows from 414 KB to 467 KB gzipped.
+- **Rust and Python lay out on several threads**: at most 8 per process, with the same positions whatever their number. Built `grouped` and `islands` take a third to a sixth of the time, five `restarts` about a third, and `classic` half to four fifths of it from 2,000 nodes.
+- **`Engine` requires `Send`** (Rust, breaking for other implementations): it also gains `to_end()`, which runs a layout to its end in one call.
+- **`result()` is quicker**: with the same output, it takes 30 to 55 % less time in 2D and a tenth to a quarter of it in 3D; a 3D `classic` layout of 4,000 nodes and 16,000 edges is measured in 0.3 s, from 3.0 s.
+- **Every energy run ends**: under `budget: "auto"` the runs of `kosmeo`, `springs`, `focus`, `grouped` and annealed `stress` have a cap on counted work, in 2D and 3D, and `chosen.budget.cut` says when it shortened one. `springs` on 999 nodes at 4 edges per node took hours and now takes about a minute and a half natively; dense graphs and `springs` from about 600 nodes change position.
+- **`chosen.crossingWork` counts all of a move's work**: the grid entries looked at and the node pairs compared per move on average, where it was the crossing candidates counted before the run.
+- **The energy engine sets up in steps**: `new Layout` returns sooner and `step` fills the grids a slice at a time, so a page stays responsive between steps.
+- **`tree` is quicker**: the search for subtree rows places only the subtrees it can use, so a few trees with subtree rows change slightly. Natively a binary tree of 1,000 nodes takes 18 ms instead of 105 ms, and a deep one of 2,000 nodes 78 ms instead of 918 ms.
+- **2.5D lays out the rest of the graph without the hidden type**: `classic` then places the hidden nodes underneath, keeping every visible node still. On a 2,890-node graph `kosmeo`'s exact engine (`detail: "full"`) takes 11.9 s in 2.5D against 22.9 s in 2D, where 0.3.x took 30.9 s in 2.5D; `classic` and `multilevel` stay under half a second.
+- **`hide: "auto"` picks the type that removes the most**: the node or edge type that takes out the most nodes plus edges, by default at most half of either (`mostHiddenNodes`, `mostHiddenEdges`), counted before any layout.
+- **Hidden nodes follow a drag**: each keeps its place relative to its visible neighbours, so the hidden layer moves with them.
+- **A numeric `budget` is split under `hide`**: the visible part gets its share of the nodes plus edges, the pass underneath the rest.
+- **`Hide` has a `Several` variant** (Rust, breaking): `Hide::Several { node, edge }` takes lists of type indices, and `Hide` is no longer `Copy`.
+- **`classic` levels no longer stop at their second iteration**: with `clusterSeparation` 1 the runs this touched have 13 % fewer crossings for 54 % more work. Layouts with default options are unchanged by it.
+
+### Removed
+
+- **`hide` on the presets that place by structure**: `grouped`, `radial`, `focus`, `tree`, `balloon`, `layered` and `circle` (and their 3D forms) refuse it with `Unsupported`; `kosmeo`, `classic`, `multilevel`, `stress` and `springs` take it.
+- **`hideRelayout` and `hideScoreBudget`**: no relayout competes any more, and `chosen.hide` reports only `{ reason }` (Python: `hide_relayout`, `hide_score_budget`, `chosen["hide"]["relayout"]`).
+
+### Fixed
+
+- **Small graphs end with fewer overlapping nodes, sooner**: `classic`, `multilevel` and `stress` try the largest scale right after the layout's own and give up where even that is too tight, and clearing nodes off edges ends once it goes round in circles. A random graph of 300 nodes and 600 edges ends with no overlapping nodes instead of 266, and at 100 nodes and 200 edges `result()` takes 15 to 40 % of the time.
+- **Drawings full of crossings lose their overlaps too**: past six crossings per edge only the nodes are moved apart and nodes may stay on edges, where clearing both used to run out of `resultBudget` with neither done.
+- **Long paths no longer freeze `result()`**: with nodes 65,535 or more edges apart the measures never ended and ran out of memory; their distances now stop at 65,534.
+- **Crossings of very large graphs no longer read 0**: where the result budget ran out on the first edge, the count is now an estimate from that edge, and `partial` is true.
+- **Far-off nodes no longer leave overlaps on large graphs**: pulling them in could spend the whole `resultBudget` of an energy preset, so no overlap was cleared; it gets at most half.
+- **`bubble` gives binary trees depth**: each level of the tree turns by the golden angle, where a tree with two children per node lay in one plane. Every `bubble` layout changes position; edge lengths stay.
+- **Frames no longer jump on graphs of separate parts**: the level below one without edges starts at that level's scale, where a frame could be up to 25,000 edge lengths too large. Results are unchanged.
+- **Captions stay apart in a frame without edges**: nodes and captions are pushed apart as drawn where the frame has room; `project: false` or a `pushCap` of 0 switches it off.
+- **The spectral start has one orientation**: near-equal largest components count as tied and the first sets the sign, so symmetric graphs such as grids no longer mirror on rounding.
+
 ## [0.3.0] - 2026-12-08
 
 Kit release: kosmeo ships kosmeo-view, React views of its layouts, as a second package on npm and JSR with its own changelog ([view/CHANGELOG.md](view/CHANGELOG.md)). The Rust crates and the Python package take only fixes and options whose defaults leave positions unchanged, so a 0.2.1 layout gives the same positions on 0.3.0, except an energy run in 2D on a graph as dense as ams, flavor-bi or usair, which `budget: "auto"` now stops earlier.

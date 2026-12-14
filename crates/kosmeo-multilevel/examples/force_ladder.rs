@@ -36,7 +36,7 @@ fn outline(p: &[[f64; 2]], graph: &Graph, pairs: &Pairs) -> (f64, f64, f64, f64)
     let mut kept = Vec::new();
     for a in 0..p.len() {
         pairs.each(graph, a, |b, hop| {
-            if b > a && hop > 0 && hop < u16::MAX {
+            if b > a {
                 let r = math::hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]) / f64::from(hop);
                 ratio += r;
                 square += r * r;

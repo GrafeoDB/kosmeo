@@ -122,7 +122,7 @@ if [[ $FULL -eq 1 ]]; then
             node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$engine/kosmeo.js
         done
         # The site's gallery and stage
-        node --test scripts/gallery.test.ts scripts/stage.test.ts
+        node --test scripts/gallery.test.ts scripts/stage.test.ts scripts/orbit.test.ts
         # Without python the JSR check didn't run: no stamp, so the next run doesn't skip it
         if [[ -n $PY ]]; then touch target/js-checks.ok; fi
     else
@@ -140,7 +140,8 @@ if [[ $FULL -eq 1 ]]; then
         # Needs Playwright's Chromium (npx -w kosmeo-view playwright install chromium)
         if node -e 'const { chromium } = require("playwright"); process.exit(require("fs").existsSync(chromium.executablePath()) ? 0 : 1)'; then
             node scripts/check-bundlers.ts
-        else echo "Playwright's Chromium not installed; bundler check skipped (CI runs it)"; fi
+            node scripts/check-gpu.ts --software uniform-1000 "weights 1 to 100" "every option" "half the nodes" "5 nodes" device
+        else echo "Playwright's Chromium not installed; bundler and GPU checks skipped (CI runs them)"; fi
         bash scripts/test_check_view_boundary.sh
         bash scripts/check-view-boundary.sh
         npm run view:typecheck

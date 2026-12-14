@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 
 use layout::{
-    Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError, LayoutOptions,
-    Measures, Preset, Start, Switch, TUNING, Term, Tuning, WorkBudget,
+    Device, Dimensions, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
+    LayoutOptions, Measures, Preset, Start, Switch, TUNING, Term, Tuning, WorkBudget,
 };
 use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
@@ -193,6 +193,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
         ("edge_edge", f64::from(m.edge_edge)),
         ("label", f64::from(m.caption)),
         ("angle", f64::from(m.angle)),
+        ("angular_resolution", f64::from(m.angular_resolution)),
         ("stress", f64::from(m.stress)),
         ("spread", f64::from(m.spread)),
         ("area", f64::from(m.area)),
@@ -224,25 +225,26 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// `result_budget` (candidate checks for the result's projection and measures). `budget`: `"auto"` (the default) or a
 /// positive int of work units, the same on every machine: force evaluations on `classic` and `multilevel` (`"auto"` is
 /// 92,000,000, about a 9,001-node run; a force run may pass a number by the one iteration that crossed it), annealing
-/// moves on the energy presets (`"auto"` keeps their schedule); the layouts placed at once refuse a number. The
+/// moves on the energy presets (`"auto"` keeps their schedule up to a cap on its counted work); `tree`, `layered`,
+/// `radial`, `balloon` and `circle`, placed at once, refuse a number. The
 /// result's `chosen["budget"]` is `{"units", "planned", "auto", "cut"}`, or `None` for those layouts; an energy
-/// run in 2D under `"auto"` adds `chosen["crossing_work"]`, the crossing candidates per move it counted at create.
+/// run that counts crossings, in 2D under `"auto"`, adds `chosen["crossing_work"]`, the work a move did on average.
+/// `clear_overlaps` (`False` by default): the node overlaps the finish leaves are cleared on every preset, the layout
+/// growing and boxes pushed apart; with a `frame` it is an uncapped push, unless `push_cap` is set.
 /// A warm start (`classic`): `previous`
 /// (each node's `(x, y)`, NaN for a new node), `pinned` (per node, `True` keeps its position), `anchor` (the node
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
 /// lengths, or `"hide"`, 1.5). `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
-/// a previous position exactly still and places only the others; `chosen["place"]` reports it, and with `hide`
-/// `chosen["hide"]["relayout"]` is `None` (no relayout contest ran). `tree_style` (`tree` only): `"compact"` (the default: each node aligned with a median neighbour, rows packed) or `"tidy"`.
+/// a previous position exactly still and places only the others; `chosen["place"]` reports it. `tree_style` (`tree` only): `"compact"` (the default: each node aligned with a median neighbour, rows packed) or `"tidy"`.
 /// `layering` (`layered` and `stack`): `"auto"` (the default: `"breadth"` when more than a tenth of the edges close
 /// cycles, else `"longest-path"`), `"longest-path"` or `"breadth"`, reported in `chosen["layering"]`.
 /// `dimensions` (2 or 3; positions are then triples). Types: `types` (names), `node_types` and `edge_types` (indices
-/// into them), `group` (per node, for `grouped`). `hide` (2.5D; in 3D one band behind, with `previous` too, of three coordinates a node): `None`, `"auto"` or `{"node": name, "edge": name}`;
+/// into them), `group` (per node, for `grouped`). `hide` (2.5D, on `kosmeo`, `classic`, `multilevel`, `stress` and `springs`: the graph laid out without the types, then `classic` places them underneath; in 3D one band behind, with `previous` too, of three coordinates a node): `None`, `"auto"` (one type) or `{"node": name, "edge": name}`, each a name or a list of names; `most_hidden_nodes` and `most_hidden_edges` (shares from 0 to 1, 0.5 by default: the most of the nodes and edges a type `"auto"` picks may hide);
 /// `derived_cap`. Automatic choices, each `"auto"` by default and reported in the result's `chosen`: `leaf_stacking`
 /// (`tree` and `radial`: leaves in blocks of short rows; `True`, `False` or `"auto"`) with `block_width`, `subtree_rows` (`tree`: a root's subtrees in bands; `"auto"` by default, always banded past 4:1; `chosen["subtree_rows"]["reason"]` is `"wide"`, `"auto"` or `"on"`) with `band_width`, `detail`
-/// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `hide_relayout` with `most_hidden_nodes`, `most_hidden_edges` and
-/// `hide_score_budget`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`; `chosen` reports `focus` (`{"node", "rings"}`) and `grouped` (`{"source": "group", "node_type" or "communities", "groups"}`), or `None`. The dict also holds `layer`,
-/// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the chosen type and its candidates, or `None`) and
-/// `group_bounds`, `hide_candidates` and `hidden_types` (lists of the same dicts), and `drawn_as` with `drawn_reason`
+/// (`"auto"`, `"full"` or `"fast"`) with `exact_below`, `simplex_up_to`, `equal_swaps_up_to`, `x_simplex_up_to`, `sift_up_to`, `circle_start` and `tree_direction`; `circle_lift` (`circle`: lift skimmed nodes off the ring, `False` by default). `focus_rings` (`focus` only): `"hops"`, `"degree"` or `"pagerank"`; `chosen` reports `focus` (`{"node", "rings"}`) and `grouped` (`{"source": "group", "node_type" or "communities", "groups"}`), or `None`. The dict also holds `layer`,
+/// `opacity`, `derived` (a list of `(a, b, via)`), `hidden` (the first hidden type and the candidates, or `None`) and
+/// `group_bounds`, `hide_candidates` and `hidden_types` (lists of the same dicts; `hidden_types` has every hidden type), and `drawn_as` with `drawn_reason`
 /// (the preset that drew the layout, and why when it isn't the one asked for). `main_node`: the middle of `focus`, the
 /// root of the tree layouts. `ring_weight` (`focus`) and `group_weight` (`grouped`): the weights of the terms that hold
 /// nodes on their ring and groups in their region. `group` in the dict: `grouped`'s group number per node (its box's
@@ -252,21 +254,24 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// presets refuse it) with `edge_weight_power` (1), `hubs` (`"neutral"`, `"outside"` for hubs pushed outward, or
 /// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards logarithmic attraction), `gravity` (`"auto"`, 0.05, or a number;
 /// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `gravity_grows` (`True`), `pack` (1: the other
-/// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9). Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
+/// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9).
+/// `edge_lengths` (`stress`, `kosmeo` and `springs`; the other presets refuse it): per edge, the length to draw it at
+/// beside the others, finite, above 0 and the longest at most 1,000 times the shortest; only their ratios count, and
+/// `kosmeo` keeps its exact engine at every size. `device`: `"auto"` (the default) or `"cpu"`, both the CPU here (`chosen["device"]`, with `chosen["device_reason"]` `"unsupported"` or `"asked"`); `"gpu"`, which only the browser package reaches, is refused. Errors raise `ValueError` or `NotImplementedError` with `code` and `detail`.
 #[pyfunction(name = "layout")]
 #[pyo3(signature = (
     node_count, edges, preset = None, seed = 7, *, engine = None, captions = None, edge_types = None, start = None,
     dials = None, term_weights = None, compactness = None, steps_per_node = 1000, project = true, size = None,
-    edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, measures = None,
+    edge_length = None, motion = None, max_iterations = None, budget = None, result_budget = None, frame = None, push_cap = None, clear_overlaps = None, measures = None,
     previous = None, pinned = None, anchor = None, move_kind = None, place = None, tree_style = None, layering = None, dimensions = None,
     types = None, node_types = None, group = None, hide = None, derived_cap = None, focus_rings = None,
     leaf_stacking = None, block_width = None, subtree_rows = None, band_width = None, detail = None, exact_below = None, most_hidden_nodes = None,
-    most_hidden_edges = None, hide_relayout = None, hide_score_budget = None, simplex_up_to = None,
+    most_hidden_edges = None, simplex_up_to = None,
     equal_swaps_up_to = None, x_simplex_up_to = None, sift_up_to = None, circle_start = None,
     tree_direction = None, circle_lift = None, main_node = None, ring_weight = None, group_weight = None,
-    edge_weights = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
+    edge_weights = None, edge_lengths = None, edge_weight_power = None, hubs = None, cluster_separation = None, gravity = None,
     gravity_grows = None, pack = Some(1.0), theta = None, tuning = None, restarts = None,
-    on_progress = None
+    device = None, on_progress = None
 ))]
 #[allow(
     clippy::too_many_arguments,
@@ -295,6 +300,7 @@ fn layout_graph<'py>(
     result_budget: Option<u64>,
     frame: Option<(f32, f32)>,
     push_cap: Option<f32>,
+    clear_overlaps: Option<bool>,
     measures: Option<bool>,
     previous: Option<Vec<(f32, f32)>>,
     pinned: Option<Vec<bool>>,
@@ -318,8 +324,6 @@ fn layout_graph<'py>(
     exact_below: Option<u32>,
     most_hidden_nodes: Option<f32>,
     most_hidden_edges: Option<f32>,
-    hide_relayout: Option<&Bound<'py, PyAny>>,
-    hide_score_budget: Option<u64>,
     simplex_up_to: Option<u32>,
     equal_swaps_up_to: Option<u32>,
     x_simplex_up_to: Option<u32>,
@@ -331,6 +335,7 @@ fn layout_graph<'py>(
     ring_weight: Option<f32>,
     group_weight: Option<f32>,
     edge_weights: Option<Vec<f32>>,
+    edge_lengths: Option<Vec<f32>>,
     edge_weight_power: Option<f64>,
     hubs: Option<&str>,
     cluster_separation: Option<f64>,
@@ -340,6 +345,7 @@ fn layout_graph<'py>(
     theta: Option<f64>,
     tuning: Option<BTreeMap<String, Bound<'py, PyAny>>>,
     restarts: Option<i64>,
+    device: Option<&str>,
     on_progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     // A negative count would fail as an uncoded conversion before the core's range check
@@ -377,6 +383,7 @@ fn layout_graph<'py>(
         group,
         size,
         edge_weights,
+        edge_lengths,
         ..GraphInput::new(node_count, pairs::<u32>(edges, "edges")?)
     };
     let defaults = named(preset, engine)?;
@@ -392,6 +399,10 @@ fn layout_graph<'py>(
         result_budget: result_budget.unwrap_or(defaults.result_budget),
         frame: frame.map(|(width, height)| [width, height]),
         push_cap,
+        clear_overlaps: match clear_overlaps {
+            Some(true) => Switch::On,
+            _ => Switch::Off,
+        },
         measures,
         hubs: hubs
             .map(str::parse)
@@ -406,6 +417,11 @@ fn layout_graph<'py>(
         theta: theta.unwrap_or(defaults.theta),
         tuning: tuning_of(tuning)?,
         restarts: restarts.unwrap_or(defaults.restarts),
+        device: device
+            .map(str::parse)
+            .transpose()
+            .map_err(to_py)?
+            .unwrap_or(defaults.device),
         previous: previous.map(|p| p.into_iter().flat_map(|(x, y)| [x, y]).collect()),
         pinned,
         anchor,
@@ -459,8 +475,6 @@ fn layout_graph<'py>(
         exact_below: exact_below.unwrap_or(defaults.exact_below),
         most_hidden_nodes: most_hidden_nodes.unwrap_or(defaults.most_hidden_nodes),
         most_hidden_edges: most_hidden_edges.unwrap_or(defaults.most_hidden_edges),
-        hide_relayout: switch_of(hide_relayout, "hide_relayout")?,
-        hide_score_budget: hide_score_budget.unwrap_or(defaults.hide_score_budget),
         simplex_up_to: simplex_up_to.unwrap_or(defaults.simplex_up_to),
         equal_swaps_up_to: equal_swaps_up_to.unwrap_or(defaults.equal_swaps_up_to),
         x_simplex_up_to: x_simplex_up_to.unwrap_or(defaults.x_simplex_up_to),
@@ -557,12 +571,10 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("subtree_rows", py.None())?,
     }
-    // `relayout` is None when no relayout contest ran (`place="new"`)
     if result.hidden.is_empty() {
         chosen.set_item("hide", py.None())?;
     } else {
         let hide = PyDict::new(py);
-        hide.set_item("relayout", result.chosen.hide_relayout)?;
         hide.set_item("reason", result.drawn_reason)?;
         chosen.set_item("hide", hide)?;
     }
@@ -632,6 +644,9 @@ fn layout_graph<'py>(
         }
         None => chosen.set_item("start", py.None())?,
     }
+    chosen.set_item("device", "cpu")?;
+    let asked = options.device == Device::Cpu;
+    chosen.set_item("device_reason", if asked { "asked" } else { "unsupported" })?;
     // `layout()` runs to the end, so a run is never stopped here; the key keeps the shape of the other bindings
     chosen.set_item("stopped", py.None())?;
     let goals = PyDict::new(py);
@@ -765,7 +780,8 @@ fn hide_of(
     let wrong = || {
         invalid(
             "hide",
-            "hide is None, \"auto\" or {\"node\": name, \"edge\": name}".to_owned(),
+            "hide is None, \"auto\" or {\"node\": name, \"edge\": name}, each a name or a list of names"
+                .to_owned(),
         )
     };
     if let Ok(text) = value.extract::<String>() {
@@ -775,10 +791,18 @@ fn hide_of(
             Err(wrong())
         };
     }
-    let named: BTreeMap<String, String> = value.extract().map_err(|_| wrong())?;
-    let index = |key: &str| -> PyResult<Option<u32>> {
-        named
-            .get(key)
+    let named: BTreeMap<String, Bound<'_, PyAny>> = value.extract().map_err(|_| wrong())?;
+    let indices = |key: &str| -> PyResult<Vec<u32>> {
+        let Some(given) = named.get(key) else {
+            return Ok(Vec::new());
+        };
+        // One name, or a list of them
+        let names = match given.extract::<String>() {
+            Ok(name) => vec![name],
+            Err(_) => given.extract::<Vec<String>>().map_err(|_| wrong())?,
+        };
+        names
+            .iter()
             .map(|name| {
                 types
                     .iter()
@@ -803,15 +827,17 @@ fn hide_of(
                         }
                     })
             })
-            .transpose()
+            .collect()
     };
     if named.keys().any(|k| k != "node" && k != "edge") {
         return Err(wrong());
     }
-    match (index("node")?, index("edge")?) {
-        (None, None) => Ok(Hide::None),
-        (node, edge) => Ok(Hide::Types { node, edge }),
-    }
+    let (node, edge) = (indices("node")?, indices("edge")?);
+    Ok(if node.is_empty() && edge.is_empty() {
+        Hide::None
+    } else {
+        Hide::Several { node, edge }
+    })
 }
 
 /// One hidden type or candidate: `kind`, `type` (its name, or its index without names), `score`, `hidden_nodes`.

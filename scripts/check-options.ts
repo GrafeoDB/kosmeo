@@ -83,6 +83,40 @@ const shaped = (h: any): boolean =>
     shaped(h) && h.kind === "edge" && h.type === "Knows" && h.hiddenNodes === 0 && h.candidates.length === 0,
   );
 }
+{
+  const same = (a: any, b: any) => a.positions.join() === b.positions.join();
+  const types = (r: any) => r.hiddenTypes.map((h: any) => `${h.kind} ${h.type}`).join();
+  // Nodes 0 to 2 are Person, 3 Place and 4 City
+  const places = (hide: unknown) => {
+    const options = typed();
+    options.types = ["Person", "Knows", "Likes", "Place", "City"];
+    options.nodeType = new Uint32Array([0, 0, 0, 3, 4]);
+    options.edgeType = new Uint32Array([1, 2, 1, 2, 1, 2, 1, 2, 1, 2]);
+    options.hide = hide;
+    const run = new Layout(5, k5, options);
+    while (!run.step(100)) {}
+    return run.result();
+  };
+  const both = places({ node: ["Place", "City"], edge: "Likes" });
+  expect(
+    "hide takes lists: every type is hidden and listed, the node types first",
+    types(both) === "node Place,node City,edge Likes" && both.layer.join() === "0,0,0,-1,-1",
+  );
+  expect("several types: hidden is the first, chosen.hide the reason", both.hidden.type === "Place" && typeof both.chosen.hide.reason === "string");
+  const one = places({ node: "Place" });
+  expect("a list of one name is that name", same(places({ node: ["Place"] }), one) && types(one) === "node Place");
+  expect("a name twice is hidden once", types(places({ node: ["Place", "Place"] })) === "node Place");
+  expect("empty lists hide nothing", places({ node: [], edge: [] }).hidden === null);
+  for (const [hide, pattern] of [
+    [{ node: ["Place", "Town"] }, /hide\.node: no type named "Town"/],
+    [{ node: ["Place", "Knows"] }, /no node has type "Knows"/],
+    [{ edge: ["Knows", "City"] }, /no edge has type "City"/],
+    [{ node: ["Place", 4] }, /hide\.node is a type name or a list of them/],
+    [{ node: 4 }, /hide\.node is a type name or a list of them/],
+  ] as const) {
+    expect(`hide ${JSON.stringify(hide)} is refused`, throws(() => places(hide), pattern));
+  }
+}
 expect(
   "an unknown type name is refused",
   throws(() => {
@@ -177,11 +211,19 @@ expect('the tree preset is drawn as "tree", with no reason', result.drawnAs === 
   const small = new Options();
   small.preset = "kosmeo";
   small.exactBelow = 3;
+  const coarse = new Layout(4, edges, small);
+  while (!coarse.step(1000)) {}
+  const c4 = coarse.result();
+  expect(
+    'kosmeo past exactBelow takes the coarse path under detail "auto": drawn as kosmeo on the force engine',
+    c4.drawnAs === "kosmeo" && c4.chosen.engine === "force" && c4.drawnReason.includes("coarse graph"),
+  );
+  small.detail = "full";
   const own = new Layout(4, edges, small);
   while (!own.step(1000)) {}
   const stayed = own.result();
   expect(
-    "kosmeo stays on the energy engine past exactBelow, and chosen.start reports the auto start",
+    'kosmeo stays on the energy engine past exactBelow under detail "full", and chosen.start reports the auto start',
     stayed.drawnAs === "kosmeo" && stayed.chosen.engine === "energy" && JSON.stringify(stayed.chosen.start) === '{"name":"planar","area":"one","reason":"size"}',
   );
   small.detail = "fast";
@@ -298,6 +340,17 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   const lifted = new Layout(4, edges, ring);
   while (!lifted.step(1000)) {}
   expect("circleLift lifts and reports it", lifted.result().chosen.circle.lift === true);
+  // Nodes larger than the edge length overlap across the rows; with clearOverlaps the rows part
+  const overlapping = (clear?: boolean): boolean => {
+    const options = new Options();
+    options.preset = "tree";
+    options.size = new Float32Array(4).fill(50);
+    options.clearOverlaps = clear;
+    const run = new Layout(4, edges, options);
+    while (!run.step(1000)) {}
+    return run.result().missed.some((goal) => goal.startsWith("NodeOverlap"));
+  };
+  expect("clearOverlaps clears what is reported without it", overlapping() && overlapping(false) && !overlapping(true));
   const off = new Options();
   off.preset = "tree";
   off.leafStacking = false;
@@ -318,9 +371,9 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     "a bad switch is refused",
     throws(() => {
       const options = new Options();
-      options.hideRelayout = "sometimes";
+      options.leafStacking = "sometimes";
       new Layout(4, edges, options);
-    }, /hideRelayout|hide_relayout/),
+    }, /leafStacking|leaf_stacking/),
   );
 }
 
@@ -401,8 +454,8 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     "TooLarge carries { layout, limit, nodeCount }",
     kosmeoError(large, "TooLarge") && JSON.stringify(large.detail) === '{"layout":"springs","limit":999,"nodeCount":1000}',
   );
-  const wrong = caught(make("classic", (o) => (o.hideRelayout = 3)));
-  expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "hideRelayout");
+  const wrong = caught(make("tree", (o) => (o.leafStacking = 3)));
+  expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "leafStacking");
   const bloom = caught(make("bloom"));
   // the whole list, every name in order: the core test holds it to Preset::ALL, and an entry lists every preset, drawn there or not
   const names = "classic, kosmeo, stress, multilevel, springs, focus, layered, tree, radial, balloon, grouped, circle, and in 3D orbit, stack, cone, onion, bubble, islands, ball";
@@ -442,6 +495,17 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
       `${option} = ${JSON.stringify(value)} is InvalidOption expecting ${expected}`,
       kosmeoError(refused, "InvalidOption") && refused.detail.option === option && refused.detail.expected === expected,
     );
+  }
+  // Only runLayout reaches the GPU
+  const gpu = caught(make("classic", (o) => (o.device = "gpu")));
+  expect('device "gpu" on a Layout is Unsupported', kosmeoError(gpu, "Unsupported") && gpu.detail.option === "device" && gpu.detail.layout === "classic");
+  const tpu = caught(make("classic", (o) => (o.device = "tpu")));
+  expect("an unknown device is refused by name", kosmeoError(tpu, "UnknownName") && tpu.detail.option === "device" && tpu.detail.name === "tpu");
+  for (const [device, reason] of [[undefined, "unsupported"], ["auto", "unsupported"], ["cpu", "asked"]] as const) {
+    const run = make("classic", (o) => (o.device = device))() as any;
+    while (!run.step(1000)) {}
+    const { chosen } = run.result();
+    expect(`device ${device} on a Layout reports the CPU, ${reason}`, chosen.device === "cpu" && chosen.deviceReason === reason);
   }
   const nan = caught(make("tree", (o) => (o.edgeLength = Number.NaN)));
   expect("a NaN float is refused as out of range", kosmeoError(nan, "OptionOutOfRange") && nan.detail.option === "edge_length");
@@ -515,6 +579,25 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
 }
 
 {
+  // A path of three by classic is near straight and evenly long; the angles are measured in 2D only
+  const path = new Uint32Array([0, 1, 1, 2]);
+  for (const dimensions of [2, 3]) {
+    const layout = new Layout(3, path, Object.assign(new Options(), { preset: "classic", dimensions }));
+    while (!layout.step(1000)) {}
+    const { angularResolution, spread } = layout.result();
+    expect(`angularResolution in ${dimensions}D is ${angularResolution}`, dimensions === 2 ? angularResolution > 0.5 && angularResolution <= 1 : angularResolution === 0);
+    expect(`spread in ${dimensions}D is ${spread}`, spread >= 0 && spread < 0.5);
+  }
+  // The crossings of a result whose budget ran out are an estimate, and it says so
+  const wheel = new Uint32Array(800).map((_, i) => (i % 2 === 0 ? i / 2 : (i * 7) % 400));
+  for (const [resultBudget, partial] of [[undefined, false], [1000, true]] as const) {
+    const layout = new Layout(400, wheel, Object.assign(new Options(), { preset: "classic", resultBudget }));
+    while (!layout.step(1000)) {}
+    expect(`partial with a result budget of ${resultBudget} is ${partial}`, layout.result().partial === partial);
+  }
+}
+
+{
   // kosmeo, stress and springs in 3D anneal their own energy in space
   const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
   for (const preset of ["kosmeo", "stress", "springs"]) {
@@ -562,7 +645,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   expect('place "new" without previous is OptionOutOfRange', without?.code === "OptionOutOfRange" && without.detail.option === "place");
   const tree = caught(make("tree"));
   expect('place "new" on tree is Unsupported', tree?.code === "Unsupported" && tree.detail.option === "place" && tree.detail.layout === "tree");
-  // With hide: kept nodes, visible and hidden, stay bit for bit; no relayout contest ran, so relayout is null
+  // With hide: kept nodes, visible and hidden, stay bit for bit, and chosen.hide says why
   const hidden = make("classic", (o) => {
     o.types = ["A", "B"];
     o.nodeType = new Uint32Array(34).map((_, v) => v % 3 === 0 ? 1 : 0);
@@ -575,8 +658,8 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     shown.positions.slice(0, 60).every((x: number, i: number) => Object.is(x, kept[i])),
   );
   expect(
-    'place "new" with hide reports chosen.hide.relayout null and the hidden type',
-    shown.chosen.hide?.relayout === null && shown.chosen.place === "new" && shown.hidden?.type === "B",
+    'place "new" with hide reports why in chosen.hide and the hidden type',
+    shown.chosen.hide?.reason === "hide: new nodes placed, the others kept (place: new)" && shown.chosen.place === "new" && shown.hidden?.type === "B",
   );
   const unknown = caught(make("classic", (o) => (o.place = "every")));
   expect("an unknown place is UnknownName", unknown?.code === "UnknownName" && unknown.detail.option === "place" && unknown.detail.name === "every");
@@ -641,6 +724,22 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     const refused = caught(make("classic", (o) => (o[option] = value)));
     expect(`${option} ${value} is OptionOutOfRange`, refused?.code === "OptionOutOfRange" && refused.detail.option === name);
   }
+  const long = (preset: string, more: (o: any) => void = () => {}) => {
+    const run = make(preset, (o) => {
+      o.edgeLengths = Float32Array.from({ length: 40 }, (_, e) => 1 + 2 * (e % 2));
+      more(o);
+    })();
+    while (!run.step(1000)) {}
+    return run.result();
+  };
+  expect("edgeLengths are taken by stress", !same(long("stress").positions, long("stress", (o) => (o.edgeLengths = null)).positions));
+  expect("equal edgeLengths are the layout without them", same(long("stress", (o) => (o.edgeLengths = new Array(40).fill(3))).positions, long("stress", (o) => (o.edgeLengths = null)).positions));
+  const exact = long("kosmeo", (o) => (o.exactBelow = 20)).chosen;
+  expect("edgeLengths keep kosmeo on the exact engine, and chosen says so", exact.engine === "energy");
+  const lengths = caught(make("classic", (o) => (o.edgeLengths = new Float32Array(40).fill(1))));
+  expect("edgeLengths on classic are Unsupported", lengths?.code === "Unsupported" && lengths.detail.option === "edge_lengths" && lengths.detail.layout === "classic");
+  const flat = caught(make("stress", (o) => (o.edgeLengths = new Float32Array(40))));
+  expect("edgeLengths of 0 are OptionOutOfRange", flat?.code === "OptionOutOfRange" && flat.detail.option === "edge_lengths");
   const hubs = caught(make("classic", (o) => (o.hubs = "middle")));
   expect("an unknown hubs is UnknownName", hubs?.code === "UnknownName" && hubs.detail.option === "hubs" && hubs.detail.name === "middle");
   for (const value of ["strong", true, [0.1]]) {
@@ -739,9 +838,12 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     {},
     { frameWidth: 319, frameHeight: 188, pushCap: 0.5 },
     { project: false, measures: false },
+    { clearOverlaps: true, size: "size" },
+    { clearOverlaps: true, size: "size", frameWidth: 319, frameHeight: 188 },
+    { clearOverlaps: true, size: "size", dimensions: 3 },
     { resultBudget: 3 },
     { compactness: 1, edgeLength: 19 },
-    { types: ["A", "B"], nodeType: "nodes", edgeType: "edges", hide: "auto", hideRelayout: true },
+    { types: ["A", "B"], nodeType: "nodes", edgeType: "edges", hide: "auto" },
     { types: ["A", "B"], edgeType: "edges", hide: { edge: "B" } },
     { mainNode: 0, focusRings: "pagerank", ringWeight: 0, groupWeight: 88 },
     { dimensions: 3 },
@@ -753,6 +855,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     { budget: 300 },
     { hubs: "outside", clusterSeparation: 1, gravity: 0, gravityGrows: false, pack: null, theta: 0 },
     { edgeWeights: "edgeWeights", edgeWeightPower: 2, pack: 3, gravity: "auto" },
+    { edgeLengths: "edgeLengths" },
   ];
   const graphs: [string, number, Uint32Array][] = [
     ["four nodes", 4, edges],
@@ -771,8 +874,10 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
           nodes: new Uint32Array(count).map((_, v) => v % 2),
           edges: new Uint32Array(pairs.length / 2).map((_, e) => e % 2),
           previous: new Float32Array(2 * count).map((_, i) => (i * 19) % 88),
+          size: new Float32Array(count).fill(50),
           pinned: new Uint8Array(count).map((_, v) => (v === 0 ? 1 : 0)),
           edgeWeights: new Float32Array(pairs.length / 2).fill(2),
+          edgeLengths: new Float32Array(pairs.length / 2).map((_, e) => 1 + e),
         };
         for (const [key, value] of Object.entries(set)) options[key] = typeof value === "string" && value in fill ? fill[value] : value;
         let run;
@@ -829,7 +934,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   };
   const plain = finished(make("classic"));
   expect("chosen has no tuning or restarts by default", !("tuning" in plain.chosen) && !("restarts" in plain.chosen));
-  // crossingWork: the crossing candidates per move an "auto" energy run in 2D counted at create, absent elsewhere
+  // crossingWork: the work per move of an "auto" energy run that counts crossings in 2D, absent elsewhere
   const counted = finished(make("kosmeo"));
   expect("an auto energy run reports chosen.crossingWork", Number.isInteger(counted.chosen.crossingWork) && counted.chosen.crossingWork >= 0);
   const uncounted = [plain, finished(make("stress")), finished(make("kosmeo", (o) => (o.dimensions = 3)))];

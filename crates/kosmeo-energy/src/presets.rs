@@ -41,51 +41,22 @@ pub struct Settings {
     pub focus: Option<FocusSettings>,
     /// `grouped`: its groups, start and `group` term; `None` elsewhere.
     pub grouped: Option<GroupSettings>,
-    /// The cap on work per move in 2D, read under `budget: "auto"`. `None` never cuts.
-    pub work_cap: Option<WorkCap>,
+    /// The most work a run does under `budget: "auto"`, in the units of [`WORK_CAP`]: a run that would pass it skips
+    /// moves, cooling by its work. `None` never cuts.
+    pub work_cap: Option<u64>,
+    /// Whether stochastic gradient descent on stress draws the layout, and annealing only follows it when another
+    /// term than `stress` has another weight than the preset's.
+    pub descent: bool,
 }
 
-/// The cap on work per move: a run past 1.5 W keeps the larger total of W per move over its own plan and over its
-/// preset's plan on `floor_nodes` nodes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorkCap {
-    /// W: the crossing candidates a move may gather on average.
-    pub per_move: u64,
-    /// The node count whose plan a cut run keeps at least: the references' 999, or fewer for a preset whose dense
-    /// moves cost more per counted candidate than the references' do.
-    pub floor_nodes: u64,
-}
+/// The cap on a run's work ([`Settings::work_cap`]), in units: the listings its grid queries look at (in 3D the cubes
+/// too) and the node pairs it compares, its setup and scale steps included. Where more work stopped paying on sparse,
+/// clustered and dense graphs up to 999 nodes (the `work_probe` example, 2026-12-14): from here to twice the work,
+/// crossings fall by 7% at most.
+pub const WORK_CAP: u64 = 4_000_000_000;
 
-impl WorkCap {
-    /// W over the references' floor.
-    const fn at(per_move: u64) -> Self {
-        Self {
-            per_move,
-            floor_nodes: crate::optimise::anneal::REFERENCE_NODES,
-        }
-    }
-}
-
-/// W per preset in 2D, the cap on work per move ([`Settings::work_cap`]): the most crossing candidates a move gathers on
-/// average on the references (999 nodes and 3,996 edges, gnm and clustered; the `work_probe` example, 2026-12-07).
-/// `stress` counts no crossings and has none.
-pub mod work_cap {
-    /// `kosmeo` (gnm; clustered gathers 1,200).
-    pub const KOSMEO: u64 = 3_276;
-    /// `focus` (gnm; clustered 5,545).
-    pub const FOCUS: u64 = 8_428;
-    /// `grouped` (gnm; clustered 2,009).
-    pub const GROUPED: u64 = 7_041;
-    /// `springs` (gnm; clustered 4,541).
-    pub const SPRINGS: u64 = 23_394;
-    /// `springs`' floor: seven tenths of the references' 999 nodes. Its dense moves cost more per counted candidate
-    /// (flavor-bi, 2026-12-08, in Node: 14 times gnm-999's time per move for 10.9 times its count), so its cut runs
-    /// keep less to finish within the reference run's time.
-    pub const SPRINGS_FLOOR: u64 = 699;
-    /// `grouped`'s floor: 0.85 of the references' 999 nodes, for the same reason (flavor-bi, 2026-12-08, in Node: 102%
-    /// of gnm-999's time on the whole floor).
-    pub const GROUPED_FLOOR: u64 = 849;
-}
+/// `focus`' cap: its rings leave it the most crossings, and the second 4,000,000,000 units still clear 11 to 19%.
+pub const FOCUS_WORK_CAP: u64 = 8_000_000_000;
 
 /// The settings of an energy preset.
 ///
@@ -100,7 +71,8 @@ pub fn settings(preset: Preset) -> Result<Settings> {
         start: PresetStart::Auto,
         focus: None,
         grouped: None,
-        work_cap: Some(WorkCap::at(work_cap::KOSMEO)),
+        work_cap: Some(WORK_CAP),
+        descent: false,
     };
     Ok(match preset {
         Preset::Kosmeo => two_phase(0.5),
@@ -113,10 +85,8 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Spectral,
             focus: None,
             grouped: None,
-            work_cap: Some(WorkCap {
-                per_move: work_cap::SPRINGS,
-                floor_nodes: work_cap::SPRINGS_FLOOR,
-            }),
+            work_cap: Some(WORK_CAP),
+            descent: false,
         },
         // Stress with light node clearance, from Pivot MDS (after neato)
         Preset::Stress => Settings {
@@ -133,7 +103,8 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Pivot,
             focus: None,
             grouped: None,
-            work_cap: None,
+            work_cap: Some(WORK_CAP),
+            descent: true,
         },
         // The rings, the clearances, crossings and angles; no centre or shape pull, which the rings replace
         Preset::Focus => Settings {
@@ -143,7 +114,8 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Rings,
             focus: Some(FocusSettings::default()),
             grouped: None,
-            work_cap: Some(WorkCap::at(work_cap::FOCUS)),
+            work_cap: Some(FOCUS_WORK_CAP),
+            descent: false,
         },
         // The two-phase energy with the group term, from the grouped start
         Preset::Grouped => Settings {
@@ -153,10 +125,8 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             start: PresetStart::Groups,
             focus: None,
             grouped: Some(GroupSettings::default()),
-            work_cap: Some(WorkCap {
-                per_move: work_cap::GROUPED,
-                floor_nodes: work_cap::GROUPED_FLOOR,
-            }),
+            work_cap: Some(WORK_CAP),
+            descent: false,
         },
         other => {
             return Err(LayoutError::NotImplemented {

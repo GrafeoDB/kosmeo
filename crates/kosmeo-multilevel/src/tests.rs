@@ -1,12 +1,15 @@
 //! The engine's tests: determinism, the corners of section 12, the options, and quality on the lab's seven graphs.
 
 use kosmeo_core::boxes::Boxes;
+use kosmeo_core::engine::{Job, LevelJob, LevelRun, LevelState};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
 use kosmeo_core::measure::hard_overlaps;
-use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult};
+use kosmeo_core::{Dimensions, Graph, Hide, Hubs, LayoutResult, WorkBudget};
 
 use super::*;
+use crate::forces::fixed::{FixedClassic, LevelStop, Moved};
+use crate::forces::fixed_spring::{FixedSpring, SPRING_LEVEL};
 use crate::run::{DRAG_CAP, DRAG_HOPS};
 
 const PRESETS: [Preset; 2] = [Preset::Classic, Preset::Multilevel];
@@ -396,6 +399,25 @@ fn karate_with_fast_motion_ends_without_a_node_on_an_edge() {
     assert_eq!(m.node_overlaps + m.node_edge, 0);
 }
 
+/// A scale without room is given up at once, so the result's budget lasts to one where the boxes come apart.
+#[test]
+fn a_tangled_graph_grows_until_its_boxes_are_apart() {
+    let input = GraphInput::new(300, kosmeo_test_graphs::gnm(300, 600));
+    for preset in [Preset::Classic, Preset::Multilevel] {
+        let m = run(&input, &LayoutOptions::preset(preset)).measures;
+        assert_eq!(m.node_overlaps, 0, "{preset:?}");
+    }
+}
+
+#[test]
+fn a_graph_too_tangled_to_clear_still_gets_its_nodes_apart() {
+    let input = GraphInput::new(500, kosmeo_test_graphs::clustered(500, 2_000).edges);
+    for preset in PRESETS {
+        let m = run(&input, &LayoutOptions::preset(preset)).measures;
+        assert_eq!(m.node_overlaps, 0, "{preset:?}");
+    }
+}
+
 #[test]
 fn a_frame_clears_the_box_overlaps_as_drawn() {
     // grafeo-ui's case: sizes in pixels and a stage the layout is fitted to; the result is measured as drawn
@@ -606,6 +628,56 @@ fn a_level_change_moves_no_node_in_the_frames_further_than_a_frame_does_on_avera
                 jump <= mean,
                 "{dimensions:?}: a level change moved a node {jump} L in the frames, the mean frame {mean} L"
             );
+        }
+    }
+}
+
+#[test]
+fn no_level_ends_at_its_second_iteration() {
+    // LinLog's finer levels start far from their balance: the first iteration throws the merged pairs apart, and the
+    // second is all damping
+    let input = GraphInput::new(1_000, kosmeo_test_graphs::clustered(1_000, 4_000).edges);
+    let options = LayoutOptions {
+        cluster_separation: 1.0,
+        ..LayoutOptions::preset(Preset::Classic)
+    };
+    let mut engine = create(&input, &options).expect("built");
+    let mut ran = vec![0_u32; engine.progress().levels as usize];
+    loop {
+        let level = engine.progress().level as usize;
+        let done = engine.step(1).done;
+        ran[level] += 1;
+        if done {
+            break;
+        }
+    }
+    assert!(ran.iter().all(|&count| count > 2), "{ran:?}");
+}
+
+#[test]
+fn the_level_below_an_edgeless_one_starts_at_its_frame() {
+    // Pairs and paths of 8 coarsen to a node each, so every edge of the next level starts jitter-short
+    for path in [2, 8] {
+        let n = 400;
+        let edges = (0..n)
+            .filter(|v| v % path != path - 1)
+            .map(|v| [v, v + 1])
+            .collect();
+        let input = GraphInput::new(n, edges);
+        for preset in PRESETS {
+            for dimensions in [Dimensions::Two, Dimensions::Three] {
+                let options = LayoutOptions {
+                    dimensions,
+                    ..LayoutOptions::preset(preset)
+                };
+                crate::run::FRAME_JUMPS.with_borrow_mut(Vec::clear);
+                run(&input, &options);
+                let jump = crate::run::FRAME_JUMPS.take()[0];
+                assert!(
+                    jump < 1.0,
+                    "{preset:?} {dimensions:?}, paths of {path}: the first level change moved a node {jump} L"
+                );
+            }
         }
     }
 }
@@ -944,6 +1016,50 @@ fn pins_hold_in_space_and_the_rest_stays_in_the_callers_coordinates() {
 }
 
 #[test]
+fn space_runs_are_the_same_in_parts() {
+    let graph = kosmeo_test_graphs::clustered(1_000, 3_000);
+    let input = GraphInput::new(1_000, graph.edges);
+    for preset in PRESETS {
+        let options = space(preset);
+        let whole = run(&input, &options).positions;
+        let mut parts = create(&input, &options).expect("3D is built");
+        while !parts.step(1).done {}
+        assert_eq!(whole, parts.result().positions, "{preset:?}");
+        assert!(whole.iter().all(|x| x.is_finite()));
+    }
+}
+
+#[test]
+fn far_positions_in_space_stay_finite() {
+    let input = ringed(150);
+    for preset in PRESETS {
+        let first = run(&input, &space(preset)).positions;
+        // As wide apart as the whole range, and a small layout far away
+        let wide: Vec<f32> = (0..450)
+            .map(|i| ((i * 7919) % 1_000) as f32 * 1e4 - 5e6)
+            .collect();
+        let away: Vec<f32> = first.iter().map(|x| x + 5e6).collect();
+        for (previous, pins) in [(&wide, false), (&away, false), (&away, true), (&wide, true)] {
+            let options = LayoutOptions {
+                previous: Some(previous.clone()),
+                pinned: pins.then(|| (0..150).map(|v| v % 3 == 0).collect()),
+                ..space(preset)
+            };
+            let after = run(&input, &options).positions;
+            assert!(after.iter().all(|x| x.is_finite()), "{preset:?}");
+            assert_eq!(after, run(&input, &options).positions);
+            for v in (0..150).step_by(3).filter(|_| pins) {
+                assert_eq!(
+                    after[3 * v..3 * v + 3],
+                    previous[3 * v..3 * v + 3],
+                    "{preset:?}: {v}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn pins_alone_start_the_others_in_the_ball() {
     // grafeo-ui's 3D pins: two nodes pinned, nothing else placed
     let input = ringed(40);
@@ -1068,7 +1184,7 @@ fn tiny_graphs_and_given_starts_lay_out_in_space() {
 
 #[test]
 fn the_plan_fits_the_units_coarse_levels_first() {
-    use crate::run::fit;
+    use crate::course::fit;
     // Two levels, the coarsest first: 100 iterations at 10 units, 30 at 1,000
     let (full, cost) = ([100, 30], [10, 1_000]);
     assert_eq!(fit(&full, &cost, 31_000), vec![100, 30]);
@@ -1680,4 +1796,646 @@ fn multilevel_splits_a_large_iteration_across_steps_and_keeps_its_bytes() {
     assert!(partial > 0, "no step ran part of an iteration");
     let parts = engine.result();
     assert_eq!(whole.positions, parts.positions);
+}
+
+/// A 2,000-node grid, its cluster levels down to 200 nodes, and the coarsest placed on a circle.
+fn coarse_case() -> (GraphInput, Vec<crate::coarsen::Level>, Vec<[f64; 2]>) {
+    // A 40 by 50 grid: sparse and structured, so it coarsens to a sparse coarse graph as real graphs do (a random
+    // graph coarsens to a near-complete one)
+    let mut edges = Vec::new();
+    for v in 0..2_000_u32 {
+        if v % 40 != 39 {
+            edges.push([v, v + 1]);
+        }
+        if v + 40 < 2_000 {
+            edges.push([v, v + 40]);
+        }
+    }
+    let input = GraphInput::new(2_000, edges);
+    let graph = Graph::new(&input);
+    let levels = crate::cluster::cluster(&graph, 200, 0.75, &mut kosmeo_core::rng::Rng::new(3));
+    let count = levels.last().expect("it coarsens").graph.node_count();
+    let p = (0..count)
+        .map(|v| {
+            let a = std::f64::consts::TAU * v as f64 / count as f64;
+            [50.0 * math::cos(a), 50.0 * math::sin(a)]
+        })
+        .collect();
+    (input, levels, p)
+}
+
+#[test]
+fn a_coarse_start_refines_down_to_every_node() {
+    let (input, levels, p) = coarse_case();
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+        .expect("a coarse start");
+    while !engine.step(1_000).done {}
+    let result = engine.result();
+    assert_eq!(result.positions.len(), 2 * 2_000);
+    assert!(result.positions.iter().all(|x| x.is_finite()));
+    // Read up to scale: edges at a cold `classic` run's length
+    let classic = run(&input, &LayoutOptions::preset(Preset::Classic)).measures;
+    let mean = result.measures.length_mean;
+    let cold = classic.length_mean;
+    assert!(
+        (mean / cold - 1.0).abs() < 0.1,
+        "mean edge {mean} against {cold}"
+    );
+    // And the release bar's overlaps: within 10 % of a cold `classic` run's
+    let (overlaps, cold) = (result.measures.node_overlaps, classic.node_overlaps);
+    assert!(
+        overlaps as f64 <= 1.1 * cold as f64,
+        "{overlaps} overlaps against {cold}"
+    );
+}
+
+#[test]
+fn a_coarse_start_refuses_what_it_would_ignore() {
+    let (input, levels, p) = coarse_case();
+    let ignored = [
+        (
+            "previous",
+            LayoutOptions {
+                previous: Some(vec![0.0; 2 * 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+        (
+            "pinned",
+            LayoutOptions {
+                pinned: Some(vec![false; 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+        (
+            "start",
+            LayoutOptions {
+                start: kosmeo_core::Start::Given(vec![0.0; 2 * 2_000]),
+                ..LayoutOptions::default()
+            },
+        ),
+    ];
+    for (option, options) in ignored {
+        assert_eq!(crate::coarse_refusal(&options), Some(option));
+        let refused = crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone());
+        assert!(
+            matches!(refused, Err(LayoutError::Unsupported { option: o, .. }) if o == option),
+            "{option}"
+        );
+    }
+}
+
+#[test]
+fn a_coarse_start_keeps_its_shape() {
+    let (input, levels, _) = coarse_case();
+    let count = levels.last().expect("it coarsens").graph.node_count();
+    // The coarsest nodes split in two halves, placed far apart on x: their members stay on their side
+    let half = count / 2;
+    let p: Vec<[f64; 2]> = (0..count)
+        .map(|v| [if v < half { -100.0 } else { 100.0 }, (v % half) as f64])
+        .collect();
+    let mut up: Vec<u32> = (0..2_000).collect();
+    for level in &levels {
+        for v in &mut up {
+            *v = level.parent[*v as usize];
+        }
+    }
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+        .expect("a coarse start");
+    while !engine.step(1_000).done {}
+    let x = engine.result().positions;
+    let mean = |left: bool| {
+        let xs: Vec<f64> = (0..2_000)
+            .filter(|&v| ((up[v] as usize) < half) == left)
+            .map(|v| f64::from(x[2 * v]))
+            .collect();
+        xs.iter().sum::<f64>() / xs.len() as f64
+    };
+    assert!(mean(true) < mean(false), "{} {}", mean(true), mean(false));
+}
+
+#[test]
+fn the_quadtree_at_classic_s_theta_is_near_the_sum_over_pairs() {
+    let n = 2_000;
+    let graph = Graph::new(&GraphInput::new(
+        n,
+        kosmeo_test_graphs::clustered(n, 4 * n).edges,
+    ));
+    let settings = crate::forces::classic::Settings::inferred(n as usize);
+    let mut run = FixedClassic::new(&graph, None, settings);
+    let mut p = crate::spiral(n as usize);
+    for _ in 0..30 {
+        run.iterate(&mut p);
+    }
+    let q: Vec<[i32; 2]> = p.iter().map(|x| x.map(kosmeo_fixed::quantise)).collect();
+    let mass: Vec<u32> = (0..n as usize)
+        .map(|v| 1 + u32::try_from(graph.neighbours(v).len()).expect("small"))
+        .collect();
+    let [(want, all), (got, pairs)] = [0, 230].map(|theta| {
+        let mut out = vec![[0_i64; 2]; p.len()];
+        let pairs = kosmeo_fixed::Tree::new(&q, &mass, theta).repulsions(&mut out);
+        (out, pairs)
+    });
+    // About 200 a node of 2,000
+    assert!(pairs * 5 < all, "{pairs} pairs of {all}");
+    let largest = want
+        .iter()
+        .map(|f| math::hypot(f[0] as f64, f[1] as f64))
+        .fold(0.0, f64::max);
+    for (v, (got, want)) in got.iter().zip(&want).enumerate() {
+        let miss = math::hypot((got[0] - want[0]) as f64, (got[1] - want[1]) as f64);
+        assert!(miss <= 0.03 * largest, "node {v}: {miss} against {largest}");
+    }
+}
+
+mod fixed_spring {
+    use super::*;
+
+    #[test]
+    fn integer_multilevel_is_the_same_twice() {
+        let input = GraphInput::new(9_001, kosmeo_test_graphs::clustered(9_001, 36_004).edges);
+        let options = LayoutOptions::preset(Preset::Multilevel);
+        let (a, b) = (run(&input, &options), run(&input, &options));
+        assert!(a.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(a.positions, b.positions);
+    }
+
+    #[test]
+    fn integer_multilevel_prolongs_in_q8() {
+        crate::run::OFF_GRID.with_borrow_mut(Vec::clear);
+        let input = GraphInput::new(2_000, kosmeo_test_graphs::clustered(2_000, 8_000).edges);
+        run(&input, &LayoutOptions::preset(Preset::Multilevel));
+        let off = crate::run::OFF_GRID.take();
+        assert!(!off.is_empty(), "no level change recorded");
+        assert!(off.iter().all(|&count| count == 0), "{off:?}");
+    }
+}
+
+mod fixed_classic {
+    use super::*;
+
+    fn clustered(n: u32) -> GraphInput {
+        GraphInput::new(n, kosmeo_test_graphs::clustered(n, 4 * n).edges)
+    }
+
+    #[test]
+    fn integer_classic_is_the_same_twice() {
+        let input = clustered(9_001);
+        let options = LayoutOptions::preset(Preset::Classic);
+        let (a, b) = (run(&input, &options), run(&input, &options));
+        assert!(a.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(a.positions, b.positions);
+    }
+
+    #[test]
+    fn integer_classic_prolongs_in_q8() {
+        crate::run::OFF_GRID.with_borrow_mut(Vec::clear);
+        run(&clustered(2_000), &LayoutOptions::preset(Preset::Classic));
+        let off = crate::run::OFF_GRID.take();
+        assert!(!off.is_empty(), "no level change recorded");
+        assert!(off.iter().all(|&count| count == 0), "{off:?}");
+    }
+
+    #[test]
+    fn pinned_nodes_keep_positions_off_the_q8_grid() {
+        let input = clustered(300);
+        let mut previous = run(&input, &LayoutOptions::preset(Preset::Classic)).positions;
+        // A 1,000th of a unit is no whole 256th
+        for x in &mut previous {
+            *x += 0.001;
+        }
+        let options = LayoutOptions {
+            previous: Some(previous.clone()),
+            pinned: Some((0..300).map(|v| v < 200).collect()),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let mut engine = create(&input, &options).expect("classic warm starts");
+        let mut done = false;
+        while !done {
+            done = engine.step(1).done;
+            assert_eq!(engine.positions()[..400], previous[..400]);
+        }
+        assert_eq!(engine.result().positions[..400], previous[..400]);
+    }
+
+    #[test]
+    fn given_positions_beyond_the_clamp_stay_finite() {
+        let input = clustered(300);
+        let options = LayoutOptions {
+            start: Start::Given(
+                (0..600)
+                    .map(|i| if i % 2 == 0 { 5.0e6 } else { -5.0e6 + i as f32 })
+                    .collect(),
+            ),
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let (a, b) = (run(&input, &options), run(&input, &options));
+        assert!(a.positions.iter().all(|x| x.is_finite()));
+        assert_eq!(a.positions, b.positions);
+    }
+
+    #[test]
+    fn a_given_start_far_from_the_origin_is_the_same_start_near_it() {
+        // A 30 x 30 street grid, its blocks 128 wide
+        let (k, at) = (30_u32, |v: u32| [v % 30, v / 30].map(|x| 128.0 * x as f32));
+        let edges = (0..k * k)
+            .flat_map(|v| {
+                let right = (v % k + 1 < k).then_some([v, v + 1]);
+                let down = (v / k + 1 < k).then_some([v, v + k]);
+                [right, down]
+            })
+            .flatten()
+            .collect();
+        let input = GraphInput::new(k * k, edges);
+        let from = |far: f32| {
+            let start = (0..k * k).flat_map(|v| at(v).map(|x| x + far)).collect();
+            let options = LayoutOptions {
+                start: Start::Given(start),
+                ..LayoutOptions::preset(Preset::Classic)
+            };
+            run(&input, &options).positions
+        };
+        // 2^23: every position is exact in f32
+        let (near, far) = (from(0.0), from(8_388_608.0));
+        let mut spots: Vec<[u32; 2]> = far
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|q| q.map(f32::to_bits))
+            .collect();
+        spots.sort_unstable();
+        spots.dedup();
+        assert_eq!(spots.len(), 900);
+        assert_eq!(near, far);
+    }
+}
+
+/// What [`elsewhere`] does with each level it takes.
+#[derive(Clone, Copy)]
+enum Away {
+    /// Runs it to its end.
+    Whole,
+    /// Hands it back after this many iterations.
+    Back(usize),
+    /// Shows a frame after this many iterations, then gives up on it.
+    Dropped(usize),
+}
+
+/// Forces built from a job alone, as a GPU's are.
+enum Far<const D: usize> {
+    Classic(Box<FixedClassic<D>>),
+    Spring(FixedSpring<D>),
+}
+
+impl<const D: usize> Far<D> {
+    fn of(job: &LevelJob) -> (Self, LevelStop) {
+        if job.constants[0] & SPRING_LEVEL != 0 {
+            let (forces, stop) = FixedSpring::from_job(job);
+            (Self::Spring(forces), stop)
+        } else {
+            let (forces, stop) = FixedClassic::from_job(job);
+            (Self::Classic(Box::new(forces)), stop)
+        }
+    }
+
+    /// One iteration: what it did and the units it took.
+    fn iterate(&mut self, p: &mut [[f64; D]]) -> (Moved, u64) {
+        match self {
+            Self::Classic(forces) => (forces.iterate(p), forces.evaluations()),
+            Self::Spring(forces) => (forces.iterate(p), forces.evaluations()),
+        }
+    }
+
+    fn state(&self) -> LevelState {
+        match self {
+            Self::Classic(forces) => forces.state(),
+            Self::Spring(forces) => forces.state(),
+        }
+    }
+}
+
+/// A job's start in layout units.
+fn started<const D: usize>(job: &LevelJob) -> Vec<[f64; D]> {
+    let places = job.start.as_chunks().0.iter();
+    places.map(|q| q.map(kosmeo_fixed::to_f64)).collect()
+}
+
+/// Positions as a level's run lists them.
+fn listed<const D: usize>(p: &[[f64; D]]) -> Vec<i32> {
+    let list = p.as_flattened().iter();
+    list.map(|&x| kosmeo_fixed::quantise(x)).collect()
+}
+
+/// Runs `engine` to the end, with every level it hands out run by forces built from the job alone, as a GPU's are;
+/// returns the levels it handed out.
+fn elsewhere<const D: usize>(engine: &mut dyn Engine, away: Away) -> u32 {
+    let mut levels = 0;
+    loop {
+        while let Some(Job::Level(job)) = engine.take_level(0) {
+            levels += 1;
+            let (mut forces, stop) = Far::<D>::of(&job);
+            let mut p = started(&job);
+            let mut costs = Vec::new();
+            loop {
+                let (moved, cost) = forces.iterate(&mut p);
+                costs.push(cost);
+                let settled = stop.settled(&moved, p.len(), u32::try_from(costs.len()).unwrap());
+                let ended = settled
+                    || costs.len() >= stop.cap as usize
+                    || costs.iter().sum::<u64>() >= stop.allowance;
+                let positions = listed(&p);
+                let back = match away {
+                    Away::Whole => false,
+                    Away::Back(after) => costs.len() == after,
+                    Away::Dropped(after) => costs.len() == after,
+                };
+                if matches!(away, Away::Dropped(_)) && (back || ended) {
+                    engine.level_frame(&positions, &costs);
+                    break;
+                }
+                if back || ended {
+                    let taken = engine.give_level(&LevelRun {
+                        positions,
+                        energy_q16: moved.energy_q16,
+                        settled,
+                        state: (!ended).then(|| forces.state()),
+                        costs,
+                    });
+                    assert!(taken);
+                    break;
+                }
+            }
+            if matches!(away, Away::Dropped(_)) {
+                break;
+            }
+        }
+        if engine.step(1).done {
+            return levels;
+        }
+    }
+}
+
+/// The runs whose levels can go elsewhere, by name.
+fn takeable() -> Vec<(&'static str, GraphInput, LayoutOptions)> {
+    let classic = LayoutOptions::preset(Preset::Classic);
+    let clustered = kosmeo_test_graphs::clustered(1_000, 4_000).edges;
+    let weighted = GraphInput {
+        edge_weights: Some(
+            (0..clustered.len())
+                .map(|e| 0.01 * (1 + e % 700) as f32)
+                .collect(),
+        ),
+        ..GraphInput::new(1_000, clustered.clone())
+    };
+    let clustered = GraphInput::new(1_000, clustered);
+    let gnm = GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 4_000));
+    let spring = [
+        ("multilevel gnm", gnm.clone(), WorkBudget::Auto),
+        ("multilevel clustered", clustered.clone(), WorkBudget::Auto),
+        (
+            "multilevel under a budget that cuts levels",
+            gnm.clone(),
+            WorkBudget::Units(2_000_000),
+        ),
+    ]
+    .map(|(name, input, budget)| {
+        let options = LayoutOptions {
+            budget,
+            ..LayoutOptions::preset(Preset::Multilevel)
+        };
+        (name, input, options)
+    });
+    let mut runs = vec![
+        ("gnm", gnm.clone(), classic.clone()),
+        ("clustered", clustered, classic.clone()),
+        ("weighted", weighted.clone(), classic.clone()),
+        (
+            "every option",
+            weighted,
+            LayoutOptions {
+                motion: Some(kosmeo_core::Motion::Smooth),
+                hubs: Hubs::Outside,
+                cluster_separation: 0.5,
+                gravity: Some(3.0),
+                gravity_grows: false,
+                edge_weight_power: 2.0,
+                theta: 0.7,
+                max_iterations: Some(60),
+                ..classic.clone()
+            },
+        ),
+        (
+            "a budget that cuts levels",
+            gnm.clone(),
+            LayoutOptions {
+                budget: WorkBudget::Units(2_000_000),
+                ..classic.clone()
+            },
+        ),
+        (
+            "framed",
+            gnm,
+            LayoutOptions {
+                frame: Some([1_200.0, 500.0]),
+                ..classic
+            },
+        ),
+    ];
+    runs.extend(spring);
+    runs
+}
+
+/// Each of [`takeable`] with its levels run as `away` says ends exactly as it does here.
+fn same_elsewhere(away: Away) {
+    for (name, input, options) in takeable() {
+        same_on::<2>(away, name, &input, &options);
+    }
+}
+
+fn same_on<const D: usize>(away: Away, name: &str, input: &GraphInput, options: &LayoutOptions) {
+    let mut here = create(input, options).expect("built");
+    while !here.step(1).done {}
+    let mut there = create(input, options).expect("built");
+    let levels = elsewhere::<D>(&mut *there, away);
+    assert!(levels > 1, "{name}: {levels} levels handed out");
+    assert_eq!(there.budget(), here.budget(), "{name}");
+    assert_eq!(there.progress(), here.progress(), "{name}");
+    assert_eq!(there.result(), here.result(), "{name}");
+}
+
+#[test]
+fn a_level_in_space_run_elsewhere_gives_the_same_bytes() {
+    let names = ["gnm", "every option", "multilevel gnm"];
+    let runs = takeable()
+        .into_iter()
+        .filter(|(name, ..)| names.contains(name));
+    for (name, input, options) in runs {
+        let options = LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..options
+        };
+        for away in [Away::Whole, Away::Back(7), Away::Dropped(7)] {
+            same_on::<3>(away, name, &input, &options);
+        }
+    }
+}
+
+#[test]
+fn a_level_run_elsewhere_gives_the_same_bytes() {
+    same_elsewhere(Away::Whole);
+}
+
+#[test]
+fn a_level_run_elsewhere_and_handed_back_half_way_goes_on_alike() {
+    for after in [1, 7, 50] {
+        same_elsewhere(Away::Back(after));
+    }
+}
+
+#[test]
+fn a_level_dropped_elsewhere_is_done_again_alike() {
+    for after in [1, 7] {
+        same_elsewhere(Away::Dropped(after));
+    }
+}
+
+#[test]
+fn a_settled_start_s_level_run_elsewhere_gives_the_same_bytes() {
+    let input = GraphInput::new(1_000, kosmeo_test_graphs::clustered(1_000, 4_000).edges);
+    let multilevel = LayoutOptions::preset(Preset::Multilevel);
+    let options = LayoutOptions {
+        start: Start::Given(run(&input, &multilevel).positions),
+        ..multilevel
+    };
+    for away in [Away::Whole, Away::Back(3)] {
+        let mut there = create(&input, &options).expect("built");
+        assert_eq!(elsewhere::<2>(&mut *there, away), 1);
+        assert_eq!(there.result(), run(&input, &options));
+    }
+}
+
+#[test]
+fn no_multilevel_level_is_handed_out_between_parts() {
+    let input = GraphInput::new(5_000, kosmeo_test_graphs::clustered(5_000, 15_000).edges);
+    let options = LayoutOptions::preset(Preset::Multilevel);
+    let mut engine = create(&input, &options).expect("built");
+    let (mut before, mut parts) = ((0, 0), 0);
+    while parts < 10 && !engine.step(1).done {
+        let at = engine.progress();
+        let now = (at.iterations, at.level);
+        // A level without iterations would have moved on to the next
+        if now == before {
+            assert!(engine.take_level(0).is_none(), "an iteration under way");
+            parts += 1;
+        }
+        before = now;
+    }
+    assert_eq!(parts, 10);
+}
+
+#[test]
+fn a_run_that_is_not_the_level_s_is_refused() {
+    let (_, input, options) = takeable().swap_remove(0);
+    let mut engine = create(&input, &options).expect("built");
+    let run = |nodes: usize| LevelRun {
+        positions: vec![0; 2 * nodes],
+        costs: vec![1],
+        energy_q16: 0,
+        settled: true,
+        state: None,
+    };
+    assert!(!engine.give_level(&run(1)), "no level is out");
+    let Some(Job::Level(job)) = engine.take_level(0) else {
+        panic!("a level")
+    };
+    let nodes = job.node.len();
+    assert!(!engine.give_level(&run(nodes + 1)), "another level's");
+    let unfinished = LevelRun {
+        settled: false,
+        ..run(nodes)
+    };
+    assert!(
+        !engine.give_level(&unfinished),
+        "cut short, without a state"
+    );
+    assert!(engine.take_level(0).is_some(), "it starts again here");
+    for (force, rest, convergence) in [(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
+        let short = LevelRun {
+            state: Some(LevelState {
+                force: vec![0; 2 * nodes - force],
+                rest: vec![0; 2 * nodes - rest],
+                convergence: vec![65_536; nodes - convergence],
+                speed: 65_536,
+                efficiency: 65_536,
+            }),
+            ..unfinished.clone()
+        };
+        assert!(!engine.give_level(&short), "a state of other nodes");
+    }
+    assert!(engine.give_level(&run(nodes)));
+}
+
+#[test]
+fn frames_of_a_level_elsewhere_show_its_positions() {
+    let (_, input, options) = takeable().swap_remove(0);
+    let mut here = create(&input, &options).expect("built");
+    let mut there = create(&input, &options).expect("built");
+    let Some(Job::Level(job)) = there.take_level(0) else {
+        panic!("hands out its coarsest level")
+    };
+    let (mut forces, _) = Far::<2>::of(&job);
+    let mut p = started(&job);
+    let mut costs = Vec::new();
+    for _ in 0..5 {
+        costs.push(forces.iterate(&mut p).1);
+        here.step(1);
+        there.level_frame(&listed(&p), &costs);
+        assert_eq!(there.positions(), here.positions());
+        assert_eq!(there.progress(), here.progress());
+    }
+    // A stop takes the last frame as it stands
+    here.finish();
+    there.finish();
+    assert_eq!(there.result(), here.result());
+}
+
+#[test]
+fn a_run_finished_with_a_level_out_still_drags() {
+    let (_, input, options) = takeable().swap_remove(0);
+    let mut engine = create(&input, &options).expect("built");
+    engine.take_level(0).expect("its coarsest level");
+    engine.finish();
+    let before = engine.result().positions;
+    engine.drag(3, 10.0, 10.0).expect("drags");
+    while !engine.step(1).done {}
+    let after = engine.result().positions;
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after[6..8], [10.0, 10.0]);
+}
+
+#[test]
+fn runs_that_stay_here_hand_out_no_level() {
+    let (_, input, options) = takeable().swap_remove(0);
+    let none = |name: &str, options: &LayoutOptions| {
+        let mut engine = create(&input, options).expect("built");
+        assert!(engine.take_level(0).is_none(), "{name}");
+    };
+    let start: Vec<f32> = run(&input, &options).positions;
+    none(
+        "warm",
+        &LayoutOptions {
+            previous: Some(start),
+            ..options.clone()
+        },
+    );
+    let mut engine = create(&input, &options).expect("built");
+    assert!(
+        engine.take_level(1_000).is_none(),
+        "the coarsest level has fewer nodes"
+    );
+    engine.step(1);
+    assert!(engine.take_level(0).is_none(), "a level under way");
+    let mut engine = create(&input, &options).expect("built");
+    engine.drag(3, 10.0, 10.0).expect("drags");
+    assert!(engine.take_level(0).is_none(), "a held node");
 }

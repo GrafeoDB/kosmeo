@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/kosmeo-core",
     "crates/kosmeo-energy",
+    "crates/kosmeo-fixed",
     "crates/kosmeo-multilevel",
     "crates/kosmeo-layered",
     "crates/kosmeo",
@@ -24,6 +25,7 @@ authors = ["S.T. Grond"]
 # Internal crates
 kosmeo-core = { path = "crates/kosmeo-core", version = "0.3.0" }
 kosmeo-energy = { path = "crates/kosmeo-energy", version = "0.3.0" }
+kosmeo-fixed = { path = "crates/kosmeo-fixed", version = "0.3.0" }
 kosmeo-multilevel = { path = "crates/kosmeo-multilevel", version = "0.3.0" }
 kosmeo-layered = { path = "crates/kosmeo-layered", version = "0.3.0" }
 kosmeo = { path = "crates/kosmeo", version = "0.3.0", default-features = false }
@@ -129,10 +131,10 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
-# The WASM package: speed at a small size, as grafeo measured ("s" beat "z" on speed for a
-# little more size). To be measured again for the layout loops in the spike (build step 5).
+# The WASM package: opt-level 3, measured for 0.4.0 on the layout loops: `kosmeo` 30 % and `classic` 8 % faster than
+# "s", for 12 % more gzipped bytes (414 to 465 KB, as CHANGELOG.md gives). Per-crate levels gain nothing under fat LTO.
 [profile.wasm]
 inherits = "minimal-size"
-opt-level = "s"
+opt-level = 3
 # Debug info only: a full strip drops the target_features section wasm-bindgen reads to see simd128
 strip = "debuginfo"

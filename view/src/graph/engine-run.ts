@@ -7,7 +7,7 @@
 // finished layout until the next request, and posts the relax a drag starts as frames, the last one `settled`).
 import type { Layout as KosmeoLayout, Options as KosmeoOptions } from "kosmeo/wasm";
 import type { LayoutResult as KosmeoResult } from "kosmeo";
-import type { LayerData } from "./layers.js";
+import type { HideChoice, LayerData } from "./layers.js";
 
 export interface EngineRequest {
   nodeCount: number;
@@ -31,10 +31,10 @@ export interface EngineRequest {
   project?: boolean;
   pushCap?: number;
   /**
-   * The 2.5D layers: the type kosmeo hides on a lower layer ("auto" for its choice), with the type names and each
+   * The 2.5D layers: the types kosmeo hides on a lower layer ("auto" for its choice), with the type names and each
    * node's and edge's type as indices into them. Undefined lays out on one layer.
    */
-  hide?: "auto" | { node?: string; edge?: string };
+  hide?: HideChoice;
   /** With `previous`: kosmeo's move cap; "hide" for a change of the hidden type. Undefined is kosmeo's ("change"). */
   moveKind?: string;
   /** With `previous`: "new" keeps every node that has a position exactly still and places only the others. */
@@ -57,7 +57,7 @@ export interface EngineRequest {
 
 /** Where a run's time went in the worker, in ms; `received` and `sent` on the shared clock (timeOrigin + now). */
 export interface WorkerTiming {
-  /** The build that ran: "wasm", or "js" where the page refused WebAssembly. */
+  /** What ran: "gpu" when a level of the layout did there, else the build: "wasm", or "js" where the page refused WebAssembly. */
   backend: string;
   received: number;
   /** Waiting for the WASM module, compiled once when the worker starts. */
@@ -106,6 +106,18 @@ export type EngineFinishing = { finishing: true };
 export type EngineControl = { drag: number; x: number; y: number } | { release: number; unpin: boolean };
 /** A run the time limit ended early, as kosmeo reports it: how far it was, from 0 to 1. */
 export type LayoutStopped = { early: true; fraction: number };
+/** How the kosmeo run that drew a graph went. */
+export interface LayoutRan {
+  /** The preset that drew it: another than the one asked for where kosmeo routed the graph there. */
+  preset: string;
+  device: "cpu" | "gpu";
+  /** Why there, in kosmeo's words: "asked", "size", "speed", "unavailable" or "unsupported" (kosmeo's API docs say which is which). */
+  deviceReason: string;
+  /** The time limit, or an energy run's work budget, ended it before its full schedule; the layout is finished and clean. */
+  cut: boolean;
+  /** From the layout's start to its final positions on screen, in ms. */
+  ms: number;
+}
 /** kosmeo's refusal: its message, and for a KosmeoError its `code` (TooLarge, Unsupported, …) and `detail`. */
 export type EngineFailure = { error: string; code?: string; detail?: unknown };
 /** The worker's first message: its build is loaded, or the page refused WebAssembly (try the JS build). */
@@ -123,10 +135,13 @@ type WorkerScope = {
 
 const clock = () => performance.timeOrigin + performance.now();
 
-/** Back to the event loop, so a drag lands: scheduler.yield where there is one, else a MessageChannel message (no timer clamp). */
-export function pause(): Promise<void> {
+/**
+ * Back to the event loop, so a drag lands: scheduler.yield where there is one, else a MessageChannel message (no timer
+ * clamp). `opening`: a GPU is opening behind the run, which scheduler.yield, first in line each time, would keep waiting.
+ */
+export function pause(opening = false): Promise<void> {
   const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (typeof scheduler?.yield === "function") return scheduler.yield();
+  if (!opening && typeof scheduler?.yield === "function") return scheduler.yield();
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = () => {
@@ -135,6 +150,33 @@ export function pause(): Promise<void> {
     };
     port2.postMessage(null);
   });
+}
+
+/**
+ * The GPU side of a request's run. Rejects as kosmeo refuses `device: "gpu"` where none can run it. Loaded at the first
+ * run: a page whose workers start never needs it (each worker has its own copy in its file).
+ */
+export const gpuOf = async (run: KosmeoLayout, { nodeCount, preset, options }: EngineRequest) =>
+  (await import("kosmeo/gpu")).gpuLevels(run, nodeCount, options?.device as string | undefined, (options?.preset as string | undefined) ?? preset);
+
+/** Whether a level of the layout ran on the GPU, as its result says. */
+export const onGpu = (result: KosmeoResult): boolean => (result as { chosen?: { device?: string } }).chosen?.device === "gpu";
+
+/** How a run went, from its last message and the preset asked for: all but its time, which the view measures. */
+export function ranOf({ chosen, drawn, stopped }: EngineUpdate, asked: string): Omit<LayoutRan, "ms"> {
+  const { device, deviceReason, engine, budget } = (chosen ?? {}) as {
+    device?: LayoutRan["device"];
+    deviceReason?: string;
+    engine?: string;
+    budget?: { cut: boolean } | null;
+  };
+  // A force level that uses its whole allowance says `cut` too, at the automatic budget: only an energy run's means less
+  return {
+    preset: drawn?.as ?? asked,
+    device: device ?? "cpu",
+    deviceReason: deviceReason ?? "",
+    cut: stopped != null || (engine === "energy" && budget?.cut === true),
+  };
 }
 
 /** A drag or release on the live layout; false where kosmeo refuses it. */
@@ -207,6 +249,8 @@ export function serve(init: () => Promise<unknown>, Layout: typeof KosmeoLayout,
   let live: KosmeoLayout | null = null;
   let finished = false;
   let relaxing: KosmeoLayout | null = null;
+  // A drag since the last level started: one on the GPU comes back, as nodes are held here
+  let dragged = false;
   const free = () => {
     try {
       live?.free();
@@ -220,6 +264,7 @@ export function serve(init: () => Promise<unknown>, Layout: typeof KosmeoLayout,
   scope.onmessage = async ({ data }) => {
     if (!("nodeCount" in data)) {
       const run = live;
+      dragged = true;
       // A drag or an unpin reopens a finished layout; a release that keeps the pin moves nothing
       if (!run || !applyControl(run, data) || !finished || !reopens(data) || relaxing === run) return;
       relaxing = run;
@@ -253,10 +298,13 @@ export function serve(init: () => Promise<unknown>, Layout: typeof KosmeoLayout,
     }
     live = run;
     finished = false;
-    scope.postMessage({ canDrag: run.canDrag === true });
-    // kosmeo says nothing throws once a layout starts; a panic in its build still can, and is said as a failure, so the
-    // view falls back instead of waiting for its guard with the graph on its seed positions
+    // kosmeo says nothing throws once a layout starts, but for a GPU asked for and not there; a panic in its build still
+    // can, and is said as a failure, so the view falls back instead of waiting for its guard with the graph on its seed
+    // positions
     try {
+      const gpu = await gpuOf(run, request);
+      if (live !== run) return;
+      scope.postMessage({ canDrag: run.canDrag === true });
       const begun = performance.now();
       const waited = setupAt - (received - performance.timeOrigin);
       const setup = begun - setupAt;
@@ -271,27 +319,42 @@ export function serve(init: () => Promise<unknown>, Layout: typeof KosmeoLayout,
       let batch = energy ? 10 : 1;
       let level = progress ? run.progress().level : 0;
       const everyMs = Math.max(progressMs, REPORT_MS);
+      // A frame per everyMs at most, and one at each level change, as kosmeo's runner frames
+      const show = (t0: number) => {
+        if (!progress) return;
+        const at = run.progress();
+        if (at.level === level && t0 - posted < everyMs) return;
+        const t1 = performance.now();
+        posted = t1;
+        level = at.level;
+        const positions = run.positions();
+        scope.postMessage({ positions, done: false, level: at.level, levels: at.levels, sent: clock() }, [positions.buffer]);
+        posting += performance.now() - t1;
+      };
       while (!done && performance.now() - begun < capMs) {
         const t0 = performance.now();
+        dragged = false;
+        const there = await gpu.level(() => {
+          show(performance.now());
+          return dragged || performance.now() - begun >= capMs ? "hand back" : "go";
+        });
+        if (live !== run) return;
+        if (there) {
+          show(performance.now());
+          slice = performance.now();
+          // The next level may go there too: a step would start it here
+          continue;
+        }
         done = run.step(batch);
         if (energy) {
           const each = (performance.now() - t0) / batch;
           batch = Math.max(1, Math.floor(REPORT_MS / Math.max(each, 0.001)));
         }
-        if (!progress || done) continue;
-        // A frame per everyMs at most, and one at each level change, as kosmeo's runner frames
-        const at = run.progress();
-        if (at.level !== level || t0 - posted >= everyMs) {
-          const t1 = performance.now();
-          posted = t1;
-          level = at.level;
-          const positions = run.positions();
-          scope.postMessage({ positions, done: false, level: at.level, levels: at.levels, sent: clock() }, [positions.buffer]);
-          posting += performance.now() - t1;
-        }
-        // A drag sent while the layout runs lands between two batches
-        if (performance.now() - slice >= REPORT_MS) {
-          await pause();
+        if (done) continue;
+        show(t0);
+        // A drag sent while the layout runs lands between two batches, and a GPU still opening gets its turn
+        if ((progress || gpu.opening) && performance.now() - slice >= REPORT_MS) {
+          await pause(gpu.opening);
           slice = performance.now();
           // A newer request took the worker and freed this layout
           if (live !== run) return;
@@ -303,7 +366,7 @@ export function serve(init: () => Promise<unknown>, Layout: typeof KosmeoLayout,
       const stepped = performance.now();
       const result = run.result();
       const timing = {
-        backend,
+        backend: onGpu(result) ? "gpu" : backend,
         received,
         init: waited,
         setup,
@@ -319,8 +382,10 @@ export function serve(init: () => Promise<unknown>, Layout: typeof KosmeoLayout,
       // A layout that drags stays for a drag after done; the next request frees it
       if (!run.canDrag) free();
     } catch (error) {
+      // A newer request freed this layout inside a level on the GPU: nobody waits for it
+      if (live !== run) return;
       scope.postMessage(failureOf(error));
-      if (live === run) free();
+      free();
     }
   };
 }
@@ -374,7 +439,8 @@ export function optionsOf(
       setNew(options, "edgeType", edgeType);
       setNew(options, "hide", hide);
     }
-    for (const [name, value] of Object.entries(app ?? {})) setNew(options, name, value);
+    // A Layout refuses `device: "gpu"`, which is gpuOf's to take
+    for (const [name, value] of Object.entries(app ?? {})) setNew(options, name, name === "device" && value === "gpu" ? "auto" : value);
     return options;
   } catch (error) {
     options.free();

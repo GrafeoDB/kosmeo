@@ -15,8 +15,6 @@ pub const SEED_GAP: f64 = 2.5;
 pub const FIRST_RING: f64 = 4.0;
 /// How far from its placed neighbours' middle a new node starts, in edge lengths.
 pub const BESIDE: f64 = 0.5;
-/// The golden angle, which spreads the new nodes beside one neighbour around it.
-const GOLDEN: f64 = 2.399_963_229_728_653;
 
 /// A warm start read from the options.
 #[derive(Debug, Clone, PartialEq)]
@@ -258,7 +256,7 @@ impl Warm {
                 if count == 0.0 {
                     return true;
                 }
-                let turn = GOLDEN * v as f64;
+                let turn = math::GOLDEN * v as f64;
                 p[v] = [
                     sum[0] / count + self.tuning.beside * length * math::cos(turn),
                     sum[1] / count + self.tuning.beside * length * math::sin(turn),

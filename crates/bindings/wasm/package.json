@@ -86,6 +86,10 @@
       "types": "./layered/asset/index.d.ts",
       "default": "./layered/asset/index.js"
     },
+    "./gpu": {
+      "types": "./gpu/levels.d.ts",
+      "default": "./gpu/levels.js"
+    },
     "./entries": {
       "types": "./entries.d.ts",
       "default": "./entries.js"
@@ -112,6 +116,7 @@
     "wasm.js",
     "wasm.d.ts",
     "runner.js",
+    "gpu/",
     "js/",
     "asset/",
     "energy/",

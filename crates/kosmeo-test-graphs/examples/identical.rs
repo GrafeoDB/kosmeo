@@ -135,12 +135,14 @@ fn main() {
         .nth(1)
         .expect("the directory to write the cases into");
     let pin = std::env::args().nth(2).as_deref() == Some("--pin");
-    let cases: [(&str, &str, u32, Vec<[u32; 2]>); 5] = [
+    let cases: [(&str, &str, u32, Vec<[u32; 2]>); 6] = [
         ("spectral", "gnm", 60, gnm(60, 150)),
         ("springs", "gnm", 200, gnm(200, 500)),
         ("classic", "gnm", 1_000, gnm(1_000, 4_000)),
         ("classic", "clustered", 1_000, clustered(1_000, 4_000).edges),
         ("multilevel", "gnm", 1_000, gnm(1_000, 4_000)),
+        // Past 20,000 nodes the last rounds of `stress` draw pivots of their own
+        ("stress", "gnm", 20_100, gnm(20_100, 40_000)),
     ];
     let mut rng = kosmeo_core::rng::Rng::new(13);
     let tree: Vec<[u32; 2]> = (1..300_u32)
@@ -323,6 +325,59 @@ fn main() {
         );
         index
     }));
+    // `kosmeo`'s coarse path, in 2D and 3D: a 40 by 25 grid is sparse, so it coarsens and is laid out on its coarse
+    // graph, then refined by `classic`'s forces (a random graph coarsens dense and draws as `classic`)
+    jobs.push(Box::new(move || {
+        let mut index = String::new();
+        let nodes = 1_000_u32;
+        let mut edges = Vec::new();
+        for v in 0..nodes {
+            if v % 40 != 39 {
+                edges.push([v, v + 1]);
+            }
+            if v + 40 < nodes {
+                edges.push([v, v + 40]);
+            }
+        }
+        let captions = captions_of(nodes);
+        for (name, space) in [
+            ("kosmeo-coarse-grid-1000.txt", false),
+            ("kosmeo-3d-coarse-grid-1000.txt", true),
+        ] {
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let base = LayoutOptions::named("kosmeo").expect("a known preset");
+            let options = if space {
+                LayoutOptions {
+                    dimensions: kosmeo::Dimensions::Three,
+                    edge_length: 20.0,
+                    ..base
+                }
+            } else {
+                base
+            };
+            let input = GraphInput {
+                caption: Some(captions.clone()),
+                ..GraphInput::new(nodes, edges.clone())
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            assert!(
+                result.drawn_reason.contains("on a coarse graph"),
+                "{}",
+                result.drawn_reason
+            );
+            let extra = if space {
+                " dimensions=3 edgeLength=20"
+            } else {
+                ""
+            };
+            _ = writeln!(
+                index,
+                "{name} kosmeo {nodes} {:016x}{extra}",
+                hash(&result.positions)
+            );
+        }
+        index
+    }));
     // Leaf stacking: `tree` and `radial` on a folder-like tree (a root, 6 folders of 5 to 40 files, one subfolder)
     jobs.push(Box::new(move || {
         let mut index = String::new();
@@ -362,8 +417,9 @@ fn main() {
         index
     }));
     // ---- 2.5D (track C): `hide` on a 300-node graph with node types A, B, C (node v has type v % 3) and edge types
-    // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (scoring layout, then the visible part),
-    // and node type B hidden over the cold classic layout as `previous` (the warm start under the hide cap).
+    // X, Y (edge e has type 3 + e % 2), all names in `types`. A cold `auto` (the visible part alone, then the hidden
+    // layer), node types B and C with edge type X hidden together, and node type B hidden over the cold classic layout
+    // as `previous` (the warm start under the hide cap).
     jobs.push(Box::new(move || {
         let mut index = String::new();
         let (nodes, edges) = (300_u32, gnm(300, 900));
@@ -400,6 +456,16 @@ fn main() {
                 " hide=auto",
             ),
             (
+                "classic-hide-several-300.txt",
+                "classic",
+                None,
+                kosmeo::Hide::Several {
+                    node: vec![1, 2],
+                    edge: vec![3],
+                },
+                r#" hide={"node":["B","C"],"edge":"X"}"#,
+            ),
+            (
                 "classic-hide-warm-300.txt",
                 "classic",
                 Some(cold.clone()),
@@ -411,8 +477,8 @@ fn main() {
             ),
             // An engine without a warm start: visible nodes stay at previous, hidden ones placed
             (
-                "tree-hide-still-300.txt",
-                "tree",
+                "stress-hide-still-300.txt",
+                "stress",
                 Some(cold),
                 kosmeo::Hide::Types {
                     node: Some(1),
@@ -554,6 +620,49 @@ fn main() {
             index
         }));
     }
+    // `clear_overlaps` on the same graph: boxes with captions in the plane, and spheres the projection left meeting
+    for (name, dimensions, extra) in [
+        ("classic-clear-clustered-1000.txt", 2, ""),
+        (
+            "classic-3d-clear-clustered-1000.txt",
+            3,
+            " dimensions=3 edgeLength=20 project=false",
+        ),
+    ] {
+        jobs.push(Box::new(move || {
+            let mut index = String::new();
+            let nodes = 1_000_u32;
+            let edges = clustered(1_000, 4_000).edges;
+            let captions = captions_of(nodes);
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let base = LayoutOptions {
+                clear_overlaps: kosmeo::Switch::On,
+                ..LayoutOptions::named("classic").expect("a known preset")
+            };
+            let options = if dimensions == 3 {
+                LayoutOptions {
+                    dimensions: kosmeo::Dimensions::Three,
+                    edge_length: 20.0,
+                    project: false,
+                    ..base
+                }
+            } else {
+                base
+            };
+            let input = GraphInput {
+                caption: Some(captions),
+                ..GraphInput::new(nodes, edges)
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            assert_eq!(result.measures.node_overlaps, 0, "{name}");
+            _ = writeln!(
+                index,
+                "{name} classic {nodes} {:016x} clearOverlaps=true{extra}",
+                hash(&result.positions)
+            );
+            index
+        }));
+    }
     // `kosmeo`, `stress` and `springs` in 3D, their energy annealed in space: `kosmeo` below the band (3D Pivot MDS)
     // and above it (`classic`'s 3D result), `stress` and `springs` from 3D Pivot MDS
     for (name, preset, nodes, edges) in [
@@ -670,19 +779,35 @@ fn main() {
     }
     // ---- end of track B ----
     // The work budget (T1): `budget: "auto"` named on a force preset, and a small number that cuts the run, so the
-    // plan and the counted force evaluations match across platforms
-    for (name, preset, family, budget) in [
+    // plan and the counted force evaluations match across platforms; the number in 3D and shared by built `grouped`
+    for (name, preset, family, budget, dimensions) in [
         (
             "multilevel-budget-auto-1000.txt",
             "multilevel",
             clustered(1_000, 4_000).edges,
             kosmeo::WorkBudget::Auto,
+            kosmeo::Dimensions::Two,
         ),
         (
             "classic-budget-cut-1000.txt",
             "classic",
             gnm(1_000, 4_000),
             kosmeo::WorkBudget::Units(2_000_000),
+            kosmeo::Dimensions::Two,
+        ),
+        (
+            "kosmeo-3d-budget-cut-1000.txt",
+            "kosmeo",
+            clustered(1_000, 4_000).edges,
+            kosmeo::WorkBudget::Units(2_000_000),
+            kosmeo::Dimensions::Three,
+        ),
+        (
+            "grouped-budget-cut-1000.txt",
+            "grouped",
+            clustered(1_000, 4_000).edges,
+            kosmeo::WorkBudget::Units(2_000_000),
+            kosmeo::Dimensions::Two,
         ),
     ] {
         jobs.push(Box::new(move || {
@@ -695,25 +820,31 @@ fn main() {
             };
             let options = LayoutOptions {
                 budget,
+                dimensions,
                 ..LayoutOptions::named(preset).expect("a known preset")
             };
             let result = kosmeo::layout(&input, &options).expect("the case lays out");
             let used = result
                 .chosen
                 .budget
-                .expect("a force run reports its budget");
+                .expect("a run that iterates reports its budget");
             assert_eq!(
                 used.cut,
                 budget != kosmeo::WorkBudget::Auto,
                 "{name}: {used:?}"
             );
+            let space = if dimensions == kosmeo::Dimensions::Three {
+                "dimensions=3 "
+            } else {
+                ""
+            };
             let extra = match budget {
                 kosmeo::WorkBudget::Auto => "auto".to_owned(),
                 kosmeo::WorkBudget::Units(units) => units.to_string(),
             };
             _ = writeln!(
                 index,
-                "{name} {preset} 1000 {:016x} budget={extra}",
+                "{name} {preset} 1000 {:016x} {space}budget={extra}",
                 hash(&result.positions)
             );
             index
@@ -774,7 +905,7 @@ fn main() {
             ),
             ("classic-place-new-hide-320.txt", hide_b, typed),
         ] {
-            let previous = base(hide);
+            let previous = base(hide.clone());
             write_case(
                 &format!("{dir}/{name}"),
                 &grown,
@@ -890,6 +1021,46 @@ fn main() {
         );
         index
     }));
+    // A length per edge (`edgeLengths`): `stress` over every pair and over pivots, and the annealing presets
+    for (name, preset, space, nodes, edges) in [
+        ("stress-lengths-200.txt", "stress", false, 200_u32, planned),
+        (
+            "stress-lengths-1200.txt",
+            "stress",
+            false,
+            1_200,
+            &clustered(1_200, 3_000).edges,
+        ),
+        ("stress-3d-lengths-200.txt", "stress", true, 200, planned),
+        ("kosmeo-lengths-200.txt", "kosmeo", false, 200, planned),
+        ("springs-3d-lengths-200.txt", "springs", true, 200, planned),
+    ] {
+        let edges = edges.clone();
+        jobs.push(Box::new(move || {
+            let captions = captions_of(nodes);
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let lengths: Vec<f32> = (0..edges.len())
+                .map(|e| [1.0, 2.5, 0.3, 7.0][e % 4])
+                .collect();
+            let words: Vec<String> = lengths.iter().map(f32::to_string).collect();
+            let input = GraphInput {
+                caption: Some(captions),
+                edge_lengths: Some(lengths),
+                ..GraphInput::new(nodes, edges)
+            };
+            let mut options = LayoutOptions::named(preset).expect("a known preset");
+            if space {
+                options.dimensions = kosmeo::Dimensions::Three;
+            }
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            format!(
+                "{name} {preset} {nodes} {:016x}{} edgeLengths={}\n",
+                hash(&result.positions),
+                if space { " dimensions=3" } else { "" },
+                words.join(",")
+            )
+        }));
+    }
     let index: String = std::thread::scope(|scope| {
         let running: Vec<_> = jobs.into_iter().map(|job| scope.spawn(job)).collect();
         running

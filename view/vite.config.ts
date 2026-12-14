@@ -60,7 +60,8 @@ function selfTypes(): Plugin {
 export default defineConfig({
   plugins: [react(), workersStayFiles(), selfTypes()],
   // ES workers, as the views start them ({ type: "module" }): an IIFE one reads import.meta.url as self.location.href
-  worker: { format: "es", plugins: () => [wasmFromPage()] },
+  // and each in one file, kosmeo's GPU driver with it: an app's bundler copies a worker without reading its imports
+  worker: { format: "es", plugins: () => [wasmFromPage()], rolldownOptions: { output: { codeSplitting: false } } },
   // Relative asset URLs, so the workers and kosmeo_bg.wasm are found wherever the package is served from
   base: "./",
   build: {

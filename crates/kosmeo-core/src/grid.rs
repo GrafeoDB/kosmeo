@@ -50,6 +50,13 @@ impl Grid {
 
     /// An empty grid spanning `rects`, sized as [`Grid::new`] sizes it.
     fn sized(rects: &[Rect], cell: f64) -> Self {
+        let mut grid = Self::frame(rects, cell);
+        grid.cells = vec![Vec::new(); grid.columns * grid.rows];
+        grid
+    }
+
+    /// The span and the cell counts of [`Grid::sized`], without its cells.
+    fn frame(rects: &[Rect], cell: f64) -> Self {
         let mut span = [
             f64::INFINITY,
             f64::NEG_INFINITY,
@@ -89,17 +96,17 @@ impl Grid {
             cell,
             columns,
             rows,
-            cells: vec![Vec::new(); columns * rows],
+            cells: Vec::new(),
         }
     }
 
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "clamped to the grid before the cast; NaN maps to 0"
+        reason = "clamped to the grid first, so the cast rounds down; NaN maps to 0"
     )]
     fn index(&self, at: f64, origin: f64, last: usize) -> usize {
-        ((at - origin) / self.cell).floor().clamp(0.0, last as f64) as usize
+        ((at - origin) / self.cell).clamp(0.0, last as f64) as usize
     }
 
     /// The cells `rect` covers: columns and rows, inclusive.
@@ -137,11 +144,20 @@ impl Grid {
 
     /// Calls `found` once for every item whose rectangle, `rect_of(id)`, meets `query`. An item whose rectangle
     /// changed since it was inserted may be missed or repeated; callers skip those items (the node being moved).
-    pub fn visit(&self, query: &Rect, rect_of: impl Fn(u32) -> Rect, mut found: impl FnMut(u32)) {
+    /// Returns how many listings it looked at, the work of the query.
+    pub fn visit(
+        &self,
+        query: &Rect,
+        rect_of: impl Fn(u32) -> Rect,
+        mut found: impl FnMut(u32),
+    ) -> u64 {
         let [x0, x1, y0, y1] = self.cover(query);
+        let mut looked = 0;
         for y in y0..=y1 {
             for x in x0..=x1 {
-                for &id in &self.cells[y * self.columns + x] {
+                let cell = &self.cells[y * self.columns + x];
+                looked += cell.len() as u64;
+                for &id in cell {
                     let item = rect_of(id);
                     if !meets(query, &item) {
                         continue;
@@ -156,6 +172,125 @@ impl Grid {
                 }
             }
         }
+        looked
+    }
+}
+
+/// An item of a [`Still`] grid in one of its cells.
+#[derive(Debug, Clone, Copy)]
+struct Listed {
+    rect: Rect,
+    /// The first column and row the item covers.
+    first: [u32; 2],
+    id: u32,
+}
+
+/// A [`Grid`] over items that stay where they are, for passes over all of them: the cells lie end to end, each item
+/// in them with its rectangle.
+#[derive(Debug, Clone)]
+pub(crate) struct Still {
+    /// The span and the cells' size; its own cells stay empty.
+    frame: Grid,
+    /// Per cell, where its items start in `items`, and the end.
+    starts: Vec<usize>,
+    items: Vec<Listed>,
+}
+
+impl Still {
+    /// A grid over `rects`, in the cells [`Grid::new`] would file them in.
+    pub fn new(rects: &[Rect], cell: f64) -> Self {
+        let frame = Grid::frame(rects, cell);
+        let covers: Vec<[usize; 4]> = rects.iter().map(|rect| frame.cover(rect)).collect();
+        // Counted one place up, so the running sum leaves each cell's start in its own place
+        let mut starts = vec![0; frame.columns * frame.rows + 1];
+        for &[x0, x1, y0, y1] in &covers {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    starts[y * frame.columns + x + 1] += 1;
+                }
+            }
+        }
+        for at in 1..starts.len() {
+            starts[at] += starts[at - 1];
+        }
+        let none = Listed {
+            rect: [0.0; 4],
+            first: [0; 2],
+            id: 0,
+        };
+        let mut items = vec![none; starts[starts.len() - 1]];
+        let mut next = starts.clone();
+        for ((id, &rect), &[x0, x1, y0, y1]) in (0..).zip(rects).zip(&covers) {
+            let first =
+                [x0, y0].map(|at| u32::try_from(at).expect("a cell count that fits in memory"));
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let to = &mut next[y * frame.columns + x];
+                    items[*to] = Listed { rect, first, id };
+                    *to += 1;
+                }
+            }
+        }
+        Self {
+            frame,
+            starts,
+            items,
+        }
+    }
+
+    /// Calls `each` for every item listed in a cell `query` covers, with whether its rectangle meets `query` and this
+    /// is the cell that counts it: the one holding the corner of their overlap, the later of the two first cells along
+    /// each axis.
+    fn listed(&self, query: &Rect, mut each: impl FnMut(u32, bool)) {
+        let [x0, x1, y0, y1] = self.frame.cover(query);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let at = y * self.frame.columns + x;
+                for item in &self.items[self.starts[at]..self.starts[at + 1]] {
+                    let [column, row] = item.first.map(|first| first as usize);
+                    let [left, right, top, bottom] = item.rect;
+                    // All tests, always: which of them fails is a coin toss, and a wrong guess costs more than the test
+                    let tests = [
+                        column.max(x0) == x,
+                        row.max(y0) == y,
+                        query[0] <= right,
+                        left <= query[1],
+                        query[2] <= bottom,
+                        top <= query[3],
+                    ];
+                    let counted = tests.map(u8::from).iter().sum::<u8>() == 6;
+                    each(item.id, counted);
+                }
+            }
+        }
+    }
+
+    /// Calls `found` once for every item whose rectangle meets `query`, in the order of [`Grid::visit`].
+    pub fn visit(&self, query: &Rect, mut found: impl FnMut(u32)) {
+        self.listed(query, |id, counted| {
+            if counted {
+                found(id);
+            }
+        });
+    }
+
+    /// Puts the items after `after` whose rectangles meet `query` into `out`, in the order of [`Still::visit`], and
+    /// returns how many meet it in all.
+    pub fn later(&self, query: &Rect, after: u32, out: &mut Vec<u32>) -> u64 {
+        out.clear();
+        let mut all = 0;
+        let mut len = 0;
+        self.listed(query, |id, counted| {
+            all += u64::from(counted);
+            // Written always and kept by the count, for the same reason
+            if len == out.len() {
+                out.resize(2 * len + 64, 0);
+            }
+            out[len] = id;
+            len += usize::from(counted) * usize::from(id > after);
+        });
+        out.truncate(len);
+        all
     }
 }
 
@@ -257,6 +392,7 @@ impl Segments {
 
     /// Calls `found`, in id order and once each, for every segment that may come within `reach` of the segment
     /// `a`-`b`: every one that does, and others whose bounding box, `rect_of(id)`, meets the query's grown by `reach`.
+    /// Returns the listings it looked at, as [`Grid::visit`].
     pub fn near_segment(
         &self,
         a: [f64; 2],
@@ -264,15 +400,21 @@ impl Segments {
         reach: f64,
         rect_of: impl Fn(u32) -> Rect,
         found: impl FnMut(u32),
-    ) {
+    ) -> u64 {
         let mut ids = Vec::new();
         self.strip(a, b, reach, |c| ids.extend_from_slice(&self.grid.cells[c]));
-        Self::hand_over(ids, &grow(segment_rect(a, b), reach), rect_of, found);
+        Self::hand_over(ids, &grow(segment_rect(a, b), reach), rect_of, found)
     }
 
     /// Calls `found`, in id order and once each, for every segment whose path meets `query`, and others whose
     /// bounding box, `rect_of(id)`, meets it.
-    pub fn near_rect(&self, query: &Rect, rect_of: impl Fn(u32) -> Rect, found: impl FnMut(u32)) {
+    /// Returns the listings it looked at, as [`Grid::visit`].
+    pub fn near_rect(
+        &self,
+        query: &Rect,
+        rect_of: impl Fn(u32) -> Rect,
+        found: impl FnMut(u32),
+    ) -> u64 {
         let [x0, x1, y0, y1] = self.grid.cover(query);
         let mut ids = Vec::new();
         for y in y0..=y1 {
@@ -280,7 +422,7 @@ impl Segments {
                 ids.extend_from_slice(&self.grid.cells[y * self.grid.columns + x]);
             }
         }
-        Self::hand_over(ids, query, rect_of, found);
+        Self::hand_over(ids, query, rect_of, found)
     }
 
     fn hand_over(
@@ -288,12 +430,14 @@ impl Segments {
         query: &Rect,
         rect_of: impl Fn(u32) -> Rect,
         mut found: impl FnMut(u32),
-    ) {
+    ) -> u64 {
+        let looked = ids.len() as u64;
         in_order_once(ids, |id| {
             if meets(query, &rect_of(id)) {
                 found(id);
             }
         });
+        looked
     }
 }
 
@@ -340,6 +484,7 @@ mod tests {
         for (count, spread, cell) in [(200, 1000.0, 55.0), (50, 100.0, 55.0), (300, 5000.0, 10.0)] {
             let rects = random_rects(&mut rng, count, spread);
             let grid = Grid::new(&rects, cell);
+            let still = Still::new(&rects, cell);
             let mut hits = 0;
             // Queries inside, across and far outside the span, which land in the border cells
             for query in random_rects(&mut rng, 40, spread * 1.6)
@@ -354,7 +499,22 @@ mod tests {
             {
                 let mut seen = vec![0; count];
                 hits += rects.iter().filter(|r| meets(&query, r)).count();
-                grid.visit(&query, |id| rects[id as usize], |id| seen[id as usize] += 1);
+                let mut order = Vec::new();
+                grid.visit(
+                    &query,
+                    |id| rects[id as usize],
+                    |id| {
+                        seen[id as usize] += 1;
+                        order.push(id);
+                    },
+                );
+                let mut listed = Vec::new();
+                still.visit(&query, |id| listed.push(id));
+                assert_eq!(listed, order, "the still grid's order for {query:?}");
+                let all = still.later(&query, 20, &mut listed);
+                assert_eq!(all, order.len() as u64, "{query:?}");
+                order.retain(|&id| id > 20);
+                assert_eq!(listed, order, "the items after 20 for {query:?}");
                 for (id, r) in rects.iter().enumerate() {
                     assert_eq!(
                         seen[id],

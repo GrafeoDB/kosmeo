@@ -21,8 +21,9 @@ const stub = vi.hoisted(
       placeholder,
     }: Pick<GraphViewProps & GraphView3DProps, "layout" | "hide" | "tools" | "onHideResult"> & { placeholder?: ReactNode }) => {
       useEffect(() => {
-        if (hide === "auto") onHideResult?.({ hidden: auto.hides });
-        else if (hide) onHideResult?.({ hidden: hide.node ? { kind: "node", type: hide.node } : { kind: "edge", type: hide.edge! } });
+        const of = (kind: "node" | "edge", types: string | string[] = []) => [types].flat().map((type) => ({ kind, type }));
+        const types = hide === "auto" ? (auto.hides ? [auto.hides] : []) : hide ? [...of("node", hide.node), ...of("edge", hide.edge)] : null;
+        if (types) onHideResult?.({ hidden: types[0] ?? null, hiddenTypes: types });
         // The real views report once per layout, not per render
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [hide]);
@@ -108,6 +109,13 @@ describe("GraphStage", () => {
     await to("3D");
     await to("2.5D");
     expect(screen.getByTestId("view").dataset.hide).toBe('{"edge":"MEMBER_OF"}');
+  });
+
+  it("names the first of several hidden types on the hide control, and how many more", () => {
+    const { rerender } = render(<GraphStage nodes={research.nodes} edges={research.edges} dimension="2.5d" hide={{ node: ["Lab", "Paper"], edge: "CITES" }} />);
+    expect(screen.getByRole("button", { name: "Hide: Lab and 2 more" })).toBeInTheDocument();
+    rerender(<GraphStage nodes={research.nodes} edges={research.edges} dimension="2.5d" hide={{ node: ["Lab"] }} />);
+    expect(screen.getByRole("button", { name: "Hide: Lab" })).toBeInTheDocument();
   });
 
   it("says when auto finds nothing worth hiding, on the hide control and on the 2.5D setting", async () => {

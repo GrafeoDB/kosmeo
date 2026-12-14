@@ -60,6 +60,7 @@ vi.mock("../../src/graph3d/scene3d.js", async (original) => ({
       positions: vi.fn(() => new Map()),
       paint: vi.fn((nodes: { id: string; color: string }[]) => void (seen.scene = nodes)),
       select: vi.fn(),
+      cursor: vi.fn(),
       show: vi.fn(),
       fit: vi.fn(),
       orbit: vi.fn(),

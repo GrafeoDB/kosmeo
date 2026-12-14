@@ -236,23 +236,18 @@ fn reorder(layer: &mut [u32], neighbours: &[Vec<u32>], place: &[usize], reverse:
         })
         .collect();
     // Nodes without a median keep their slot; the others are sorted into the remaining slots
-    let mut movable: Vec<(f64, usize, u32)> = layer
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &v)| medians[i].map(|m| (m, i, v)))
-        .collect();
-    movable.sort_by(|a, b| {
-        let tie = if reverse {
-            b.1.cmp(&a.1)
-        } else {
-            a.1.cmp(&b.1)
-        };
-        a.0.total_cmp(&b.0).then(tie)
-    });
+    let at: Vec<f64> = medians.iter().map(|m| m.unwrap_or_default()).collect();
+    let mut movable: Vec<usize> = (0..layer.len()).filter(|&i| medians[i].is_some()).collect();
+    // The sort is stable, so ties keep their order
+    if reverse {
+        movable.reverse();
+    }
+    kosmeo_core::sort::nodes(&mut movable, &mut |a, b| at[a].total_cmp(&at[b]));
+    let movable: Vec<u32> = movable.into_iter().map(|i| layer[i]).collect();
     let mut next = movable.into_iter();
     for (i, slot) in layer.iter_mut().enumerate() {
         if medians[i].is_some() {
-            *slot = next.next().expect("one per movable slot").2;
+            *slot = next.next().expect("one per movable slot");
         }
     }
 }

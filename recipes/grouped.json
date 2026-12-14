@@ -18,10 +18,10 @@
       "hash": "6cbd289d36b2a7cd"
     },
     "karate": {
-      "crossings": 36,
+      "crossings": 37,
       "overlaps": 0,
-      "nodeEdge": 1,
-      "hash": "5f1a05775d49ebf4"
+      "nodeEdge": 0,
+      "hash": "d3f671735cf00334"
     }
   }
 }

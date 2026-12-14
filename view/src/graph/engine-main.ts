@@ -7,6 +7,8 @@ import {
   applyControl,
   doneOf,
   failureOf,
+  gpuOf,
+  onGpu,
   optionsOf,
   pause,
   relax,
@@ -35,6 +37,8 @@ export class MainThreadEngine {
   private live: KosmeoLayout | null = null;
   private finished = false;
   private relaxing = false;
+  // A drag since the last level started, as in the worker
+  private dragged = false;
 
   postMessage(data: EngineRequest | EngineControl): void {
     if ("nodeCount" in data) void this.run(data);
@@ -58,6 +62,7 @@ export class MainThreadEngine {
 
   private async control(data: EngineControl): Promise<void> {
     const run = this.live;
+    this.dragged = true;
     if (!run || !applyControl(run, data) || !this.finished || !reopens(data) || this.relaxing) return;
     this.relaxing = true;
     try {
@@ -109,6 +114,15 @@ export class MainThreadEngine {
     this.free();
     this.live = run;
     this.finished = false;
+    let gpu: Awaited<ReturnType<typeof gpuOf>>;
+    try {
+      gpu = await gpuOf(run, request);
+    } catch (error) {
+      if (this.live !== run) return;
+      this.free();
+      return this.say(failureOf(error));
+    }
+    if (this.live !== run) return;
     this.say({ canDrag: run.canDrag === true });
     // At the time limit kosmeo finishes the run early, as in the worker; none without a limit
     let capped = false;
@@ -128,28 +142,41 @@ export class MainThreadEngine {
       const energy = run.engine === "energy";
       let chunk = 1;
       let level = request.progress ? run.progress().level : 0;
+      // A frame per frameMs at most, and one at each level change, as kosmeo's runner frames
+      const show = () => {
+        if (!request.progress) return;
+        const at = run.progress();
+        if (at.level === level && performance.now() - posted < frameMs) return;
+        const t1 = performance.now();
+        posted = t1;
+        level = at.level;
+        this.say({ positions: run.positions(), done: false, level: at.level, levels: at.levels, sent: clock() });
+        posting += performance.now() - t1;
+      };
       let slice = performance.now();
       while (!done && !capped && !this.ended) {
         const t0 = performance.now();
+        this.dragged = false;
+        const there = await gpu.level(() => {
+          show();
+          return this.dragged || capped ? "hand back" : "go";
+        });
+        if (this.live !== run) return;
+        if (there) {
+          show();
+          slice = performance.now();
+          // The next level may go there too: a step would start it here
+          continue;
+        }
         done = run.step(chunk);
         if (energy) {
           const took = performance.now() - t0;
           if (took > MAIN_SLICE_MS) chunk = 1;
           else if (took < MAIN_SLICE_MS / 4) chunk = Math.min(chunk * 2, ENERGY_MOVES);
         }
-        if (request.progress && !done) {
-          // A frame per frameMs at most, and one at each level change, as kosmeo's runner frames
-          const at = run.progress();
-          if (at.level !== level || performance.now() - posted >= frameMs) {
-            const t1 = performance.now();
-            posted = t1;
-            level = at.level;
-            this.say({ positions: run.positions(), done: false, level: at.level, levels: at.levels, sent: clock() });
-            posting += performance.now() - t1;
-          }
-        }
+        if (!done) show();
         if (!done && performance.now() - slice >= MAIN_SLICE_MS) {
-          await pause();
+          await pause(gpu.opening);
           slice = performance.now();
         }
       }
@@ -159,7 +186,7 @@ export class MainThreadEngine {
       const stepped = performance.now();
       const result = run.result();
       const timing = {
-        backend: `${backend}, main thread`,
+        backend: `${onGpu(result) ? "gpu" : backend}, main thread`,
         received,
         init: setupAt - (received - performance.timeOrigin),
         setup,
@@ -175,6 +202,7 @@ export class MainThreadEngine {
       // A layout that drags stays for a drag after done, until terminate()
       if (!run.canDrag) this.free();
     } catch (error) {
+      // terminate() freed it inside a level on the GPU: say() is silent then
       this.say(failureOf(error));
       if (this.live === run) this.free();
     } finally {

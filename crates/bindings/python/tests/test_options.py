@@ -1,6 +1,7 @@
 """The 0.1.0 option surface: hide, types, groups, dimensions and the extra result fields."""
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -43,6 +44,41 @@ def test_hide_auto_and_by_name_return_the_hidden_type_and_its_candidates():
     assert named["layer"] == [0] * 5
 
 
+def test_hide_takes_lists_of_names():
+    typed = {
+        "types": ["Person", "Knows", "Likes", "Place", "City"],
+        "node_types": [0, 0, 0, 3, 4],
+        "edge_types": [1 + e % 2 for e in range(10)],
+    }
+
+    def hidden(hide):
+        out = kosmeo.layout(5, K5, "classic", hide=hide, **typed)
+        return out, [(h["kind"], h["type"]) for h in out["hidden_types"]]
+
+    both, names = hidden({"node": ["Place", "City"], "edge": "Likes"})
+    assert names == [("node", "Place"), ("node", "City"), ("edge", "Likes")]
+    assert both["layer"] == [0, 0, 0, -1, -1]
+    assert both["hidden"]["type"] == "Place" and set(both["chosen"]["hide"]) == {"reason"}
+    one, names = hidden({"node": "Place"})
+    assert names == [("node", "Place")]
+    # a list of one name is that name, and a name twice is hidden once
+    for same in (["Place"], ["Place", "Place"], ("Place",)):
+        out, listed = hidden({"node": same})
+        assert (out["positions"], listed) == (one["positions"], names)
+    # empty lists hide nothing, as an absent key
+    assert hidden({"node": [], "edge": []})[0]["hidden"] is None
+    for hide, match in [
+        ({"node": ["Place", "Town"]}, 'hide.node: no type named "Town"'),
+        ({"node": ["Place", "Knows"]}, 'no node has type "Knows"'),
+        ({"edge": ["Knows", "City"]}, 'no edge has type "City"'),
+        ({"node": ["Place", 4]}, "hide is"),
+        ({"node": 4}, "hide is"),
+        ({"nodes": ["Place"]}, "hide is"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            hidden(hide)
+
+
 def test_hide_names_are_checked():
     with pytest.raises(ValueError, match="no type named"):
         kosmeo.layout(4, EDGES, "classic", types=["Person"], hide={"node": "Place"})
@@ -82,6 +118,16 @@ def test_groups_and_dimensions_are_checked():
         kosmeo.layout(4, EDGES, "classic", dimensions=4)
 
 
+def test_the_measures_hold_angular_resolution_and_the_spread_of_edge_lengths():
+    # A star of three by classic: near 120 degrees apart and evenly long
+    star = [(0, 1), (0, 2), (0, 3)]
+    flat = kosmeo.layout(4, star, "classic")["measures"]
+    assert 0.8 < flat["angular_resolution"] <= 1.0 and 0.0 <= flat["spread"] < 0.2
+    # The angles are measured in the plane only
+    space = kosmeo.layout(4, star, "classic", dimensions=3)["measures"]
+    assert space["angular_resolution"] == 0.0 and 0.0 <= space["spread"] < 0.2
+
+
 def test_the_result_names_the_preset_that_drew_it():
     out = kosmeo.layout(4, EDGES, "tree")
     assert (out["drawn_as"], out["drawn_reason"]) == ("tree", "")
@@ -106,7 +152,9 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     assert flat["chosen"]["leaf_stacking"] is None
     routed = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3, detail="fast")
     assert routed["drawn_as"] == "classic" and routed["chosen"]["engine"] == "force"
-    kept = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3)
+    coarse = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3)
+    assert coarse["drawn_as"] == "kosmeo" and coarse["chosen"]["engine"] == "force"
+    kept = kosmeo.layout(4, EDGES, "kosmeo", exact_below=3, detail="full")
     assert kept["drawn_as"] == "kosmeo" and kept["chosen"]["engine"] == "energy"
     springs = kosmeo.layout(4, EDGES, "springs", exact_below=3)
     assert springs["drawn_as"] == "classic" and springs["chosen"]["engine"] == "force"
@@ -114,8 +162,21 @@ def test_chosen_reports_and_options_pin_the_automatic_choices():
     assert ring["chosen"]["circle"] == {"start": "greedy", "lift": False}
     lifted = kosmeo.layout(4, EDGES, "circle", circle_lift=True)
     assert lifted["chosen"]["circle"]["lift"] is True
-    with pytest.raises(ValueError, match="hide_relayout"):
-        kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
+    with pytest.raises(ValueError, match="leaf_stacking"):
+        kosmeo.layout(4, EDGES, "tree", leaf_stacking="sometimes")
+    # 2.5D lays out the visible part alone: its old relayout and score options are gone
+    for gone in ("hide_relayout", "hide_score_budget"):
+        with pytest.raises(TypeError, match=gone):
+            kosmeo.layout(4, EDGES, "classic", **{gone: 1})
+
+
+def test_clear_overlaps_clears_what_is_reported_without_it():
+    def overlapping(**options):
+        missed = kosmeo.layout(4, EDGES, "tree", size=[50.0] * 4, **options)["missed"]
+        return "NodeOverlap" in dict(missed)
+
+    assert overlapping() and overlapping(clear_overlaps=False)
+    assert not overlapping(clear_overlaps=True)
 
 
 def test_focus_and_grouped_report_what_they_chose_and_are_built_from_1000_nodes():
@@ -158,11 +219,11 @@ def test_errors_carry_a_code_and_their_values():
         kosmeo.layout(4, EDGES, "stress", dimensions=3, frame=(300, 200))
     assert coded(unsupported) == ("Unsupported", {"option": "frame", "layout": "stress"})
     with pytest.raises(ValueError) as unknown:
-        kosmeo.layout(4, EDGES, "classic", hide_relayout="sometimes")
-    assert coded(unknown) == ("UnknownName", {"option": "hide_relayout", "name": "sometimes"})
+        kosmeo.layout(4, EDGES, "tree", leaf_stacking="sometimes")
+    assert coded(unknown) == ("UnknownName", {"option": "leaf_stacking", "name": "sometimes"})
     with pytest.raises(ValueError) as invalid:
-        kosmeo.layout(4, EDGES, "classic", hide_relayout=3)
-    assert coded(invalid) == ("InvalidOption", {"option": "hide_relayout"})
+        kosmeo.layout(4, EDGES, "tree", leaf_stacking=3)
+    assert coded(invalid) == ("InvalidOption", {"option": "leaf_stacking"})
     with pytest.raises(ValueError, match="use kosmeo with compactness 1") as removed:
         kosmeo.layout(4, EDGES, "tight")
     assert coded(removed) == ("UnknownPreset", {"name": "tight"})
@@ -182,7 +243,7 @@ def test_errors_carry_a_code_and_their_values():
 
 
 def test_crossing_work_is_reported_by_the_counting_runs_only():
-    # The crossing candidates per move an "auto" energy run in 2D counted at create
+    # The work per move of an "auto" energy run that counts crossings in 2D
     counted = kosmeo.layout(4, EDGES, "kosmeo")["chosen"]
     assert isinstance(counted["crossing_work"], int) and counted["crossing_work"] >= 0
     assert "crossing_work" not in kosmeo.layout(4, EDGES, "classic")["chosen"]
@@ -307,7 +368,7 @@ def test_place_new_keeps_the_placed_nodes_still_and_is_reported():
     assert coded(unknown) == ("UnknownName", {"option": "place", "name": "every"})
 
 
-def test_place_new_with_hide_keeps_the_hidden_nodes_and_reports_no_relayout():
+def test_place_new_with_hide_keeps_the_hidden_nodes():
     ring = [(v, (v + 1) % 30) for v in range(30)]
     typed = {"types": ["A", "B"], "hide": {"node": "B"}}
     first = kosmeo.layout(30, ring, "classic", node_types=[v % 3 // 2 for v in range(30)], **typed)
@@ -325,8 +386,39 @@ def test_place_new_with_hide_keeps_the_hidden_nodes_and_reports_no_relayout():
     )
     assert out["positions"][:30] == first["positions"]
     assert out["chosen"]["place"] == "new"
-    assert out["chosen"]["hide"]["relayout"] is None
+    assert out["chosen"]["hide"] == {
+        "reason": "hide: new nodes placed, the others kept (place: new)"
+    }
     assert out["hidden"]["type"] == "B"
+
+
+def test_edge_lengths_and_their_refusals():
+    path = [(v, v + 1) for v in range(19)]
+    long = [3.0 if v % 2 else 1.0 for v in range(19)]
+    plain = kosmeo.layout(20, path, "stress", size=[2.0] * 20)
+    for lengths in [None, [1.0] * 19, [7.0] * 19]:
+        out = kosmeo.layout(20, path, "stress", size=[2.0] * 20, edge_lengths=lengths)
+        assert out["positions"] == plain["positions"], "equal lengths are the layout without them"
+    for preset in ["stress", "kosmeo", "springs"]:
+        at = kosmeo.layout(20, path, preset, size=[2.0] * 20, edge_lengths=long)["positions"]
+        drawn = [math.dist(at[a], at[b]) for a, b in path]
+        assert 1.5 < (sum(drawn[1::2]) / 9) / (sum(drawn[0::2]) / 10) < 4.5, preset
+    ring = [(v, (v + 1) % 400) for v in range(400)]
+    out = kosmeo.layout(400, ring, "kosmeo", edge_lengths=[1.0, 2.0] * 200)
+    assert out["chosen"]["engine"] == "energy"
+    assert "edge lengths" in out["drawn_reason"]
+    with pytest.raises(NotImplementedError) as refused:
+        kosmeo.layout(4, EDGES, "classic", edge_lengths=[1.0] * 4)
+    assert coded(refused) == ("Unsupported", {"option": "edge_lengths", "layout": "classic"})
+    for lengths, code, detail in [
+        ([1.0] * 3, "LengthMismatch", {"what": "edge_lengths"}),
+        ([1.0, 0.0, 1.0, 1.0], "OptionOutOfRange", {"option": "edge_lengths", "value": 0.0}),
+        ([1.0, 2000.0, 1.0, 1.0], "OptionOutOfRange", {"option": "edge_lengths", "value": 2000.0}),
+    ]:
+        with pytest.raises(ValueError) as refused:
+            kosmeo.layout(4, EDGES, "stress", edge_lengths=lengths)
+        got = coded(refused)
+        assert (got[0], {key: got[1][key] for key in detail}) == (code, detail)
 
 
 def test_classic_force_options_and_their_refusals():
@@ -499,3 +591,16 @@ def test_the_energy_start_is_reported_and_auto_picks_by_size():
     assert kosmeo.layout(4, EDGES, "tree")["chosen"]["stopped"] is None
     fast = kosmeo.layout(40, ring, "kosmeo", detail="fast", exact_below=10)
     assert fast["chosen"]["engine"] == "force"
+
+
+def test_device_is_the_cpu_here():
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    for device, reason in [(None, "unsupported"), ("auto", "unsupported"), ("cpu", "asked")]:
+        chosen = kosmeo.layout(30, ring, "classic", device=device)["chosen"]
+        assert (chosen["device"], chosen["device_reason"]) == ("cpu", reason)
+    with pytest.raises(NotImplementedError) as refused:
+        kosmeo.layout(30, ring, "classic", device="gpu")
+    assert coded(refused) == ("Unsupported", {"option": "device", "layout": "classic"})
+    with pytest.raises(ValueError) as unknown:
+        kosmeo.layout(30, ring, "classic", device="tpu")
+    assert coded(unknown) == ("UnknownName", {"option": "device", "name": "tpu"})

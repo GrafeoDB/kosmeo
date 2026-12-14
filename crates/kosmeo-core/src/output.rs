@@ -11,7 +11,8 @@ pub struct LayoutResult {
     pub opacity: Vec<f32>,
     /// `[a, b, via]`: a dashed a-b edge through hidden node `via`.
     pub derived: Vec<[u32; 3]>,
-    /// With `hide`: the types hidden, one per layer below the visible one (one in 0.1.0).
+    /// With `hide`: the types hidden, all on the one layer below the visible one: the node types, then the edge types,
+    /// each in the order given.
     pub hidden: Vec<HiddenType>,
     /// With `hide: Auto`: every type scored, the chosen one among them, best first.
     pub hide_candidates: Vec<HiddenType>,
@@ -65,6 +66,10 @@ pub struct Measures {
     pub edge_edge: u32,
     /// Edge pairs at a node closer than the minimum angle.
     pub angle: u32,
+    /// 2D: the smallest angle between two edges of a node over the even share of its degree (360 degrees over its
+    /// neighbours), the mean over the nodes with two neighbours or more: from 0 (edges on top of each other) to 1
+    /// (every node's edges spread evenly, or no such node). 0 in 3D, where it isn't measured.
+    pub angular_resolution: f32,
     /// Mean edge length, in L.
     pub length_mean: f32,
     /// Sum of squared edge lengths, in L².
@@ -107,8 +112,6 @@ pub struct Chosen {
     /// `tree` with subtree rows: why it is banded or not: `"wide"` (wider than 4:1, or three times the frame's aspect:
     /// always banded), `"auto"` (auto's pick) or `"on"` (asked for).
     pub band_reason: Option<&'static str>,
-    /// `hide` in a fresh run: whether the visible part was relaid out rather than kept still (`hide_relayout`).
-    pub hide_relayout: Option<bool>,
     /// `circle`: the start order kept, `"depth-first"`, `"greedy"` or `"input"` (`circle_start`).
     pub circle_start: Option<&'static str>,
     /// `circle`: whether nodes an edge skims were lifted off the ring (`circle_lift`).
@@ -135,8 +138,8 @@ pub struct Chosen {
     pub area: Option<&'static str>,
     /// `start: Auto`: why it picked its start and area, `"size"` or `"forest"`.
     pub start_reason: Option<&'static str>,
-    /// The energy presets in 2D under `budget: "auto"` with a cap on work per move: the crossing candidates a move
-    /// gathers on average, counted at create; the cap is decided on it.
+    /// The energy presets that count crossings, in 2D under `budget: "auto"`: the work a move did on average, in grid
+    /// entries looked at and node pairs compared, the setup's share included. The run's cap counts in the same units.
     pub crossing_work: Option<u64>,
     /// The iterative engines: the work the run did against its budget (`budget`); `None` for the layouts placed at
     /// create.
@@ -217,11 +220,12 @@ pub struct GravityUse {
 pub struct BudgetUse {
     /// Units spent.
     pub units: u64,
-    /// Units the plan allotted at create: the budget, or less when the preset's own caps need less.
+    /// Units the plan allotted at create: the budget, or less when the preset's own caps need less. An annealing run
+    /// cut by its cap under `auto` keeps its whole schedule here, and `units` says how much of it ran.
     pub planned: u64,
     /// Whether the budget was `auto`.
     pub auto: bool,
-    /// Whether the budget, not convergence or an iteration cap, ended the run (or a level of it) early.
+    /// Whether the budget, not convergence or an iteration cap, shortened the run or a level of it.
     pub cut: bool,
 }
 
@@ -245,7 +249,8 @@ pub struct HiddenType {
     pub node: bool,
     /// The type's index into the caller's type names.
     pub type_index: u32,
-    /// Crossings removed per hidden edge, on the layout with positions fixed.
+    /// What hiding it takes out of the layout: its nodes plus the edges it hides, as a share of the graph's nodes plus
+    /// edges (0 for a type not scored).
     pub score: f32,
     /// Nodes it hides (0 for an edge type).
     pub hidden_nodes: u32,

@@ -38,7 +38,7 @@ What each release checks, for every recipe:
 
 ## Docs preview
 
-To see the home page's live layout locally, build the WebAssembly package (`scripts/build-wasm.sh`), copy `asset/`, `js/` and `runner.js` from `crates/bindings/wasm/pkg/` into `docs/assets/kosmeo/` (ignored by git), then run `uvx zensical serve`.
+To see the home page's live layout locally, build the WebAssembly package (`scripts/build-wasm.sh`), copy `asset/`, `gpu/`, `js/` and `runner.js` from `crates/bindings/wasm/pkg/` into `docs/assets/kosmeo/` (ignored by git), then run `uvx zensical serve`.
 
 ## License
 

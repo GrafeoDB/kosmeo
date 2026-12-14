@@ -1,10 +1,13 @@
 // The runner of the kosmeo package: runLayout drives a Layout in chunks of the engine's own unit, yields to the event
 // loop between slices, posts frames, stops on an AbortSignal and ends early, with a result, on a stop signal. The clock is read here, between chunks; the engine
 // reads none, so the final result is the same bytes as a direct create, step to done, result(), whatever the slicing.
+// Under `device` "auto" or "gpu" a layout's levels may run on the GPU, to the same bytes: gpu/levels.ts.
 // No DOM: the same loop runs on the main thread, in a Worker and in Node. Each entry binds it to its own classes
 // (build_js.py writes them, and emits this file into the package as runner.js with its types stripped: erasable
 // syntax only, so the JavaScript is this file with the types blanked out). The package's public types are in the
 // entries' .d.ts, which build_js.py writes.
+
+import { gpuLevels } from "./gpu/levels.js";
 
 /** How far a run is, as `Layout.progress()` gives it. */
 interface Progress {
@@ -15,8 +18,10 @@ interface Progress {
   levels: number;
 }
 
-/** The part of an Options the runner touches: resumeFrom goes in as `previous`, with no pins. */
+/** The part of an Options the runner touches: resumeFrom goes in as `previous`, with no pins; "gpu" as unset. */
 interface RunnerOptions {
+  preset?: string | null;
+  device?: string | null;
   previous?: Float32Array | number[] | null;
   pinned?: Uint32Array | number[] | null;
 }
@@ -25,6 +30,11 @@ interface RunnerOptions {
 interface RunnerLayout {
   readonly canDrag: boolean;
   readonly engine: string;
+  readonly givesLevels: boolean;
+  setDeviceReason(reason: string): void;
+  takeLevel(atLeast: number): Uint32Array | undefined;
+  levelFrame(positions: Int32Array, costs: Uint32Array): void;
+  giveLevel(words: Uint32Array): void;
   step(n: number): boolean;
   finish(): void;
   progress(): Progress;
@@ -70,9 +80,10 @@ const ENERGY_MOVES = 16;
 const aborted = () => new DOMException("the layout was aborted", "AbortError");
 
 // Yields to the event loop: scheduler.yield where the host has it, else a MessageChannel message (no timer clamp),
-// else setTimeout(0)
-function pause(): Promise<void> {
-  if (typeof scheduler !== "undefined" && typeof scheduler.yield === "function") return scheduler.yield();
+// else setTimeout(0). scheduler.yield comes back before any other task, so `fair` goes without it: a GPU can't open
+// under it
+function pause(fair: boolean): Promise<void> {
+  if (!fair && typeof scheduler !== "undefined" && typeof scheduler.yield === "function") return scheduler.yield();
   if (typeof MessageChannel === "function") {
     return new Promise<void>((resolve) => {
       const { port1, port2 } = new MessageChannel();
@@ -87,8 +98,9 @@ function pause(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-// A Layout with resumeFrom as its `previous` and no pins. The constructor copies the options, so they are set on the
-// caller's object only for the call and put back after it: the caller's Options ends as it came.
+// A Layout with resumeFrom as its `previous` and no pins, and without the `device` "gpu" it would refuse. The
+// constructor copies the options, so they are set on the caller's object only for the call and put back after it: the
+// caller's Options ends as it came.
 function create(
   Layout: LayoutClass,
   nodeCount: number,
@@ -96,15 +108,22 @@ function create(
   options: RunnerOptions,
   resumeFrom: Float32Array | number[] | null | undefined,
 ): RunnerLayout {
-  if (resumeFrom == null) return new Layout(nodeCount, edges, options);
-  const { previous, pinned } = options;
+  const onGpu = options?.device === "gpu";
+  if (resumeFrom == null && !onGpu) return new Layout(nodeCount, edges, options);
+  const { previous, pinned, device } = options;
   try {
-    options.previous = resumeFrom;
-    options.pinned = undefined;
+    if (resumeFrom != null) {
+      options.previous = resumeFrom;
+      options.pinned = undefined;
+    }
+    if (onGpu) options.device = undefined;
     return new Layout(nodeCount, edges, options);
   } finally {
-    options.previous = previous;
-    options.pinned = pinned;
+    if (resumeFrom != null) {
+      options.previous = previous;
+      options.pinned = pinned;
+    }
+    if (onGpu) options.device = device;
   }
 }
 
@@ -131,19 +150,40 @@ export function runner(classes: () => LayoutClass) {
     }
     if (signal?.aborted) throw aborted();
     const layout = create(classes(), nodeCount, edges, options, resumeFrom);
+    // Read here: the caller may free them once this function waits
+    const { preset, device } = options;
     try {
+      // Set by a drag: the level comes back, as nodes are held here
+      let moved = false;
       // A drag lands between chunks: from onFrame, or from the caller's handlers while the loop awaits pause(); inside
       // the try, so a control that refuses the fields still frees the run
       if (control) {
         control.canDrag = layout.canDrag;
-        control.drag = (node, x, y) => layout.drag(node, x, y);
+        control.drag = (node, x, y) => {
+          layout.drag(node, x, y);
+          moved = true;
+        };
         control.release = (node, unpin) => layout.release(node, unpin);
       }
+      const gpu = await gpuLevels(layout, nodeCount, device, preset).catch((error: unknown) => {
+        throw signal?.aborted ? aborted() : error;
+      });
+      if (signal?.aborted) throw aborted();
       const energy = layout.engine === "energy";
       let chunk = 1;
       const framing = frames && typeof onFrame === "function";
       let level = framing ? layout.progress().level : 0;
       let lastFrame = -Infinity;
+      const show = () => {
+        if (!framing) return;
+        const progress = layout.progress();
+        if (progress.level !== level || performance.now() - lastFrame >= frameMs) {
+          level = progress.level;
+          onFrame({ positions: layout.positions(), progress });
+          // Read after the callback, so the next frame comes at least frameMs after this one returned
+          lastFrame = performance.now();
+        }
+      };
       let slice = performance.now();
       // A layout placed at create is done at its first step: no loop, no frame
       for (;;) {
@@ -152,6 +192,19 @@ export function runner(classes: () => LayoutClass) {
           layout.finish();
           break;
         }
+        moved = false;
+        const ran = await gpu.level(() => {
+          if (signal?.aborted) return "drop";
+          show();
+          return moved || stop?.aborted ? "hand back" : "go";
+        });
+        if (signal?.aborted) throw aborted();
+        if (ran) {
+          show();
+          slice = performance.now();
+          // The next level starts at once: a step would start it here
+          continue;
+        }
         const began = performance.now();
         if (layout.step(chunk)) break;
         if (energy) {
@@ -159,18 +212,10 @@ export function runner(classes: () => LayoutClass) {
           if (took > sliceMs) chunk = 1;
           else if (took < sliceMs / 4) chunk = Math.min(chunk * 2, ENERGY_MOVES);
         }
-        if (framing) {
-          const progress = layout.progress();
-          if (progress.level !== level || performance.now() - lastFrame >= frameMs) {
-            level = progress.level;
-            onFrame({ positions: layout.positions(), progress });
-            // Read after the callback, so the next frame comes at least frameMs after this one returned
-            lastFrame = performance.now();
-          }
-        }
+        show();
         if (signal?.aborted) throw aborted();
         if (performance.now() - slice >= sliceMs) {
-          await pause();
+          await pause(gpu.opening);
           if (signal?.aborted) throw aborted();
           slice = performance.now();
         }

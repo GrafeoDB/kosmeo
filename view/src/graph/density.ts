@@ -1,6 +1,6 @@
 // How dense a drawn graph is, and what the views draw for it: fainter edges and smaller nodes where edges would drown
 // the nodes. Pure, shared by the 2D and 3D views; each view measures its own screen.
-import type { LayoutStopped } from "./engine-run.js";
+import type { LayoutRan, LayoutStopped } from "./engine-run.js";
 
 /** How the views adapt their drawing to the graph's density. Every field missing is "auto". */
 export interface DensityLook {
@@ -41,6 +41,8 @@ export interface Drawing {
    * layout is finished and clean. Null for a layout that ran to its end, and before one is done.
    */
   stopped?: LayoutStopped | null;
+  /** How the kosmeo run that drew this graph went (the `meter`'s facts); null before one has, and for a layout without kosmeo. */
+  run?: LayoutRan | null;
 }
 
 /** The on-screen edge ink (coverage) auto aims for: above it, edges fade. */

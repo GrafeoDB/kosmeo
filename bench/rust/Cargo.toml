@@ -1,0 +1,22 @@
+# The harness's Rust programs: they write the graphs, lay them out natively and score every library's positions. A
+# workspace of its own, so the engine's workspace, its lock file and its published crates never see it.
+[package]
+name = "kosmeo-bench"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The benchmark harness's native programs; never published"
+
+[workspace]
+
+[dependencies]
+kosmeo = { path = "../../crates/kosmeo", features = ["energy", "multilevel", "layered"] }
+kosmeo-core = { path = "../../crates/kosmeo-core" }
+kosmeo-test-graphs = { path = "../../crates/kosmeo-test-graphs" }
+egraph-rs = "=6.0.0-rc.4"
+serde_json = "=1.0.154"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

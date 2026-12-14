@@ -157,7 +157,7 @@ impl Embedding {
             cw: vec![NONE; 2 * edges.len()],
             ccw: vec![NONE; 2 * edges.len()],
             first: vec![NONE; n],
-            edges: edges.iter().map(|&[a, b]| (a.min(b), a.max(b))).collect(),
+            edges: crate::sort::set(edges.iter().map(|&[a, b]| (a.min(b), a.max(b)))),
         }
     }
 
@@ -312,7 +312,7 @@ impl Embedding {
         }
         counted[h0 as usize] = true;
         let start = self.tail(h0);
-        let mut on_face = BTreeSet::from([start]);
+        let mut on_face = crate::sort::set([start]);
         let mut size = 1;
         let mut current = h0;
         let mut next = self.next_face(current);
@@ -724,7 +724,9 @@ impl<'a> Lr<'a> {
         self.ordered.clone_from(&self.out);
         for v in 0..self.n {
             let segment = self.start[v]..self.start[v] + self.out_count[v];
-            self.ordered[segment].sort_by_key(|&h| self.nesting[h as usize]);
+            crate::sort::ids(&mut self.ordered[segment], &mut |a, b| {
+                self.nesting[a as usize].cmp(&self.nesting[b as usize])
+            });
         }
     }
 

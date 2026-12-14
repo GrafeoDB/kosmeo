@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>kosmeo on the GPU</title></head><body><script type="module">
+// The page of check-gpu.ts: run(graph) lays it out on the CPU and with every level of `from` nodes or more on the GPU;
+// device() checks `runLayout`'s device option. The driver is imported only there, so the page shows when runLayout does
+import init, { Layout, Options, runLayout } from "/pkg/index.js";
+await init();
+function random(s) {
+  return (k) => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0), Math.floor((s / 4294967296) * k));
+}
+// Seeded edges: uniform ones, or mostly within clusters of about 50 nodes; or every other node's to the first
+function edges({ nodes, count, clustered, star }) {
+  if (star) return Uint32Array.from({ length: 2 * count }, (_, i) => (i % 2) * ((i + 1) / 2));
+  const next = random(7);
+  const out = new Uint32Array(2 * count);
+  for (let e = 0; e < count; e++) {
+    const a = next(nodes), near = clustered && next(20) > 0;
+    const b = near ? Math.min(nodes - 1, Math.floor(a / 50) * 50 + next(50)) : next(nodes);
+    out.set([a, b === a ? (a + 1) % nodes : b], 2 * e);
+  }
+  return out;
+}
+const hash = (f) => { let h = 0xcbf29ce484222325n; for (const b of new Uint8Array(f.buffer, f.byteOffset, f.byteLength)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n); return h.toString(16).padStart(16, "0"); };
+function make(graph) {
+  const o = new Options();
+  Object.assign(o, { preset: "classic" }, graph.options);
+  if (graph.weights) {
+    const [least, most] = graph.weights, next = random(11);
+    o.edgeWeights = Float32Array.from({ length: graph.count }, () => least * (most / least) ** (next(1000) / 1000));
+  }
+  return new Layout(graph.nodes, edges(graph), o);
+}
+function finish(run) {
+  // `chosen` without where it ran
+  const result = run.result(), { device, deviceReason, ...chosen } = result.chosen;
+  const out = { hash: hash(result.positions), chosen: JSON.stringify(chosen) };
+  result.free(); run.free();
+  return out;
+}
+// Each level from positions of our own: `graph.start` says how many nodes of every ten share one spot, the others apart.
+// `graph.flat` how many axes they spread over. The CPU takes them as a level handed back after an iteration that cost
+// nothing, so the GPU gets one iteration less
+function placed(job, { start, flat }) {
+  const n = job[0], axes = job[4], next = random(5), out = job.slice();
+  for (let v = 0, at = out.length - axes * n; v < n; v++)
+    for (let k = 0; k < axes; k++) out[at++] = k >= (flat ?? axes) ? 900 : v % 10 < start ? [5000, -70000, 800][k] : next(4e6) - 2e6;
+  out[5 + 15]--;
+  return out;
+}
+function handedBack(job) {
+  const n = job[0], axes = job[4], out = new Uint32Array(9 + 2 + (4 * axes + 1) * n);
+  // Speed and efficiency 1, no force yet, every rest half a unit, every convergence factor 1
+  out.set([n, 1, 2 + 4 * axes, 0, 0, 0, 1, 1 << 16, 0]);
+  out.set(job.subarray(job.length - axes * n), 11);
+  out.fill(1 << 23, 11 + 3 * axes * n, 11 + 4 * axes * n);
+  out.fill(1 << 16, 11 + 4 * axes * n);
+  return out;
+}
+function oneMore(back) {
+  const out = new Uint32Array(back.length + 2);
+  out.set(back.subarray(0, 9));
+  out.set(back.subarray(9), 11);
+  out[1]++;
+  return out;
+}
+let gpu;
+window.open_ = async (options) => {
+  const { openGpu } = await import("/pkg/gpu/driver.js");
+  gpu = await openGpu(options);
+  return gpu && gpu.adapter;
+};
+window.quick = () => gpu.wake(1);
+window.run = async (graph) => {
+  const cpu = make(graph);
+  do {
+    for (let job; graph.start !== undefined && (job = cpu.takeLevel(graph.from ?? 200)); ) cpu.giveLevel(handedBack(placed(job, graph)));
+  } while (!cpu.step(graph.start !== undefined ? 1 : 1000));
+  const here = finish(cpu), run = make(graph), levels = [];
+  for (;;) {
+    const own = run.takeLevel(graph.from ?? 200), job = own && graph.start !== undefined ? placed(own, graph) : own;
+    if (job) {
+      const back = await gpu.run(job, { onSlice: ({ iterations }) => (iterations >= (graph.back ?? Infinity) ? "hand back" : "go") });
+      levels.push({ nodes: job[0], iterations: back && back[1], failed: back ? undefined : gpu.failed });
+      if (back) {
+        run.giveLevel(graph.start !== undefined ? oneMore(back) : back);
+        // The next level starts at once, and a step would start it here
+        continue;
+      }
+    }
+    if (run.step(1)) break;
+  }
+  return { here, there: finish(run), levels };
+};
+const GRAPH = { nodes: 3_000, count: 12_000 };
+// One runLayout: its positions, their hash and `chosen`; or the error it rejects with
+async function laid(options, run, graph = GRAPH) {
+  const o = new Options();
+  Object.assign(o, { preset: "classic" }, options);
+  try {
+    const result = await runLayout(graph.nodes, edges(graph), o, run), { chosen, positions } = result;
+    const out = { hash: hash(positions), positions, chosen, ran: `${chosen.device}, ${chosen.deviceReason}` };
+    result.free();
+    return out;
+  } catch (error) {
+    return { error };
+  } finally {
+    o.free();
+  }
+}
+// Frames that call `act` once, at the first one inside a level
+function inside(act) {
+  const seen = { frames: [], acted: -1 };
+  seen.run = {
+    frameMs: 0,
+    onFrame: (frame) => {
+      const last = seen.frames.at(-1);
+      seen.frames.push(frame);
+      if (seen.acted < 0 && last && last.progress.level === frame.progress.level) {
+        seen.acted = seen.frames.length;
+        act(frame);
+      }
+    },
+  };
+  return seen;
+}
+// `slow`: each frame holds the page up, so the GPU is open before the last level
+window.auto = async (nodes, slow) => {
+  const hold = () => { for (const until = performance.now() + 5; performance.now() < until; ); };
+  return (await laid({ device: "auto" }, slow ? { frameMs: 0, onFrame: hold } : {}, { nodes, count: 4 * nodes })).ran;
+};
+window.device = async () => {
+  const { sharedGpu } = await import("/pkg/gpu/driver.js");
+  const checks = [], expect = (what, ok, got = "") => checks.push([what, !!ok, String(got)]);
+  const { wake } = Object.getPrototypeOf(gpu), { resolveQuerySet } = GPUCommandEncoder.prototype;
+  GPUCommandEncoder.prototype.resolveQuerySet = () => {};
+  expect("timestamps that stay 0 don't make a GPU fast", (await wake.call(gpu, 0)) === false);
+  GPUCommandEncoder.prototype.resolveQuerySet = resolveQuerySet;
+  // What auto goes by, whatever this GPU's own is
+  let fast = true;
+  Object.getPrototypeOf(gpu).wake = async () => fast;
+  const cpu = await laid({ device: "cpu" });
+  expect("cpu runs on the CPU", cpu.ran === "cpu, asked", cpu.ran);
+  const same = (what, run, ran) => expect(`${what}: the CPU's bytes, ${ran}`, run.hash === cpu.hash && run.ran === ran, run.error ?? run.ran);
+  const cold = await laid({});
+  expect("auto while the GPU opens: the CPU's bytes", cold.hash === cpu.hash, cold.error ?? cold.ran);
+  same("gpu", await laid({ device: "gpu" }), "gpu, asked");
+  same("auto with the GPU open", await laid({}), "gpu, speed");
+  // The descent of `stress`, but not where a hub cuts its batches small
+  const large = { nodes: 6_000, count: 24_000 }, star = { nodes: 3_001, count: 3_000, star: true }, stress = { preset: "stress" };
+  const [stressed, hub] = [await laid({ device: "cpu", ...stress }, {}, large), await laid({ device: "cpu", ...stress }, {}, star)];
+  expect("gpu takes stress", (await laid({ device: "gpu", ...stress }, {}, large)).ran === "gpu, asked");
+  for (const [what, graph, want, ran] of [["auto on stress", large, stressed, "gpu, speed"], ["auto on stress with one hub", star, hub, "cpu, speed"]]) {
+    const run = await laid(stress, {}, graph);
+    expect(`${what}: the CPU's bytes, ${ran}`, run.hash === want.hash && run.ran === ran, run.error ?? run.ran);
+  }
+  // Kernels a level needs first, not compiled before the run is over
+  const space = { dimensions: 3 }, solidHere = await laid({ device: "cpu", ...space });
+  const { createComputePipelineAsync } = GPUDevice.prototype;
+  let compile;
+  const held = new Promise((go) => (compile = go));
+  GPUDevice.prototype.createComputePipelineAsync = async function (...args) { await held; return createComputePipelineAsync.apply(this, args); };
+  const waits = new Promise((out) => setTimeout(out, 10_000, { ran: "waiting for kernels" }));
+  const first = await Promise.race([laid(space), waits]);
+  expect("auto's first run in 3D doesn't wait for its kernels", first.hash === solidHere.hash && first.ran === "cpu, speed", first.error ?? first.ran);
+  compile();
+  GPUDevice.prototype.createComputePipelineAsync = createComputePipelineAsync;
+  await (await sharedGpu()).check("plain", 3);
+  const next = await laid(space);
+  expect("auto in 3D with its kernels there: the CPU's bytes, gpu, speed", next.hash === solidHere.hash && next.ran === "gpu, speed", next.error ?? next.ran);
+  const small = { nodes: 300, count: 900 };
+  const [there, here] = [await laid({ device: "gpu" }, {}, small), await laid({}, {}, small)];
+  expect("300 nodes: the same bytes on the GPU and, under auto, on the CPU", there.hash === here.hash && there.ran === "gpu, asked" && here.ran === "cpu, size", `${there.ran}; ${here.ran}`);
+  const clusters = { nodes: 2_500, count: 5_000, clustered: true };
+  const [coarse, coarseHere] = [await laid({ preset: "kosmeo", device: "gpu" }, {}, clusters), await laid({ preset: "kosmeo", device: "cpu" }, {}, clusters)];
+  expect("kosmeo's coarse path: the same bytes on the GPU", coarse.hash === coarseHere.hash && coarse.ran === "gpu, asked", coarse.error ?? coarse.ran);
+  const solid = await laid({ device: "gpu", ...space });
+  expect("3D: the CPU's bytes", solid.hash === solidHere.hash && solid.ran === "gpu, asked", solid.error ?? solid.ran);
+  same("2D after it", await laid({ device: "gpu" }), "gpu, asked");
+  const [core, coreHere] = [await laid({ preset: "kosmeo", device: "gpu", ...space }, {}, clusters), await laid({ preset: "kosmeo", device: "cpu", ...space }, {}, clusters)];
+  expect("kosmeo's coarse path in 3D: the same bytes on the GPU", core.hash === coreHere.hash && core.ran === "gpu, asked", core.error ?? core.ran);
+  for (const [what, options, run] of [["layered", { preset: "layered" }], ["hide in 3D", { hide: "auto", ...space }], ["resumeFrom", {}, { resumeFrom: cpu.positions }]]) {
+    const { error } = await laid({ device: "gpu", ...options }, run);
+    expect(`gpu with ${what} is refused`, error?.code === "Unsupported" && error.detail.option === "device", error);
+  }
+
+  const frames = inside(() => {});
+  same("with frames", await laid({ device: "gpu" }, frames.run), "gpu, asked");
+  const shares = frames.frames.map((f) => f.progress.fraction);
+  expect(`${shares.length} frames, some inside a level, none going back`, frames.acted > 0 && shares.every((x, i) => i === 0 || x >= shares[i - 1]) && frames.frames.every((f) => f.positions.length === 2 * GRAPH.nodes && f.positions.every(Number.isFinite)));
+
+  const [one, two] = await Promise.all([laid({ device: "gpu" }), laid({ device: "gpu" }, { frameMs: 0, onFrame() {} })]);
+  same("two runs at once, the first", one, "gpu, asked");
+  same("two runs at once, the second", two, "gpu, asked");
+
+  const abort = new AbortController(), aborted = inside(() => abort.abort());
+  const { error } = await laid({ device: "gpu" }, { ...aborted.run, signal: abort.signal });
+  expect("an abort inside a level rejects with AbortError, with no frame after it", error?.name === "AbortError" && aborted.acted === aborted.frames.length, error);
+  const stop = new AbortController(), stopping = inside(() => stop.abort());
+  const stopped = await laid({ device: "gpu" }, { ...stopping.run, stop: stop.signal });
+  // The CPU, stopped after as many iterations
+  const last = stopping.frames.at(-1).progress.iterations, short = make(GRAPH);
+  while (short.progress().iterations < last) short.step(1);
+  short.finish();
+  expect(`a stop inside a level, after ${last} iterations: the CPU's bytes there`, finish(short).hash === stopped.hash && stopped.chosen.stopped?.early && stopped.ran === "gpu, asked", stopped.error ?? JSON.stringify(stopped.chosen));
+  const control = {}, dragging = inside(() => control.drag(5, 123.5, -7.25));
+  const dragged = await laid({ device: "gpu" }, { ...dragging.run, control });
+  const holds = (p) => p[10] === Math.fround(123.5) && p[11] === Math.fround(-7.25);
+  expect("a drag inside a level holds the node in every later frame and the result", dragged.positions && holds(dragged.positions) && dragging.frames.length > dragging.acted && dragging.frames.slice(dragging.acted).every((f) => holds(f.positions)), dragged.error);
+  const boom = new Error("boom"), throwing = inside(() => { throw boom; });
+  expect("an error in onFrame inside a level rejects with it", (await laid({ device: "gpu" }, throwing.run)).error === boom);
+
+  // A level the kernels refuse: theta past what they hold
+  const shared = await sharedGpu(), { run } = shared;
+  shared.run = (job, hooks) => run.call(shared, ((job = job.slice()), (job[6] = 1 << 16), job), hooks);
+  same("a level the GPU refuses", await laid({ device: "gpu" }), "cpu, unavailable");
+  shared.run = async (...args) => (await run.apply(shared, args)).slice(0, -1);
+  same("a level that comes back cut short", await laid({ device: "gpu" }), "cpu, unavailable");
+  delete shared.run;
+  // 700,000 nodes are past the 128 MB a binding may have by default
+  const { requestDevice } = GPUAdapter.prototype, scopes = { pushErrorScope: 0, popErrorScope: 0 };
+  GPUAdapter.prototype.requestDevice = function () { return requestDevice.call(this, { requiredLimits: { maxStorageBuffersPerShaderStage: 9 } }); };
+  const least = await (await import("/pkg/gpu/driver.js")).openGpu();
+  GPUAdapter.prototype.requestDevice = requestDevice;
+  for (const name in scopes) {
+    const real = GPUDevice.prototype[name];
+    GPUDevice.prototype[name] = function (...args) { scopes[name]++; return real.apply(this, args); };
+  }
+  // A job's constants over nodes without edges or mass
+  const own = make(small), job = own.takeLevel(0), words = 5 + job[3], wide = new Uint32Array(words + 6 * 700_000 + 1);
+  wide.set(job.subarray(0, words));
+  wide.set([700_000, 0, 0], 0);
+  own.free();
+  const tooMuch = await least.run(wide);
+  least.destroy();
+  expect("a level past the device's limits is refused, its error scopes closed", tooMuch === null && scopes.pushErrorScope === 2 && scopes.popErrorScope === 2, `${least.failed}; ${JSON.stringify(scopes)}`);
+  const losing = inside(() => shared.destroy());
+  const lost = await laid({ device: "gpu" }, losing.run);
+  expect("a device lost inside a level: the CPU's bytes", losing.acted > 0 && lost.hash === cpu.hash && lost.ran.endsWith("unavailable"), lost.error ?? lost.ran);
+  await shared.lost;
+  same("the run after a lost device", await laid({ device: "gpu" }), "gpu, asked");
+  fast = false;
+  await laid({});
+  same("auto with a slow GPU", await laid({}), "cpu, speed");
+  same("gpu on a slow one", await laid({ device: "gpu" }), "gpu, asked");
+
+  // A GPU that is wrong in one kernel, not run before a level needs it
+  const edgeWeights = Float32Array.from({ length: GRAPH.count }, (_, e) => 1 + (e % 100));
+  const weighted = await laid({ device: "cpu", edgeWeights }), weightedThere = await laid({ device: "gpu", edgeWeights });
+  expect("weights on the GPU: the CPU's bytes", weighted.hash === weightedThere.hash && weightedThere.ran === "gpu, asked", weightedThere.error ?? weightedThere.ran);
+  const springs = { preset: "multilevel" }, spring = await laid({ device: "cpu", ...springs }), springThere = await laid({ device: "gpu", ...springs });
+  expect("multilevel on the GPU: the CPU's bytes", spring.hash === springThere.hash && springThere.ran === "gpu, asked", springThere.error ?? springThere.ran);
+  const { createShaderModule } = GPUDevice.prototype;
+  for (const [what, options, want, kernel, from, to] of [
+    ["weights", { edgeWeights }, weighted, "forceAny", "prm.pointPull - 8u", "prm.pointPull - 7u"],
+    ["multilevel", springs, spring, "spring", "length), 4u", "length), 5u"],
+  ]) {
+    let broken = 0;
+    GPUDevice.prototype.createShaderModule = function (made) {
+      const code = made.label === `${kernel} 2D` ? made.code.replace(from, to) : made.code;
+      broken += code !== made.code;
+      return createShaderModule.call(this, { ...made, code });
+    };
+    const renewed = await sharedGpu();
+    renewed.destroy();
+    await renewed.lost;
+    const wrong = await laid({ device: "gpu", ...options });
+    expect(`${what} on a GPU that gets it wrong: the CPU's bytes`, broken === 1 && wrong.hash === want.hash && wrong.ran === "cpu, unavailable", wrong.error ?? `${broken}; ${wrong.ran}`);
+    same(`${what} wrong, a plain graph on that GPU`, await laid({ device: "gpu" }), "gpu, asked");
+    GPUDevice.prototype.createShaderModule = createShaderModule;
+  }
+  return checks;
+};
+window.ready = true;
+</script></body></html>

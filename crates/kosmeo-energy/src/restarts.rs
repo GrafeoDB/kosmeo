@@ -1,6 +1,8 @@
 //! `restarts`: the same layout run from seeds `seed` up, one after the other, the run of lowest energy kept.
 
 use kosmeo_core::{BudgetUse, Engine, GraphInput, LayoutOptions, LayoutResult, Progress, Step};
+#[cfg(not(target_arch = "wasm32"))]
+use kosmeo_fixed::side_by_side;
 
 use crate::presets::Settings;
 
@@ -24,6 +26,52 @@ pub(crate) struct Restarts {
     spent: Option<BudgetUse>,
     /// A stop: the share of every run's planned work done when it came, for `chosen.stopped`.
     stopped: Option<f32>,
+}
+
+/// What is kept of a run that ended.
+struct Ended {
+    energy: f64,
+    result: LayoutResult,
+    shown: f32,
+    iterations: u32,
+    budget: Option<BudgetUse>,
+}
+
+impl Ended {
+    #[cfg(not(target_arch = "wasm32"))]
+    /// `run` stepped to its end, its last step's energy `shown` so far.
+    fn run(run: &mut dyn Engine, mut shown: f32) -> Self {
+        while run.progress().fraction < 1.0 {
+            shown = run.step(1_000).energy;
+        }
+        Self::of(run, shown)
+    }
+
+    fn of(run: &dyn Engine, shown: f32) -> Self {
+        Self {
+            energy: run.energy().unwrap_or(f64::INFINITY),
+            result: run.result(),
+            shown,
+            iterations: run.progress().iterations,
+            budget: run.budget(),
+        }
+    }
+}
+
+/// A run to bring to its end: the one under way with the energy it shows, or one that many seeds on.
+#[cfg(not(target_arch = "wasm32"))]
+enum Part<'a> {
+    UnderWay(&'a mut dyn Engine, f32),
+    Later(u32),
+}
+
+/// A run after the first.
+fn restart(input: &GraphInput, options: &LayoutOptions, settings: &Settings) -> Box<dyn Engine> {
+    // It differs from the first run only in its seed, so it starts as the first did (no Debug pulled in)
+    let Ok(run) = crate::create_with(input, options, settings.clone()) else {
+        unreachable!("a restart differs from the first run only in its seed")
+    };
+    run
 }
 
 /// Two runs' work together; either alone when the other has none.
@@ -62,28 +110,25 @@ impl Restarts {
         self.run >= self.options.restarts
     }
 
+    /// Counts the run that ended, and keeps it if it beats the best.
+    fn keep(&mut self, ended: Ended) {
+        let energy = ended.energy;
+        if self.best.as_ref().is_none_or(|best| energy < best.0) {
+            self.best = Some((energy, self.run, ended.result, ended.shown));
+        }
+        self.before = self.before.saturating_add(ended.iterations);
+        self.spent = and(self.spent, ended.budget);
+        self.run += 1;
+    }
+
     /// Keeps a finished run if it beats the best and starts the next, until every run is in.
     fn settle(&mut self) {
         while !self.done() && self.current.progress().fraction >= 1.0 {
-            let energy = self.current.energy().unwrap_or(f64::INFINITY);
-            if self.best.as_ref().is_none_or(|best| energy < best.0) {
-                self.best = Some((energy, self.run, self.current.result(), self.shown));
-            }
-            self.before = self
-                .before
-                .saturating_add(self.current.progress().iterations);
-            self.spent = and(self.spent, self.current.budget());
-            self.run += 1;
+            self.keep(Ended::of(&*self.current, self.shown));
             if !self.done() {
                 // Run i takes seed + i
                 self.options.seed = self.options.seed.wrapping_add(1);
-                // A restart differs from the first run only in its seed, so it starts as the first did (no Debug pulled in)
-                let Ok(next) =
-                    crate::create_with(&self.input, &self.options, self.settings.clone())
-                else {
-                    unreachable!("a restart differs from the first run only in its seed")
-                };
-                self.current = next;
+                self.current = restart(&self.input, &self.options, &self.settings);
                 self.shown = 0.0;
             }
         }
@@ -105,6 +150,30 @@ impl Engine for Restarts {
             },
             done: self.done(),
             fraction: self.progress().fraction,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn to_end(&mut self) {
+        if self.done() {
+            return;
+        }
+        let mut parts = vec![Part::UnderWay(&mut *self.current, self.shown)];
+        parts.extend((1..self.options.restarts - self.run).map(Part::Later));
+        let (input, options, settings) = (&self.input, &self.options, &self.settings);
+        let ended = side_by_side(parts, |part| match part {
+            Part::UnderWay(run, shown) => Ended::run(run, shown),
+            Part::Later(i) => {
+                let seed = options.seed.wrapping_add(u64::from(i));
+                let options = LayoutOptions {
+                    seed,
+                    ..options.clone()
+                };
+                Ended::run(&mut *restart(input, &options, settings), 0.0)
+            }
+        });
+        for run in ended {
+            self.keep(run);
         }
     }
 

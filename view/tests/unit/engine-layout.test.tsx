@@ -683,6 +683,24 @@ describe("a layout kosmeo refuses", () => {
     expect(said).toEqual([{ preset: "focus", ran: "classic", ...refusal }]);
   });
 
+  it("a GPU the app asked for and isn't there: the same layout without one, the app's other options kept, no fallback said", async () => {
+    const said: unknown[] = [];
+    const options = { device: "gpu", gravity: 3 } as const;
+    startEngineLayout(chain(3), "stress", () => {}, undefined, { onFallback: (f) => void said.push(f) }, undefined, [800, 500], null, null, options);
+    await settle();
+    const worker = live()[0];
+    expect((worker.sent[0] as EngineRequest).options).toEqual(options);
+    const noGpu = { error: 'device "gpu": no WebGPU adapter here that runs kosmeo', code: "Unsupported", detail: { option: "device", layout: "stress" } };
+    act(() => worker.onmessage!({ data: noGpu }));
+    const again = worker.sent[1] as EngineRequest;
+    expect(again).toMatchObject({ preset: "stress", options: { device: "auto", gravity: 3 }, frame: [800, 500] });
+    expect(said).toEqual([]);
+    // Refused once more, it is the preset's own: the usual fallback
+    act(() => worker.onmessage!({ data: noGpu }));
+    expect((worker.sent[2] as EngineRequest).preset).toBe("classic");
+    expect(said).toHaveLength(1);
+  });
+
   it("each run keeps its own timing; one that fell back has none, as its time is classic's", async () => {
     const timing = { backend: "wasm", received: 0, init: 0, setup: 0, steps: 0, progress: 0, result: 0, sent: 0 };
     const first = startEngineLayout(chain(3), "stress", () => {});
@@ -786,10 +804,12 @@ describe("a worker slow to load", () => {
     answers.held = true;
     const graph = chain(3);
     let stopped = 0;
+    const before = performance.now();
     const run = startEngineLayout(graph, "classic", () => void stopped++, 100);
     await settle();
     act(() => answers.pending.splice(0).forEach((say) => say()));
     await settle();
+    expect(run.ran!(performance.now())).toBeNull();
     act(() => workers[0].onmessage!({ data: { canDrag: false } }));
     vi.advanceTimersByTime(100);
     act(() => workers[0].onmessage!({ data: { finishing: true } }));
@@ -801,6 +821,11 @@ describe("a worker slow to load", () => {
     expect(stopped).toBe(1);
     expect(graph.getNodeAttribute("n0", "x")).toBe(7);
     expect(run.stopped?.()).toEqual(early);
+    // Timed from the call to when the view says it drew them
+    const ran = run.ran!(before + 1000)!;
+    expect(ran).toMatchObject({ preset: "classic", device: "cpu", cut: true });
+    expect(ran.ms).toBeGreaterThan(900);
+    expect(ran.ms).toBeLessThanOrEqual(1000);
   });
 });
 

@@ -1,12 +1,12 @@
 import { MultiDirectedGraph } from "graphology";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PLACED_LABELS_MAX } from "../../src/graph/labels.js";
 import { DARK } from "../../src/theme/palette.js";
 
 // jsdom has no WebGL: a Sigma that keeps node states is enough for the label placement
 vi.mock("@sigma/node-border", () => ({ layerBorder: () => ({}) }));
 vi.mock("sigma/rendering", () => ({
   extremityArrow: () => ({}),
-  layerDashed: () => ({}),
   layerPlain: () => ({}),
   pathCurved: () => ({}),
   pathLine: () => ({}),
@@ -139,6 +139,31 @@ describe("label placement and hidden nodes", () => {
     flush();
     expect(side("A")).not.toBe("none");
     expect(side("B")).toBe("none");
+  });
+
+  it("above PLACED_LABELS_MAX places a match's captions only, clear of each other, and gives them back with the match", async () => {
+    const { createRenderer } = await import("../../src/graph/renderer.js");
+    const graph = new MultiDirectedGraph();
+    for (let i = 0; i <= PLACED_LABELS_MAX; i++) graph.addNode(`n${i}`, { x: 700, y: 500, label: `Node ${i}` });
+    // B sits where A's caption would go on the right
+    graph.addNode("A", { x: 300, y: 300, label: "Richard" });
+    graph.addNode("B", { x: 320, y: 300, label: "Gilfoyle" });
+    const { sigma, select, placeLabels } = createRenderer(graph, document.createElement("div"), "Inter", { current: { palette: DARK } });
+    const side = (node: string) => (sigma as unknown as { getNodeState(n: string): { labelSide?: string } }).getNodeState(node).labelSide ?? "auto";
+    placeLabels(true);
+    flush();
+    expect([side("A"), side("B"), side("n0")]).toEqual(["auto", "auto", "auto"]);
+    select(null, { match: { nodes: new Set(["A", "B"]), edges: new Set() } });
+    flush();
+    expect([side("A"), side("B"), side("n0")]).toEqual(["left", "right", "auto"]);
+    // Again after a move
+    graph.setNodeAttribute("B", "x", 280);
+    sigma.getCamera().setState({ ratio: 0.5 });
+    flush();
+    expect([side("A"), side("B")]).toEqual(["right", "left"]);
+    select(null);
+    flush();
+    expect([side("A"), side("B"), side("n0")]).toEqual(["auto", "auto", "auto"]);
   });
 
   it("draws the keyboard cursor as a hover: its neighbourhood lit, the rest dimmed, also next to a selection", async () => {
@@ -626,6 +651,31 @@ describe("label placement and hidden nodes", () => {
     expect(graph.getEdgeAttributes("ab")).not.toHaveProperty("edgeWidth");
     expect(graph.getEdgeAttributes("ab")).not.toHaveProperty("litEdgeWidth");
     expect(graph.getEdgeAttribute("ab", "size")).toBe(1);
+  });
+
+  it("a derived relationship keeps half a plain one's width, framed and unframed, also when it comes after the frame", async () => {
+    const { createRenderer } = await import("../../src/graph/renderer.js");
+    const { applyLayers, DERIVED_SIZE } = await import("../../src/graph/layers.js");
+    const graph = new MultiDirectedGraph();
+    for (const id of ["A", "B", "C"]) graph.addNode(id, { x: 0, y: 0, label: id });
+    graph.addEdgeWithKey("ab", "A", "B", { size: 1 });
+    const layers = { layer: Int8Array.from([0, -1, 0]), opacity: Float32Array.from([1, 0.25, 1]), derived: Uint32Array.from([0, 2, 1]), hidden: null };
+    applyLayers(graph, layers);
+    const ac = graph.findEdge((_edge, attrs) => attrs.derived === true)!;
+    const { sigma, frame } = createRenderer(graph, document.createElement("div"), "Inter", { current: { palette: DARK } });
+    const fake = sigma as unknown as { getDimensions(): { width: number; height: number } };
+    fake.getDimensions = () => ({ width: 1240, height: 800 });
+    frame({ width: 620, height: 400 });
+    flush();
+    expect(graph.getEdgeAttribute(ac, "edgeWidth")).toBe(2 * DERIVED_SIZE);
+    // Taken off and added again while framed, as every new look does, with no camera move after
+    applyLayers(graph, layers);
+    expect([graph.getEdgeAttribute(ac, "edgeWidth"), graph.getEdgeAttribute(ac, "litEdgeWidth")]).toEqual([2 * DERIVED_SIZE, 4]);
+    // Unframed: back to its own share of 1 px
+    frame(null);
+    flush();
+    expect(graph.getEdgeAttribute(ac, "edgeWidth")).toBe(DERIVED_SIZE);
+    expect(graph.getEdgeAttributes("ab")).not.toHaveProperty("edgeWidth");
   });
 
   it("a node hovered across a swap stays lit when the next graph has it, and lights nothing when it does not", async () => {

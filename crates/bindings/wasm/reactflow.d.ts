@@ -13,6 +13,7 @@ type Arrays = {
   captions?: Float32Array | number[] | null;
   edgeType?: Uint32Array | number[] | null;
   edgeWeights?: Float32Array | number[] | null;
+  edgeLengths?: Float32Array | number[] | null;
   group?: Uint32Array | number[] | null;
   nodeType?: Uint32Array | number[] | null;
   pinned?: Uint8Array | number[] | null;
@@ -47,8 +48,9 @@ export interface FlowEdge {
  * the others; a node not measured yet is a square of twice the default radius (`tuning.defaultRadius`, 7). The
  * layered presets (`layered`, `tree`, `radial`, `balloon`, `circle` and their 3D names) keep a circle of half the
  * diagonal clear instead; with mixed sizes `radial` (and by about 1 px `layered` and `tree` on graphs that aren't
- * trees) can still overlap until 0.4.0. `options` go to the engine's `Options` (an unknown one throws), but
- * `engine`: an entry module to run (`kosmeo` unless given, such as `await import("kosmeo/layered")`) or Options' own engine name.
+ * trees) can still overlap, unless `clearOverlaps` is true. `options` go to the engine's `Options` (an unknown one
+ * throws), but `engine`: an entry module to run (`kosmeo` unless given, such as `await import("kosmeo/layered")`) or
+ * Options' own engine name.
  * Setting `size`, `captions` or `tuning.captionGap` hands that to the engine as given. Rejects with the engine's
  * KosmeoError when it refuses, and a RangeError for an edge naming a node not in `nodes`; 2D only.
  */

@@ -6,17 +6,20 @@ use kosmeo_core::math;
 use std::f64::consts::TAU;
 
 use kosmeo_core::budget::{Budget, ROOM_BUDGET};
+use kosmeo_core::clear::{Room, SHARE, clear_overlaps};
+use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::{crossings, hard_overlaps, measure};
 use kosmeo_core::options::Tuning;
 use kosmeo_core::output::{LayoutResult, Measures};
 use kosmeo_core::project::{
     fill_frame, frame_turn, missed, project, project_in_frame, project_until, pull_outliers,
-    pull_tail, stretch, turn,
+    pull_tail, room_for_edges, stretch, turn,
 };
 use kosmeo_core::rng::Rng;
-use kosmeo_core::{BudgetUse, Engine, Progress, Step};
+use kosmeo_core::{BudgetUse, Engine, Progress, Step, Switch};
 
+use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
 use crate::scene::Scene;
 
@@ -35,6 +38,9 @@ pub const FLOOR_CHECKS: usize = 24;
 pub(crate) const OUTSIDE: f64 = 1.05;
 /// A room check's projection spends this share of [`ROOM_BUDGET`] at most.
 pub(crate) const ROOM_SHARE: u64 = 10;
+/// The share of the projection's budget the tail fix may spend: on a large graph a few far nodes' tries cost more than
+/// all of it, and the overlaps would stay.
+pub(crate) const TAIL_SHARE: f64 = 0.5;
 /// A room check counts the crossings its projection added every this many passes, and gives up once they pass the
 /// line.
 const ROOM_EVERY: u32 = 4;
@@ -95,6 +101,8 @@ fn narrow(value: f64) -> f32 {
 pub struct Finish {
     /// Whether the hard projection runs.
     pub project: bool,
+    /// Whether a last pass clears the overlaps left ([`clear_overlaps`]).
+    pub clear: Switch,
     /// The candidate checks the projection and the measures may spend.
     pub result_budget: u64,
     /// The stage the layout will be fitted to, in drawn units, if any.
@@ -105,9 +113,62 @@ pub struct Finish {
     pub measures: bool,
 }
 
-/// The nodes of the references W is measured on (999 nodes at 4 edges per node): a smaller graph past the cap keeps
-/// what its preset's run on them spends.
-pub const REFERENCE_NODES: u64 = 999;
+/// A phase's line through a run's cap on work: how far along its moves the work it did puts it. A run whose moves are
+/// behind the line skips ahead, so it cools by its work and ends by the cap; one ahead of it runs as without a cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pace {
+    /// The most work of the whole run, in the scene's units.
+    cap: u64,
+    /// The work done when the phase began, and what it may spend.
+    from: u64,
+    share: u64,
+}
+
+impl Pace {
+    /// The share of a phase's work it may spend before the line counts, one in this many: the setup and the first,
+    /// dearest moves of a run that fits its cap don't put it behind.
+    const FREE: u64 = 8;
+
+    pub(crate) fn new(cap: u64) -> Self {
+        Self {
+            cap,
+            from: 0,
+            share: cap,
+        }
+    }
+
+    /// A phase of `moves` moves begins with `work` done and `left` moves to the end of the run, its own included: it
+    /// takes its share of the work left.
+    pub(crate) fn begin(&mut self, work: u64, moves: u64, left: u64) {
+        self.from = work;
+        self.share = part(self.cap.saturating_sub(work), moves, left);
+    }
+
+    /// The move, of the phase's `moves`, that `work` in all has reached.
+    fn reached(&self, work: u64, moves: u64) -> u64 {
+        let free = self.share / Self::FREE;
+        let spent = work.saturating_sub(self.from).saturating_sub(free);
+        part(moves, spent, self.share - free).min(moves)
+    }
+
+    /// The step after `step` of a phase's `steps`, with `work` done in all: the next, or the one the work has reached.
+    pub(crate) fn after(pace: Option<&Self>, work: u64, step: usize, steps: usize) -> usize {
+        let reached = pace.map_or(0, |pace| pace.reached(work, steps as u64));
+        // At most `steps`, a usize
+        (step + 1).max(usize::try_from(reached).unwrap_or(steps))
+    }
+}
+
+/// `whole` x `some` / `all`, all of it without any.
+fn part(whole: u64, some: u64, all: u64) -> u64 {
+    (u128::from(whole) * u128::from(some))
+        .checked_div(u128::from(all))
+        .map_or(whole, |part| u64::try_from(part).unwrap_or(u64::MAX))
+}
+
+/// The most work one call of [`Annealing::anneal_one`] spends on filling the sums after a scale step, in the scene's
+/// units (about 20 ms natively): below it, the sums are filled and the move made in one call.
+const SLICE: u64 = 1_000_000;
 
 /// Where a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +185,8 @@ enum Phase {
 #[derive(Debug)]
 pub struct Annealing {
     scene: Scene,
+    /// `stress`: the descent the run begins with. While it runs, `step` and `steps` count its batches.
+    descent: Option<Sgd<2>>,
     start: Vec<Point>,
     seed: u64,
     rng: Rng,
@@ -132,6 +195,8 @@ pub struct Annealing {
     steps_per_node: usize,
     steps: usize,
     step: usize,
+    /// The step before this one: one less, or more where the pace skipped moves.
+    last: usize,
     every: usize,
     check_every: usize,
     floor: f64,
@@ -145,6 +210,7 @@ pub struct Annealing {
     /// The start the run began from, and why `start: Auto` picked it (see [`kosmeo_core::Chosen::start`]).
     started: (&'static str, Option<&'static str>),
     project: bool,
+    clear: Switch,
     result_budget: u64,
     frame: Option<[f64; 2]>,
     push_cap: Option<f64>,
@@ -158,10 +224,12 @@ pub struct Annealing {
     full: u64,
     /// The budget the classic start spent before this run, reported with the run's own.
     after: Option<BudgetUse>,
-    /// Under `budget: "auto"`, the most moves the cap on work per move leaves the run; `None` when it didn't bind.
-    capped: Option<u64>,
-    /// The crossing candidates a move gathers on average at the start (`chosen.crossing_work`).
-    work: Option<u64>,
+    /// Under `budget: "auto"`, the cap on the run's work.
+    pace: Option<Pace>,
+    /// The moves the pace skipped.
+    skipped: u64,
+    /// The units of `ran` the descent spent.
+    descended: u64,
     energy: f64,
     flat: Vec<f32>,
     /// A framed run's turn onto the frame's long side, fixed halfway through the main phase, so its frames and its
@@ -186,13 +254,15 @@ impl Annealing {
     /// A run from the scene's positions. Below compactness 1 it first learns the size floor (design section 4.4). A
     /// `budget` of moves shortens the schedule to the most moves per node that fit it, so a cut run anneals the whole
     /// schedule faster rather than stopping halfway; below one move per node, the run stops at the budget. `area` sets
-    /// the phases; with [`Crossings::Held`] no move that adds a crossing is kept.
+    /// the phases; with [`Crossings::Held`] no move that adds a crossing is kept. With a `descent`, it runs first, in
+    /// [`Area::Floor`], and the annealing from where it ends; with no steps per node it is the whole run.
     #[allow(
         clippy::too_many_arguments,
         reason = "the run's settings, each its own"
     )]
     pub fn new(
         mut scene: Scene,
+        descent: Option<Sgd<2>>,
         area: Area,
         crossings: Crossings,
         compactness: f64,
@@ -201,19 +271,16 @@ impl Annealing {
         seed: u64,
         finish: Finish,
         budget: Option<u64>,
-        work_cap: Option<crate::presets::WorkCap>,
+        work_cap: Option<u64>,
     ) -> Self {
-        let counted = scene.counts_crossings();
-        scene.held = crossings == Crossings::Held;
         // Held crossings count even with no crossing term on: the sums must hold them
-        if scene.counts_crossings() != counted {
-            scene.rebuild();
-        }
+        scene.held = crossings == Crossings::Held;
         let estimate = min_area(&scene.prepared, scene.edge_length);
         let sized = scene.p.len() > 1;
         let start = scene.p.clone();
         let mut run = Self {
             scene,
+            descent,
             start,
             seed,
             rng: Rng::new(seed),
@@ -226,6 +293,7 @@ impl Annealing {
             steps_per_node: steps_per_node as usize,
             steps: 0,
             step: 0,
+            last: 0,
             every: 1,
             check_every: 1,
             floor: estimate,
@@ -239,14 +307,16 @@ impl Annealing {
             result_budget: finish.result_budget,
             frame: finish.frame,
             push_cap: finish.push_cap,
+            clear: finish.clear,
             measures: finish.measures,
             ran: 0,
             planned: 0,
             budget,
             full: 0,
             after: None,
-            capped: None,
-            work: None,
+            pace: work_cap.map(Pace::new),
+            skipped: 0,
+            descended: 0,
             energy: 0.0,
             flat: Vec::new(),
             turned: None,
@@ -255,57 +325,36 @@ impl Annealing {
         };
         run.planned = run.schedule();
         run.full = run.planned;
-        if let Some(budget) = budget.filter(|&b| b < run.planned) {
+        let descent = run
+            .descent
+            .as_ref()
+            .map(|sgd| (sgd.planned(), sgd.full(), sgd.batches()));
+        let spent = descent.map_or(0, |(planned, ..)| planned);
+        if let Some(budget) = budget
+            .map(|b| b.saturating_sub(spent))
+            .filter(|&b| b < run.planned)
+        {
             run.fit(budget);
         }
-        run.begin();
-        if let Some(work_cap) = work_cap {
-            run.cap(work_cap);
+        if let Some((planned, full, [round, all])) = descent {
+            run.planned += planned;
+            run.full += full;
+            run.check_every = round;
+            run.steps = all;
+        } else {
+            run.begin();
         }
         run.flatten();
         run
     }
 
-    /// Shortens the schedule to the most moves per node that fit `budget` moves, found by halving: the schedule grows
-    /// with them.
+    /// Shortens the schedule to the most moves per node that fit `budget` moves.
     fn fit(&mut self, budget: u64) {
-        let (mut low, mut high) = (1, self.steps_per_node);
-        while high - low > 1 {
-            let mid = usize::midpoint(low, high);
-            self.steps_per_node = mid;
-            if self.schedule() <= budget {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        self.steps_per_node = low;
+        self.steps_per_node = fitting(self.steps_per_node, budget, |steps| {
+            self.steps_per_node = steps;
+            self.schedule()
+        });
         self.planned = self.schedule().min(budget);
-    }
-
-    /// The cap on work per move W, from the crossing candidates the start's queries gather
-    /// drawn at the main phase's target area, where the run spends its moves (a start in another frame would count
-    /// others). Past 3/2 W per move, the run keeps the larger total of W per move over its own plan and over its
-    /// preset's plan on the cap's floor: a dense graph below the floor spends at most what a run on the floor does,
-    /// one above it at most W per move over its own plan.
-    fn cap(&mut self, cap: crate::presets::WorkCap) {
-        let w = cap.per_move;
-        let n = self.scene.p.len().max(1) as u64;
-        let area = self.floor
-            * math::powf(
-                self.scene.prepared.tuning.area_range,
-                1.0 - self.compactness,
-            );
-        let work = self.scene.gathered_at(area).saturating_mul(2) / n;
-        self.work = Some(work);
-        if work.saturating_mul(2) <= w.saturating_mul(3) {
-            return;
-        }
-        if let Some(limit) = capped_plan(self.full, w, n, cap.floor_nodes, work) {
-            self.capped = Some(limit);
-            self.fit(limit);
-            self.begin();
-        }
     }
 
     /// Names the start the run began from, and why `start: Auto` picked it, for `chosen`.
@@ -358,7 +407,13 @@ impl Annealing {
             start: Some(self.started.0),
             area: Some(self.area.name()),
             start_reason: self.started.1,
-            crossing_work: self.work,
+            crossing_work: self
+                .pace
+                .filter(|_| self.scene.counts_crossings())
+                .and_then(|_| {
+                    let moves = self.ran - self.descended;
+                    self.scene.work.get().checked_div(moves)
+                }),
             stopped: self.stopped,
             ..kosmeo_core::Chosen::default()
         }
@@ -399,12 +454,113 @@ impl Annealing {
         )]
         let per_node = self.phase_steps() as usize;
         self.steps = per_node * self.scene.p.len();
-        self.step = 0;
+        (self.step, self.last) = (0, 0);
+        let (moves, left) = (self.steps as u64, self.schedule());
+        if let Some(pace) = &mut self.pace {
+            pace.begin(self.scene.work.get(), moves, left);
+        }
         self.every = (self.steps / self.scene.prepared.tuning.rounds as usize).max(1);
         self.check_every = (self.steps / FLOOR_CHECKS).max(1);
         if self.steps == 0 {
             self.finish_phase();
         }
+    }
+
+    /// One batch of the descent. At three quarters, where the layout has its shape, the run learns the least area with
+    /// room, so the frames ease to the size the result has.
+    fn descend(&mut self) {
+        let Some(sgd) = &mut self.descent else {
+            return;
+        };
+        sgd.batch(&self.scene.prepared.pairs);
+        self.reach(1);
+    }
+
+    /// Past `batches` of the descent, up to the next of its [`stops`](Self::stops) at most.
+    fn reach(&mut self, batches: usize) {
+        let Some(sgd) = &self.descent else {
+            return;
+        };
+        self.ran = sgd.spent();
+        self.descended = self.ran;
+        self.step += batches;
+        let done = sgd.done();
+        if self.step == self.steps - self.steps / 4 {
+            self.place();
+            let before = self.floor;
+            self.learn_floor();
+            self.grew = Some((before, self.step));
+        }
+        if done {
+            self.settle();
+        }
+        self.fix_turn();
+    }
+
+    /// The batches at which the run looks at the descent's positions, which a job may not pass.
+    fn stops(&self) -> [usize; 3] {
+        let turns = self.frame.is_some() && self.turned.is_none();
+        let half = if turns { self.steps / 2 } else { 0 };
+        [half, self.steps - self.steps / 4, self.steps]
+    }
+
+    /// Takes the descent's job as far as it ran; false for one that isn't out.
+    fn land(&mut self, run: &[i32], costs: &[u64]) -> bool {
+        let batches = self.descent.as_mut().and_then(|sgd| sgd.land(run, costs));
+        if let Some(batches) = batches.filter(|&batches| batches > 0) {
+            self.reach(batches);
+        }
+        batches.is_some()
+    }
+
+    /// The descent's positions as the scene's.
+    fn place(&mut self) {
+        if let Some(sgd) = &self.descent {
+            self.scene.p = sgd.positions();
+        }
+    }
+
+    /// Ends the descent where it is: its positions at an area with room, then the annealing from there, if it has any.
+    fn settle(&mut self) {
+        self.place();
+        self.descent = None;
+        loop {
+            self.scene.scale(self.floor, 0.0, f64::INFINITY);
+            if !self.grow_floor() {
+                break;
+            }
+        }
+        if self.main_steps() > 0 {
+            self.start = self.scene.p.clone();
+            if let Some(turned) = &mut self.turned {
+                // The turn the descent's frames made, kept
+                (turned.from, turned.over) = (0, 1);
+            }
+            self.begin();
+        } else {
+            self.phase = Phase::Main;
+            let target = self.target();
+            self.scene.scale(target, 0.0, f64::INFINITY);
+            self.phase = Phase::Done;
+        }
+    }
+
+    /// The least floor with room for the positions as they are, of the floors [`Annealing::grow_floor`] would step
+    /// through, found by halving: what fits an area fits a larger one.
+    fn learn_floor(&mut self) {
+        let step = self.scene.prepared.tuning.floor_step;
+        let floors = floors(self.floor, step, self.cap);
+        let (mut low, mut high) = (0, floors.len() - 1);
+        while low < high {
+            let middle = usize::midpoint(low, high);
+            self.scene.scale(floors[middle], 0.0, f64::INFINITY);
+            if self.has_room() {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        self.floor = floors[low];
     }
 
     /// The floor phase's moves per node: a rounded share of the run's, at least one unless the run has none.
@@ -437,7 +593,7 @@ impl Annealing {
         if self.sized {
             self.grow_floor();
             let target = self.target();
-            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.scene.scale(target, 0.0, f64::INFINITY);
         }
         match self.phase {
             Phase::Floor if self.area == Area::Floor => {
@@ -445,7 +601,7 @@ impl Annealing {
                 self.phase = Phase::Main;
                 if self.sized {
                     let target = self.target();
-                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                    self.scene.scale(target, 0.0, f64::INFINITY);
                 }
                 self.phase = Phase::Done;
             }
@@ -468,14 +624,32 @@ impl Annealing {
         if self.phase == Phase::Main && self.compactness < 1.0 && self.area != Area::One {
             return false;
         }
+        if self.has_room() {
+            return false;
+        }
+        let grown = (self.floor * self.scene.prepared.tuning.floor_step).min(self.cap);
+        let changed = grown > self.floor;
+        self.floor = grown;
+        changed
+    }
+
+    /// Whether the scene's positions have room, as [`Annealing::grow_floor`] asks.
+    fn has_room(&self) -> bool {
         let prepared = &self.scene.prepared;
         let (graph, boxes, edges) = (&prepared.graph, &prepared.boxes, &prepared.edges);
         let mut budget = Budget::new(ROOM_BUDGET);
-        if hard_overlaps(&self.scene.p, graph, boxes, &mut budget) == 0 && !budget.ran_out() {
-            return false;
+        let clear = hard_overlaps(&self.scene.p, graph, boxes, &mut budget) == 0;
+        self.scene.spend(ROOM_BUDGET - budget.left());
+        if clear && !budget.ran_out() {
+            return true;
         }
-        let scan = |p: &[Point]| crossings(p, edges, &mut Budget::new(ROOM_BUDGET));
-        let room = scan(&self.scene.p).is_some_and(|before| {
+        let scan = |p: &[Point]| {
+            let mut budget = Budget::new(ROOM_BUDGET);
+            let count = crossings(p, edges, &mut budget);
+            self.scene.spend(ROOM_BUDGET - budget.left());
+            count
+        };
+        scan(&self.scene.p).is_some_and(|before| {
             let line = (0.1 * f64::from(before)).max(2.0);
             let added = |p: &[Point]| {
                 scan(p).is_none_or(|after| f64::from(after.saturating_sub(before)) > line)
@@ -491,34 +665,37 @@ impl Annealing {
                 &fixed,
                 &mut budget,
                 ROOM_EVERY,
-                added,
+                &mut |p| added(p),
             );
             !tangled
                 && hard_overlaps(&copy, graph, boxes, &mut budget) == 0
                 && !budget.ran_out()
                 && scan(&copy).is_some_and(|after| f64::from(after.saturating_sub(before)) <= line)
-        });
-        if room {
-            return false;
-        }
-        let grown = (self.floor * self.scene.prepared.tuning.floor_step).min(self.cap);
-        let changed = grown > self.floor;
-        self.floor = grown;
-        changed
+        })
     }
 
     /// One move: a node jumps (a leaf sometimes into its neighbour's widest gap), kept when the energy falls or by the
-    /// Metropolis rule; a scale step every `every` moves.
+    /// Metropolis rule; a scale step every `every` moves. After a scale step the sums are filled first, in slices of
+    /// [`SLICE`]: a call that leaves some for the next makes no move.
     fn anneal_one(&mut self) {
-        if self.sized && self.step > 0 && self.step.is_multiple_of(self.check_every) {
-            let before = self.floor;
-            if self.grow_floor() {
-                self.grew = Some((before, self.step));
+        if self.sized && !self.scene.building() {
+            // At every multiple of the interval, and where a skip passed one
+            let due = |every: usize| self.step / every != self.last / every;
+            let (check, scale) = (due(self.check_every), due(self.every));
+            if check {
+                let before = self.floor;
+                if self.grow_floor() {
+                    self.grew = Some((before, self.step));
+                }
+            }
+            if self.step == 0 || scale {
+                let target = self.target();
+                self.scene.scale(target, 0.8, 1.25);
+                self.scene.start_renew();
             }
         }
-        if self.sized && self.step.is_multiple_of(self.every) {
-            let target = self.target();
-            self.scene.rescale(target, 0.8, 1.25);
+        if !self.scene.build(SLICE) {
+            return;
         }
         let v = self.rng.below(self.scene.p.len());
         let progress = self.step as f64 / self.steps as f64;
@@ -553,10 +730,8 @@ impl Annealing {
                         });
                 turns[widest] + gap / 2.0
             };
-            self.scene.p[v] = [
-                at[0] + unit * math::cos(turn),
-                at[1] + unit * math::sin(turn),
-            ];
+            let far = unit * graph.relative_length(v, hub);
+            self.scene.p[v] = [at[0] + far * math::cos(turn), at[1] + far * math::sin(turn)];
         } else {
             let jump = unit * (0.07 + self.scene.prepared.tuning.move_reach * (1.0 - progress));
             let dx = (2.0 * self.rng.next_f64() - 1.0) * jump;
@@ -587,8 +762,11 @@ impl Annealing {
         } else {
             self.scene.p[v] = old;
         }
-        self.step += 1;
         self.ran += 1;
+        self.last = self.step;
+        let work = self.scene.work.get();
+        self.step = Pace::after(self.pace.as_ref(), work, self.last, self.steps);
+        self.skipped += (self.step - self.last - 1) as u64;
         if self.step == self.steps {
             self.finish_phase();
         }
@@ -600,7 +778,7 @@ impl Annealing {
             self.flat = self.finished().positions.clone();
             return;
         }
-        let mut p = self.scene.p.clone();
+        let mut p = self.shown();
         // Each frame at the area the run would end at now, so the floor phase and the scale steps don't show, and a
         // growing floor grows the frames smoothly
         if self.sized {
@@ -639,6 +817,14 @@ impl Annealing {
             .collect();
     }
 
+    /// The positions under way, whatever their size.
+    fn shown(&self) -> Vec<Point> {
+        match &self.descent {
+            Some(sgd) => sgd.positions(),
+            None => self.scene.p.clone(),
+        }
+    }
+
     /// Fixes a framed run's turn once its last phase has run half its moves: [`frame_turn`] after the outliers are
     /// pulled in, as `result()` takes it. A floor phase that a main phase follows starts over, so its shape does not
     /// count; in the floor area the floor phase is the last.
@@ -654,7 +840,7 @@ impl Annealing {
         if self.turned.is_some() || self.phase != last || self.step < self.steps / 2 {
             return;
         }
-        let mut p = self.scene.p.clone();
+        let mut p = self.shown();
         pull_outliers(&mut p, &self.scene.prepared.tuning);
         self.turned = Some(Turned {
             angle: frame_turn(&p, frame),
@@ -667,6 +853,30 @@ impl Annealing {
     fn finished(&self) -> &LayoutResult {
         self.finished.get_or_init(|| self.build_result())
     }
+}
+
+/// The most moves per node, below `most` and at least one, whose `schedule` fits `budget` moves, found by halving: the
+/// schedule grows with them.
+pub(crate) fn fitting(most: usize, budget: u64, mut schedule: impl FnMut(usize) -> u64) -> usize {
+    let (mut low, mut high) = (1, most);
+    while high - low > 1 {
+        let mid = usize::midpoint(low, high);
+        if schedule(mid) <= budget {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+/// The sizes from `floor` up to `cap`, each `step` times the one before.
+pub(crate) fn floors(floor: f64, step: f64, cap: f64) -> Vec<f64> {
+    let mut all = vec![floor];
+    while let Some(&last) = all.last().filter(|&&last| last < cap && step > 1.0) {
+        all.push((last * step).min(cap));
+    }
+    all
 }
 
 /// The measures that need the energy's graph: the main node's distance from the centre and the mean sibling distance,
@@ -713,11 +923,11 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point]) {
 impl Engine for Annealing {
     fn step(&mut self, n: u32) -> Step {
         for _ in 0..n {
-            if self
-                .budget
-                .or(self.capped)
-                .is_some_and(|budget| self.ran >= budget)
-            {
+            if self.descent.is_some() {
+                self.descend();
+                continue;
+            }
+            if self.budget.is_some_and(|budget| self.ran >= budget) {
                 self.phase = Phase::Done;
             }
             if self.phase == Phase::Done {
@@ -746,7 +956,7 @@ impl Engine for Annealing {
             1.0
         } else {
             // Below 1 until the last move: f32 rounding must not report a run done early
-            ((self.ran as f64 / self.planned as f64) as f32).min(0.999_999)
+            (((self.ran + self.skipped) as f64 / self.planned as f64) as f32).min(0.999_999)
         };
         Progress {
             fraction,
@@ -757,16 +967,47 @@ impl Engine for Annealing {
         }
     }
 
+    /// The descent's next batches, up to where the run looks at the positions.
+    fn take_level(&mut self, at_least: u32) -> Option<Job> {
+        let stop = self.stops().into_iter().find(|&stop| stop > self.step)?;
+        let sgd = self.descent.as_mut()?;
+        if self.scene.p.len() < at_least as usize {
+            return None;
+        }
+        let job = sgd.job(&self.scene.prepared.pairs, stop - self.step)?;
+        Some(Job::Descent(job))
+    }
+
+    fn level_frame(&mut self, positions: &[i32], costs: &[u64]) {
+        if self.land(positions, costs) {
+            self.flatten();
+        }
+    }
+
+    fn give_level(&mut self, run: &LevelRun) -> bool {
+        let landed = self.land(&run.positions, &run.costs);
+        if landed {
+            self.flatten();
+        }
+        landed
+    }
+
     fn positions(&self) -> &[f32] {
         &self.flat
     }
 
     fn energy(&self) -> Option<f64> {
-        Some(
-            (0..self.scene.prepared.n())
-                .map(|v| self.scene.local(v))
-                .sum(),
-        )
+        let total = |scene: &Scene| (0..scene.prepared.n()).map(|v| scene.local(v)).sum();
+        if !self.scene.stale() {
+            return Some(total(&self.scene));
+        }
+        // While the descent runs, and before the first move, the scene holds positions alone; a done run's last scale
+        // step leaves the grids to whoever asks
+        (self.phase == Phase::Done).then(|| {
+            let mut scene = self.scene.clone();
+            scene.start_renew();
+            total(&scene)
+        })
     }
 
     fn budget(&self) -> Option<BudgetUse> {
@@ -774,10 +1015,7 @@ impl Engine for Annealing {
             units: self.ran,
             planned: self.planned,
             auto: self.budget.is_none(),
-            cut: self
-                .budget
-                .or(self.capped)
-                .is_some_and(|budget| budget < self.full),
+            cut: self.skipped > 0 || self.budget.is_some_and(|budget| budget < self.full),
         };
         Some(self.after.map_or(own, |spent| spent.and(own)))
     }
@@ -797,11 +1035,14 @@ impl Engine for Annealing {
             return;
         }
         self.stopped = Some(self.progress().fraction);
-        if self.sized {
+        if self.descent.is_some() {
+            self.steps_per_node = 0;
+            self.settle();
+        } else if self.sized {
             self.grow_floor();
             self.phase = Phase::Main;
             let target = self.target();
-            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.scene.scale(target, 0.0, f64::INFINITY);
         }
         self.phase = Phase::Done;
         if self.started.0 == "classic" {
@@ -811,7 +1052,7 @@ impl Engine for Annealing {
                 self.scene.reset(self.start.clone());
                 if self.sized {
                     let target = self.target();
-                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                    self.scene.scale(target, 0.0, f64::INFINITY);
                 }
             }
         }
@@ -844,19 +1085,26 @@ impl Annealing {
             (true, None) => {
                 // Not on rings: there the distance from the focus is what the drawing says
                 if self.scene.rings.is_none() {
-                    pull_tail(
-                        &mut p,
-                        &prepared.edges,
-                        boxes,
-                        &prepared.tuning,
-                        &mut moving,
-                    );
+                    let grow = room_for_edges(p.as_flattened(), 2, graph, boxes);
+                    p.as_flattened_mut().iter_mut().for_each(|x| *x *= grow);
+                    let mut tail = moving.split(TAIL_SHARE);
+                    pull_tail(&mut p, &prepared.edges, boxes, &prepared.tuning, &mut tail);
+                    moving.reclaim(&tail);
                 }
                 project(&mut p, graph, boxes, None, &vec![false; n], &mut moving);
             }
             (false, None) => {}
         }
         budget.reclaim(&moving);
+        if self.clear == Switch::On && self.frame.is_none() {
+            clear_overlaps(
+                &mut p,
+                boxes,
+                &vec![false; n],
+                Room::Share(SHARE),
+                &mut budget,
+            );
+        }
         let unit2 = math::powi(self.scene.edge_length, 2);
         let mut m = if self.measures {
             let mut m = measure(
@@ -933,17 +1181,6 @@ impl Annealing {
     }
 }
 
-/// The moves a capped run keeps, full x W x max(n, floor) / (n x work), when that is below the full plan; `None` keeps
-/// the plan, as does a product past u128 (the cap's fields are any `u64`), which never wraps to a small plan.
-fn capped_plan(full: u64, w: u64, n: u64, floor: u64, work: u64) -> Option<u64> {
-    let limit = u128::from(full)
-        .checked_mul(u128::from(w))?
-        .checked_mul(u128::from(n.max(floor)))?
-        .checked_div(u128::from(n).checked_mul(u128::from(work))?)?;
-    // Below the full plan, so it fits in a u64
-    u64::try_from(limit).ok().filter(|&limit| limit < full)
-}
-
 #[cfg(test)]
 mod tests {
     use kosmeo_core::boxes::Boxes;
@@ -953,19 +1190,30 @@ mod tests {
     use kosmeo_core::project::project;
     use kosmeo_core::{Graph, GraphInput, LayoutOptions, LayoutResult, Preset, Start};
 
-    use super::capped_plan;
+    use super::Pace;
     use crate::create;
     use crate::prepared::Prepared;
 
     #[test]
-    fn the_capped_plan_saturates_instead_of_wrapping() {
-        // full x W x max(n, floor) / (n x work): 1,000 x 10 x 999 / (100 x 200) = 499
-        assert_eq!(capped_plan(1_000, 10, 100, 999, 200), Some(499));
-        // a plan the cap wouldn't shorten keeps its own
-        assert_eq!(capped_plan(1_000, 10, 100, 999, 1), None);
-        // products past u128 saturate to no cap, never wrap to a small one
-        assert_eq!(capped_plan(u64::MAX, u64::MAX, 1, u64::MAX, u64::MAX), None);
-        assert_eq!(capped_plan(u64::MAX, 1 << 40, 1, u64::MAX, 1), None);
+    fn a_pace_reaches_the_end_of_each_phase_by_its_share_of_the_cap() {
+        let mut pace = Pace::new(1_000);
+        // A floor phase of 30 of the run's 130 moves, after a setup of 100: 900 x 30 / 130 = 207 units, an eighth free
+        pace.begin(100, 30, 130);
+        assert_eq!(pace.reached(125, 30), 0);
+        assert!((12..=16).contains(&pace.reached(215, 30)));
+        assert_eq!(pace.reached(307, 30), 30);
+        // The main phase has the rest
+        pace.begin(307, 100, 100);
+        assert_eq!(pace.reached(1_000, 100), 100);
+        assert_eq!(pace.reached(u64::MAX, 100), 100);
+        // Nothing left: the phase ends at its first move
+        pace.begin(1_200, 100, 100);
+        assert_eq!(pace.reached(1_201, 100), 100);
+        // No product wraps
+        let mut wide = Pace::new(u64::MAX);
+        wide.begin(0, u64::MAX, u64::MAX);
+        assert_eq!(wide.reached(1, u64::MAX), 0);
+        assert_eq!(wide.reached(u64::MAX, u64::MAX), u64::MAX);
     }
 
     fn complete(n: u32) -> GraphInput {

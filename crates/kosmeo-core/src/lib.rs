@@ -22,6 +22,7 @@
 
 pub mod boxes;
 pub mod budget;
+pub mod clear;
 pub mod engine;
 pub mod error;
 pub mod geometry;
@@ -40,6 +41,7 @@ pub mod planar;
 pub mod project;
 pub mod rng;
 pub mod shape;
+pub mod sort;
 pub mod sphere;
 pub mod warm;
 
@@ -48,9 +50,9 @@ pub use error::{Field, LayoutError, Result};
 pub use graph::Graph;
 pub use input::GraphInput;
 pub use options::{
-    CircleStart, Detail, Dimensions, EngineKind, FocusRings, Hide, Hubs, Layering, LayoutOptions,
-    Motion, MoveCap, MoveKind, Place, Preset, Start, Switch, Term, TreeDirection, TreeStyle,
-    WorkBudget,
+    CircleStart, Detail, Device, Dimensions, EngineKind, FocusRings, Hide, Hubs, Layering,
+    LayoutOptions, Motion, MoveCap, MoveKind, Place, Preset, Start, Switch, Term, TreeDirection,
+    TreeStyle, WorkBudget,
 };
 pub use output::{
     BudgetUse, Chosen, DialUse, Goal, GoalUse, Goals, GravityUse, HiddenType, LayoutResult,

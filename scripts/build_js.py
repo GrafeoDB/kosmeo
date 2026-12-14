@@ -127,7 +127,7 @@ export function isKosmeoError(e: unknown): e is KosmeoError;
 """
 
 # Each Options setter's declared type, read from the declarations so it follows the Rust fields; the `any` ones
-# (budget, gravity, hide, hideRelayout, leafStacking, subtreeRows) are checked in Rust
+# (budget, gravity, hide, leafStacking, subtreeRows) are checked in Rust
 declared = re.search(
     r"export class Options \{(.*?)\n\}",
     (pkg / "kosmeo.d.ts").read_text(encoding="utf-8"),
@@ -224,9 +224,9 @@ const naming = (Raw, Options) =>
       } catch (e) {
         if (e?.message === UNCARRIED) {
           for (const key of ["node", "edge"]) {
-            const name = options.hide?.[key];
             const typed = key === "node" ? options.nodeType : options.edgeType;
-            if (name != null && !typed?.includes(options.types.indexOf(name))) {
+            const name = [options.hide?.[key] ?? []].flat().find((n) => !typed?.includes(options.types.indexOf(n)));
+            if (name != null) {
               e.message = `hide.${key}: no ${key} has type ${JSON.stringify(name)}`;
               e.detail.type = name;
               break;
@@ -257,7 +257,44 @@ const naming = (Raw, Options) =>
 )
 
 # The runner, one hand-written module the three entries share
-strip_types(Path(__file__).parent.parent / "crates/bindings/wasm/runner.ts", pkg / "runner.js")
+BINDING = Path(__file__).parent.parent / "crates/bindings/wasm"
+strip_types(BINDING / "runner.ts", pkg / "runner.js")
+# The GPU driver and its kernels
+(pkg / "gpu").mkdir(exist_ok=True)
+for module in ("levels", "driver", "kernels"):
+    strip_types(BINDING / "gpu" / f"{module}.ts", pkg / "gpu" / f"{module}.js")
+# Every entry imports these. Vite 5 to 7 bundle an app's worker as an IIFE, which refuses to split off a chunk
+for shared in (pkg / "runner.js", *(pkg / "gpu").glob("*.js")):
+    if re.search(r"\bimport\(", shared.read_text(encoding="utf-8")):
+        sys.exit(f"{shared}: a dynamic import stops an app that runs kosmeo in its own worker from building")
+(pkg / "gpu" / "levels.d.ts").write_text(
+    """/** The GPU side of one run. */
+export interface GpuLevels {
+  /**
+   * Whether a GPU is still opening or waking behind the run. Yield to the page's other tasks then (a MessageChannel
+   * message, not `scheduler.yield`), or it can't.
+   */
+  readonly opening: boolean;
+  /**
+   * Call it before each `step`: runs the level the layout is about to start on the GPU, if it goes there. True when it
+   * did: then call it again before the next `step`. False: `step`. After every slice, with the layout showing it, `next`
+   * says whether to go on, to hand the level back as it stands (`level` is then true), or to drop it (false).
+   */
+  level(next?: () => "go" | "hand back" | "drop"): Promise<boolean>;
+}
+/**
+ * For a caller that steps a `Layout` itself; `runLayout` does all this. `device` and `preset` are the options' own, the
+ * Layout made without the `device` "gpu" it refuses. Rejects for "gpu" where none can run the layout (Unsupported).
+ */
+export function gpuLevels(
+  layout: import("../kosmeo.js").Layout,
+  nodeCount: number,
+  device?: string | null,
+  preset?: string | null,
+): Promise<GpuLevels>;
+""",
+    encoding="utf-8",
+)
 RUNNER_TYPES = """
 /** How far a run is, as `Layout.progress()` gives it. */
 export interface Progress {
@@ -309,9 +346,10 @@ export interface RunControl {
   release(node: number, unpin?: boolean): void;
 }
 /**
- * Lays out a graph in slices, yielding to the event loop between them: the constructor's arguments, then how to run.
+ * Lays out a graph in slices, on the GPU where `options.device` and the page allow it, yielding to the event loop between them: the constructor's arguments, then how to run.
  * Resolves to the same result as `new Layout(...)`, stepped to done, `result()`; the caller frees it. Rejects with the
- * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite), or with an AbortError. A `stop` resolves
+ * constructor's KosmeoError (InvalidOption for a `sliceMs` that isn't finite, Unsupported for `device: "gpu"` where no
+ * GPU can run the layout), or with an AbortError. A `stop` resolves
  * early with the result of the work done.
  */
 export function runLayout(

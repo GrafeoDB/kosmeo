@@ -26,6 +26,7 @@ pub mod trees;
 
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
+use kosmeo_core::clear::{Room, clear_overlaps};
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure::measure;
 use kosmeo_core::measure3::{self, Point3};
@@ -98,7 +99,8 @@ struct Placed {
     space: Option<Vec<Point3>>,
     flat: Vec<f32>,
     edge_length: f64,
-    result_budget: u64,
+    /// What `clear_overlaps` left for the measures.
+    budget: Budget,
     measures: bool,
     chosen: kosmeo_core::Chosen,
 }
@@ -118,8 +120,22 @@ impl Placed {
         let n = graph.node_count();
         let unit = f64::from(options.edge_length);
         let length = pitch(&boxes.radius, unit, options.compactness);
+        let mut budget = Budget::new(options.result_budget);
+        // Only grown: pushing would take nodes off their rows and rings, and rings keep their shape
+        let flat_rows = options.dimensions == Dimensions::Two
+            && matches!(options.preset, Preset::Tree | Preset::Layered);
+        let room = if flat_rows {
+            Room::Rows
+        } else {
+            Room::Share(0.0)
+        };
+        let fixed = vec![false; n];
         if options.dimensions == Dimensions::Three {
-            let (p, start, breadth) = space::place(input, &graph, &boxes.radius, length, options);
+            let (mut p, start, breadth) =
+                space::place(input, &graph, &boxes.radius, length, options);
+            if options.clear_overlaps == Switch::On {
+                clear_overlaps(&mut p, &boxes, &fixed, room, &mut budget);
+            }
             let flat = p.iter().flatten().map(|&x| narrow(x)).collect();
             return Self {
                 graph,
@@ -128,7 +144,7 @@ impl Placed {
                 space: Some(p),
                 flat,
                 edge_length: unit,
-                result_budget: options.result_budget,
+                budget,
                 measures: options.measures.unwrap_or(true),
                 chosen: kosmeo_core::Chosen {
                     engine: "layered",
@@ -177,6 +193,9 @@ impl Placed {
             _ => tree(input, &graph, &half, length, options),
         };
         centre(&mut p);
+        if options.clear_overlaps == Switch::On {
+            clear_overlaps(&mut p, &boxes, &fixed, room, &mut budget);
+        }
         let flat = p
             .iter()
             .flat_map(|q| [narrow(q[0]), narrow(q[1])])
@@ -188,7 +207,7 @@ impl Placed {
             space: None,
             flat,
             edge_length: unit,
-            result_budget: options.result_budget,
+            budget,
             measures: options.measures.unwrap_or(options.frame.is_none()),
             chosen,
         }
@@ -801,11 +820,17 @@ fn rows_once(
                 compact(&laid, root, &wide, gap, options.x_simplex_up_to as usize)
             }
         };
-        let x = walk(*root);
         let block_of = |v: usize| plan.as_ref().and_then(|(plan, _)| plan.block_of(v));
         // The tidy walk places a subtree the same alone or in the whole tree, so its walk of the part serves every
         // subtree; dot-style coordinates don't, so compact without blocks walks each subtree on its own
         let separable = plan.is_some() || options.tree_style == TreeStyle::Tidy;
+        let x = if separable {
+            walk(*root)
+        } else if band.is_some() {
+            trees::tidy::place(&laid.children, *root, &wide, gap)
+        } else {
+            Vec::new()
+        };
         let sub = |top: usize| {
             if separable {
                 return std::borrow::Cow::Borrowed(x.as_slice());
@@ -832,6 +857,7 @@ fn rows_once(
                 &laid.children,
                 &wide,
                 *root,
+                &x,
                 &sub,
                 &block_of,
                 length,
@@ -842,6 +868,7 @@ fn rows_once(
         let mut local: Vec<Point> = if let Some(local) = bands {
             local
         } else {
+            let x = sub(*root);
             (0..laid.children.len())
                 .map(|v| [x[v], -f64::from(laid.depth[v]) * length])
                 .collect()
@@ -1299,7 +1326,7 @@ impl Engine for Placed {
                 &self.boxes.radius,
                 [self.boxes.clearance, self.boxes.edge_gap],
                 self.edge_length,
-                &mut Budget::new(self.result_budget),
+                &mut self.budget.clone(),
             )
         } else if self.measures && n > 0 && self.space.is_none() {
             measure(
@@ -1309,7 +1336,7 @@ impl Engine for Placed {
                 &self.boxes,
                 Shape::default(),
                 self.edge_length,
-                &mut Budget::new(self.result_budget),
+                &mut self.budget.clone(),
             )
         } else {
             Measures::default()

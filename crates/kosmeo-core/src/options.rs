@@ -363,6 +363,29 @@ impl FromStr for Detail {
 }
 
 named_enum! {
+    /// What runs the layout. The bytes are the same either way.
+    Device {
+        /// The GPU where the host has one that is faster, else the CPU.
+        Auto = "auto",
+        /// The CPU.
+        Cpu = "cpu",
+        /// The GPU. Only the browser package's `runLayout` reaches one, so [`LayoutOptions`] with it are refused.
+        Gpu = "gpu",
+    }
+}
+
+impl FromStr for Device {
+    type Err = LayoutError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_name(text).ok_or_else(|| LayoutError::UnknownName {
+            option: "device",
+            name: text.to_owned(),
+        })
+    }
+}
+
+named_enum! {
     /// Which way `tree` grows.
     TreeDirection {
         /// Down, or to the right when the frame draws that with fewer overlaps and nodes on edges.
@@ -531,14 +554,15 @@ impl Dimensions {
     }
 }
 
-/// Which type to hide on a lower layer, the 2.5D mode (design section 8): one option for node and edge types, so
+/// Which types to hide on a lower layer, the 2.5D mode (design section 8): one option for node and edge types, so
 /// `Auto` chooses across both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Hide {
     /// Nothing hidden.
     #[default]
     None,
-    /// The node or edge type that removes the most crossings per hidden edge.
+    /// The node or edge type that takes out the most nodes plus edges, within `most_hidden_nodes` and
+    /// `most_hidden_edges`.
     Auto,
     /// These types, by index into the caller's type names: a node type, an edge type, or both.
     Types {
@@ -546,6 +570,14 @@ pub enum Hide {
         node: Option<u32>,
         /// The edge type to hide.
         edge: Option<u32>,
+    },
+    /// Every type listed, by index into the caller's type names, hidden together on the one layer. A type listed
+    /// twice is hidden once; two empty lists hide nothing.
+    Several {
+        /// The node types to hide.
+        node: Vec<u32>,
+        /// The edge types to hide.
+        edge: Vec<u32>,
     },
 }
 
@@ -607,15 +639,17 @@ pub fn auto_gravity(dimensions: Dimensions) -> f64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkBudget {
     /// The library's budget: on the force engine [`AUTO_UNITS`], set so a 9,001-node graph takes the time it took
-    /// before the budget; the annealing engine keeps its own schedule (`steps_per_node`). Graphs that converge sooner
-    /// stop sooner. The default.
+    /// before the budget. The annealing engine keeps its own schedule (`steps_per_node`) up to a cap on the work of its
+    /// moves, counted as the grid entries looked at and the node pairs compared, its setup included: a run past it
+    /// skips moves, cooling by its work, and ends by the cap. Graphs that converge sooner stop sooner. The default.
     #[default]
     Auto,
     /// At most this many units, planned across the run so a cut run is the best layout for that work. Above 0. The
     /// force engine checks it between iterations, so a run may overshoot it by the one iteration that crossed it; the
     /// annealing engine stops on it exactly; `kosmeo`'s `classic` start (from 50 nodes) takes a quarter of it, the
-    /// annealing the rest. The layouts placed at create (`layered`, `tree`, `radial`, `balloon`,
-    /// `circle`) refuse it.
+    /// annealing the rest. `grouped` built of `classic` runs shares it between them by nodes and edges; `focus` built
+    /// at create takes it and spends none. The layouts placed at create at every size (`layered`, `tree`, `radial`,
+    /// `balloon`, `circle`) refuse it.
     Units(u64),
 }
 
@@ -686,7 +720,7 @@ pub struct LayoutOptions {
     pub preset: Preset,
     /// 2D or 3D.
     pub dimensions: Dimensions,
-    /// The type to hide on a lower layer (2.5D; in 3D one band behind the visible part).
+    /// The types to hide on a lower layer (2.5D; in 3D one band behind the visible part).
     pub hide: Hide,
     /// With `hide`: the most derived edges (A-X-B through a hidden X) per hidden node; the rest are dropped.
     pub derived_cap: u32,
@@ -748,11 +782,6 @@ pub struct LayoutOptions {
     pub most_hidden_nodes: f32,
     /// `hide: Auto`: the largest share of the edges a type may hide and still be chosen.
     pub most_hidden_edges: f32,
-    /// `hide` in a fresh run: `Auto` (the default) also tries a relayout of the visible part up to 1,000 nodes and
-    /// keeps it only when it is better; `On` tries it at any size; `Off` keeps the visible nodes still.
-    pub hide_relayout: Switch,
-    /// `hide: Auto`: the candidate checks the score may spend; past them it is estimated.
-    pub hide_score_budget: u64,
     /// `layered`: the most nodes network simplex assigns layers for; longest path above.
     pub simplex_up_to: u32,
     /// `layered`: the most nodes the ordering swaps neighbours with equal crossings for.
@@ -789,6 +818,11 @@ pub struct LayoutOptions {
     pub floor_cap: f32,
     /// Whether the hard projection (design section 7) runs on the result.
     pub project: bool,
+    /// `On`: a last pass clears the overlaps between node boxes the finish leaves, on every preset
+    /// ([`crate::clear::clear_overlaps`]). The layout grows as far as that takes, past `floor_cap` and `compactness`
+    /// too; with pinned nodes it doesn't grow. With a frame it is [`LayoutOptions::frame_push`] instead. `Auto` (the
+    /// default) leaves them, as `Off` does.
+    pub clear_overlaps: Switch,
     /// How a force layout sets its steps; `None` is `fast`.
     pub motion: Option<Motion>,
     /// `classic`: where hubs go ([`Hubs::Outside`] pushes them outward); the other presets ignore it.
@@ -814,7 +848,7 @@ pub struct LayoutOptions {
     pub frame: Option<[f32; 2]>,
     /// With a frame, how far the push that separates node circles as drawn may move a node, in multiples of its
     /// radius: `None` (the default) is no push, the layout only shaped to fill the frame; `f32::INFINITY` an
-    /// uncapped push.
+    /// uncapped push. Without edges an unset cap is an uncapped push, and the push separates the captions too.
     pub push_cap: Option<f32>,
     /// Whether `result()` takes the full measures (crossings, overlaps, stress and the rest); `None` takes them
     /// without a frame and skips them with one, where `result()` has to be quick (design section 2.4).
@@ -829,6 +863,8 @@ pub struct LayoutOptions {
     /// The energy presets: runs from `seed` to `seed + restarts - 1`, the one of lowest energy kept and reported in
     /// `chosen.restarts`; 1 (the default) is one run. A whole number from 1 to 100.
     pub restarts: u32,
+    /// What runs the layout: `Auto` (the default) and `Cpu` are the CPU here; `Gpu` is refused.
+    pub device: Device,
 }
 
 impl Default for LayoutOptions {
@@ -861,8 +897,6 @@ impl Default for LayoutOptions {
             exact_below: 1_000,
             most_hidden_nodes: 0.5,
             most_hidden_edges: 0.5,
-            hide_relayout: Switch::Auto,
-            hide_score_budget: 3_000_000,
             simplex_up_to: 1_000,
             equal_swaps_up_to: 1_000,
             x_simplex_up_to: 4_000,
@@ -879,6 +913,7 @@ impl Default for LayoutOptions {
             steps_per_node: 1000,
             floor_cap: 8.0,
             project: true,
+            clear_overlaps: Switch::Auto,
             motion: None,
             hubs: Hubs::Neutral,
             cluster_separation: 0.0,
@@ -893,6 +928,7 @@ impl Default for LayoutOptions {
             result_budget: crate::budget::RESULT_BUDGET,
             tuning: Tuning::DEFAULT,
             restarts: 1,
+            device: Device::Auto,
         }
     }
 }
@@ -918,7 +954,8 @@ pub struct Tuning {
     pub drag_region: u32,
     /// A drag after done: the most iterations a drag or an unpin reopens.
     pub drag_cap: u32,
-    /// The energy engine from `exact_below` nodes: the pivots the stress pairs are measured from.
+    /// The energy engine from `exact_below` nodes: the pivots the stress pairs are measured from. `stress` without other
+    /// goals takes more below 10,000 nodes: as many times this as the graph is smaller.
     pub pivots: u32,
     /// `place: "new"`: the gap between the rings new nodes are seeded on around a node, in its sizes.
     pub seed_gap: f64,
@@ -974,6 +1011,9 @@ pub struct Tuning {
     pub default_radius: f64,
     /// How far right of a node's centre its caption starts, in drawn units.
     pub caption_gap: f64,
+    /// `kosmeo` under `detail: "auto"`: above this many nodes (or `exact_below`, whichever is lower) the graph is
+    /// coarsened to at most this many, the energy engine lays that out and `classic`'s forces refine it.
+    pub coarse_target: u32,
 }
 
 impl Tuning {
@@ -1011,6 +1051,7 @@ impl Tuning {
         edge_edge_gap: crate::measure::EDGE_EDGE_GAP,
         default_radius: crate::boxes::DEFAULT_RADIUS,
         caption_gap: crate::boxes::CAPTION_GAP,
+        coarse_target: 300,
     };
 }
 
@@ -1021,7 +1062,7 @@ impl Default for Tuning {
 }
 
 /// The tuning keys, in [`Tuning`]'s order: name, lowest and highest value. The counts take whole numbers only.
-pub const TUNING: [(&str, f64, f64); 32] = [
+pub const TUNING: [(&str, f64, f64); 33] = [
     ("placeReach", 0.0, 100.0),
     ("dragHops", 1.0, 10.0),
     ("dragRegion", 1.0, 1e6),
@@ -1054,11 +1095,12 @@ pub const TUNING: [(&str, f64, f64); 32] = [
     ("edgeEdgeGap", 0.0, 100.0),
     ("defaultRadius", 0.1, 1000.0),
     ("captionGap", 0.0, 1000.0),
+    ("coarseTarget", 50.0, 20000.0),
 ];
 
 /// Each [`TUNING`] key's range as a refusal names it, static so a refused value allocates nothing; a test holds it to
 /// the table.
-const RANGES: [&str; 32] = [
+const RANGES: [&str; 33] = [
     "a number from 0 to 100",
     "a whole number from 1 to 10",
     "a whole number from 1 to 1000000",
@@ -1091,6 +1133,7 @@ const RANGES: [&str; 32] = [
     "a number from 0 to 100",
     "a number from 0.1 to 1000",
     "a number from 0 to 1000",
+    "a whole number from 50 to 20000",
 ];
 
 /// A key's field, a number or a count.
@@ -1133,7 +1176,10 @@ impl Tuning {
             28 => Slot::Number(&mut self.edge_clearance),
             29 => Slot::Number(&mut self.edge_edge_gap),
             30 => Slot::Number(&mut self.default_radius),
-            _ => Slot::Number(&mut self.caption_gap),
+            31 => Slot::Number(&mut self.caption_gap),
+            32 => Slot::Whole(&mut self.coarse_target),
+            // Every key of TUNING has its own arm above
+            _ => unreachable!("no tuning key {i}"),
         }
     }
 
@@ -1201,6 +1247,14 @@ impl Tuning {
 }
 
 impl LayoutOptions {
+    /// With a frame, how far the push may move a node, in radii, if it pushes: `push_cap`, or with `clear_overlaps`
+    /// alone as far as it must.
+    #[must_use]
+    pub fn frame_push(&self) -> Option<f32> {
+        self.push_cap
+            .or((self.clear_overlaps == Switch::On).then_some(f32::INFINITY))
+    }
+
     /// The default options with this preset.
     pub fn preset(preset: Preset) -> Self {
         Self {
@@ -1397,6 +1451,12 @@ mod tests {
             gone.to_string()
                 .contains("removed: use kosmeo with compactness 1")
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "no tuning key")]
+    fn a_key_past_the_list_has_no_slot() {
+        let _ = Tuning::DEFAULT.get(TUNING.len());
     }
 
     #[test]

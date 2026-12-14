@@ -202,22 +202,28 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-// A lit result in 3D: the switch, the tools and the note along the top. A node's centre with a few pixels
-// round it (its drawn radius is not handed out) stays clear of them, after the first fit and after Fit
-for (const short of [false, true]) {
-  // Short: the floats take more than a third of the stage's height
-  test(`the fit, the first one and Fit, keeps every node clear of the switch, the tools and the note${short ? ", on a short stage" : ""}`, async ({ page }) => {
+// A lit result in 3D: the switch, the tools and the note along the top, Fly and Fit and the meter at the foot. A node's
+// centre with a few pixels round it (its drawn radius is not handed out) stays clear of them, after the first fit and
+// after Fit
+for (const size of ["", "short", "square"] as const) {
+  // Short: the floats take more than a third of the stage's height. Square: no tools or note, so the cloud would reach
+  // the meter and the buttons
+  const short = size === "short";
+  test(`the fit, the first one and Fit, keeps every node clear of the floats at the top and the foot${size && `, on a ${size} stage`}`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     if (short) await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
+    if (size === "square") await page.setViewportSize({ width: 300, height: 398 });
     // 1,000 nodes: a cloud that fills the fitted sphere up to the top band
-    await page.goto(url(`theme=dark&tools=1&nodes=1000&edges=2000&note=${encodeURIComponent(NOTE)}`));
+    // Many small components (300 nodes, 200 relationships) lie around the outside of the sphere
+    const graph = size === "square" ? "nodes=300&edges=200" : `nodes=1000&edges=2000&tools=1&note=${encodeURIComponent(NOTE)}`;
+    await page.goto(url(`theme=dark&meter=1&${graph}`));
     await settled(page);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const lowered = await page.evaluate(() => ((window as any).__gu.three.camera() as Cam).lowered);
     if (short) expect(lowered, "a band over a third of the stage").toBeGreaterThan(1 / 6);
     const covered = async () => {
       const floats = await page.evaluate(() =>
-        [...document.querySelectorAll<HTMLElement>(".gu-view-switch, .gu-graph-tools, .gu-graph-note > .gu-float")]
+        [...document.querySelectorAll<HTMLElement>(".gu-view-switch, .gu-graph-tools, .gu-graph-note > .gu-float, .gu-graph3d-controls, .gu-graph-meter")]
           .map((el) => el.getBoundingClientRect().toJSON() as DOMRect)
           .filter((b) => b.width > 0),
       );
@@ -337,7 +343,7 @@ test("a StrictMode mount, an unmount and a remount leave one canvas and one work
   await expect(page.locator("canvas")).toHaveCount(1);
 });
 
-test("the keyboard orbits, zooms and fits; Tab reaches the canvas, then the Fly and Fit buttons", async ({ page }) => {
+test("the keyboard turns the view with Shift, zooms and fits; Tab reaches the canvas, then the Fly and Fit buttons", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(url("theme=dark"));
   await settled(page);
@@ -349,11 +355,11 @@ test("the keyboard orbits, zooms and fits; Tab reaches the canvas, then the Fly 
   expect(await region.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
   const fitted = await camera(page);
 
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
   const orbited = await camera(page);
   expect(orbited.position).not.toEqual(fitted.position);
   expect(distance(orbited)).toBeCloseTo(distance(fitted), 6);
-  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Shift+ArrowUp");
   expect((await camera(page)).position[1]).toBeGreaterThan(orbited.position[1]);
 
   await page.keyboard.press("+");
@@ -372,6 +378,97 @@ test("the keyboard orbits, zooms and fits; Tab reaches the canvas, then the Fly 
   await expect(page.getByRole("button", { name: "Fit" })).toBeFocused();
   await page.keyboard.press("Enter");
   expect(distance(await camera(page))).toBeCloseTo(distance(fitted), 6);
+});
+
+/** What the view's asked-for names say, and the keyboard cursor's ring, in page pixels. */
+function named(page: Page) {
+  return page.evaluate(() => {
+    const layer = document.querySelector(".gu-graph3d-names")!;
+    const ring = layer.querySelector<HTMLElement>(".gu-graph3d-cursor")!;
+    return {
+      names: [...layer.querySelectorAll("span")].filter((s) => s.style.visibility !== "hidden").map((s) => s.textContent),
+      ring: ring.hidden ? null : (ring.getBoundingClientRect().toJSON() as DOMRect),
+    };
+  });
+}
+
+// Short and narrow, so the cursor's node is often off the stage or under a float until the view pans to it
+test("the keyboard steps through the nodes: each ringed, named and said, on the stage and clear of the floats; Enter selects", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 420 });
+  await page.goto(url("theme=dark&tools=1&meter=1"));
+  await settled(page);
+  await page.locator(".gu-graph3d-stage").focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("+");
+  const status = page.getByRole("status", { name: "Graph cursor" });
+  const stage = (await page.locator(".gu-graph3d-stage").boundingBox())!;
+  const said = new Set<string>();
+  for (const key of ["Home", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowUp", "ArrowUp", "ArrowRight", "End", "Home"]) {
+    await page.keyboard.press(key);
+    const text = (await status.textContent())!;
+    said.add(text);
+    await expect.poll(async () => (await named(page)).names).toEqual([text.split(", ")[0]]);
+    const { ring } = await named(page);
+    expect(ring, key).not.toBeNull();
+    expect(ring!.left, key).toBeGreaterThanOrEqual(stage.x);
+    expect(ring!.right, key).toBeLessThanOrEqual(stage.x + stage.width);
+    expect(ring!.top, key).toBeGreaterThanOrEqual(stage.y);
+    expect(ring!.bottom, key).toBeLessThanOrEqual(stage.y + stage.height);
+    const under = await page.evaluate(
+      (r) =>
+        [...document.querySelectorAll<HTMLElement>(".gu-view-switch, .gu-graph-tools, .gu-graph3d-controls, .gu-graph-meter")]
+          .filter((el) => {
+            const b = el.getBoundingClientRect();
+            return r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
+          })
+          .map((el) => el.className),
+      ring!,
+    );
+    expect(under, key).toEqual([]);
+  }
+  expect(said.size).toBeGreaterThan(4);
+  await page.keyboard.press("Enter");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__gu.selected)).not.toBeNull();
+  // Tab leaves the stage, and the ring with it
+  await page.keyboard.press("Tab");
+  await expect(status).toHaveText("");
+  await expect.poll(async () => (await named(page)).ring).toBeNull();
+});
+
+test("a name starts past the keyboard cursor's ring, and past the selected node's halo", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(url("theme=dark"));
+  await settled(page);
+  await page.locator(".gu-graph3d-stage").focus();
+  /** How far the name is from the node's centre, less the radius drawn round it: the ring's, or the halo's at 1.45 of the node's. */
+  const gap = (halo: boolean) =>
+    page.evaluate((halo) => {
+      const layer = document.querySelector(".gu-graph3d-names")!;
+      const ring = layer.querySelector(".gu-graph3d-cursor")!.getBoundingClientRect();
+      const name = [...layer.querySelectorAll("span")].find((s) => s.style.visibility !== "hidden" && s.textContent)?.getBoundingClientRect();
+      // Drawn in the scene's next frame
+      if (!name) return -Infinity;
+      const [x, y] = [ring.x + ring.width / 2, ring.y + ring.height / 2];
+      const away = Math.max(name.left - x, x - name.right, name.top - y, y - name.bottom);
+      return away - (halo ? (ring.width / 2 - 5) * 1.45 : ring.width / 2);
+    }, halo);
+  await page.keyboard.press("Home");
+  await expect.poll(() => gap(false)).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => gap(true)).toBeGreaterThan(0);
+});
+
+test("the node under the mouse says its name above 300 nodes too, and Escape hides it", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "a finger has no hover");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(url("theme=dark&nodes=400&edges=600"));
+  await settled(page);
+  const nearest = (await projected(page)).sort((a, b) => a.z - b.z)[0];
+  await page.mouse.move(nearest.x, nearest.y);
+  await expect.poll(async () => (await named(page)).names).toHaveLength(1);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await named(page)).names).toEqual([]);
 });
 
 test("without WebGL the view says so", async () => {

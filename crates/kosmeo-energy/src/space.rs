@@ -9,27 +9,31 @@
 //! (the crossing term's weight added to either drew more clutter, not less: the run froze sooner). Shape's 3D form
 //! is the ball term (`ball_weight`, 1,000 unless tuned); angles, captions and the crossing terms have no 3D form and are left out.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::f64::consts::{PI, TAU};
 
 use kosmeo_core::budget::{Budget, ROOM_BUDGET};
+use kosmeo_core::clear::{Room, SHARE, clear_overlaps};
+use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::geometry::phi;
 use kosmeo_core::grid3::{Grid3, point_segment, segment_segment};
 use kosmeo_core::measure3::{self, Point3};
 use kosmeo_core::output::{LayoutResult, Measures};
-use kosmeo_core::project::{TAIL_STEPS, missed, tail_checks};
+use kosmeo_core::project::{TAIL_STEPS, missed, room_for_edges, tail_checks};
 use kosmeo_core::rng::Rng;
 use kosmeo_core::sphere;
 use kosmeo_core::{
     BudgetUse, Chosen, Engine, GraphInput, LayoutOptions, Preset, Progress, Result, Start, Step,
-    Term, math,
+    Switch, Term, WorkBudget, math,
 };
 use kosmeo_multilevel::run::{Space as Spheres, separate_spheres};
 
-use crate::optimise::anneal::{FLOOR_CHECKS, OUTSIDE, ROOM_SHARE};
+use crate::optimise::anneal::{FLOOR_CHECKS, OUTSIDE, Pace, ROOM_SHARE, TAIL_SHARE, fitting};
+use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
 use crate::presets::{PresetStart, Settings};
 use crate::start::pivot_mds::pivot_mds3;
+use crate::terms::stress::pull;
 use crate::weights::Weights;
 
 /// A plane area ratio as a volume ratio: the same growth in length.
@@ -135,6 +139,7 @@ const EDGE_EDGE: usize = 7;
 const BALL_TERM: usize = 8;
 
 /// The energy's state in space: [`crate::scene::Scene`]'s, with spheres for boxes and cubes for cells.
+#[derive(Clone)]
 struct Scene3 {
     prepared: Prepared,
     p: Vec<Point3>,
@@ -151,9 +156,15 @@ struct Scene3 {
     reach: [f64; 3],
     nodes: Grid3,
     lines: Grid3,
+    /// Whether what the terms read follows the positions as they are (see [`Scene3::renew`]).
+    renewed: bool,
+    /// As the plane's: the cubes and listings the grid queries looked at and the node pairs compared.
+    work: Cell<u64>,
 }
 
 impl Scene3 {
+    /// At positions `p` alone: no term may be read before [`Scene3::renew`]. A large layout's edges take hundreds of MB
+    /// in the grid, so a run that only descends never files them.
     fn new(prepared: Prepared, p: Vec<Point3>, w: [f64; 9], edge_length: f64) -> Self {
         let largest = prepared.boxes.radius.iter().copied().fold(0.0, f64::max);
         let reach = [
@@ -161,9 +172,9 @@ impl Scene3 {
             largest + prepared.tuning.delta_node_edge * edge_length,
             prepared.tuning.delta_edge_edge * edge_length,
         ];
-        let mut scene = Self {
+        Self {
             prepared,
-            p: Vec::new(),
+            p,
             w,
             edge_length,
             centre: [0.0; 3],
@@ -172,9 +183,13 @@ impl Scene3 {
             reach,
             nodes: Grid3::new(1.0, 0),
             lines: Grid3::new(1.0, 0),
-        };
-        scene.reset(p);
-        scene
+            renewed: false,
+            work: Cell::new(0),
+        }
+    }
+
+    fn spend(&self, looked: u64) {
+        self.work.set(self.work.get() + looked);
     }
 
     fn ends(&self, e: usize) -> [Point3; 2] {
@@ -185,16 +200,16 @@ impl Scene3 {
         size(&sub(&self.p[a], &self.p[b]))
     }
 
-    /// Moves the scene to positions `p`: the centre, the unit and the grids follow.
-    fn reset(&mut self, p: Vec<Point3>) {
-        self.centre = mean(&p);
-        let spread = p
+    /// What the terms read beside the positions, from the positions as they are.
+    fn renew(&mut self) {
+        self.centre = mean(&self.p);
+        let spread = self
+            .p
             .iter()
             .map(|q| math::powi(size(&sub(q, &self.centre)), 2))
             .sum::<f64>()
-            / p.len().max(1) as f64;
+            / self.p.len().max(1) as f64;
         self.ball = (5.0 / 3.0 * spread).sqrt();
-        self.p = p;
         self.unit = self.regress();
         // Cubes as wide as the node query's reach, and twice the edge query's (so it searches one cube around)
         self.nodes = Grid3::new(self.reach[0], self.p.len());
@@ -206,19 +221,20 @@ impl Scene3 {
             let [a, b] = self.ends(e);
             self.lines.insert(index(e), &a, &b);
         }
+        self.spend((self.p.len() + self.prepared.edges.len()) as u64);
+        self.renewed = true;
     }
 
     /// The scale step: the uniform scale about the middle that brings the volume to `target`, held between `low` and
-    /// `high`.
-    fn rescale(&mut self, target: f64, low: f64, high: f64) {
-        let mut p = self.p.clone();
+    /// `high`, of the positions alone: no term may be read before [`Scene3::renew`].
+    fn scale(&mut self, target: f64, low: f64, high: f64) {
         let scale = math::powf(
-            target / volume(&p, self.prepared.tuning.outlier_share).max(1e-9),
+            target / volume(&self.p, self.prepared.tuning.outlier_share).max(1e-9),
             1.0 / 3.0,
         )
         .clamp(low, high);
-        scale_about(&mut p, scale);
-        self.reset(p);
+        scale_about(&mut self.p, scale);
+        self.renewed = false;
     }
 
     /// Node `v` moved from `old` to where it is now, and the move is kept: it and its edges move in the grids.
@@ -238,21 +254,48 @@ impl Scene3 {
 
     /// As [`crate::scene::Scene::regress`].
     fn regress(&self) -> f64 {
-        let (mut above, mut below) = (0.0, 0.0);
+        let (mut above, mut below, mut pairs) = (0.0, 0.0, 0);
         for a in 0..self.prepared.n() {
             self.prepared.pairs.each(&self.prepared.graph, a, |b, hop| {
                 if b > a {
                     above += self.distance(a, b) / f64::from(hop);
                     below += 1.0;
+                    pairs += 1;
                 }
             });
         }
+        self.spend(pairs);
         let unit = above / below;
         if below > 0.0 && unit > 0.0 {
             unit
         } else {
             self.edge_length
         }
+    }
+
+    /// The length of `v`'s edges, as the plane's `length` sums them. One copy for every [`Scene3::score`], as `stress`.
+    #[inline(never)]
+    fn length(&self, v: usize) -> f64 {
+        let prepared = &self.prepared;
+        let pulls = prepared.incident[v].iter().map(|&edge| {
+            let ends = prepared.edges[edge as usize];
+            let drawn = self.distance(ends[0] as usize, ends[1] as usize);
+            pull(&prepared.graph, ends, drawn, self.unit, self.edge_length)
+        });
+        pulls.sum()
+    }
+
+    /// As the plane's `stress`.
+    #[inline(never)]
+    fn stress(&self, v: usize) -> f64 {
+        let (mut sum, mut looked) = (0.0, 0);
+        self.prepared.pairs.each(&self.prepared.graph, v, |u, hop| {
+            let want = self.unit * f64::from(hop);
+            sum += math::powi((self.distance(v, u) - want) / want, 2);
+            looked += 1;
+        });
+        self.spend(looked);
+        sum
     }
 
     /// Node `v`'s local energy where it is now, the terms in the plane's order; `None` once `stop` says so.
@@ -272,14 +315,7 @@ impl Scene3 {
         let at = self.p[v];
         let unit2 = self.unit * self.unit;
         if weight[LENGTH] != 0.0 {
-            let total: f64 = prepared.incident[v]
-                .iter()
-                .map(|&edge| {
-                    let [a, b] = prepared.edges[edge as usize];
-                    self.distance(a as usize, b as usize)
-                })
-                .sum();
-            add!(weight[LENGTH] * total / self.edge_length / norm.edges);
+            add!(weight[LENGTH] * self.length(v) / self.edge_length / norm.edges);
         }
         if weight[BALL_TERM] != 0.0 {
             let out = (size(&sub(&at, &self.centre)) - self.ball).max(0.0);
@@ -290,6 +326,7 @@ impl Scene3 {
             add!(weight[CENTRE] * prepared.importance[v] * far / unit2 / norm.importance);
         }
         if weight[SIBLING] != 0.0 {
+            self.spend(prepared.siblings[v].len() as u64);
             let sum: f64 = prepared.siblings[v]
                 .iter()
                 .map(|&(u, alike)| {
@@ -299,17 +336,12 @@ impl Scene3 {
             add!(weight[SIBLING] * sum / norm.sibling);
         }
         if weight[STRESS] != 0.0 {
-            let mut sum = 0.0;
-            prepared.pairs.each(&prepared.graph, v, |u, hop| {
-                let want = self.unit * f64::from(hop);
-                sum += math::powi((self.distance(v, u) - want) / want, 2);
-            });
-            add!(weight[STRESS] * sum / norm.pairs);
+            add!(weight[STRESS] * self.stress(v) / norm.pairs);
         }
         let mut near = Vec::new();
         if weight[NODE] != 0.0 {
             let delta = self.prepared.tuning.delta_node * self.edge_length;
-            self.nodes.near(&at, &at, self.reach[0], &mut near);
+            self.spend(self.nodes.near(&at, &at, self.reach[0], &mut near));
             let sum: f64 = near
                 .iter()
                 .map(|&u| u as usize)
@@ -332,7 +364,7 @@ impl Scene3 {
                 )
             };
             let mut sum = 0.0;
-            self.lines.near(&at, &at, self.reach[1], &mut near);
+            self.spend(self.lines.near(&at, &at, self.reach[1], &mut near));
             for &edge in &near {
                 let [a, b] = prepared.edges[edge as usize].map(|end| end as usize);
                 if a != v && b != v {
@@ -341,8 +373,8 @@ impl Scene3 {
             }
             for &edge in &prepared.incident[v] {
                 let [a, b] = prepared.edges[edge as usize].map(|end| end as usize);
-                self.nodes
-                    .near(&self.p[a], &self.p[b], self.reach[1], &mut near);
+                let (from, to) = (&self.p[a], &self.p[b]);
+                self.spend(self.nodes.near(from, to, self.reach[1], &mut near));
                 for &u in &near {
                     let u = u as usize;
                     if u != a && u != b {
@@ -353,6 +385,7 @@ impl Scene3 {
             add!(weight[NODE_EDGE] * sum / norm.nodes);
         }
         if weight[REPEL] != 0.0 {
+            self.spend(prepared.n() as u64);
             let floor = 0.1 * self.unit;
             let sum: f64 = (0..prepared.n())
                 .filter(|&u| u != v)
@@ -366,7 +399,7 @@ impl Scene3 {
             for &edge in &prepared.incident[v] {
                 let [a, b] = prepared.edges[edge as usize];
                 let (pa, pb) = (self.p[a as usize], self.p[b as usize]);
-                self.lines.near(&pa, &pb, self.reach[2], &mut near);
+                self.spend(self.lines.near(&pa, &pb, self.reach[2], &mut near));
                 for &other in &near {
                     let [from, to] = prepared.edges[other as usize];
                     if from != a && from != b && to != a && to != b {
@@ -397,6 +430,7 @@ impl Scene3 {
             gaps,
             &mut budget,
         );
+        self.spend(ROOM_BUDGET - budget.left());
         (!budget.ran_out()).then_some(nodes + edges)
     }
 }
@@ -434,6 +468,8 @@ impl Area {
 /// A layout in space annealed in steps: [`crate::optimise::anneal::Annealing`] without frames and crossings.
 struct Annealing3 {
     scene: Scene3,
+    /// As the plane's: `stress`'s descent, counted by `step` and `steps` while it runs.
+    descent: Option<Sgd<3>>,
     start: Vec<Point3>,
     seed: u64,
     rng: Rng,
@@ -442,6 +478,8 @@ struct Annealing3 {
     steps_per_node: usize,
     steps: usize,
     step: usize,
+    /// As the plane's: the step before this one.
+    last: usize,
     every: usize,
     check_every: usize,
     floor: f64,
@@ -450,10 +488,19 @@ struct Annealing3 {
     sized: bool,
     area: Area,
     started: (&'static str, Option<&'static str>),
+    /// Whether a last pass clears the overlaps left.
+    clear: Switch,
     result_budget: u64,
     measures: bool,
     ran: u64,
     planned: u64,
+    /// As the plane's: a numeric budget of moves, the moves of the whole schedule, what the classic start spent, the
+    /// cap on the run's work and the moves it skipped.
+    budget: Option<u64>,
+    full: u64,
+    after: Option<BudgetUse>,
+    pace: Option<Pace>,
+    skipped: u64,
     energy: f64,
     flat: Vec<f32>,
     finished: OnceCell<LayoutResult>,
@@ -467,9 +514,16 @@ pub(crate) fn create(
     settings: &Settings,
 ) -> Result<Box<dyn Engine>> {
     let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
-    let prepared = Prepared::exact_below(input, exact_below, &options.tuning);
+    let weights = crate::weights(settings, options);
+    let w = weights_in_space(&weights, options);
+    // As the plane's, with the ball's weight, which has an option of its own
+    let preset = LayoutOptions::preset(options.preset);
+    let own = weights_in_space(&crate::weights(settings, &preset), &preset);
+    let plain = (0..w.len()).all(|term| term == STRESS || w[term] == own[term]);
+    let alone = settings.descent && plain && weights.get(Term::Stress) > 0.0;
+    let tuning = crate::tuning(options, input.node_count, alone);
+    let prepared = Prepared::exact_below(input, exact_below, &tuning);
     let n = prepared.n();
-    let w = weights_in_space(&crate::weights(settings, options), options);
     let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
     let length = f64::from(options.edge_length);
     let edgeless = input.edges.is_empty();
@@ -496,6 +550,8 @@ pub(crate) fn create(
         }
         p
     };
+    // The classic start's use of a numeric budget
+    let mut bootstrap = None;
     let (start, started) = if n < 2 {
         (vec![[0.0; 3]; n], "origin")
     } else if pick == Some(Area::Floor) {
@@ -508,17 +564,10 @@ pub(crate) fn create(
             gravity: Some(kosmeo_core::options::AUTO_GRAVITY),
             ..LayoutOptions::preset(Preset::Classic)
         };
-        let mut run = kosmeo_multilevel::create(input, &classic)?;
-        while !run.step(1000).done {}
-        let p = run
-            .result()
-            .positions
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|q| q.map(f64::from))
-            .collect();
-        (p, "classic")
+        let (flat, spent) = crate::classic_start(input, options.budget, classic)?;
+        bootstrap = spent;
+        let flat = flat.as_chunks::<3>().0;
+        (flat.iter().map(|q| q.map(f64::from)).collect(), "classic")
     } else if edgeless {
         // The sphere's spiral, each point drawn in to fill the ball
         let count = n as f64;
@@ -533,19 +582,45 @@ pub(crate) fn create(
         // side they made a slab)
         (scaled(pivot_mds3(&prepared.graph)), "pivot")
     };
+    let descent = (settings.descent && n >= 2 && !edgeless && weights.get(Term::Stress) > 0.0)
+        .then(|| {
+            Sgd::new(
+                &prepared.graph,
+                &prepared.pairs,
+                &start,
+                options.seed,
+                crate::numeric(options.budget),
+            )
+        });
+    let moves = if edgeless || descent.is_some() && plain {
+        0
+    } else {
+        options.steps_per_node
+    };
     let scene = Scene3::new(prepared, start, w, length);
-    let area = pick.unwrap_or(Area::Schedule);
+    let area = pick.unwrap_or(if descent.is_some() {
+        Area::Floor
+    } else {
+        Area::Schedule
+    });
     let mut run = Annealing3::new(
         scene,
+        descent,
         area,
         compactness,
-        if edgeless { 0 } else { options.steps_per_node },
+        moves,
         f64::from(options.floor_cap),
         options.seed,
         options.result_budget,
         options.measures.unwrap_or(true),
+        crate::left(options.budget, bootstrap),
+        settings
+            .work_cap
+            .filter(|_| options.budget == WorkBudget::Auto),
     );
+    run.after = bootstrap;
     run.started = (started, pick.map(|_| "size"));
+    run.clear = options.clear_overlaps;
     Ok(Box::new(run))
 }
 
@@ -556,6 +631,7 @@ impl Annealing3 {
     )]
     fn new(
         scene: Scene3,
+        descent: Option<Sgd<3>>,
         area: Area,
         compactness: f64,
         steps_per_node: u32,
@@ -563,12 +639,15 @@ impl Annealing3 {
         seed: u64,
         result_budget: u64,
         measures: bool,
+        budget: Option<u64>,
+        work_cap: Option<u64>,
     ) -> Self {
         let estimate = min_volume(&scene.prepared, scene.edge_length);
         let sized = scene.p.len() > 1;
         let start = scene.p.clone();
         let mut run = Self {
             scene,
+            descent,
             start,
             seed,
             rng: Rng::new(seed),
@@ -581,6 +660,7 @@ impl Annealing3 {
             steps_per_node: steps_per_node as usize,
             steps: 0,
             step: 0,
+            last: 0,
             every: 1,
             check_every: 1,
             floor: estimate,
@@ -589,17 +669,45 @@ impl Annealing3 {
             sized,
             area,
             started: ("given", None),
+            clear: Switch::Auto,
             result_budget,
             measures,
             ran: 0,
             planned: 0,
+            budget,
+            full: 0,
+            after: None,
+            pace: work_cap.map(Pace::new),
+            skipped: 0,
             energy: 0.0,
             flat: Vec::new(),
             finished: OnceCell::new(),
             stopped: None,
         };
         run.planned = run.schedule();
-        run.begin();
+        run.full = run.planned;
+        let descent = run
+            .descent
+            .as_ref()
+            .map(|sgd| (sgd.planned(), sgd.full(), sgd.batches()));
+        let spent = descent.map_or(0, |(planned, ..)| planned);
+        if let Some(budget) = budget
+            .map(|b| b.saturating_sub(spent))
+            .filter(|&b| b < run.planned)
+        {
+            run.steps_per_node = fitting(run.steps_per_node, budget, |steps| {
+                run.steps_per_node = steps;
+                run.schedule()
+            });
+            run.planned = run.schedule().min(budget);
+        }
+        if let Some((planned, full, [round, all])) = descent {
+            run.planned += planned;
+            run.full += full;
+            (run.check_every, run.steps) = (round, all);
+        } else {
+            run.begin();
+        }
         run.flatten();
         run
     }
@@ -665,7 +773,8 @@ impl Annealing3 {
         if self.sized {
             scale_about(&mut p, self.scene.prepared.tuning.start_scale);
         }
-        self.scene.reset(p);
+        self.scene.p = p;
+        self.scene.renewed = false;
         self.rng = Rng::new(self.seed);
         self.energy = 0.0;
         self.grew = None;
@@ -675,7 +784,11 @@ impl Annealing3 {
         )]
         let per_node = self.phase_steps() as usize;
         self.steps = per_node * self.scene.p.len();
-        self.step = 0;
+        (self.step, self.last) = (0, 0);
+        let (moves, left) = (self.steps as u64, self.schedule());
+        if let Some(pace) = &mut self.pace {
+            pace.begin(self.scene.work.get(), moves, left);
+        }
         self.every = (self.steps / self.scene.prepared.tuning.rounds as usize).max(1);
         self.check_every = (self.steps / FLOOR_CHECKS).max(1);
         if self.steps == 0 {
@@ -687,14 +800,14 @@ impl Annealing3 {
         if self.sized {
             self.grow_floor();
             let target = self.target();
-            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.scene.scale(target, 0.0, f64::INFINITY);
         }
         match self.phase {
             Phase::Floor if self.area == Area::Floor => {
                 self.phase = Phase::Main;
                 if self.sized {
                     let target = self.target();
-                    self.scene.rescale(target, 0.0, f64::INFINITY);
+                    self.scene.scale(target, 0.0, f64::INFINITY);
                 }
                 self.phase = Phase::Done;
             }
@@ -706,6 +819,93 @@ impl Annealing3 {
         }
     }
 
+    /// As the plane's: one batch, the size learned at three quarters.
+    fn descend(&mut self) {
+        let Some(sgd) = &mut self.descent else {
+            return;
+        };
+        sgd.batch(&self.scene.prepared.pairs);
+        self.reach(1);
+    }
+
+    /// Past `batches` of the descent, up to the next of its [`stops`](Self::stops) at most.
+    fn reach(&mut self, batches: usize) {
+        let Some(sgd) = &self.descent else {
+            return;
+        };
+        self.ran = sgd.spent();
+        self.step += batches;
+        let done = sgd.done();
+        if self.step == self.steps - self.steps / 4 {
+            self.place();
+            let before = self.floor;
+            self.learn_floor();
+            self.grew = Some((before, self.step));
+        }
+        if done {
+            self.settle();
+        }
+    }
+
+    /// The batches at which the run looks at the descent's positions, which a job may not pass.
+    fn stops(&self) -> [usize; 2] {
+        [self.steps - self.steps / 4, self.steps]
+    }
+
+    /// Takes the descent's job as far as it ran; false for one that isn't out.
+    fn land(&mut self, run: &[i32], costs: &[u64]) -> bool {
+        let batches = self.descent.as_mut().and_then(|sgd| sgd.land(run, costs));
+        if let Some(batches) = batches.filter(|&batches| batches > 0) {
+            self.reach(batches);
+        }
+        batches.is_some()
+    }
+
+    fn place(&mut self) {
+        if let Some(sgd) = &self.descent {
+            self.scene.p = sgd.positions();
+            self.scene.renewed = false;
+        }
+    }
+
+    /// As the plane's: ends the descent at a volume with room, then the annealing from there, if it has any.
+    fn settle(&mut self) {
+        self.place();
+        self.descent = None;
+        loop {
+            self.scene.scale(self.floor, 0.0, f64::INFINITY);
+            if !self.grow_floor() {
+                break;
+            }
+        }
+        if self.main_steps() > 0 {
+            self.start = self.scene.p.clone();
+            self.begin();
+        } else {
+            self.phase = Phase::Main;
+            let target = self.target();
+            self.scene.scale(target, 0.0, f64::INFINITY);
+            self.phase = Phase::Done;
+        }
+    }
+
+    /// As the plane's: the least floor with room, found by halving.
+    fn learn_floor(&mut self) {
+        let step = cubed(self.scene.prepared.tuning.floor_step);
+        let floors = crate::optimise::anneal::floors(self.floor, step, self.cap);
+        let (mut low, mut high) = (0, floors.len() - 1);
+        while low < high {
+            let middle = usize::midpoint(low, high);
+            self.scene.scale(floors[middle], 0.0, f64::INFINITY);
+            if self.has_room() {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        self.floor = floors[low];
+    }
+
     /// After a round: is there room? The sphere projection, on a copy, must clear every overlap adding at most
     /// max(2, 10 %) to the clutter; otherwise the floor grows, up to its cap. A count that runs out finds no room.
     /// Returns whether it grew.
@@ -713,14 +913,27 @@ impl Annealing3 {
         if self.phase == Phase::Main && self.compactness < 1.0 && self.area != Area::One {
             return false;
         }
-        let radius = &self.scene.prepared.boxes.radius;
-        let mut budget = Budget::new(ROOM_BUDGET);
-        if measure3::sphere_overlaps(&self.scene.p, radius, &mut budget).is_empty()
-            && !budget.ran_out()
-        {
+        if self.has_room() {
             return false;
         }
-        let before = self.scene.clutter(&self.scene.p);
+        let grown = (self.floor * cubed(self.scene.prepared.tuning.floor_step)).min(self.cap);
+        let changed = grown > self.floor;
+        self.floor = grown;
+        changed
+    }
+
+    fn has_room(&self) -> bool {
+        let radius = &self.scene.prepared.boxes.radius;
+        let mut budget = Budget::new(ROOM_BUDGET);
+        let clear = measure3::sphere_overlaps(&self.scene.p, radius, &mut budget).is_empty();
+        self.scene.spend(ROOM_BUDGET - budget.left());
+        if clear && !budget.ran_out() {
+            return true;
+        }
+        // The clutter there takes gigabytes to count, and its budget ends the count before an answer
+        if self.scene.p.len() > crate::NODE_LIMIT as usize {
+            return false;
+        }
         let mut copy = self.scene.p.clone();
         let mut budget = Budget::new(ROOM_BUDGET / ROOM_SHARE);
         separate_spheres(
@@ -730,34 +943,33 @@ impl Annealing3 {
             Spheres::default(),
             &mut budget,
         );
-        let room = measure3::sphere_overlaps(&copy, radius, &mut budget).is_empty()
+        // The clutter last: counting it takes far longer than the spheres
+        measure3::sphere_overlaps(&copy, radius, &mut budget).is_empty()
             && !budget.ran_out()
-            && before
-                .zip(self.scene.clutter(&copy))
-                .is_some_and(|(before, after)| {
+            && self.scene.clutter(&self.scene.p).is_some_and(|before| {
+                self.scene.clutter(&copy).is_some_and(|after| {
                     f64::from(after.saturating_sub(before)) <= (0.1 * f64::from(before)).max(2.0)
-                });
-        if room {
-            return false;
-        }
-        let grown = (self.floor * cubed(self.scene.prepared.tuning.floor_step)).min(self.cap);
-        let changed = grown > self.floor;
-        self.floor = grown;
-        changed
+                })
+            })
     }
 
     /// One move: a node jumps (a leaf sometimes to the far side of its neighbour), kept when the energy falls or by the
     /// Metropolis rule; a scale step every `every` moves.
     fn anneal_one(&mut self) {
-        if self.sized && self.step > 0 && self.step.is_multiple_of(self.check_every) {
-            let before = self.floor;
-            if self.grow_floor() {
-                self.grew = Some((before, self.step));
+        if self.sized {
+            let due = |every: usize| self.step / every != self.last / every;
+            let (check, scale) = (due(self.check_every), due(self.every));
+            if check {
+                let before = self.floor;
+                if self.grow_floor() {
+                    self.grew = Some((before, self.step));
+                }
             }
-        }
-        if self.sized && self.step.is_multiple_of(self.every) {
-            let target = self.target();
-            self.scene.rescale(target, 0.8, 1.25);
+            if self.step == 0 || scale {
+                let target = self.target();
+                self.scene.scale(target, 0.8, 1.25);
+                self.scene.renew();
+            }
         }
         let v = self.rng.below(self.scene.p.len());
         let progress = self.step as f64 / self.steps as f64;
@@ -786,7 +998,8 @@ impl Annealing3 {
             } else {
                 sphere::direction(self.rng.next_f64() * TAU, 2.0 * self.rng.next_f64() - 1.0)
             };
-            self.scene.p[v] = std::array::from_fn(|axis| at[axis] + unit * towards[axis]);
+            let far = unit * graph.relative_length(v, hub);
+            self.scene.p[v] = std::array::from_fn(|axis| at[axis] + far * towards[axis]);
         } else {
             let jump = unit * (0.07 + self.scene.prepared.tuning.move_reach * (1.0 - progress));
             let shift: Point3 = std::array::from_fn(|_| (2.0 * self.rng.next_f64() - 1.0) * jump);
@@ -813,8 +1026,11 @@ impl Annealing3 {
         } else {
             self.scene.p[v] = old;
         }
-        self.step += 1;
         self.ran += 1;
+        self.last = self.step;
+        let work = self.scene.work.get();
+        self.step = Pace::after(self.pace.as_ref(), work, self.last, self.steps);
+        self.skipped += (self.step - self.last - 1) as u64;
         if self.step == self.steps {
             self.finish_phase();
         }
@@ -827,7 +1043,10 @@ impl Annealing3 {
             self.flat = self.finished().positions.clone();
             return;
         }
-        let mut p = self.scene.p.clone();
+        let mut p = match &self.descent {
+            Some(sgd) => sgd.positions(),
+            None => self.scene.p.clone(),
+        };
         if self.sized {
             let floor = self.grew.map_or(self.floor, |(old, at)| {
                 let ease = (self.step.saturating_sub(at) as f64 / self.check_every as f64).min(1.0);
@@ -857,7 +1076,11 @@ impl Annealing3 {
             prepared.tuning.delta_node_edge * self.scene.edge_length,
             prepared.tuning.delta_edge_edge * self.scene.edge_length,
         ];
-        pull_tail(&mut p, prepared, gaps, &mut moving);
+        let grow = room_for_edges(p.as_flattened(), 3, &prepared.graph, &prepared.boxes);
+        p.as_flattened_mut().iter_mut().for_each(|x| *x *= grow);
+        let mut tail = moving.split(TAIL_SHARE);
+        pull_tail(&mut p, prepared, gaps, &mut tail);
+        moving.reclaim(&tail);
         separate_spheres(
             &mut p,
             radius,
@@ -866,6 +1089,16 @@ impl Annealing3 {
             &mut moving,
         );
         budget.reclaim(&moving);
+        if self.clear == Switch::On {
+            let fixed = vec![false; n];
+            clear_overlaps(
+                &mut p,
+                &prepared.boxes,
+                &fixed,
+                Room::Share(SHARE),
+                &mut budget,
+            );
+        }
         let length = self.scene.edge_length;
         let mut m = if self.measures {
             let mut m = measure3::measure(
@@ -1058,15 +1291,30 @@ fn graph_measures(m: &mut Measures, prepared: &Prepared, p: &[Point3]) {
 
 impl Engine for Annealing3 {
     fn energy(&self) -> Option<f64> {
-        Some(
-            (0..self.scene.p.len())
-                .filter_map(|v| self.scene.score(v, |_| false))
-                .sum(),
-        )
+        let total = |scene: &Scene3| {
+            let local = |v| scene.score(v, |_| false);
+            (0..scene.p.len()).filter_map(local).sum()
+        };
+        if self.scene.renewed {
+            return Some(total(&self.scene));
+        }
+        // As the plane's: a done run's last scale step leaves the grids to whoever asks
+        (self.phase == Phase::Done).then(|| {
+            let mut scene = self.scene.clone();
+            scene.renew();
+            total(&scene)
+        })
     }
 
     fn step(&mut self, n: u32) -> Step {
         for _ in 0..n {
+            if self.descent.is_some() {
+                self.descend();
+                continue;
+            }
+            if self.budget.is_some_and(|budget| self.ran >= budget) {
+                self.phase = Phase::Done;
+            }
             if self.phase == Phase::Done {
                 break;
             }
@@ -1089,7 +1337,7 @@ impl Engine for Annealing3 {
         let fraction = if self.phase == Phase::Done || self.planned == 0 {
             1.0
         } else {
-            ((self.ran as f64 / self.planned as f64) as f32).min(0.999_999)
+            (((self.ran + self.skipped) as f64 / self.planned as f64) as f32).min(0.999_999)
         };
         Progress {
             fraction,
@@ -1100,17 +1348,43 @@ impl Engine for Annealing3 {
         }
     }
 
+    /// The descent's next batches, up to where the run looks at the positions.
+    fn take_level(&mut self, at_least: u32) -> Option<Job> {
+        let stop = self.stops().into_iter().find(|&stop| stop > self.step)?;
+        let sgd = self.descent.as_mut()?;
+        if self.scene.p.len() < at_least as usize {
+            return None;
+        }
+        let job = sgd.job(&self.scene.prepared.pairs, stop - self.step)?;
+        Some(Job::Descent(job))
+    }
+
+    fn level_frame(&mut self, positions: &[i32], costs: &[u64]) {
+        if self.land(positions, costs) {
+            self.flatten();
+        }
+    }
+
+    fn give_level(&mut self, run: &LevelRun) -> bool {
+        let landed = self.land(&run.positions, &run.costs);
+        if landed {
+            self.flatten();
+        }
+        landed
+    }
+
     fn positions(&self) -> &[f32] {
         &self.flat
     }
 
     fn budget(&self) -> Option<BudgetUse> {
-        Some(BudgetUse {
+        let own = BudgetUse {
             units: self.ran,
             planned: self.planned,
-            auto: true,
-            cut: false,
-        })
+            auto: self.budget.is_none(),
+            cut: self.skipped > 0 || self.budget.is_some_and(|budget| budget < self.full),
+        };
+        Some(self.after.map_or(own, |spent| spent.and(own)))
     }
 
     fn result(&self) -> LayoutResult {
@@ -1126,11 +1400,14 @@ impl Engine for Annealing3 {
             return;
         }
         self.stopped = Some(self.progress().fraction);
-        if self.sized {
+        if self.descent.is_some() {
+            self.steps_per_node = 0;
+            self.settle();
+        } else if self.sized {
             self.grow_floor();
             self.phase = Phase::Main;
             let target = self.target();
-            self.scene.rescale(target, 0.0, f64::INFINITY);
+            self.scene.scale(target, 0.0, f64::INFINITY);
         }
         self.phase = Phase::Done;
         if self.started.0 == "classic" {
@@ -1149,9 +1426,10 @@ impl Engine for Annealing3 {
                 .zip(ran)
                 .is_some_and(|(start, ran)| start < ran)
             {
-                self.scene.reset(start);
+                self.scene.p = start;
             }
         }
+        self.phase = Phase::Done;
         self.flatten();
     }
 }
@@ -1228,7 +1506,9 @@ mod tests {
         w[NODE] = 1.0;
         w[NODE_EDGE] = 10.0;
         w[EDGE_EDGE] = 100.0;
-        Scene3::new(Prepared::new(&input), p, w, 55.0)
+        let mut scene = Scene3::new(Prepared::new(&input), p, w, 55.0);
+        scene.renew();
+        scene
     }
 
     /// The clearance terms of node `v`, every pair checked.
@@ -1297,11 +1577,12 @@ mod tests {
                 }
             }
             assert_exact(&scene);
-            scene.rescale(
+            scene.scale(
                 2.0 * volume(&scene.p, kosmeo_core::project::OUTLIER_SHARE),
                 0.0,
                 f64::INFINITY,
             );
+            scene.renew();
             assert_exact(&scene);
         }
     }

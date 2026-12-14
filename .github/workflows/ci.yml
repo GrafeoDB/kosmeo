@@ -332,7 +332,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: crate-ci/typos@v1.52.2
+      - uses: crate-ci/typos@v1.53.0
       - uses: EmbarkStudios/cargo-deny-action@v2
       # The repo scripts' own tests, and the engine never reaching into the kit, on every change
       - run: bash scripts/test_check_versions.sh
@@ -400,6 +400,9 @@ jobs:
       - run: npx -w kosmeo-view playwright install --with-deps chromium
       # Vite, esbuild and webpack bundle the engine through its "browser" condition and the page runs WASM in Chromium
       - run: node scripts/check-bundlers.ts
+      # `classic`'s levels on the GPU give the CPU's bytes: on Chromium's software adapter, as the
+      # runner has no GPU; a few graphs that reach every kernel, where the whole list takes minutes
+      - run: node scripts/check-gpu.ts --software uniform-1000 "weights 1 to 100" "every option" "half the nodes" "5 nodes" device
 
   # The kit's Playwright tests, in three shards beside the kit's job: in Playwright's image through Docker
   # (view/scripts/e2e.sh), the renderer and fonts the baselines were written with. The container installs its own
@@ -492,7 +495,7 @@ jobs:
       - name: Copy the package into the site
         run: |
           mkdir -p docs/assets/kosmeo
-          cp -r crates/bindings/wasm/pkg/asset crates/bindings/wasm/pkg/js crates/bindings/wasm/pkg/runner.js docs/assets/kosmeo/
+          cp -r crates/bindings/wasm/pkg/asset crates/bindings/wasm/pkg/gpu crates/bindings/wasm/pkg/js crates/bindings/wasm/pkg/runner.js docs/assets/kosmeo/
       - run: uvx zensical build
 
   # The one required check: red when any job that ran failed or was cancelled; skipped jobs are fine

@@ -11,6 +11,7 @@ description = "The energy engine of kosmeo: weighted terms minimised by annealin
 
 [dependencies]
 kosmeo-core.workspace = true
+kosmeo-fixed.workspace = true
 # `islands` lays out each group and the group graph with `classic` 3D
 kosmeo-multilevel.workspace = true
 

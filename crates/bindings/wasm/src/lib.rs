@@ -26,8 +26,9 @@
 use std::fmt::Write as _;
 
 use kosmeo::{
-    Chosen, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType, Hide, LayoutError,
-    LayoutOptions, Preset, Switch, TUNING, Term, Tuning, WorkBudget,
+    Chosen, DescentJob, Device, Dimensions, Engine, EngineKind, Field, GraphInput, HiddenType,
+    Hide, Job, LayoutError, LayoutOptions, LevelJob, LevelRun, LevelState, Preset, Switch, TUNING,
+    Term, Tuning, WorkBudget,
 };
 use wasm_bindgen::prelude::*;
 
@@ -194,7 +195,7 @@ pub struct Options {
     pub max_iterations: Option<u32>,
     /// The work the layout may do: `"auto"` (the default) or a positive whole number of work units, the same on
     /// every machine. A unit is one force evaluation on `classic` and `multilevel` (`"auto"` is 92,000,000, about
-    /// 9,001 nodes' run), one annealing move on the energy presets (`"auto"` keeps their schedule). The layouts placed
+    /// 9,001 nodes' run), one annealing move on the energy presets (`"auto"` keeps their schedule up to a cap on its work). Those placed
     /// at once (`tree`, `layered`, `radial`, `balloon`, `circle`) refuse a number. A force run checks it between
     /// iterations, so it may pass it by the one iteration that crossed it; `result().chosen.budget` reports the work.
     pub budget: JsValue,
@@ -205,15 +206,21 @@ pub struct Options {
     /// The stage height; see `frameWidth`.
     #[wasm_bindgen(js_name = frameHeight)]
     pub frame_height: Option<f32>,
-    /// Whether `result()` runs the hard projection; `true` when unset. With a frame, it pushes only with `pushCap`.
+    /// Whether `result()` runs the hard projection; `true` when unset. With a frame, it pushes only with `pushCap`
+    /// or without edges.
     pub project: Option<bool>,
     /// With a frame: how far the push that separates node circles as drawn may move a node, in multiples of its
     /// radius (`Infinity` for no cap). Unset (the default): no push, the layout only shaped to fill the frame. 0.5 is
-    /// recommended for callers who care most about overlaps; it costs some crossings on clustered graphs.
+    /// recommended for callers who care most about overlaps; it costs some crossings on clustered graphs. A graph
+    /// without edges is pushed without a cap when unset, and its captions are separated too.
     #[wasm_bindgen(js_name = pushCap)]
     pub push_cap: Option<f32>,
-    /// Whether `result()` takes the full measures (`crossings`, `clash`, `missed`): unset, without a frame yes and with
-    /// one no, where `result()` has to be quick.
+    /// Clear the node overlaps the finish leaves, on every preset: the layout grows and boxes are pushed apart; `false`
+    /// (the default) reports them in `missed`. With a frame it is an uncapped push, unless `pushCap` is set.
+    #[wasm_bindgen(js_name = clearOverlaps)]
+    pub clear_overlaps: Option<bool>,
+    /// Whether `result()` takes the full measures (`crossings`, `clash`, `angularResolution`, `spread`, `missed`): unset,
+    /// without a frame yes and with one no, where `result()` has to be quick.
     pub measures: Option<bool>,
     /// The candidate checks `result()` may spend; 4,000,000 when unset.
     #[wasm_bindgen(js_name = resultBudget)]
@@ -274,13 +281,6 @@ pub struct Options {
     /// `hide: "auto"`: the largest share of the edges a type may hide and still be chosen; 0.5 when unset.
     #[wasm_bindgen(js_name = mostHiddenEdges)]
     pub most_hidden_edges: Option<f32>,
-    /// `hide` in a fresh run: `"auto"` (the default) also tries relayouts of the visible part up to 1,000 nodes and
-    /// keeps one only when it is better; `true`/`"on"` at any size; `false`/`"off"` keeps the visible nodes still.
-    #[wasm_bindgen(js_name = hideRelayout)]
-    pub hide_relayout: JsValue,
-    /// `hide: "auto"`: the candidate checks the score may spend; 3,000,000 when unset.
-    #[wasm_bindgen(js_name = hideScoreBudget)]
-    pub hide_score_budget: Option<f64>,
     /// `layered`: the most nodes network simplex assigns layers for; 1,000 when unset.
     #[wasm_bindgen(js_name = simplexUpTo)]
     pub simplex_up_to: Option<u32>,
@@ -319,6 +319,11 @@ pub struct Options {
     /// their weights. The other presets refuse it (`Unsupported`), so no weight is silently ignored.
     #[wasm_bindgen(js_name = edgeWeights)]
     pub edge_weights: Option<Vec<f32>>,
+    /// `stress`, `kosmeo` and `springs` only: per edge, the length to draw it at beside the others (finite, above 0,
+    /// the longest at most 1,000 times the shortest); only their ratios count, and parallel edges take the mean. The
+    /// other presets refuse it (`Unsupported`), and `kosmeo` keeps its exact engine at every size.
+    #[wasm_bindgen(js_name = edgeLengths)]
+    pub edge_lengths: Option<Vec<f32>>,
     /// `classic`: each edge's attraction is scaled by its weight to this power, at least 0; 1 when unset.
     #[wasm_bindgen(js_name = edgeWeightPower)]
     pub edge_weight_power: Option<f64>,
@@ -351,10 +356,16 @@ pub struct Options {
     pub pack: JsValue,
     /// `classic`: the Barnes-Hut accuracy, tested per leaf, at least 0 (0 sums every pair); 0.9 when unset.
     pub theta: Option<f64>,
-    /// The type to put on a lower layer (2.5D): `null` or unset for none, `"auto"`, or `{ node?, edge? }` with type
-    /// names from `types`.
+    /// What runs the layout, to the same bytes: `"auto"` (the default) is the GPU where the page has one that is
+    /// faster for this graph, else the CPU; `"cpu"`; or `"gpu"`, refused without a WebGPU adapter and on layouts the
+    /// GPU doesn't run. Only `runLayout` reaches the GPU: a `Layout` runs on the CPU and refuses `"gpu"`.
+    pub device: Option<String>,
+    /// The types to put on a lower layer (2.5D): `null` or unset for none, `"auto"` for the one that costs the layout
+    /// the most, or `{ node?: string | string[], edge?: string | string[] }` with type names from `types`, all hidden
+    /// together. The graph is laid out without them, then `classic` places them underneath; `kosmeo`,
+    /// `classic`, `multilevel`, `stress` and `springs` take it, the other presets refuse it.
     pub hide: JsValue,
-    /// With `hide`: the most derived (dashed) edges per hidden node; 10 when unset.
+    /// With `hide`: the most derived edges per hidden node; 10 when unset.
     #[wasm_bindgen(js_name = derivedCap)]
     pub derived_cap: Option<u32>,
     /// `focus` only: `"hops"` (the default), `"degree"` or `"pagerank"` sets each node's ring.
@@ -539,10 +550,16 @@ fn switch_of(value: &JsValue, option: &'static str) -> Result<Switch, KosmeoErro
     Ok(Switch::parse(option, &text)?)
 }
 
-/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { relayout, reason } | null,
+/// What auto chose, as JSON: `{ engine, place, leafStacking: { blockWidth } | null, subtreeRows: { bandWidth, reason } | null, hide: { reason } | null,
 /// circle: { start, lift } | null, tree: { direction } | null, focus, grouped, budget: { units, planned, auto, cut } | null,
-/// gravity: { value, auto } | null, start: { name, area, reason } | null, stopped: { early, fraction } | null }`. `hide` is `null` without hidden types; its `relayout` is `null` when no relayout contest ran (`place: "new"`).
-fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> String {
+/// gravity: { value, auto } | null, start: { name, area, reason } | null, stopped: { early, fraction } | null }`. `hide` is `null` without hidden types.
+fn chosen_json(
+    chosen: &Chosen,
+    reason: &str,
+    hidden: bool,
+    tuning: &str,
+    (device, why): (&str, &str),
+) -> String {
     let leaf = chosen
         .block_width
         .map_or("null".to_owned(), |w| format!("{{\"blockWidth\":{w}}}"));
@@ -552,10 +569,10 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> Str
             quoted(chosen.band_reason.unwrap_or("auto"))
         )
     });
-    let hide = match chosen.hide_relayout {
-        _ if !hidden => "null".to_owned(),
-        Some(relayout) => format!("{{\"relayout\":{relayout},\"reason\":{}}}", quoted(reason)),
-        None => format!("{{\"relayout\":null,\"reason\":{}}}", quoted(reason)),
+    let hide = if hidden {
+        format!("{{\"reason\":{}}}", quoted(reason))
+    } else {
+        "null".to_owned()
     };
     let circle = chosen.circle_start.map_or("null".to_owned(), |start| {
         format!(
@@ -624,10 +641,12 @@ fn chosen_json(chosen: &Chosen, reason: &str, hidden: bool, tuning: &str) -> Str
         .crossing_work
         .map_or(String::new(), |work| format!(",\"crossingWork\":{work}"));
     format!(
-        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{}{tuning}{restarts}{work}}}",
+        "{{\"engine\":{},\"place\":{},\"leafStacking\":{leaf},\"subtreeRows\":{bands},\"hide\":{hide},\"circle\":{circle},\"tree\":{tree},\"layering\":{layering},\"focus\":{focus},\"grouped\":{grouped},\"budget\":{budget},\"gravity\":{gravity},\"start\":{start},\"stopped\":{stopped},\"goals\":{goals},\"drag\":{},\"device\":{},\"deviceReason\":{}{tuning}{restarts}{work}}}",
         quoted(chosen.engine),
         quoted(chosen.place),
-        chosen.drag
+        chosen.drag,
+        quoted(device),
+        quoted(why)
     )
 }
 
@@ -710,7 +729,7 @@ fn hide_of(
     let wrong = || {
         KosmeoError::invalid(
             "hide",
-            "hide is null, \"auto\" or { node?, edge? } with type names",
+            "hide is null, \"auto\" or { node?, edge? } with type names or lists of them",
         )
     };
     if value.is_undefined() || value.is_null() {
@@ -722,14 +741,13 @@ fn hide_of(
             _ => Err(wrong()),
         };
     }
-    let index = |key: &str| -> Result<Option<u32>, KosmeoError> {
-        let named = reflect_get(value, &JsValue::from_str(key)).map_err(|_| wrong())?;
-        if named.is_undefined() || named.is_null() {
-            return Ok(None);
-        }
-        let name = named
-            .as_string()
-            .ok_or_else(|| KosmeoError::invalid("hide", &format!("hide.{key} is a type name")))?;
+    let index = |key: &str, name: &JsValue| -> Result<u32, KosmeoError> {
+        let name = name.as_string().ok_or_else(|| {
+            KosmeoError::invalid(
+                "hide",
+                &format!("hide.{key} is a type name or a list of them"),
+            )
+        })?;
         let at = types
             .and_then(|all| all.iter().position(|t| *t == name))
             .ok_or_else(|| {
@@ -744,12 +762,31 @@ fn hide_of(
         if !typed[usize::from(key == "edge")].is_some_and(|all| all.contains(&at)) {
             return Err(KosmeoError::invalid("hide", UNCARRIED));
         }
-        Ok(Some(at))
+        Ok(at)
     };
-    match (index("node")?, index("edge")?) {
-        (None, None) => Ok(Hide::None),
-        (node, edge) => Ok(Hide::Types { node, edge }),
-    }
+    // One name, or a list of them
+    let indices = |key: &str| -> Result<Vec<u32>, KosmeoError> {
+        let named = reflect_get(value, &JsValue::from_str(key)).map_err(|_| wrong())?;
+        if named.is_undefined() || named.is_null() {
+            Ok(Vec::new())
+        } else if named.is_array() {
+            object_keys(&named)
+                .iter()
+                .map(|at| {
+                    let name = reflect_get(&named, &JsValue::from_str(at)).map_err(|_| wrong())?;
+                    index(key, &name)
+                })
+                .collect()
+        } else {
+            Ok(vec![index(key, &named)?])
+        }
+    };
+    let (node, edge) = (indices("node")?, indices("edge")?);
+    Ok(if node.is_empty() && edge.is_empty() {
+        Hide::None
+    } else {
+        Hide::Several { node, edge }
+    })
 }
 
 /// A string as a JSON string literal.
@@ -815,6 +852,11 @@ pub struct Layout {
     drags: bool,
     /// `chosen.tuning`'s JSON member, empty when no key is set away from its default.
     tuned: String,
+    gives_levels: bool,
+    /// `chosen.device`: `"gpu"` once a level ran there.
+    device: &'static str,
+    /// Why it ran where it did (`chosen.deviceReason`).
+    device_reason: String,
 }
 
 #[wasm_bindgen]
@@ -865,6 +907,7 @@ impl Layout {
             edge_type: given.edge_type,
             group: given.group,
             edge_weights: given.edge_weights,
+            edge_lengths: given.edge_lengths,
             ..GraphInput::new(node_count, edges.as_chunks::<2>().0.to_vec())
         };
         let defaults = named(given.preset.as_deref(), given.engine.as_deref())?;
@@ -915,6 +958,10 @@ impl Layout {
             result_budget,
             project: given.project.unwrap_or(defaults.project),
             push_cap: given.push_cap,
+            clear_overlaps: match given.clear_overlaps {
+                Some(true) => Switch::On,
+                _ => Switch::Off,
+            },
             measures: given.measures,
             hubs: given
                 .hubs
@@ -935,6 +982,12 @@ impl Layout {
             tuning: tuning_of(&given.tuning)?,
             restarts: given.restarts.unwrap_or(defaults.restarts),
             theta: given.theta.unwrap_or(defaults.theta),
+            device: given
+                .device
+                .as_deref()
+                .map(str::parse)
+                .transpose()?
+                .unwrap_or(defaults.device),
             previous: given.previous,
             pinned: given
                 .pinned
@@ -995,25 +1048,6 @@ impl Layout {
             most_hidden_edges: given
                 .most_hidden_edges
                 .unwrap_or(defaults.most_hidden_edges),
-            hide_relayout: switch_of(&given.hide_relayout, "hideRelayout")?,
-            hide_score_budget: match given.hide_score_budget {
-                Some(checks) if checks >= 0.0 && checks.fract() == 0.0 && checks <= 9.0e15 => {
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "a whole number below 2^53, checked just above"
-                    )]
-                    let checks = checks as u64;
-                    checks
-                }
-                Some(_) => {
-                    return Err(KosmeoError::invalid(
-                        "hideScoreBudget",
-                        "hideScoreBudget is a whole number",
-                    ));
-                }
-                None => defaults.hide_score_budget,
-            },
             simplex_up_to: given.simplex_up_to.unwrap_or(defaults.simplex_up_to),
             equal_swaps_up_to: given
                 .equal_swaps_up_to
@@ -1056,13 +1090,23 @@ impl Layout {
             ..defaults
         };
         let run = kosmeo::create_layout(&input, &options)?;
+        let engine = kosmeo::engine_for(&input, &options);
         Ok(Self {
             run,
             done: false,
             types: given.types.unwrap_or_default(),
-            engine: kosmeo::engine_of(&options, node_count),
+            engine,
             drags: kosmeo::drags(&options, node_count),
             tuned: tuned(&options.tuning),
+            // With edge lengths `kosmeo` keeps the exact engine, and `stress` its descent
+            gives_levels: input.edge_lengths.is_none()
+                && kosmeo::gives_levels(&options, node_count),
+            device: "cpu",
+            device_reason: match options.device {
+                Device::Cpu => "asked",
+                Device::Auto | Device::Gpu => "unsupported",
+            }
+            .to_owned(),
         })
     }
 
@@ -1124,6 +1168,47 @@ impl Layout {
         self.done = self.run.step(0).done;
     }
 
+    /// Whether the run hands out levels, so a GPU can run them.
+    #[wasm_bindgen(getter, js_name = givesLevels, skip_typescript)]
+    pub fn gives_levels(&self) -> bool {
+        self.gives_levels
+    }
+
+    /// Why the run is where it is, for `chosen.deviceReason`.
+    #[wasm_bindgen(js_name = setDeviceReason, skip_typescript)]
+    pub fn set_device_reason(&mut self, reason: String) {
+        self.device_reason = reason;
+    }
+
+    /// The level the run is about to start, or the next batches of a descent, for the GPU driver, in the words of
+    /// [`job_words`] or [`descent_words`]; `undefined` when it stays here. A `step` before `giveLevel` starts a level
+    /// again here.
+    #[wasm_bindgen(js_name = takeLevel, skip_typescript)]
+    pub fn take_level(&mut self, at_least: u32) -> Option<Vec<u32>> {
+        let job = self.run.take_level(at_least)?;
+        Some(match &job {
+            Job::Level(job) => job_words(job),
+            Job::Descent(job) => descent_words(job),
+        })
+    }
+
+    /// Shows a taken level as it stands: a number per axis and node, and the units of each iteration so far (two words each).
+    #[wasm_bindgen(js_name = levelFrame, skip_typescript)]
+    pub fn level_frame(&mut self, positions: &[i32], costs: &[u32]) {
+        self.run.level_frame(positions, &wides(costs));
+    }
+
+    /// Takes a level back, in the words of [`run_of`]; false for words that aren't a run of it, and the next `step`
+    /// starts the level again here. Ask for the next level before the next `step`, which would start it here.
+    #[wasm_bindgen(js_name = giveLevel, skip_typescript)]
+    pub fn give_level(&mut self, words: &[u32]) -> bool {
+        let taken = run_of(words).is_some_and(|run| self.run.give_level(&run));
+        if taken {
+            self.device = "gpu";
+        }
+        taken
+    }
+
     /// How far the run is: `{ fraction, iterations, expectedIterations, level, levels }`. `fraction` climbs from 0 to
     /// exactly 1 once `step` returns `true`: work units done over units planned, never time. `expectedIterations`
     /// follows the plan when the engine knows it, else `null`; `level` and `levels` are the force engine's (the
@@ -1177,6 +1262,9 @@ impl Layout {
             positions: result.positions,
             crossings: result.measures.crossings,
             clash: result.measures.node_overlaps,
+            angular_resolution: result.measures.angular_resolution,
+            spread: result.measures.spread,
+            partial: result.measures.partial,
             missed: result
                 .missed
                 .iter()
@@ -1192,6 +1280,7 @@ impl Layout {
                 result.drawn_reason,
                 !result.hidden.is_empty(),
                 &self.tuned,
+                (self.device, &self.device_reason),
             ),
             drawn_as: result.drawn_as.to_owned(),
             drawn_reason: result.drawn_reason.to_owned(),
@@ -1218,15 +1307,114 @@ impl Layout {
     }
 }
 
+/// 64-bit values from two words each, the low one first.
+fn wides(words: &[u32]) -> Vec<u64> {
+    let pairs = words.as_chunks::<2>().0.iter();
+    pairs
+        .map(|w| u64::from(w[0]) | u64::from(w[1]) << 32)
+        .collect()
+}
+
+/// A level as one array, which the GPU driver cuts into its buffers: the node count, the lengths of `neighbours`,
+/// `pulls` and `constants`, the axes, then `constants`, `offsets`, `neighbours`, `pulls`, `node` and `start`.
+fn job_words(job: &LevelJob) -> Vec<u32> {
+    #[allow(clippy::cast_possible_truncation, reason = "indexed by u32")]
+    let mut words = vec![
+        job.node.len() as u32,
+        job.neighbours.len() as u32,
+        job.pulls.len() as u32,
+        job.constants.len() as u32,
+        job.axes,
+    ];
+    words.extend(&job.constants);
+    words.extend(&job.offsets);
+    words.extend(&job.neighbours);
+    words.extend(&job.pulls);
+    words.extend(job.node.as_flattened());
+    words.extend(job.start.iter().map(|x| x.cast_unsigned()));
+    words
+}
+
+/// Batches of a descent as one array: the node count, the lengths of `batches`, `pairs` and `shares`, the axes plus 8,
+/// the unit and the pivots' number, then `batches`, `pivots`, `distances`, `pairs`, `shares` and `start`.
+fn descent_words(job: &DescentJob) -> Vec<u32> {
+    #[allow(clippy::cast_possible_truncation, reason = "indexed by u32")]
+    let mut words = vec![
+        job.start.len() as u32 / job.axes,
+        job.batches.len() as u32,
+        job.pairs.len() as u32,
+        job.shares.len() as u32,
+        job.axes + 8,
+        job.unit,
+        job.pivots.len() as u32,
+    ];
+    words.extend(job.batches.as_flattened());
+    words.extend(&job.pivots);
+    words.extend(&job.distances);
+    words.extend(job.pairs.as_flattened());
+    words.extend(&job.shares);
+    words.extend(job.start.iter().map(|x| x.cast_unsigned()));
+    words
+}
+
+/// A level or batches of a descent that ran elsewhere, from one array: the node count, the iterations, 1 if it settled plus 2 if its state
+/// follows plus 4 times its axes, then as two words each the energy, speed and efficiency and every iteration's units, then per node its
+/// position, and with the state its force (two words per axis), rest and convergence. `None` when the length is wrong.
+fn run_of(words: &[u32]) -> Option<LevelRun> {
+    fn signed(words: &[u32]) -> Vec<i32> {
+        words.iter().map(|w| w.cast_signed()).collect()
+    }
+    let (head, rest) = words.split_at_checked(9)?;
+    let (nodes, iterations) = (head[0] as usize, head[1] as usize);
+    let (state, axes) = (head[2] & 2 == 2, (head[2] >> 2) as usize);
+    if !(2..=3).contains(&axes) {
+        return None;
+    }
+    let per_node = if state { 4 * axes + 1 } else { axes };
+    let costs = iterations.checked_mul(2)?;
+    if rest.len() != nodes.checked_mul(per_node)?.checked_add(costs)? {
+        return None;
+    }
+    let (costs, rest) = rest.split_at(costs);
+    let (positions, rest) = rest.split_at(axes * nodes);
+    let totals = wides(&head[3..]);
+    Some(LevelRun {
+        positions: signed(positions),
+        costs: wides(costs),
+        energy_q16: totals[0],
+        settled: head[2] & 1 == 1,
+        state: state.then(|| {
+            let (force, rest) = rest.split_at(2 * axes * nodes);
+            let (left, convergence) = rest.split_at(axes * nodes);
+            LevelState {
+                force: wides(force).iter().map(|f| f.cast_signed()).collect(),
+                rest: signed(left),
+                convergence: convergence.to_vec(),
+                speed: totals[1],
+                efficiency: totals[2],
+            }
+        }),
+    })
+}
+
 /// A projected layout.
 #[wasm_bindgen(js_name = "LayoutResult", getter_with_clone)]
 pub struct Finished {
     /// `dimensions` floats per node.
     pub positions: Vec<f32>,
-    /// Edge crossings.
+    /// Edge crossings; an estimate where `partial` is true.
     pub crossings: u32,
-    /// Node boxes that overlap.
+    /// Node boxes that overlap; those found so far where `partial` is true.
     pub clash: u32,
+    /// 2D: the smallest angle between two edges of a node over the even share of its degree (360 degrees over its
+    /// neighbours), the mean over the nodes with two neighbours or more: 0 to 1, higher is better. 0 in 3D.
+    #[wasm_bindgen(js_name = angularResolution)]
+    pub angular_resolution: f32,
+    /// How uneven edge lengths are: their standard deviation over their mean, 0 when all are equally long.
+    pub spread: f32,
+    /// Whether `resultBudget` ran out while measuring, as on large graphs: `crossings` is then an estimate and `clash` a
+    /// lower bound.
+    pub partial: bool,
     /// The goals the layout missed, as `"Goal: count"`.
     pub missed: Vec<String>,
     /// Per node: 0 visible, -1 the first hidden layer.
@@ -1255,8 +1443,8 @@ pub struct Finished {
 
 #[wasm_bindgen(js_class = "LayoutResult")]
 impl Finished {
-    /// With `hide`: `{ kind: "node" | "edge", type, score, hiddenNodes, eligible, candidates: [{ kind,
-    /// type, score, hiddenNodes, eligible }] }`, `type` the name from `types`; `null` when nothing is hidden. A plain object, so it posts
+    /// With `hide`, the hidden type, the first of `hiddenTypes` when there are several: `{ kind: "node" | "edge", type,
+    /// score, hiddenNodes, eligible, candidates: [{ kind, type, score, hiddenNodes, eligible }] }`, `type` the name from `types`; `null` when nothing is hidden. A plain object, so it posts
     /// from a worker as is.
     #[wasm_bindgen(getter)]
     pub fn hidden(&self) -> JsValue {
@@ -1278,8 +1466,8 @@ impl Finished {
         json_parse(&self.candidates_json)
     }
 
-    /// Every hidden type, each `{ kind, type, score, hiddenNodes, eligible }`: the node type and the edge type when both are
-    /// given. Empty when nothing is hidden.
+    /// Every hidden type, each `{ kind, type, score, hiddenNodes, eligible }`: the node types, then the edge types, each
+    /// in the order given. Empty when nothing is hidden.
     #[wasm_bindgen(getter, js_name = hiddenTypes)]
     pub fn hidden_types(&self) -> JsValue {
         json_parse(&self.hidden_types_json)
@@ -1287,11 +1475,12 @@ impl Finished {
 
     /// What the automatic settings chose, to read or to pin for a reproducible run: `{ engine: "energy" |
     /// "force" | "layered", leafStacking: { blockWidth } | null (0: no blocks), subtreeRows: { bandWidth, reason: "wide" | "auto" | "on" } |
-    /// null, hide: { relayout, reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
+    /// null, hide: { reason } | null, circle: { start, lift } | null, tree: { direction } | null, focus:
     /// { node, rings } | null, grouped: { source: "group" | "nodeType" | "communities", groups } | null, budget: {
     /// units, planned, auto, cut } | null, gravity: { value, auto } | null, start: { name, area, reason } | null,
     /// layering: "longest-path" | "breadth" | null, stopped: { early, fraction } | null, goals: { honoured, fixed,
-    /// ignored }, crossingWork? }`.
+    /// ignored }, device: "cpu" | "gpu", deviceReason: "asked" | "size" | "speed" | "unavailable" | "unsupported",
+    /// crossingWork? }`.
     /// Each part is set by the layouts it applies to; `budget` by the iterative ones: the units spent (exact), the
     /// units planned, whether the budget was `"auto"`, and whether the budget, not convergence, ended the run;
     /// `gravity` by `classic`: the gravity it ran with and whether it was `"auto"`; `start` by the energy presets: the
@@ -1299,8 +1488,8 @@ impl Finished {
     /// `start: "auto"`, why (`"size"` or `"forest"`; else `null`); `stopped` by a run ended early with `finish()`: the
     /// share of its planned work it ran; `layering` by `layered` and `stack`: how nodes were put on layers; `goals`
     /// always: the goals the options set (terms with a dial or weight, then `compactness`), by what the drawing layout
-    /// does with each; `crossingWork` only by an energy run in 2D under `budget: "auto"`: the crossing candidates a
-    /// move gathers on average, counted at create, that decides whether the run is cut.
+    /// does with each; `crossingWork` only by an energy run that counts crossings, in 2D under `budget: "auto"`: the
+    /// work a move did on average, in grid entries looked at and node pairs compared, the units of the cap that cuts it.
     #[wasm_bindgen(getter)]
     pub fn chosen(&self) -> JsValue {
         json_parse(&self.chosen_json)
@@ -1310,6 +1499,83 @@ impl Finished {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_level_crosses_as_words() {
+        let job = LevelJob {
+            axes: 2,
+            offsets: vec![0, 1, 2],
+            neighbours: vec![1, 0],
+            pulls: Vec::new(),
+            node: vec![[1, 2, 3], [4, 5, 6]],
+            start: vec![-1, 7, 8, 9],
+            constants: vec![20, 21],
+        };
+        #[rustfmt::skip]
+        let want = [2, 2, 0, 2, 2, 20, 21, 0, 1, 2, 1, 0, 1, 2, 3, 4, 5, 6, u32::MAX, 7, 8, 9];
+        assert_eq!(job_words(&job), want);
+        let job = DescentJob {
+            axes: 2,
+            unit: 64,
+            batches: vec![[0, 0, 1, 2, 3], [1, 4, 5, 6, 7]],
+            pivots: vec![1],
+            distances: vec![1 << 16],
+            pairs: vec![[0, 1, 0]],
+            shares: vec![9, 10, 11],
+            start: vec![-1, 7, 8, 9],
+        };
+        #[rustfmt::skip]
+        let want = [
+            2, 2, 1, 3, 10, 64, 1, 0, 0, 1, 2, 3, 1, 4, 5, 6, 7, 1, 1 << 16, 0, 1, 0, 9, 10, 11, u32::MAX, 7, 8, 9,
+        ];
+        assert_eq!(descent_words(&job), want);
+        // One node after two iterations, with its state
+        #[rustfmt::skip]
+        let words = [
+            1, 2, 11, 5, 1, 6, 0, 7, 0, 10, 0, 11, 2, u32::MAX, 4, 12, 0, u32::MAX, u32::MAX, 13, 14, 15,
+        ];
+        let run = LevelRun {
+            positions: vec![-1, 4],
+            costs: vec![10, 11 + (2 << 32)],
+            energy_q16: 5 + (1 << 32),
+            settled: true,
+            state: Some(LevelState {
+                force: vec![12, -1],
+                rest: vec![13, 14],
+                convergence: vec![15],
+                speed: 6,
+                efficiency: 7,
+            }),
+        };
+        assert_eq!(run_of(&words), Some(run));
+        for cut in 0..words.len() {
+            assert_eq!(run_of(&words[..cut]), None, "{cut} words");
+        }
+        assert_eq!(run_of(&[u32::MAX; 40]), None);
+        // The same in space, at its end and with a state; the words of a plane's run are none of one
+        let mut words = words.to_vec();
+        words[2] = 1 | 3 << 2;
+        assert_eq!(run_of(&words), None);
+        let ended = run_of(&words[..16]).expect("three numbers for its node");
+        assert_eq!((ended.positions, ended.state), (vec![-1, 4, 12], None));
+        words[2] |= 2;
+        words.extend([16, 17, 18, 19]);
+        let run = run_of(&words).expect("13 words for its node");
+        let state = run.state.expect("with its state");
+        assert_eq!(run.positions, [-1, 4, 12]);
+        assert_eq!(
+            state.force,
+            [
+                i64::from(u32::MAX) << 32,
+                (13 << 32) + i64::from(u32::MAX),
+                (15 << 32) + 14
+            ]
+        );
+        assert_eq!(
+            (state.rest, state.convergence),
+            (vec![16, 17, 18], vec![19])
+        );
+    }
 
     /// `kosmeo/entries` (entries.ts, shipped as entries.js) names the engine entry of every preset and 3D name as
     /// `Preset::engine` does: `islands` runs classic 3D, but the energy crate builds it, so `kosmeo/energy` draws it.

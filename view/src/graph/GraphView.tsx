@@ -32,11 +32,13 @@ import { useTheme } from "../theme/ThemeProvider.js";
 import { DARK } from "../theme/palette.js";
 import type { Palette } from "../theme/types.js";
 import { useViewCover } from "../page/host.js";
-import { DEFAULT_CAMERA, fitBox, fitCamera, fitFrame, panTo, revealTarget, type FitView, type Float, type Rect } from "./fit.js";
+import { DEFAULT_CAMERA, fitBox, fitCamera, fitFrame, panTo, revealTarget, type BoxCaption, type FitView, type Float, type Rect } from "./fit.js";
 import { PLACED_LABELS_MAX, STAGE_PADDING, textMeasure } from "./labels.js";
 import { picksEdges, wireGestures, type GestureView } from "./gestures.js";
 import { matchesHighlight, nearestInDirection, type Direction, type GraphTarget } from "./interaction.js";
 import { Legend } from "./Legend.js";
+import { Meter } from "./Meter.js";
+import type { LayoutRan } from "./engine-run.js";
 import {
   ENGINE_WARM_PRESET,
   LAYOUT_NOTE_ABOVE,
@@ -60,13 +62,20 @@ import { isEditableTarget } from "../page/editable.js";
 import { watchPresses } from "../page/press.js";
 import type { Emphasis, Live, Renderer } from "./renderer.js";
 import { ZoomControls } from "./ZoomControls.js";
-import { applyLayers, clearLayers, type HiddenChoice, type LayerData } from "./layers.js";
+import { hideFor } from "../graph3d/names.js";
+import { applyLayers, choiceOf, clearLayers, hiddenTypesOf, hideResult, typesOf, type HiddenType, type HideChoice, type LayerData } from "./layers.js";
 
 /** The canvas's description of the lower layer, for screen readers. */
-export function loweredDescription(hidden: HiddenChoice): string {
-  return hidden.kind === "node"
-    ? `${hidden.type} nodes are on a lower layer, drawn faint; dashed relationships go through them. Selecting a node brings its ${hidden.type} neighbours up.`
-    : `${hidden.type} relationships are on a lower layer, drawn faint. Selecting a node brings its ${hidden.type} relationships up.`;
+export function loweredDescription(hidden: HiddenType[]): string {
+  // "City, Place and Event"
+  const of = (kind: "node" | "edge") => new Intl.ListFormat("en-GB").format(hidden.filter((h) => h.kind === kind).map((h) => h.type));
+  const [nodes, edges] = [of("node"), of("edge")];
+  return [
+    nodes && `${nodes} nodes are on a lower layer, drawn faint; thin, light relationships go through them. Selecting a node brings its ${nodes} neighbours up.`,
+    edges && `${edges} relationships are on a lower layer, drawn faint. Selecting a node brings its ${edges} relationships up.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** The layouts grafeo-ui runs itself; any other name is a kosmeo preset. */
@@ -148,16 +157,6 @@ export interface InternalGraphViewApi extends GraphViewApi {
    * @internal
    */
   showLayers(data: LayerData | null): void;
-}
-
-/** The 2.5D view's choice: a type kosmeo puts on a lower layer, or kosmeo's own pick ("auto"). */
-export type HideChoice = "auto" | { node?: string; edge?: string };
-
-/** The types a run hid, as a choice for the next run; null when it hid none. */
-function hiddenChoice(data: LayerData): HideChoice | null {
-  const of = (kind: "node" | "edge") => data.hiddenTypes?.find((h) => h.kind === kind)?.type;
-  const [node, edge] = [of("node"), of("edge")];
-  return node === undefined && edge === undefined ? null : { ...(node === undefined ? {} : { node }), ...(edge === undefined ? {} : { edge }) };
 }
 
 /** kosmeo's layout options (its `Options`), each optional: the settings, not the methods. */
@@ -297,8 +296,9 @@ export interface GraphViewProps {
    * With `layout="given"`: the box the positions are in, y growing down as in an SVG `viewBox` (`x` and `y` default
    * 0). The graph then draws as an SVG with that `viewBox` does: the camera frames the whole box instead of fitting the
    * nodes, node sizes, rings and edges are box units (the home page's strokes), and every caption shows on the right,
-   * 11 units high (never under 11 px) and 4 units past its node, all scaling with the box and the zoom. Fit returns to
-   * the box, also for an expansion's result. A node without a `position` keeps one spot around the box's middle.
+   * 11 units high (never under 11 px) and 4 units past its node, all scaling with the box and the zoom. The box shrinks,
+   * its aspect kept, where a float or a caption past the stage's edge needs the room (`viewBoxFrame` says where it
+   * goes). Fit returns to the box, also for an expansion's result. A node without a `position` keeps one spot around the box's middle.
    */
   viewBox?: { x?: number; y?: number; width: number; height: number };
   /**
@@ -367,8 +367,10 @@ export interface GraphViewProps {
   relayout?: "auto" | "none" | "warm";
   /**
    * The 2.5D view: a node or relationship type on a lower layer, drawn faint under the rest, with the paths through
-   * its nodes as dashed relationships. "auto" lets kosmeo pick the type that removes the most crossings; null (default)
-   * draws one layer. Selecting a node raises its neighbours on the lower layer, which only then take the pointer and
+   * its nodes as thin, light relationships. kosmeo lays out the rest without that type, then lays it underneath. Several
+   * at once as lists: `{ node: ["City", "Place"], edge: "NEAR" }`.
+   * "auto" lets kosmeo pick the type that takes out the most nodes and relationships; null (default) draws one layer.
+   * Only kosmeo's force presets take it (HIDE_PRESETS); any other layout lays out without it. Selecting a node raises its neighbours on the lower layer, which only then take the pointer and
    * the keyboard cursor; the camera fits the upper layer and what is raised.
    */
   hide?: HideChoice | null;
@@ -376,22 +378,33 @@ export interface GraphViewProps {
    * kosmeo's own options for a kosmeo layout, applied over the ones the view sets (the preset, the frame, the node sizes
    * and captions, the edge length, `hide` and its types), so the app's value wins for any option kosmeo has. Read when
    * a layout starts. An option the installed kosmeo lacks or refuses makes the layout fall back as a refused preset
-   * does: classic with the view's own settings, then a circle, each said to `onLayoutFallback`.
+   * does: classic with the view's own settings, then a circle, each said to `onLayoutFallback`. `device: "gpu"` where
+   * there is no GPU for the layout only moves it to the CPU, with the other options kept: the result is the same.
    */
   layoutOptions?: LayoutEngineOptions;
-  /** With it, the legend's lowered type gets a "Show on top" toggle, which calls this with null. */
+  /**
+   * With it, each lowered type in the legend gets a "Show on top" toggle, which calls this with the types left on the
+   * lower layer: null when it was the last, and with "auto".
+   */
   onHideChange?(hide: HideChoice | null): void;
   /**
-   * What `hide` did, each time kosmeo has laid out the 2.5D view: the type on the lower layer, or null when nothing was
-   * worth hiding (with "auto", no type removed enough crossings), so the view draws as 2D does.
+   * What `hide` did, each time kosmeo has laid out the 2.5D view: every type on the lower layer, node types first, and
+   * the first of them, or null when nothing was worth hiding (with "auto", every type takes out more than half of the
+   * nodes or of the relationships), so the view draws as 2D does.
    */
-  onHideResult?(result: { hidden: { kind: "node" | "edge"; type: string } | null }): void;
+  onHideResult?(result: { hidden: HiddenType | null; hiddenTypes: HiddenType[] }): void;
   /**
    * kosmeo refused the layout (a size or option the preset doesn't take): called with its message, code and detail, and
    * what laid the graph out instead, "classic" with the view's own settings (`layoutOptions` left out), or "circular"
    * when kosmeo refused that too. The view also says so on the stage.
    */
   onLayoutFallback?(fallback: LayoutFallback): void;
+  /**
+   * One line at the stage's foot on how kosmeo laid the graph out: the preset that drew it, GPU or CPU, the time from
+   * the layout's start to the graph on screen, and "stopped early" where a limit ended it (`notes.meter` writes it).
+   * Default false; `drawing().run` has the same facts either way.
+   */
+  meter?: boolean;
 }
 
 /** The nodes and edges a query matched, by result id, for GraphView's `match`. */
@@ -593,6 +606,7 @@ function GraphCanvas({
   edgeTint,
   nodeScale,
   edgesOnMove,
+  meter = false,
   texts,
 }: GraphViewProps & {
   result: GraphData;
@@ -798,12 +812,13 @@ function GraphCanvas({
   const layers = hide !== null && layersOf?.graph === graph ? layersOf.data : null;
   useEffect(() => {
     if (!layers) return;
-    const hidden = layers.hidden;
-    callbacks.current.onHideResult?.({ hidden: hidden ? { kind: hidden.kind, type: hidden.type } : null });
+    callbacks.current.onHideResult?.(hideResult(layers));
   }, [layers]);
   // The last layout kosmeo refused for this graph, and what ran instead
   const [fallbackOf, setFallbackOf] = useState<{ graph: MultiDirectedGraph; fallback: LayoutFallback } | null>(null);
   const fellBack = fallbackOf?.graph === graph ? fallbackOf.fallback : null;
+  // How the run that drew this plan went, set as it is drawn: null where kosmeo drew nothing
+  const [ranOf, setRanOf] = useState<{ plan: LayoutPlan; run: LayoutRan | null } | null>(null);
   // On the lower layer (2.5D) and not raised by the selection: out of the keyboard cursor's reach, as from the pointer's
   const lowered = useMemo(() => {
     if (!layers) return new Set<string>();
@@ -1030,11 +1045,13 @@ function GraphCanvas({
     const tools = floatBox(".gu-graph-tools");
     const zoom = floatBox(".gu-zoom");
     const boxToggle = floatBox(".gu-box-toggle");
+    const meter = floatBox(".gu-graph-meter");
     const note = floatBox(".gu-graph-note");
     const ask = floatBox(".gu-graph-path-ask");
     const views = floatBox(".gu-view-switch", rootRef.current?.parentElement ?? null);
     return [
       ...(legend ? [{ ...legend, edge: "bottom" as const, side: "left" as const }] : []),
+      ...(meter ? [{ ...meter, edge: "bottom" as const, side: "left" as const }] : []),
       ...(tools ? [{ ...tools, edge: "top" as const, side: "right" as const }] : []),
       ...(zoom ? [{ ...zoom, edge: "bottom" as const, side: "right" as const }] : []),
       ...(boxToggle ? [{ ...boxToggle, edge: "bottom" as const, side: "right" as const }] : []),
@@ -1140,6 +1157,9 @@ function GraphCanvas({
     placeHeld();
     // Positions are worth keeping for the next result once the layout has placed them
     let placed = !worker;
+    // How the run went, known on the first frame that draws its final positions
+    let ran: LayoutRan | null = null;
+    let ranKnown = false;
     const key = `${arrangement}:${plan.iterations}:${givenBox ? `${givenBox.x},${givenBox.y},${givenBox.width},${givenBox.height}` : ""}`;
     if (plan.iterations !== null && !still && laidOut.current.get(graph) !== key) {
       if (arrangement === "circular") circularLayout(graph);
@@ -1162,7 +1182,7 @@ function GraphCanvas({
       lastSwap = null;
       // An expansion with "auto" keeps the types the last run hid, so growing the graph never flips which layer is lowered
       const last = layersNow();
-      const shownHide = expanding && hideNow() === "auto" && last?.graph === from ? hiddenChoice(last.data) : hideNow();
+      const shownHide = expanding && hideNow() === "auto" && last?.graph === from ? choiceOf(hiddenTypesOf(last.data)) : hideNow();
       ranHide = shownHide !== null;
       // kosmeo's layers for this graph, put in as showLayers does
       const layers = shownHide === null ? null : { hide: shownHide, onLayers: (data: LayerData) => void (!cancelled && setLayersOf({ graph, data })) };
@@ -1280,6 +1300,11 @@ function GraphCanvas({
       // Kept outside the canvas, so it outlives a written state between two results
       let drawn = false;
       onFrame = () => {
+        if (worker && placed && !ranKnown) {
+          ranKnown = true;
+          ran = run?.ran?.(performance.now()) ?? null;
+          setRanOf({ plan, run: ran });
+        }
         view.current = { graph, bbox: sigma.getCustomBBox() ?? sigma.getBBox(), camera: sigma.getCamera().getState() };
         placeBadges();
         if (!drawn) {
@@ -1422,7 +1447,7 @@ function GraphCanvas({
           return { x: box.left + at.x, y: box.top + at.y };
         },
         layoutState: () => (layoutNow === "done" ? "done" : plan.hold ? "held" : "running"),
-        drawing: () => ({ ...created.drawing(), edgeTint: tintsEdges(graph, liveRef.current.density ?? {}), stopped: run?.stopped?.() ?? null }),
+        drawing: () => ({ ...created.drawing(), edgeTint: tintsEdges(graph, liveRef.current.density ?? {}), stopped: run?.stopped?.() ?? null, run: ran }),
         showLayers: (data) => {
           if (!gone) setLayersOf(data ? { graph, data } : null);
         },
@@ -1567,7 +1592,19 @@ function GraphCanvas({
       const b = corner(bounds.x[1], bounds.y[0]);
       const box = { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y) };
       const view = { width: rect.width, height: rect.height, cover: coverRef.current };
-      return fitBox({ ...view, viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }) }, box, floats());
+      const captions: BoxCaption[] = [];
+      graph.forEachNode((id, { x, y, size, label }) => {
+        if (typeof label !== "string" || label === "" || hiddenRef.current.has(id)) return;
+        // The graph's y grows up, the box's down
+        captions.push({ x: x - givenBox.x, y: -y - givenBox.y, r: size, width: rendererRef.current!.captionWidth(label) });
+      });
+      return fitBox(
+        { ...view, viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }) },
+        box,
+        floats(),
+        captions,
+        (box.right - box.left) / givenBox.width,
+      );
     }
     const renderer = rendererRef.current!;
     const nodes: FitView["nodes"] = [];
@@ -1706,10 +1743,12 @@ function GraphCanvas({
   // restyle, and the tools as the app changes them, which the observer catches. It places labels again only when a
   // box moved
   const hasTools = isSlotContent(tools);
+  const ranNow = ranOf?.plan === plan ? ranOf : null;
+  const hasMeter = meter && engine !== null && plan.iterations === null && ranNow?.run !== null;
   useEffect(() => {
     if (layout !== "done") return;
     syncObstacles();
-    const floats = [...(rootRef.current?.querySelectorAll(".gu-legend, .gu-graph-tools") ?? [])];
+    const floats = [...(rootRef.current?.querySelectorAll(".gu-legend, .gu-graph-tools, .gu-graph-meter") ?? [])];
     if (floats.length === 0 || typeof ResizeObserver !== "function") return;
     const watch = new ResizeObserver(() => {
       if (JSON.stringify(obstacles()) !== JSON.stringify(liveRef.current.obstacles ?? [])) syncObstacles();
@@ -1717,7 +1756,7 @@ function GraphCanvas({
     for (const float of floats) watch.observe(float);
     return () => watch.disconnect();
     // shellCover: a drawer that opens or folds moves the band captions keep clear of
-  }, [entries, layout, syncObstacles, obstacles, liveRef, hasTools, shellCover]);
+  }, [entries, layout, syncObstacles, obstacles, liveRef, hasTools, hasMeter, shellCover]);
 
   // The floats along the bottom (the legend, Box select) keep clear of the app's tools and note along the top: the
   // bottom of the lowest, plus a gap, goes on the view as --gu-graph-top-clear, which their heights and room read
@@ -1989,7 +2028,7 @@ function GraphCanvas({
         {onContextMenu ? <li>Shift+F10 opens its menu.</li> : null}
         <li>Escape goes back to the node, then clears the cursor.</li>
         {walk.length > 0 ? <li>P and Shift+P step along the path between the selected nodes.</li> : null}
-        {layers?.hidden ? <li>{loweredDescription(layers.hidden)}</li> : null}
+        {layers?.hidden ? <li>{loweredDescription(hiddenTypesOf(layers))}</li> : null}
       </ul>
       <div className="gu-graph-box" ref={boxRef} />
       {connecting !== null ? (
@@ -2011,14 +2050,15 @@ function GraphCanvas({
           </div>
           <Legend
             entries={entries}
-            lowered={layers?.hidden?.kind === "node" ? layers.hidden.type : null}
-            onShowLowered={onHideChange ? () => onHideChange(null) : undefined}
+            lowered={hiddenTypesOf(layers).flatMap((h) => (h.kind === "node" ? [h.type] : []))}
+            onShowLowered={onHideChange ? (type) => onHideChange(choiceOf(typesOf(hide).filter((h) => h.kind !== "node" || h.type !== type))) : undefined}
             hidden={hiddenCategories}
             onToggleHidden={onToggleCategory}
             folded={legendFolded}
             onFoldChange={onLegendFoldChange}
             defaultFolded={defaultLegendFolded}
           />
+          {hasMeter ? <Meter run={ranNow?.run ?? null} text={texts.meter} /> : null}
           <ZoomControls onZoomIn={() => camera("in")} onZoomOut={() => camera("out")} onFit={() => camera("fit")} />
           {onSelectMany ? (
             <Tooltip content="Box select" side="left" type="label">
@@ -2089,7 +2129,9 @@ function GraphViewBody(props: GraphViewProps) {
   const engineLayout = !BUILT_IN_LAYOUTS.has(layout);
   useEffect(() => (engineLayout ? holdEngine() : undefined), [engineLayout]);
   // Built once per result; the graph outlives a written state, so the next result can keep its positions
-  const hideKey = props.hide ? JSON.stringify(props.hide) : null;
+  // A preset that refuses hide (tree, radial and the others that place by structure) lays out in 2D, without layers
+  const hide = hideFor(layout, props.hide ?? null);
+  const hideKey = hide ? JSON.stringify(hide) : null;
   const [shown, setShown] = useState<Shown>({
     result: null,
     graph: null,
@@ -2151,6 +2193,7 @@ function GraphViewBody(props: GraphViewProps) {
   return (
     <GraphCanvas
       {...props}
+      hide={hide}
       result={result}
       texts={texts}
       pins={pins}

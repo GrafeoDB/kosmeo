@@ -77,8 +77,16 @@ name = "kosmeo-energy"
 version = "0.3.0"
 dependencies = [
  "kosmeo-core",
+ "kosmeo-fixed",
  "kosmeo-multilevel",
  "kosmeo-test-graphs",
+]
+
+[[package]]
+name = "kosmeo-fixed"
+version = "0.3.0"
+dependencies = [
+ "kosmeo-core",
 ]
 
 [[package]]
@@ -94,6 +102,7 @@ name = "kosmeo-multilevel"
 version = "0.3.0"
 dependencies = [
  "kosmeo-core",
+ "kosmeo-fixed",
  "kosmeo-test-graphs",
 ]
 

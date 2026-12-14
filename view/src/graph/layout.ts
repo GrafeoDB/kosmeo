@@ -4,9 +4,20 @@ import EngineJs from "./engine-js.js";
 import EngineWasm from "./engine-wasm.js";
 import { MainThreadEngine } from "./engine-main.js";
 import { circularLayout } from "./layouts.js";
-import type { EngineControl, EngineFailure, EngineFinishing, EngineReady, EngineRequest, EngineStarted, EngineUpdate, LayoutStopped } from "./engine-run.js";
-import type { HideChoice, LayoutEngineOptions } from "./GraphView.js";
-import type { LayerData } from "./layers.js";
+import {
+  ranOf,
+  type EngineControl,
+  type EngineFailure,
+  type EngineFinishing,
+  type EngineReady,
+  type EngineRequest,
+  type EngineStarted,
+  type EngineUpdate,
+  type LayoutRan,
+  type LayoutStopped,
+} from "./engine-run.js";
+import type { LayoutEngineOptions } from "./GraphView.js";
+import type { HideChoice, LayerData } from "./layers.js";
 import { LABEL_BOX, PLACED_LABELS_MAX } from "./labels.js";
 import { buildGraph } from "./model.js";
 import { prefersReducedMotion } from "./motion.js";
@@ -25,6 +36,8 @@ export interface LayoutRun {
   timing?(): EngineTiming | null;
   /** The time limit ended this run early, and how far it was; null before it is done, and for a run that ran to its end. */
   stopped?(): LayoutStopped | null;
+  /** How this run went, drawn at `at` (performance.now); null before it is done, and where kosmeo drew nothing. */
+  ran?(at: number): LayoutRan | null;
   /** kosmeo drags this layout live (classic in 2D): known once it starts, false before. */
   canDrag?(): boolean;
   /**
@@ -303,7 +316,7 @@ export function startEngineLayout(
   frame: [number, number] | null = null,
   /** Start from where the nodes are, with ENGINE_WARM_PRESET whatever `preset` says; null lays out from scratch. */
   warm: EngineWarm | null = null,
-  /** The 2.5D layers: the type to hide (by node label or relationship type), and where kosmeo's layers go once done. */
+  /** The 2.5D layers: the types to hide (by node label or relationship type), and where kosmeo's layers go once done. */
   layers: { hide: HideChoice; onLayers(data: LayerData): void } | null = null,
   /** The app's kosmeo options (GraphView's `layoutOptions`), applied over everything above. */
   options: LayoutEngineOptions | null = null,
@@ -317,6 +330,8 @@ export function startEngineLayout(
   const limit = capMs || Infinity;
   // After a refusal: classic, without the app's options
   let plain = false;
+  // After a refusal of the GPU the app asked for: its other options, wherever it can run
+  let anyDevice = false;
   const called = performance.now();
   let index = new Map<string, number>();
   // The request from the graph and the buffers it hands over; built again for the JS build's worker when the page
@@ -341,7 +356,7 @@ export function startEngineLayout(
       return types.get(key)!;
     };
     const nodeType = layers ? new Uint32Array(graph.order) : null;
-    // The graph's own edges: the derived (dashed) ones of a lower layer are drawn only, never laid out
+    // The graph's own edges: the derived ones of a lower layer are drawn only, never laid out
     const own = graph.filterEdges((_edge, attrs) => attrs.derived !== true);
     const edgeType = layers ? new Uint32Array(own.length) : null;
     graph.forEachNode((id, attrs) => {
@@ -368,10 +383,17 @@ export function startEngineLayout(
       edges[at++] = index.get(graph.target(edge))!;
     }
 
+    // The app gives a length per edge of its own list: those of the edges the view left out go. Any other count stays as
+    // it is, for kosmeo to refuse. A warm start the view itself runs as classic, which takes none, goes without
+    const runs = plain || (warm && !warm.hideMove) ? ENGINE_WARM_PRESET : preset;
+    const left = graph.getAttribute("left") as Set<number> | undefined;
+    const { edgeLengths: lengths, ...app } = options ?? {};
+    const edgeLengths = runs !== preset ? null : left?.size && lengths?.length === own.length + left.size ? lengths.filter((_, i) => !left.has(i)) : lengths;
+
     const request: EngineRequest = {
       nodeCount: graph.order,
       edges,
-      preset: plain || (warm && !warm.hideMove) ? ENGINE_WARM_PRESET : preset,
+      preset: runs,
       ...(warm?.hideMove ? { moveKind: "hide" } : {}),
       ...(warm?.placeNew ? { place: "new" as const } : {}),
       previous,
@@ -384,7 +406,9 @@ export function startEngineLayout(
       frame: framed,
       ...enginePush,
       ...(layers ? { hide: layers.hide, types: [...types.keys()], nodeType: nodeType!, edgeType: edgeType! } : {}),
-      ...(options && !plain ? { options: options as Record<string, unknown> } : {}),
+      ...(options && !plain
+        ? { options: { ...app, ...(edgeLengths ? { edgeLengths } : {}), ...(anyDevice ? { device: "auto" } : {}) } as Record<string, unknown> }
+        : {}),
       capMs: limit,
       progress: !detached && graph.order <= engineProgress.maxNodes,
       progressMs: graph.order > engineProgress.fewAbove ? engineProgress.fewMs : graph.order > engineProgress.everyAbove ? engineProgress.everyMs : 0,
@@ -501,9 +525,15 @@ export function startEngineLayout(
   // kosmeo refused the layout: classic with the view's own settings (unless that was the request), then a circle
   const refused = ({ error, code, detail }: EngineFailure) => {
     const asked = sentPreset;
+    const option = code === "Unsupported" ? (detail as { option?: string } | undefined)?.option : undefined;
+    // No GPU here, or none for this preset: the same layout on the CPU, so nothing fell back
+    if (option === "device" && !anyDevice && !plain) {
+      anyDevice = true;
+      return resend();
+    }
     // A preset that takes no frame at this size (focus and grouped from 1,000 nodes) runs again without one: the
     // camera's fit frames it instead, and nothing fell back
-    if (code === "Unsupported" && framed !== null && (detail as { option?: string } | undefined)?.option === "frame") {
+    if (option === "frame" && framed !== null) {
       framed = null;
       return resend();
     }
@@ -530,6 +560,7 @@ export function startEngineLayout(
   };
   let timing: EngineTiming | null = null;
   let stoppedEarly: LayoutStopped | null = null;
+  let went: ReturnType<typeof ranOf> | null = null;
 
   // The page's worker when it is free, else one of this run's own (two views laying out at once); none without workers
   const mine = typeof Worker !== "function" || workersRefused ? null : (slot = shared && !shared.busy && !shared.failed ? shared : spawnEngine());
@@ -602,6 +633,7 @@ export function startEngineLayout(
       latest = null;
       write(final);
       stoppedEarly = update.stopped ?? null;
+      went = ranOf(update, sentPreset);
       if (layers && update.layers) layers.onLayers(update.layers);
       const now = performance.now();
       const t = update.timing;
@@ -692,6 +724,7 @@ export function startEngineLayout(
     },
     timing: () => timing,
     stopped: () => stoppedEarly,
+    ran: (at) => went && { ...went, ms: at - called },
     reveal: () => {
       quiet = false;
       // The newest progress so far, drawn with the next one

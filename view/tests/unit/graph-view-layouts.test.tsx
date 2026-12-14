@@ -421,6 +421,12 @@ describe("GraphView with a kosmeo layout", () => {
     expect(refreshes).toEqual({ count: before.count, nodesOnly: before.nodesOnly + 1 });
   });
 
+  it("hide is not sent to a preset that refuses it: tree lays out without layers", async () => {
+    render(ui({ layout: "tree", hide: "auto" }));
+    await waitFor(() => expect(engineRuns).toHaveLength(1));
+    expect(engineRuns[0].layers).toBeNull();
+  });
+
   it("a kosmeo run with hide refreshes the renderer in full when it is done: its result can change the layers too", async () => {
     render(ui({ layout: "multilevel", hide: "auto" }));
     await waitFor(() => expect(runs).toHaveLength(1));

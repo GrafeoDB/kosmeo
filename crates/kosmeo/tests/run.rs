@@ -4,8 +4,8 @@
 #![cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
 
 use kosmeo::{
-    Dimensions, Engine, FocusRings, GraphInput, Hide, LayoutError, LayoutOptions, Preset, Shape,
-    Switch,
+    Device, Dimensions, Engine, FocusRings, GraphInput, Hide, LayoutError, LayoutOptions, Preset,
+    Shape, Switch,
 };
 
 /// A ring of 19 with a chord from every third node: crossings to remove, degree to rank, a tree to grow.
@@ -64,7 +64,7 @@ fn trivial_graphs_are_done_at_create_on_every_preset() {
         for (what, input) in &graphs {
             for hide in [Hide::None, Hide::Auto] {
                 let options = LayoutOptions {
-                    hide,
+                    hide: hide.clone(),
                     ..LayoutOptions::preset(preset)
                 };
                 let typed = GraphInput {
@@ -75,6 +75,10 @@ fn trivial_graphs_are_done_at_create_on_every_preset() {
                 let mut run = match kosmeo::create_layout(&typed, &options) {
                     Ok(run) => run,
                     Err(LayoutError::NotImplemented { .. }) => continue,
+                    // The presets that place by structure refuse hide
+                    Err(LayoutError::Unsupported { option: "hide", .. }) if hide != Hide::None => {
+                        continue;
+                    }
                     Err(error) => panic!("{label}: {error}"),
                 };
                 assert_eq!(run.progress().fraction, 1.0, "{label}");
@@ -115,12 +119,16 @@ fn progress_climbs_to_exactly_one_on_every_preset() {
     for &preset in Preset::ALL {
         for hide in [Hide::None, Hide::Auto] {
             let options = LayoutOptions {
-                hide,
+                hide: hide.clone(),
                 ..quick(preset)
             };
             let mut run = match kosmeo::create_layout(&input, &options) {
                 Ok(run) => run,
                 Err(LayoutError::NotImplemented { .. }) => continue,
+                // The presets that place by structure refuse hide
+                Err(LayoutError::Unsupported { option: "hide", .. }) if hide != Hide::None => {
+                    continue;
+                }
                 Err(error) => panic!("{preset:?}: {error}"),
             };
             let before = run.progress();
@@ -199,10 +207,9 @@ fn accepted() -> Vec<(&'static str, LayoutOptions)> {
             },
         ),
         (
-            "hide auto, relayouts on",
+            "hide auto",
             LayoutOptions {
                 hide: Hide::Auto,
-                hide_relayout: Switch::On,
                 ..base()
             },
         ),
@@ -362,7 +369,7 @@ fn the_chunks_a_run_is_stepped_in_never_change_its_result() {
             for hide in [Hide::None, Hide::Auto] {
                 // In 3D the frame is refused; the run goes without it
                 let options = LayoutOptions {
-                    hide,
+                    hide: hide.clone(),
                     dimensions,
                     frame: frame.filter(|_| dimensions == Dimensions::Two),
                     ..quick(preset)
@@ -390,24 +397,32 @@ fn the_chunks_a_run_is_stepped_in_never_change_its_result() {
 #[test]
 fn a_mid_run_kosmeo_frame_starts_a_warm_run() {
     let (input, _) = framed();
-    let mut run = kosmeo::create_layout(&input, &quick(Preset::Kosmeo)).unwrap();
-    while run.progress().fraction < 0.4 {
-        run.step(16);
+    let (mut warm, mut cold) = (0, 0);
+    for seed in 1..=12 {
+        let start = LayoutOptions {
+            seed,
+            ..quick(Preset::Kosmeo)
+        };
+        let mut run = kosmeo::create_layout(&input, &start).unwrap();
+        while run.progress().fraction < 0.4 {
+            run.step(16);
+        }
+        let scratch = LayoutOptions {
+            seed,
+            ..LayoutOptions::preset(Preset::Classic)
+        };
+        let options = LayoutOptions {
+            previous: Some(run.positions().to_vec()),
+            ..scratch.clone()
+        };
+        let result = kosmeo::layout(&input, &options).unwrap();
+        assert!(result.positions.iter().all(|x| x.is_finite()));
+        warm += result.measures.crossings;
+        cold += kosmeo::layout(&input, &scratch).unwrap().measures.crossings;
     }
-    let options = LayoutOptions {
-        previous: Some(run.positions().to_vec()),
-        ..LayoutOptions::preset(Preset::Classic)
-    };
-    let warm = kosmeo::layout(&input, &options).unwrap();
-    assert!(warm.positions.iter().all(|x| x.is_finite()));
-    let cold = kosmeo::layout(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();
-    // The work done so far carries over: classic from the frame crosses no more than classic from scratch
-    assert!(
-        warm.measures.crossings <= cold.measures.crossings,
-        "{} > {}",
-        warm.measures.crossings,
-        cold.measures.crossings
-    );
+    // The work done so far carries over: classic from the frames crosses no more than classic from scratch, over the
+    // seeds together (either may win on one)
+    assert!(warm <= cold, "{warm} > {cold}");
 }
 
 /// Where `step(1)` n times is `step(n)`: on the energy engine a step is one annealing move, and the layered engine and
@@ -431,5 +446,193 @@ fn where_a_step_is_one_move_n_steps_of_one_are_one_step_of_n() {
             after(preset, Hide::None, 88, 1),
             "{preset:?}"
         );
+    }
+}
+
+#[test]
+fn a_run_here_is_always_on_the_cpu() {
+    for device in [Device::Auto, Device::Cpu] {
+        let options = LayoutOptions {
+            device,
+            ..quick(Preset::Classic)
+        };
+        assert!(kosmeo::create_layout(&ring(), &options).is_ok());
+    }
+    for &preset in Preset::ALL {
+        let options = LayoutOptions {
+            device: Device::Gpu,
+            ..quick(preset)
+        };
+        assert_eq!(
+            kosmeo::create_layout(&ring(), &options).err(),
+            Some(LayoutError::Unsupported {
+                option: "device",
+                layout: preset.name_in(options.dimensions),
+            })
+        );
+    }
+    assert_eq!(
+        "tpu".parse::<Device>(),
+        Err(LayoutError::UnknownName {
+            option: "device",
+            name: "tpu".into(),
+        })
+    );
+}
+
+#[test]
+fn gives_levels_says_whether_a_run_hands_any_out() {
+    let hands_out = |input: &GraphInput, options: &LayoutOptions| {
+        let mut run = kosmeo::create_layout(input, options).expect("a layout");
+        loop {
+            if run.take_level(0).is_some() {
+                return true;
+            }
+            if run.step(1).done {
+                return false;
+            }
+        }
+    };
+    let mut cases: Vec<(GraphInput, LayoutOptions)> = Preset::ALL
+        .iter()
+        .flat_map(|&preset| {
+            [Dimensions::Two, Dimensions::Three].map(|dimensions| {
+                let options = LayoutOptions {
+                    dimensions,
+                    ..quick(preset)
+                };
+                (ring(), options)
+            })
+        })
+        .collect();
+    let classic = quick(Preset::Classic);
+    cases.extend(
+        [
+            LayoutOptions {
+                hide: Hide::Auto,
+                ..classic.clone()
+            },
+            LayoutOptions {
+                previous: Some(vec![1.0; 38]),
+                ..classic.clone()
+            },
+            LayoutOptions {
+                pinned: Some(vec![true; 19]),
+                previous: Some(vec![1.0; 38]),
+                ..classic.clone()
+            },
+            LayoutOptions {
+                dimensions: Dimensions::Three,
+                hide: Hide::Auto,
+                ..classic.clone()
+            },
+            LayoutOptions {
+                dimensions: Dimensions::Three,
+                previous: Some(vec![1.0; 57]),
+                ..classic
+            },
+        ]
+        .map(|options| (ring(), options)),
+    );
+    // `kosmeo`'s coarse path: an energy phase, then classic's levels
+    let grid: Vec<[u32; 2]> = (0..400)
+        .flat_map(|v| [[v, v + 1], [v, v + 20]])
+        .filter(|&[v, u]| u < 400 && (u != v + 1 || u % 20 != 0))
+        .collect();
+    for dimensions in [Dimensions::Two, Dimensions::Three] {
+        let options = LayoutOptions {
+            dimensions,
+            ..quick(Preset::Kosmeo)
+        };
+        cases.push((GraphInput::new(400, grid.clone()), options));
+    }
+    // `stress` descends over every pair below `exact_below`, and its restarts are whole runs here
+    for (nodes, restarts) in [(400, 1), (400, 3), (40, 1)] {
+        let options = LayoutOptions {
+            exact_below: 100,
+            restarts,
+            ..quick(Preset::Stress)
+        };
+        let edges = (1..nodes).map(|v| [v / 2, v]).collect();
+        cases.push((GraphInput::new(nodes, edges), options));
+    }
+    let mut given = 0;
+    for (input, options) in &cases {
+        // A layout that doesn't take the dimensions
+        if let Err(error) = kosmeo::create_layout(input, options) {
+            assert!(
+                matches!(error, LayoutError::Unsupported { .. }),
+                "{error:?}"
+            );
+            continue;
+        }
+        let says = kosmeo::gives_levels(options, input.node_count);
+        assert_eq!(says, hands_out(input, options), "{options:?}");
+        given += u32::from(says);
+    }
+    assert_eq!(
+        given, 7,
+        "classic, multilevel and the coarse path, in 2D and 3D, and stress"
+    );
+}
+
+/// All a finished run says.
+fn said(run: &dyn Engine) -> String {
+    let (progress, budget) = (run.progress(), run.budget());
+    let (energy, result) = (run.energy(), run.result());
+    format!("{progress:?} {budget:?} {energy:?} {result:?}")
+}
+
+#[test]
+fn run_to_the_end_at_once_is_the_stepped_run() {
+    let groups = GraphInput {
+        node_type: Some((0..1_200).map(|v| v % 7).collect()),
+        ..GraphInput::new(1_200, (0..1_199).map(|v| [v / 3, v + 1]).collect())
+    };
+    let mut seen = Vec::new();
+    for (input, presets) in [(&ring(), Preset::ALL), (&groups, &[Preset::Grouped][..])] {
+        for &preset in presets {
+            for (dimensions, restarts) in [
+                (Dimensions::Two, 1),
+                (Dimensions::Two, 5),
+                (Dimensions::Three, 1),
+                (Dimensions::Three, 5),
+            ] {
+                let options = LayoutOptions {
+                    dimensions,
+                    restarts,
+                    ..quick(preset)
+                };
+                let Ok(mut stepped) = kosmeo::create_layout(input, &options) else {
+                    continue;
+                };
+                let what = format!(
+                    "{preset:?} {dimensions:?} {restarts} of {}",
+                    input.node_count
+                );
+                while !stepped.step(7).done {}
+                let want = said(&*stepped);
+                // From the start, from a run under way and from one already done
+                for before in [0, 1, 90, u32::MAX] {
+                    let mut run = kosmeo::create_layout(input, &options).unwrap();
+                    for _ in 0..before {
+                        if run.step(7).done {
+                            break;
+                        }
+                    }
+                    run.to_end();
+                    assert_eq!(said(&*run), want, "{what}, {before} steps in");
+                    assert!(run.step(1).done, "{what}");
+                }
+                seen.push(what);
+            }
+        }
+    }
+    for what in [
+        "Kosmeo Two 5 of 19",
+        "Grouped Two 1 of 1200",
+        "Grouped Three 1 of 19",
+    ] {
+        assert!(seen.iter().any(|s| s == what), "{what} is not in {seen:?}");
     }
 }

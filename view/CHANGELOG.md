@@ -2,6 +2,33 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
+## [0.4.0] - Unreleased
+
+2.5D and 3D release, with kosmeo 0.4.0: several types hide at once, and the 3D view names its nodes and takes the 2D view's keys. In 3D the arrow keys now step between nodes and Shift with an arrow turns the view. Apps that pass `hide` with `tree`, `radial` or another structured layout get the plain 2D layout instead of an error.
+
+### Added
+
+- **`HIDE_PRESETS` lists the layouts that take `hide`**: `kosmeo`, `classic`, `multilevel`, `stress` and `springs`, for an app to grey its own 2.5D control on the others.
+- **`hide` takes several types**: `hide={{ node: ["City", "Place"], edge: "NEAR" }}` in 2.5D and 3D. The legend marks each type and brings one back on its own, and `onHideResult` also gives `hiddenTypes`.
+- **3D nodes have names**: the node under the mouse says its name at any size, with the captions off too, and Escape hides it.
+- **The 3D view works by keyboard**: arrows step to the nearest node that way, Home and End go to the first and last, Enter selects and Escape clears, with each node ringed, named and said to a screen reader.
+- **`meter` says how a layout ran**: one line at the stage's foot with the preset, GPU or CPU, the time to the graph on screen, and "stopped early" where a limit cut it short. Off by default; `drawing().run` has the same facts.
+- **Relationships take a length in 2D**: `layoutOptions={{ edgeLengths }}` gives one length per relationship in `edges`, with kosmeo's `stress`, `kosmeo` and `springs`; a relationship the view leaves out takes its length with it. Expanding a node places the new ones without lengths, which the next full layout follows again.
+- **`viewBoxFrame`**: the scale and corner `GraphView` will use for a `viewBox`, for an app that draws its own first frame.
+
+### Changed
+
+- **Relationships through the hidden layer are solid and light**: thinner than the other relationships and at half their alpha, in `GraphView` and `GraphView3D`, instead of dashed.
+- **`hide` is dropped on layouts that refuse it**: `GraphView` and `GraphView3D` lay those out without layers, each in its own dimensions; the view's own layouts (`circular`, `random`, `given`) keep the layers an app gives.
+- **Arrow keys step between nodes in 3D**: they turned the view before; Shift with an arrow does that now.
+
+### Fixed
+
+- **Captions in a `viewBox` stay on the stage**: the box shrinks to 85 % at most to make room, and past that the captions give way.
+- **The 3D fit keeps clear of the buttons**: the graph moves up where a node would land under Fly, Fit or the meter.
+- **A selected 3D caption keeps clear of other nodes**: it goes right, left, below or above its node, to the first side that covers none.
+- **Path captions stay apart above 1,000 nodes**: the captions of a lit path are placed clear of each other, as on smaller graphs.
+
 ## [0.3.3] - 2026-12-09
 
 Patch release: a `viewBox` graph that arrives after the view mounted draws in full again. Apps on 0.3.2 with `layout="given"` and a `viewBox` should upgrade.

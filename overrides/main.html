@@ -4,4 +4,14 @@
   {{ super() }}
   <script type="module" src="{{ 'assets/home.js' | url }}"></script>
   <script type="module" src="{{ 'assets/gallery.js' | url }}"></script>
+  {#- The wordmark links home, like the logo; instant navigation keeps this part of the header. -#}
+  <script>
+    (() => {
+      const topic = document.querySelector(".md-header__topic:first-child");
+      const a = document.createElement("a");
+      a.href = document.querySelector(".md-header .md-logo").href;
+      a.append(...topic.childNodes);
+      topic.append(a);
+    })();
+  </script>
 {% endblock %}

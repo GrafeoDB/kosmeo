@@ -10,25 +10,27 @@ use crate::geometry::{Point, cross, point_segment};
 use crate::graph::Graph;
 use crate::grid::{Grid, Rect, grow, segment_rect};
 use crate::math;
+use crate::measure::crossings;
 use crate::options::Tuning;
 use crate::output::{Goal, Measures, MissedGoal};
 use crate::shape::Shape;
 
 /// How far past touching the projection moves a node, so the measures' strict tests pass.
-const GAP: f64 = 1.0;
-/// From this pass on the projection is cycling (a converging one is done long before): a node near several edges then
-/// moves by the sum of their pushes at once, which takes it out of a wedge between two edges instead of from one edge
-/// onto the other.
-const CYCLE_FROM: u32 = 50;
-/// The most passes over the overlaps before the projection gives up and reports what is left.
+pub(crate) const GAP: f64 = 1.0;
+/// From this pass on the projection is taken to be cycling: by then the nodes that still move are wedged between edges,
+/// and come off one only to land on another. Each then goes to the nearest spot clear of all of them at once.
+const CYCLE_FROM: u32 = 5;
+/// The most passes over overlapping boxes before the projection gives up and reports what is left.
 pub const MAX_PASSES: u32 = 200;
+/// The same for passes that move nodes off edges too: what they haven't cleared by then they rarely clear.
+const EDGE_PASSES: u32 = 40;
 
 /// What the projection did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Projection {
     /// Nodes pushed onto the shape's outline.
     pub pushed: u32,
-    /// Passes over the overlaps, up to 200.
+    /// Passes over the overlaps, up to [`MAX_PASSES`].
     pub passes: u32,
     /// Whether the work budget ran out before the overlaps were cleared.
     pub cut_short: bool,
@@ -36,7 +38,8 @@ pub struct Projection {
 
 /// Projects `p` in place (design section 7): with `push`, nodes outside the shape of that area are moved onto its
 /// outline first; then overlapping boxes are moved apart and nodes moved off edges they don't touch, pass after pass,
-/// until none is left, 200 passes have run or `budget` runs out (each candidate checked spends one). Nodes marked
+/// until none is left, the passes are used up (200, or 40 with edges) or `budget` runs out (each candidate checked
+/// spends one). Nodes marked
 /// `fixed` never move.
 pub fn project(
     p: &mut [Point],
@@ -46,7 +49,7 @@ pub fn project(
     fixed: &[bool],
     budget: &mut Budget,
 ) -> Projection {
-    project_until(p, graph, boxes, push, fixed, budget, 1, |_| false).0
+    project_until(p, graph, boxes, push, fixed, budget, 1, &mut |_| false).0
 }
 
 /// [`project`], asking `stop` after every `every`-th pass: once it says stop, the projection ends there (its box-only
@@ -64,7 +67,7 @@ pub fn project_until(
     fixed: &[bool],
     budget: &mut Budget,
     every: u32,
-    mut stop: impl FnMut(&[Point]) -> bool,
+    stop: &mut dyn FnMut(&[Point]) -> bool,
 ) -> (Projection, bool) {
     let edges = graph.edges();
     let mut done = Projection::default();
@@ -76,7 +79,12 @@ pub fn project_until(
     // found (999 nodes: 6 became 44); the box-only passes end with none
     let mut finish = budget.split(FINISH_SHARE);
     let mut moved = 0;
-    for pass in 1..=MAX_PASSES {
+    let passes = if edges.is_empty() {
+        MAX_PASSES
+    } else {
+        EDGE_PASSES
+    };
+    for pass in 1..=passes {
         done.passes = pass;
         let escape = pass >= CYCLE_FROM;
         moved = separate_boxes(p, boxes, fixed, budget)
@@ -137,9 +145,10 @@ pub fn fit_scale(p: &[Point], frame: [f64; 2]) -> f64 {
 
 /// The projection at drawn scale (design section 7, option `frame`): `boxes` are in drawn units (pixels), and the
 /// layout will be fitted into `frame` to be drawn. It fits once, separates the boxes (with `FRAME_SLACK` to spare)
-/// in drawn units with the nodes kept inside the fitted box (circles, not captions), up to `FRAME_ROUNDS` rounds within `budget`, and scales
-/// back. Nodes are not moved off edges here: at drawn density that drags their own edges onto other nodes. No node
-/// moves more than `cap` times its radius (`f64::INFINITY` for no cap).
+/// in drawn units with the nodes kept inside the fitted box, up to `FRAME_ROUNDS` rounds within `budget`, and scales
+/// back. It separates circles, not captions; without edges captions too, in the whole frame, unless that leaves more
+/// of them overlapping. Nodes are not moved off edges here: at drawn density that drags their own edges onto other
+/// nodes. No node moves more than `cap` times its radius (`f64::INFINITY` for no cap).
 ///
 /// # Panics
 ///
@@ -153,14 +162,18 @@ pub fn project_in_frame(
     budget: &mut Budget,
 ) -> Projection {
     let mut done = Projection::default();
-    // Node circles only: captions are wide, and separating them at drawn density moves nodes far enough to more than
-    // double the crossings (clustered 1,000 / 4,000: 146,801 to 401,905)
-    let circles = Boxes {
+    // Node circles only, unless there are no edges: captions are wide, and separating them at drawn density moves nodes
+    // far enough to more than double the crossings (clustered 1,000 / 4,000: 146,801 to 401,905)
+    let kept = Boxes {
         radius: boxes.radius.clone(),
-        caption: vec![[0.0; 2]; boxes.caption.len()],
+        caption: if boxes.edgeless {
+            boxes.caption.clone()
+        } else {
+            vec![[0.0; 2]; boxes.caption.len()]
+        },
         ..*boxes
     };
-    let slack = circles.scaled(FRAME_SLACK);
+    let slack = kept.scaled(FRAME_SLACK);
     // One fit for every round, and the nodes kept inside the box it fills, so pushing nodes outward can't widen the
     // extent and shrink the drawing again
     let scale = fit_scale(p, frame);
@@ -172,6 +185,14 @@ pub fn project_in_frame(
             hi[axis] = hi[axis].max(q[axis]);
         }
     }
+    // Without edges the whole frame is theirs, not only the box the fit fills: nodes on a line have no height to move in
+    if boxes.edgeless {
+        for axis in 0..2 {
+            let middle = f64::midpoint(lo[axis], hi[axis]);
+            lo[axis] = middle - frame[axis] / 2.0;
+            hi[axis] = middle + frame[axis] / 2.0;
+        }
+    }
     // Boxes only: at drawn density, moving nodes off edges drags their own edges onto others (measured: node-edge hits
     // up by a third on a 300-node clustered graph in a 640 by 400 frame), while box overlaps fall
     let edgeless = Graph::new(&crate::input::GraphInput::new(
@@ -179,10 +200,11 @@ pub fn project_in_frame(
         Vec::new(),
     ));
     let start = drawn.clone();
+    let mut first = None;
     for _ in 0..FRAME_ROUNDS {
-        if crate::measure::hard_overlaps(&drawn, &edgeless, &circles, budget) == 0
-            || budget.ran_out()
-        {
+        let clashes = crate::measure::hard_overlaps(&drawn, &edgeless, &kept, budget);
+        first.get_or_insert(clashes);
+        if clashes == 0 || budget.ran_out() {
             break;
         }
         done = project(&mut drawn, &edgeless, &slack, None, fixed, budget);
@@ -197,6 +219,14 @@ pub fn project_in_frame(
                 *q = [start[v][0] + away[0] * keep, start[v][1] + away[1] * keep];
             }
         }
+    }
+    // Captions in a frame with no room for them: pushed against its sides, more may overlap than did
+    if boxes.edgeless
+        && first.is_some_and(|first| {
+            crate::measure::hard_overlaps(&drawn, &edgeless, &kept, budget) > first
+        })
+    {
+        drawn = start;
     }
     for (q, d) in p.iter_mut().zip(&drawn) {
         *q = [d[0] / scale, d[1] / scale];
@@ -257,6 +287,54 @@ pub fn pull_outliers(p: &mut [Point], tuning: &Tuning) {
         }
     }
 }
+
+/// How much the layout `p` (`axes` coordinates to a node) must grow so that its nodes leave the edges their lengths:
+/// until all but a tenth of the edges, each drawn at the length it should have ([`Graph::relative_length`]), clear the
+/// nodes at their ends. Boxes that meet along an edge are pushed apart after this, which would fold a long path up, and
+/// draw short and long edges alike. 1 where the nodes have room, as they have on most graphs.
+pub fn room_for_edges(p: &[f64], axes: usize, graph: &Graph, boxes: &Boxes) -> f64 {
+    if graph.edge_count() == 0 {
+        return 1.0;
+    }
+    let (mut drawn, mut meant) = (0.0, 0.0);
+    let mut least = Vec::with_capacity(graph.edge_count());
+    for [a, b] in graph.edges() {
+        let [a, b] = [a as usize, b as usize];
+        let away = |axis: usize| p[b * axes + axis] - p[a * axes + axis];
+        let far = (0..axes).map(|axis| away(axis) * away(axis)).sum::<f64>();
+        let (far, length) = (far.sqrt(), graph.relative_length(a, b));
+        drawn += far;
+        meant += length;
+        let clear = if axes == 2 {
+            // Boxes are apart once they are along one axis
+            let [of_a, of_b] = [a, b].map(|v| boxes.extent(v, [0.0, 0.0]));
+            let apart = |axis: usize| {
+                let (from, to) = if away(axis) >= 0.0 {
+                    (of_a, of_b)
+                } else {
+                    (of_b, of_a)
+                };
+                (from[2 * axis + 1] - to[2 * axis]) * far / away(axis).abs()
+            };
+            apart(0).min(apart(1))
+        } else {
+            boxes.radius[a] + boxes.radius[b]
+        };
+        least.push(clear / length);
+    }
+    let unit = drawn / meant;
+    let mut grow = 1.0;
+    // Two nodes on one spot have no direction, so a NaN here, which no scale helps
+    while least.iter().filter(|l| **l > unit * grow).count() * 10 > least.len() && grow < MOST_ROOM
+    {
+        grow *= 1.1;
+    }
+    grow
+}
+
+/// The most [`room_for_edges`] grows a layout: past the longest edge's share of the shortest, so a layout on one spot
+/// still ends.
+const MOST_ROOM: f64 = 10_000.0;
 
 /// How far along the way to a spot a far node tries to go, nearest the spot first.
 pub const TAIL_STEPS: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
@@ -544,7 +622,7 @@ pub fn stretch(p: &mut [Point], frame: [f64; 2], share: f64, tuning: &Tuning) ->
 }
 
 /// A grid over `rects` with cells their mean width or height, whichever is larger (at least 1).
-fn grid_over(rects: &[Rect]) -> Grid {
+pub(crate) fn grid_over(rects: &[Rect]) -> Grid {
     let n = rects.len().max(1) as f64;
     let cell = rects
         .iter()
@@ -554,7 +632,7 @@ fn grid_over(rects: &[Rect]) -> Grid {
     Grid::new(rects, cell.max(1.0))
 }
 
-fn id(index: usize) -> u32 {
+pub(crate) fn id(index: usize) -> u32 {
     u32::try_from(index).expect("indices come from a u32 node count")
 }
 
@@ -612,26 +690,8 @@ fn push_apart(p: &mut [Point], boxes: &Boxes, fixed: &[bool], v: usize, u: usize
     if fixed[v] && fixed[u] {
         return false;
     }
-    let [left_v, right_v, top_v, bottom_v] = boxes.extent(v, p[v]);
-    let [left_u, right_u, top_u, bottom_u] = boxes.extent(u, p[u]);
-    let across = right_v.min(right_u) - left_v.max(left_u);
-    let down = (bottom_v - top_v + bottom_u - top_u) / 2.0 - (p[u][1] - p[v][1]).abs();
-    if across <= 0.0 || down <= 0.0 {
+    let Some((axis, push)) = apart(boxes, [v, u], [p[v], p[u]]) else {
         return false;
-    }
-    // Ties send u right or down, the same way every time
-    let (axis, need, side) = if across <= down {
-        (
-            0,
-            across + GAP,
-            if left_u + right_u >= left_v + right_v {
-                1.0
-            } else {
-                -1.0
-            },
-        )
-    } else {
-        (1, down + GAP, if p[u][1] >= p[v][1] { 1.0 } else { -1.0 })
     };
     let share_u = if fixed[v] {
         1.0
@@ -640,9 +700,33 @@ fn push_apart(p: &mut [Point], boxes: &Boxes, fixed: &[bool], v: usize, u: usize
     } else {
         0.5
     };
-    p[u][axis] += side * need * share_u;
-    p[v][axis] -= side * need * (1.0 - share_u);
+    p[u][axis] += push * share_u;
+    p[v][axis] -= push * (1.0 - share_u);
     true
+}
+
+/// The shorter move, as an axis and how far along it, that takes the box of `u` at `pu` off the box of `v` at `pv`
+/// with [`GAP`] to spare; `None` when they don't overlap.
+pub(crate) fn apart(
+    boxes: &Boxes,
+    [v, u]: [usize; 2],
+    [pv, pu]: [Point; 2],
+) -> Option<(usize, f64)> {
+    let [left_v, right_v, top_v, bottom_v] = boxes.extent(v, pv);
+    let [left_u, right_u, top_u, bottom_u] = boxes.extent(u, pu);
+    let across = right_v.min(right_u) - left_v.max(left_u);
+    let down = (bottom_v - top_v + bottom_u - top_u) / 2.0 - (pu[1] - pv[1]).abs();
+    if across <= 0.0 || down <= 0.0 {
+        return None;
+    }
+    // Ties send u right or down, the same way every time
+    let (axis, need, ahead) = if across <= down {
+        (0, across, left_u + right_u >= left_v + right_v)
+    } else {
+        (1, down, pu[1] >= pv[1])
+    };
+    let need = need + GAP;
+    Some((axis, if ahead { need } else { -need }))
 }
 
 /// One pass: every free node closer than its radius plus the edge clearance to an edge it doesn't touch is moved
@@ -703,7 +787,7 @@ fn clear_edges(
                     .iter()
                     .any(|&e| off_target(p, edges[e], v, clear).is_some());
                 if let Some(spot) = stuck
-                    .then(|| escape_spot(p, edges, &grid, &rects, v, clear))
+                    .then(|| escape_spot(p, edges, &grid, &rects, v, clear, budget))
                     .flatten()
                 {
                     p[v] = spot;
@@ -736,6 +820,17 @@ fn clear_edges(
         }
     }
     moved
+}
+
+/// Crossings per edge past which the nodes are left on the edges they lie on: at no scale is there room between so many
+/// edges, and pushing nodes about only adds crossings. Of the test graphs up to 2,000 edges, those that could be
+/// cleared have up to 4.3 an edge.
+const TANGLED: u64 = 6;
+
+/// Whether the edges cross too often for [`project`] to take the nodes off them; also where counting the crossings
+/// takes more than `budget`.
+pub fn tangled(p: &[Point], edges: &[[u32; 2]], budget: &mut Budget) -> bool {
+    crossings(p, edges, budget).is_none_or(|count| u64::from(count) > TANGLED * edges.len() as u64)
 }
 
 /// Where node `v` goes to be just past `clear` from edge `a`-`b`, or `None` if it is clear already or touches it.
@@ -783,7 +878,7 @@ fn off_edge(p: &mut [Point], edge: [u32; 2], v: usize, clear: f64) -> bool {
 }
 
 /// For a cycling projection: the first spot for node `v`, on rings of 16 directions widening by half its clearance,
-/// that is at least `clear` from every edge it doesn't touch, or `None` within eight rings.
+/// that is at least `clear` from every edge it doesn't touch, or `None` within eight rings or past the budget.
 fn escape_spot(
     p: &[Point],
     edges: &[[u32; 2]],
@@ -791,27 +886,32 @@ fn escape_spot(
     rects: &[Rect],
     v: usize,
     clear: f64,
+    budget: &mut Budget,
 ) -> Option<Point> {
     let step = f64::midpoint(clear, GAP);
+    let turns: [Point; 16] = std::array::from_fn(|turn| {
+        let angle = turn as f64 * std::f64::consts::PI / 8.0;
+        [math::cos(angle), math::sin(angle)]
+    });
     for ring in 1..=8_u32 {
         let radius = step * f64::from(ring);
-        for turn in 0..16_u32 {
-            let angle = f64::from(turn) * std::f64::consts::PI / 8.0;
-            let spot = [
-                p[v][0] + radius * math::cos(angle),
-                p[v][1] + radius * math::sin(angle),
-            ];
-            let mut free = true;
+        for [cos, sin] in turns {
+            let spot = [p[v][0] + radius * cos, p[v][1] + radius * sin];
+            let (mut free, mut seen) = (true, 0);
             grid.visit(
                 &grow([spot[0], spot[0], spot[1], spot[1]], clear),
                 |e| rects[e as usize],
                 |e| {
+                    seen += 1;
                     let [a, b] = edges[e as usize].map(|x| x as usize);
-                    if a != v && b != v && point_segment(spot, p[a], p[b]) < clear {
+                    if free && a != v && b != v && point_segment(spot, p[a], p[b]) < clear {
                         free = false;
                     }
                 },
             );
+            if !budget.spend(seen) {
+                return None;
+            }
             if free {
                 return Some(spot);
             }
@@ -1112,6 +1212,52 @@ mod tests {
             &mut Budget::new(10_000),
         );
         assert_eq!(p, again);
+    }
+
+    #[test]
+    fn a_projection_that_goes_round_in_circles_gets_out_soon() {
+        // Nodes wedged between edges: moving them off one edge at a time puts them back on another
+        for seed in [1, 2, 4, 5, 6, 8] {
+            let (mut p, graph, boxes, _) = crowded(seed, 30, 40, 500.0);
+            let free = vec![false; p.len()];
+            let mut budget = Budget::unlimited();
+            let done = project(&mut p, &graph, &boxes, None, &free, &mut budget);
+            let left = hard_overlaps(&p, &graph, &boxes, &mut Budget::unlimited());
+            assert!(done.passes <= 15, "seed {seed}: {} passes", done.passes);
+            assert_eq!(left, 0, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn the_search_for_a_free_spot_is_paid_for() {
+        // So many edges that most nodes are wedged and few spots are free
+        let (start, graph, boxes, _) = crowded(5, 60, 200, 200.0);
+        let spent = |escape: bool| {
+            let mut budget = Budget::new(u64::MAX);
+            let free = vec![false; start.len()];
+            let mut p = start.clone();
+            clear_edges(&mut p, &graph.edges(), &boxes, &free, escape, &mut budget);
+            u64::MAX - budget.left()
+        };
+        // Without the search a pass asks for the edges near each node once, so checks at most every edge for each
+        assert!(spent(true) > 60 * 200, "{}", spent(true));
+    }
+
+    #[test]
+    fn only_a_drawing_full_of_crossings_is_tangled() {
+        let ask = |n: u32| {
+            let all: Vec<[u32; 2]> = (0..n).flat_map(|a| (0..a).map(move |b| [b, a])).collect();
+            let p: Vec<Point> = (0..n)
+                .map(|v| {
+                    let turn = std::f64::consts::TAU * f64::from(v) / f64::from(n);
+                    [500.0 * math::cos(turn), 500.0 * math::sin(turn)]
+                })
+                .collect();
+            tangled(&p, &all, &mut Budget::unlimited())
+        };
+        // Every node joined to every other, on a circle: 210 crossings on 45 edges, 1,001 on 91
+        assert!(!ask(10));
+        assert!(ask(14));
     }
 
     #[test]

@@ -18,10 +18,10 @@ export interface LegendProps {
    * Ignored with onFoldChange, whose `folded` is the state.
    */
   defaultFolded?: boolean;
-  /** The category on the lower layer (2.5D), marked "on the lower layer". */
-  lowered?: string | null;
-  /** With it, the lowered category gets a "Show on top" toggle. */
-  onShowLowered?(): void;
+  /** The categories on the lower layer (2.5D), marked "lower layer". */
+  lowered?: string[];
+  /** With it, each lowered category gets a "Show on top" toggle. */
+  onShowLowered?(category: string): void;
 }
 
 function EyeIcon({ off }: { off: boolean }) {
@@ -71,13 +71,13 @@ function LayersIcon() {
   );
 }
 
-export function Legend({ entries, hidden = [], onToggleHidden, folded = false, onFoldChange, defaultFolded, lowered = null, onShowLowered }: LegendProps) {
+export function Legend({ entries, hidden = [], onToggleHidden, folded = false, onFoldChange, defaultFolded, lowered = [], onShowLowered }: LegendProps) {
   if (entries.length === 0) return null;
   const list = (
     <ul aria-label="Legend">
       {entries.map((entry) => {
         const isHidden = hidden.includes(entry.category);
-        const isLowered = lowered !== null && entry.category === lowered;
+        const isLowered = entry.category !== null && lowered.includes(entry.category);
         return (
           // Keyed by category, so a swatch (and its open popover) survives a colour change that reorders the rows
           <li
@@ -93,7 +93,7 @@ export function Legend({ entries, hidden = [], onToggleHidden, folded = false, o
             {isLowered ? <span className="gu-legend-lowered">lower layer</span> : null}
             {isLowered && onShowLowered ? (
               // Pressed while the type is on the lower layer, as a hide toggle is while its type is hidden
-              <Toggle className="gu-legend-hide" aria-label={`Lower layer ${entry.name}`} pressed onPressedChange={() => onShowLowered()}>
+              <Toggle className="gu-legend-hide" aria-label={`Lower layer ${entry.name}`} pressed onPressedChange={() => onShowLowered(entry.category!)}>
                 <LayersIcon />
               </Toggle>
             ) : null}

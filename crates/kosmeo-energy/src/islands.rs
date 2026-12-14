@@ -17,8 +17,11 @@ use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
 use kosmeo_core::{
     BudgetUse, Chosen, Dimensions, Engine, Graph, GraphInput, LayoutOptions, LayoutResult, Preset,
-    Progress, Result, Shape, Step, measure,
+    Progress, Result, Shape, Step, WorkBudget, measure,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use kosmeo_fixed::side_by_side;
 
 use crate::grouped::{self, GroupSettings, Groups};
 
@@ -59,7 +62,22 @@ pub(crate) fn create(
         ..options.clone()
     };
     let mut runs = Vec::with_capacity(count + 1);
+    // A numeric budget is split over the runs by their nodes and edges
+    let all = groups.of.len() + count + links.len() + inner.iter().map(Vec::len).sum::<usize>();
+    let share = |size: usize| LayoutOptions {
+        budget: match options.budget {
+            WorkBudget::Units(units) => WorkBudget::Units(
+                // In u128: a budget near u64::MAX times a size overflows u64
+                u64::try_from(u128::from(units) * size as u128 / all.max(1) as u128)
+                    .unwrap_or(units)
+                    .max(1),
+            ),
+            WorkBudget::Auto => WorkBudget::Auto,
+        },
+        ..classic.clone()
+    };
     for (nodes, edges) in members.iter().zip(inner) {
+        let options_of = share(nodes.len() + edges.len());
         let part = GraphInput {
             size: input
                 .size
@@ -73,15 +91,19 @@ pub(crate) fn create(
                 .map(|caption| nodes.iter().map(|&v| caption[v]).collect()),
             ..GraphInput::new(index(nodes.len()), edges)
         };
-        runs.push(kosmeo_multilevel::create(&part, &classic)?);
+        runs.push(kosmeo_multilevel::create(&part, &options_of)?);
     }
+    let options_of = share(count + links.len());
     let group_graph = GraphInput::new(index(count), links.into_iter().collect());
-    runs.push(kosmeo_multilevel::create(&group_graph, &classic)?);
-    let weight = members
+    runs.push(kosmeo_multilevel::create(&group_graph, &options_of)?);
+    let weight: Vec<f64> = members
         .iter()
         .map(|nodes| nodes.len() as f64)
         .chain([count as f64])
         .collect();
+    let ran = runs.iter().zip(&weight);
+    let ran = ran.map(|(run, w)| f64::from(run.progress().fraction) * w);
+    let ran = ran.sum();
     let mut islands = Islands {
         dims: if options.dimensions == Dimensions::Three {
             3
@@ -94,9 +116,12 @@ pub(crate) fn create(
         groups,
         members,
         runs,
+        all: weight.iter().sum(),
         weight,
+        ran,
         at: 0,
         flat: OnceCell::new(),
+        cleared: OnceCell::new(),
         edge_length: f64::from(options.edge_length),
         result_budget: options.result_budget,
         measures: options.measures.unwrap_or(true),
@@ -128,9 +153,15 @@ struct Islands {
     runs: Vec<Box<dyn Engine>>,
     /// Per run, its share of the progress: its node count.
     weight: Vec<f64>,
+    /// All the runs' shares, and what has run of them: kept, since a step of one run among tens of thousands would
+    /// otherwise add them all up.
+    all: f64,
+    ran: f64,
     /// The run being stepped, in stepping order (see [`Islands::run_at`]); `runs.len()` once all are done.
     at: usize,
     flat: OnceCell<Vec<f32>>,
+    /// A finished 2D run's groups as their results have them, their overlaps cleared.
+    cleared: OnceCell<Vec<Vec<f32>>>,
     edge_length: f64,
     result_budget: u64,
     measures: bool,
@@ -143,6 +174,15 @@ impl Islands {
     fn run_at(&self, k: usize) -> usize {
         let groups = self.members.len();
         if k == 0 { groups } else { k - 1 }
+    }
+
+    /// The share of the runs' work that has run: below 1 until the last run is done, whatever the rounding.
+    fn fraction(&self) -> f32 {
+        if self.at == self.runs.len() {
+            1.0
+        } else {
+            narrow(self.ran / self.all.max(1.0)).min(1.0 - f32::EPSILON)
+        }
     }
 
     /// Moves past the runs that are done (a group without edges is placed at its create), so the whole run is done
@@ -167,14 +207,20 @@ impl Islands {
         let d = self.dims;
         let clean = d == 2 && self.at == self.runs.len();
         let count = self.members.len();
+        let cleared: &[Vec<f32>] = if clean {
+            self.cleared.get_or_init(|| {
+                let groups = &self.runs[..count];
+                groups.iter().map(|run| run.result().positions).collect()
+            })
+        } else {
+            &[]
+        };
         let radius = &self.boxes.radius;
         let mut p = vec![0.0; radius.len() * d];
         let mut balls = Vec::with_capacity(count);
         for (g, nodes) in self.members.iter().enumerate() {
-            let result;
             let at = if clean {
-                result = self.runs[g].result().positions;
-                result.as_slice()
+                cleared[g].as_slice()
             } else {
                 self.runs[g].positions()
             };
@@ -208,30 +254,7 @@ impl Islands {
             .iter()
             .map(|&x| f64::from(x))
             .collect();
-        let apart = |a: usize, b: usize| {
-            (0..d)
-                .map(|axis| {
-                    let x = centres[a * d + axis] - centres[b * d + axis];
-                    x * x
-                })
-                .sum::<f64>()
-                .sqrt()
-        };
-        // shortcut: every pair of groups, O(G^2); a grid would serve thousands of groups, if a caller ever has them
-        let mut scale = 1.0_f64;
-        let mut first = true;
-        for a in 0..count {
-            for b in a + 1..count {
-                // Centres that coincide give no direction to part them along; they would only blow the scale up
-                let apart = apart(a, b);
-                if apart < 1e-6 * self.edge_length {
-                    continue;
-                }
-                let need = (balls[a] + balls[b] + self.edge_length) / apart;
-                scale = if first { need } else { scale.max(need) };
-                first = false;
-            }
-        }
+        let scale = room(&centres, d, &balls, self.edge_length);
         for (v, &g) in self.groups.of.iter().enumerate() {
             for axis in 0..d {
                 p[v * d + axis] += centres[g as usize * d + axis] * scale;
@@ -255,6 +278,38 @@ impl Islands {
     }
 }
 
+/// The least scale of the groups' `centres`, `d` numbers each, that keeps every two `balls` `length` apart; 1 for one
+/// group.
+fn room(centres: &[f64], d: usize, balls: &[f64], length: f64) -> f64 {
+    let mut order: Vec<usize> = (0..balls.len()).collect();
+    kosmeo_core::sort::nodes(&mut order, &mut |a, b| {
+        centres[a * d].total_cmp(&centres[b * d])
+    });
+    let widest = balls.iter().copied().fold(0.0, f64::max);
+    let mut scale = 0.0_f64;
+    for (i, &a) in order.iter().enumerate() {
+        // Groups farther along need no more than the scale there is; with the margin, rounding can't hide one that does
+        let far = (balls[a] + widest + length) * (1.0 + 1e-9);
+        for &b in &order[i + 1..] {
+            if (centres[b * d] - centres[a * d]) * scale > far {
+                break;
+            }
+            let apart = (0..d)
+                .map(|axis| {
+                    let x = centres[a * d + axis] - centres[b * d + axis];
+                    x * x
+                })
+                .sum::<f64>()
+                .sqrt();
+            // Centres that coincide give no direction to part them along; they would only blow the scale up
+            if apart >= 1e-6 * length {
+                scale = scale.max((balls[a] + balls[b] + length) / apart);
+            }
+        }
+    }
+    if scale > 0.0 { scale } else { 1.0 }
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     reason = "positions are reported in f32; layouts stay far inside its range"
@@ -268,16 +323,41 @@ impl Engine for Islands {
         let mut energy = 0.0;
         let (current, stepping) = (self.run_at(self.at), self.at < self.runs.len());
         if let Some(run) = self.runs.get_mut(current).filter(|_| stepping) {
-            let step = run.step(n);
-            energy = step.energy;
+            let before = run.progress().fraction;
+            energy = run.step(n).energy;
+            let on = f64::from(run.progress().fraction) - f64::from(before);
+            self.ran += on * self.weight[current];
         }
         self.skip_done();
         self.flat = OnceCell::new();
         Step {
             energy,
             done: self.at == self.runs.len(),
-            fraction: self.progress().fraction,
+            fraction: self.fraction(),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn to_end(&mut self) {
+        if self.at == self.runs.len() {
+            return;
+        }
+        let groups = self.members.len();
+        self.runs[groups].to_end();
+        let plane = self.dims == 2;
+        let ended = side_by_side(self.runs[..groups].iter_mut().collect(), |run| {
+            run.to_end();
+            if plane {
+                run.result().positions
+            } else {
+                Vec::new()
+            }
+        });
+        if plane {
+            self.cleared = OnceCell::from(ended);
+        }
+        self.at = self.runs.len();
+        self.flat = OnceCell::new();
     }
 
     fn positions(&self) -> &[f32] {
@@ -287,19 +367,6 @@ impl Engine for Islands {
 
     /// The runs' fractions weighted by their node counts; iterations and plans summed.
     fn progress(&self) -> Progress {
-        let total: f64 = self.weight.iter().sum();
-        let done: f64 = self
-            .runs
-            .iter()
-            .zip(&self.weight)
-            .map(|(run, w)| f64::from(run.progress().fraction) * w)
-            .sum();
-        let fraction = if self.at == self.runs.len() {
-            1.0
-        } else {
-            // Below 1 until the last run is done, whatever the rounding
-            narrow(done / total.max(1.0)).min(1.0 - f32::EPSILON)
-        };
         let iterations = self.runs.iter().fold(0_u32, |sum, run| {
             sum.saturating_add(run.progress().iterations)
         });
@@ -307,7 +374,7 @@ impl Engine for Islands {
             Some(sum.saturating_add(run.progress().expected_iterations?))
         });
         Progress {
-            fraction,
+            fraction: self.fraction(),
             iterations,
             expected_iterations,
             level: 0,
@@ -400,6 +467,38 @@ mod tests {
     use kosmeo_core::{LayoutError, Place, Start, WorkBudget};
 
     use super::*;
+
+    #[test]
+    fn the_room_between_groups_is_what_every_pair_asks_for() {
+        let mut rng = kosmeo_core::rng::Rng::new(5);
+        for (count, d) in [(1, 2), (2, 3), (40, 2), (300, 2), (300, 3)] {
+            let mut any = |most: usize| rng.below(most) as f64 / 10.0;
+            let mut centres: Vec<f64> = (0..count * d).map(|_| any(10_000)).collect();
+            if count > 2 {
+                let first = centres[..d].to_vec();
+                centres[d..2 * d].copy_from_slice(&first);
+            }
+            let balls: Vec<f64> = (0..count)
+                .map(|g| any(if g % 9 == 0 { 900 } else { 90 }))
+                .collect();
+            let mut want: Option<f64> = None;
+            for a in 0..count {
+                for b in 0..a {
+                    let apart = (0..d).map(|k| centres[a * d + k] - centres[b * d + k]);
+                    let apart = apart.map(|x| x * x).sum::<f64>().sqrt();
+                    if apart > 0.0 {
+                        let need = (balls[a] + balls[b] + 55.0) / apart;
+                        want = Some(want.map_or(need, |most| most.max(need)));
+                    }
+                }
+            }
+            assert_eq!(
+                room(&centres, d, &balls, 55.0),
+                want.unwrap_or(1.0),
+                "{count} groups, {d} axes"
+            );
+        }
+    }
 
     fn sub(a: &Point3, b: &Point3) -> Point3 {
         [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -571,6 +670,27 @@ mod tests {
     }
 
     #[test]
+    fn a_number_budget_is_shared_by_the_runs_and_reported() {
+        let input = clustered();
+        let on = |budget| {
+            let options = LayoutOptions {
+                budget,
+                ..islands()
+            };
+            let mut run = crate::create(&input, &options).expect("creates");
+            while !run.step(100).done {}
+            run.result().chosen.budget.expect("the runs spend")
+        };
+        let auto = on(WorkBudget::Auto);
+        let half = on(WorkBudget::Units(auto.units / 2));
+        assert!(half.cut && !half.auto, "{half:?}");
+        assert!(half.units < auto.units, "{half:?} against {auto:?}");
+        // The largest splits without overflow and cuts nothing
+        let most = on(WorkBudget::Units(u64::MAX));
+        assert!(!most.cut, "{most:?}");
+    }
+
+    #[test]
     fn islands_refuses_what_it_has_no_use_for() {
         let input = GraphInput::new(2, vec![[0, 1]]);
         for (options, option) in [
@@ -580,13 +700,6 @@ mod tests {
                     ..islands()
                 },
                 "group_weight",
-            ),
-            (
-                LayoutOptions {
-                    budget: WorkBudget::Units(319),
-                    ..islands()
-                },
-                "budget",
             ),
             (
                 LayoutOptions {

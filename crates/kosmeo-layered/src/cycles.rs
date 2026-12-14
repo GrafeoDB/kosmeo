@@ -3,6 +3,7 @@
 //! to the front; an edge pointing backwards in that order is reversed. Linear in nodes and edges up to a log factor;
 //! ties go to the lowest index, so the result is deterministic.
 
+use kosmeo_core::sort::set;
 use std::collections::BTreeSet;
 
 /// Per edge, whether it is reversed so `edges` has no cycle. Self-loops are never reversed (they make no layer).
@@ -27,11 +28,11 @@ fn order(n: usize, edges: &[[u32; 2]]) -> Vec<usize> {
         }
     }
     // Nodes still in the graph, keyed by (out - in) descending then index ascending; sinks and sources apart
-    let mut by_delta: BTreeSet<(i64, usize)> = (0..n).map(|v| (ins[v] - outs[v], v)).collect();
+    let mut by_delta = set((0..n).map(|v| (ins[v] - outs[v], v)));
     let mut gone = vec![false; n];
     let (mut front, mut back) = (Vec::with_capacity(n), Vec::new());
-    let mut sinks: BTreeSet<usize> = (0..n).filter(|&v| outs[v] == 0).collect();
-    let mut sources: BTreeSet<usize> = (0..n).filter(|&v| ins[v] == 0 && outs[v] > 0).collect();
+    let mut sinks = set((0..n).filter(|&v| outs[v] == 0));
+    let mut sources = set((0..n).filter(|&v| ins[v] == 0 && outs[v] > 0));
     let mut remove = |v: usize,
                       gone: &mut Vec<bool>,
                       by_delta: &mut BTreeSet<(i64, usize)>,

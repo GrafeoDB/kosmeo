@@ -22,6 +22,8 @@ pub struct Boxes {
     pub clearance: f64,
     /// How close two edges may come ([`Tuning::edge_edge_gap`]).
     pub edge_gap: f64,
+    /// Whether the graph has no edges: nothing can cross, so the push as drawn keeps the captions apart too.
+    pub edgeless: bool,
 }
 
 impl Boxes {
@@ -32,6 +34,7 @@ impl Boxes {
             caption_gap: tuning.caption_gap,
             clearance: tuning.edge_clearance,
             edge_gap: tuning.edge_edge_gap,
+            edgeless: input.edges.is_empty(),
             radius: input.size.as_ref().map_or_else(
                 || vec![tuning.default_radius; n],
                 |size| size.iter().map(|&r| f64::from(r)).collect(),
@@ -55,6 +58,7 @@ impl Boxes {
             caption_gap: self.caption_gap,
             clearance: self.clearance,
             edge_gap: self.edge_gap,
+            edgeless: self.edgeless,
             radius: self.radius.iter().map(|r| r * factor).collect(),
             caption: self
                 .caption

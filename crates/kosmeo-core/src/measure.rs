@@ -5,11 +5,12 @@ use crate::boxes::Boxes;
 use crate::budget::Budget;
 use crate::geometry::{Point, cos2, cross, point_segment, segment_segment};
 use crate::graph::Graph;
-use crate::grid::{Grid, Rect, grow, segment_rect};
+use crate::grid::{Rect, Still, grow, segment_rect};
 use crate::math;
 use crate::output::Measures;
 use crate::pairs::Pairs;
 use crate::shape::Shape;
+use std::f64::consts::TAU;
 
 /// A node closer than its radius plus this to an edge it doesn't touch sits on that edge (the lab's `R + 3`).
 pub const EDGE_CLEARANCE: f64 = 3.0;
@@ -38,28 +39,20 @@ pub fn drawn_overlaps(p: &[Point], radius: &[f64], edges: &[[u32; 2]]) -> (u32, 
     let grid = grid_over(&rects);
     let mut overlaps = 0;
     for a in 0..p.len() {
-        grid.visit(
-            &rects[a],
-            |b| rects[b as usize],
-            |b| {
-                let b = b as usize;
-                let apart = math::hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]);
-                overlaps += u32::from(b > a && apart < radius[a] + radius[b]);
-            },
-        );
+        grid.visit(&rects[a], |b| {
+            let b = b as usize;
+            let apart = math::hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]);
+            overlaps += u32::from(b > a && apart < radius[a] + radius[b]);
+        });
     }
     let reach = radius.iter().copied().fold(0.0, f64::max);
     let mut hits = 0;
     for &[a, b] in edges {
         let (a, b) = (a as usize, b as usize);
-        grid.visit(
-            &grow(segment_rect(p[a], p[b]), reach),
-            |v| rects[v as usize],
-            |v| {
-                let v = v as usize;
-                hits += u32::from(v != a && v != b && point_segment(p[v], p[a], p[b]) < radius[v]);
-            },
-        );
+        grid.visit(&grow(segment_rect(p[a], p[b]), reach), |v| {
+            let v = v as usize;
+            hits += u32::from(v != a && v != b && point_segment(p[v], p[a], p[b]) < radius[v]);
+        });
     }
     (overlaps, hits)
 }
@@ -67,12 +60,15 @@ pub fn drawn_overlaps(p: &[Point], radius: &[f64], edges: &[[u32; 2]]) -> (u32, 
 /// The number of crossing edge pairs, or `None` when `budget` runs out first.
 pub fn crossings(p: &[Point], edges: &[[u32; 2]], budget: &mut Budget) -> Option<u32> {
     let mut count = 0;
-    edge_pairs(p, edges, 0.0, budget, |one, other| {
-        let (first, second) = (edges[one], edges[other]);
-        if !first.iter().any(|end| second.contains(end)) {
-            let [pa, pb] = first.map(|end| p[end as usize]);
-            let [pc, pd] = second.map(|end| p[end as usize]);
-            count += u32::from(cross(pa, pb, pc, pd));
+    edge_pairs(edge_rects(p, edges), 0.0, budget, |one, others| {
+        let first = edges[one];
+        let [pa, pb] = [p[first[0] as usize], p[first[1] as usize]];
+        for &other in others {
+            let second = edges[other as usize];
+            if !first.iter().any(|end| second.contains(end)) {
+                let [pc, pd] = [p[second[0] as usize], p[second[1] as usize]];
+                count += u32::from(cross(pa, pb, pc, pd));
+            }
         }
     });
     (!budget.ran_out()).then_some(count)
@@ -100,14 +96,14 @@ fn edge_rects(p: &[Point], edges: &[[u32; 2]]) -> Vec<Rect> {
 }
 
 /// A grid over `rects` with cells their mean width or height, whichever is larger (at least 1).
-fn grid_over(rects: &[Rect]) -> Grid {
+fn grid_over(rects: &[Rect]) -> Still {
     let n = rects.len().max(1) as f64;
     let cell = rects
         .iter()
         .map(|r| (r[1] - r[0]).max(r[3] - r[2]))
         .sum::<f64>()
         / n;
-    Grid::new(rects, cell.max(1.0))
+    Still::new(rects, cell.max(1.0))
 }
 
 fn clashes(p: &[Point], boxes: &Boxes, budget: &mut Budget) -> u32 {
@@ -118,14 +114,10 @@ fn clashes(p: &[Point], boxes: &Boxes, budget: &mut Budget) -> u32 {
         if budget.ran_out() {
             break;
         }
-        grid.visit(
-            &rects[a],
-            |b| rects[b as usize],
-            |b| {
-                let b = b as usize;
-                count += u32::from(budget.spend(1) && b > a && boxes_clash(p, boxes, a, b));
-            },
-        );
+        grid.visit(&rects[a], |b| {
+            let b = b as usize;
+            count += u32::from(budget.spend(1) && b > a && boxes_clash(p, boxes, a, b));
+        });
     }
     count
 }
@@ -141,56 +133,38 @@ fn nodes_on_edges(p: &[Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut B
         }
         let (a, b) = (a as usize, b as usize);
         let query = grow(segment_rect(p[a], p[b]), reach);
-        grid.visit(
-            &query,
-            |v| rects[v as usize],
-            |v| {
-                let v = v as usize;
-                count += u32::from(
-                    budget.spend(1)
-                        && v != a
-                        && v != b
-                        && point_segment(p[v], p[a], p[b]) < boxes.radius[v] + boxes.clearance,
-                );
-            },
-        );
+        grid.visit(&query, |v| {
+            let v = v as usize;
+            count += u32::from(
+                budget.spend(1)
+                    && v != a
+                    && v != b
+                    && point_segment(p[v], p[a], p[b]) < boxes.radius[v] + boxes.clearance,
+            );
+        });
     }
     count
 }
 
-/// Calls `pair(i, j)` for every pair of edges `i < j` whose bounding boxes meet once `i`'s is grown by `by`, in
-/// the order of the all-pairs loop (by `i`, then by `j`), so sums come out the same. Each candidate spends one check
-/// of `budget`; once it runs out, no further edge starts. Returns how many edges `i` were done in full.
+/// Calls `pairs(i, js)` for every edge `i`, in order, with the later edges `j > i`, in no particular order, whose
+/// bounding boxes `rects` meet once `i`'s is grown by `by`. Each candidate (the earlier edges and `i` itself too)
+/// spends one check of `budget`; once it runs out, no further edge starts. The first edge is done whatever it costs: on
+/// a large graph its candidates alone can pass the budget, and nothing done would be reported as nothing found. Returns
+/// how many edges `i` were done in full.
 pub(crate) fn edge_pairs(
-    p: &[Point],
-    edges: &[[u32; 2]],
+    rects: Vec<Rect>,
     by: f64,
     budget: &mut Budget,
-    mut pair: impl FnMut(usize, usize),
+    mut pairs: impl FnMut(usize, &[u32]),
 ) -> usize {
-    let rects = edge_rects(p, edges);
     let grid = grid_over(&rects);
     let mut near = Vec::new();
-    for (i, &rect) in rects.iter().enumerate() {
-        near.clear();
-        let mut seen = 0;
-        grid.visit(
-            &grow(rect, by),
-            |j| rects[j as usize],
-            |j| {
-                seen += 1;
-                if j as usize > i {
-                    near.push(j as usize);
-                }
-            },
-        );
-        if !budget.spend(seen) {
-            return i;
+    for (i, &rect) in (0..).zip(&rects) {
+        let seen = grid.later(&grow(rect, by), i, &mut near);
+        if !budget.spend(seen) && i > 0 {
+            return i as usize;
         }
-        near.sort_unstable();
-        for &j in &near {
-            pair(i, j);
-        }
+        pairs(i as usize, &near);
     }
     rects.len()
 }
@@ -205,18 +179,13 @@ fn captions(p: &[Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut Budget)
         if width > 0.0 && !budget.ran_out() {
             let start = [p[v][0] + boxes.caption_gap, p[v][1]];
             let end = [start[0] + width, start[1]];
-            grid.visit(
-                &grow(segment_rect(start, end), height / 2.0),
-                |e| rects[e as usize],
-                |e| {
-                    let [a, b] = edges[e as usize];
-                    count += u32::from(
-                        budget.spend(1)
-                            && segment_segment(start, end, p[a as usize], p[b as usize])
-                                < height / 2.0,
-                    );
-                },
-            );
+            grid.visit(&grow(segment_rect(start, end), height / 2.0), |e| {
+                let [a, b] = edges[e as usize];
+                count += u32::from(
+                    budget.spend(1)
+                        && segment_segment(start, end, p[a as usize], p[b as usize]) < height / 2.0,
+                );
+            });
         }
     }
     count
@@ -269,22 +238,41 @@ pub fn measure(
     budget.reclaim(&overlaps);
     measure_crossings(&mut m, p, &edges, boxes.edge_gap, budget);
     m.partial = overlaps.ran_out() || budget.ran_out();
-    for v in 0..n {
-        // Edges at v closer than the minimum angle
-        let around = graph.neighbours(v);
-        if around.len() > 1 {
-            let mut turns: Vec<f64> = around
-                .iter()
-                .map(|&u| math::atan2(p[u as usize][1] - p[v][1], p[u as usize][0] - p[v][0]))
-                .collect();
-            turns.sort_by(f64::total_cmp);
-            let wrap = turns[0] + std::f64::consts::TAU - turns[turns.len() - 1];
-            let gaps = turns.windows(2).map(|w| w[1] - w[0]).chain([wrap]);
-            m.angle += count_u32(gaps.filter(|gap| gap.to_degrees() < MIN_ANGLE).count());
-        }
-    }
+    measure_angles(&mut m, p, graph);
     measure_lengths(&mut m, p, graph, pairs, &edges, edge_length);
     m
+}
+
+/// The angles between neighbouring edges of each node: how many are below [`MIN_ANGLE`], and the angular resolution.
+fn measure_angles(m: &mut Measures, p: &[Point], graph: &Graph) {
+    let (mut shares, mut counted) = (0.0, 0_u32);
+    let mut turns: Vec<f64> = Vec::new();
+    for v in 0..p.len() {
+        let around = graph.neighbours(v);
+        if around.len() < 2 {
+            continue;
+        }
+        turns.clear();
+        turns.extend(
+            around
+                .iter()
+                .map(|&u| math::atan2(p[u as usize][1] - p[v][1], p[u as usize][0] - p[v][0])),
+        );
+        turns.sort_by(f64::total_cmp);
+        let wrap = turns[0] + TAU - turns[turns.len() - 1];
+        let mut least = wrap;
+        for gap in turns.windows(2).map(|w| w[1] - w[0]).chain([wrap]) {
+            m.angle += u32::from(gap.to_degrees() < MIN_ANGLE);
+            least = least.min(gap);
+        }
+        shares += least * around.len() as f64 / TAU;
+        counted += 1;
+    }
+    m.angular_resolution = if counted > 0 {
+        narrow(shares / f64::from(counted))
+    } else {
+        1.0
+    };
 }
 
 /// The bounding box per node, and the shape's area per node with the farthest gauge and the share beyond 1.
@@ -326,20 +314,32 @@ fn measure_crossings(
 ) {
     let mut angles = Vec::new();
     let mut shallowness = 0.0;
-    let done = edge_pairs(p, edges, gap, budget, |one, other| {
-        let (first, second) = (edges[one], edges[other]);
-        if first.iter().any(|end| second.contains(end)) {
-            return;
+    let mut crossed = Vec::new();
+    let done = edge_pairs(edge_rects(p, edges), gap, budget, |one, others| {
+        let first = edges[one];
+        let [pa, pb] = [p[first[0] as usize], p[first[1] as usize]];
+        crossed.clear();
+        for &other in others {
+            let second = edges[other as usize];
+            if first.iter().any(|end| second.contains(end)) {
+                continue;
+            }
+            let [pc, pd] = [p[second[0] as usize], p[second[1] as usize]];
+            if cross(pa, pb, pc, pd) {
+                crossed.push(other);
+            } else if segment_segment(pa, pb, pc, pd) < gap {
+                m.edge_edge = m.edge_edge.saturating_add(1);
+            }
         }
-        let [pa, pb] = first.map(|end| p[end as usize]);
-        let [pc, pd] = second.map(|end| p[end as usize]);
-        if cross(pa, pb, pc, pd) {
+        // A caller's larger budget may count past a u32 on a large graph
+        m.crossings = m.crossings.saturating_add(count_u32(crossed.len()));
+        // In the order of the all-pairs loop, so the sum comes out the same
+        crossed.sort_unstable();
+        for &other in &crossed {
+            let [pc, pd] = edges[other as usize].map(|end| p[end as usize]);
             let shallow = cos2(pa, pb, pc, pd).clamp(0.0, 1.0);
-            m.crossings += 1;
             angles.push(math::acos(shallow.sqrt()).to_degrees());
             shallowness += shallow;
-        } else if segment_segment(pa, pb, pc, pd) < gap {
-            m.edge_edge += 1;
         }
     });
     if done < edges.len() {
@@ -360,13 +360,14 @@ fn measure_crossings(
     }
     m.shallowness = narrow(shallowness);
     if !angles.is_empty() {
-        angles.sort_by(f64::total_cmp);
-        m.min_cross_angle = narrow(angles[0]);
+        m.min_cross_angle = narrow(angles.iter().copied().fold(f64::INFINITY, f64::min));
         let mid = angles.len() / 2;
-        let median = if angles.len() % 2 == 1 {
-            angles[mid]
+        let odd = angles.len() % 2 == 1;
+        let (below, &mut upper, _) = angles.select_nth_unstable_by(mid, f64::total_cmp);
+        let median = if odd {
+            upper
         } else {
-            f64::midpoint(angles[mid - 1], angles[mid])
+            f64::midpoint(below.iter().copied().fold(0.0, f64::max), upper)
         };
         m.median_cross_angle = narrow(median);
     }
@@ -589,6 +590,10 @@ mod tests {
         assert!(budget.ran_out() && cut.partial);
         let error = (f64::from(cut.crossings) / f64::from(exact.crossings) - 1.0).abs();
         assert!(error < 0.3, "{} against {}", cut.crossings, exact.crossings);
+        // Less than the first edge takes: an estimate still, not 0
+        let mut budget = Budget::new(100);
+        let cut = measure(&p, &graph, &pairs, &boxes, Shape::Circle, 55.0, &mut budget);
+        assert!(cut.partial && cut.crossings > 0);
     }
 
     #[test]
@@ -619,6 +624,54 @@ mod tests {
                 "the layout must be crowded"
             );
         }
+    }
+
+    fn resolution(n: u32, edges: Vec<[u32; 2]>, p: &[Point]) -> f32 {
+        let (graph, boxes) = setup(n, edges);
+        let pairs = Pairs::all(&graph);
+        // Not a count, so a spent budget doesn't touch it
+        let m = measure(
+            p,
+            &graph,
+            &pairs,
+            &boxes,
+            Shape::Circle,
+            55.0,
+            &mut Budget::new(0),
+        );
+        m.angular_resolution
+    }
+
+    #[test]
+    fn angular_resolution_is_the_smallest_angle_over_the_even_one() {
+        let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-6, "{got}, not {want}");
+        // A cross: four edges at 90 degrees, the even share of four; its leaves have one neighbour and don't count
+        let star = || vec![[0, 1], [0, 2], [0, 3], [0, 4]];
+        let cross = [
+            [0.0, 0.0],
+            [50.0, 0.0],
+            [0.0, 80.0],
+            [-50.0, 0.0],
+            [0.0, -20.0],
+        ];
+        close(resolution(5, star(), &cross), 1.0);
+        // One arm turned to 45 degrees from the next: half the even share
+        let mut bent = cross;
+        bent[2] = [30.0, 30.0];
+        close(resolution(5, star(), &bent), 0.5);
+        // Either side of the turn from 180 to -180 degrees: 90 degrees between two edges, whose even share is 180
+        let wrap = [[0.0, 0.0], [-10.0, 10.0], [-10.0, -10.0]];
+        close(resolution(3, vec![[0, 1], [0, 2]], &wrap), 0.5);
+        // A right triangle with equal legs: 90, 45 and 45 degrees of 180
+        let triangle = [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]];
+        close(
+            resolution(3, vec![[0, 1], [1, 2], [2, 0]], &triangle),
+            1.0 / 3.0,
+        );
+        // Two edges on top of each other, and no node with two neighbours
+        let folded = [[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]];
+        close(resolution(3, vec![[0, 1], [0, 2]], &folded), 0.0);
+        close(resolution(2, vec![[0, 1]], &folded[..2]), 1.0);
     }
 
     #[test]
@@ -687,6 +740,19 @@ mod tests {
         );
         assert!(m.stress.abs() < 1e-9);
         assert!((m.length_sum - 3.0).abs() < 1e-6);
+        assert!(m.spread.abs() < 1e-9);
+        // Edges of 10 and 30: a deviation of 10 on a mean of 20
+        let (graph, boxes) = setup(3, vec![[0, 1], [1, 2]]);
+        let m = measure(
+            &[[0.0, 0.0], [10.0, 0.0], [10.0, 30.0]],
+            &graph,
+            &Pairs::all(&graph),
+            &boxes,
+            Shape::Circle,
+            55.0,
+            &mut Budget::unlimited(),
+        );
+        assert!((m.spread - 0.5).abs() < 1e-6, "{}", m.spread);
     }
 
     #[test]

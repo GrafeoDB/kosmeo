@@ -76,6 +76,9 @@ const print = (r: any): string =>
     positions: hex(r.positions),
     crossings: r.crossings,
     clash: r.clash,
+    angularResolution: r.angularResolution,
+    spread: r.spread,
+    partial: r.partial,
     missed: r.missed,
     layer: hex(r.layer),
     opacity: hex(r.opacity),
@@ -84,7 +87,8 @@ const print = (r: any): string =>
     group: r.group && hex(r.group),
     drawnAs: r.drawnAs,
     drawnReason: r.drawnReason,
-    chosen: r.chosen,
+    // Where it ran is the one thing a runLayout may report otherwise than a direct run
+    chosen: { ...r.chosen, device: undefined, deviceReason: undefined },
     hidden: r.hidden,
     hideCandidates: r.hideCandidates,
     hiddenTypes: r.hiddenTypes,
@@ -113,6 +117,36 @@ for (const [preset, n] of [["classic", 300], ["multilevel", 300], ["stress", 60]
     expect(`a. ${preset} at sliceMs ${sliceMs}: the direct run's bytes (${frames} frames)`, same);
     expect(`b. ${preset} at sliceMs ${sliceMs}: the done run is freed`, stepped.size === before + 1 && live() === 0);
   }
+}
+
+// A level taken out and given up on: the run lays it out itself, to the same bytes
+for (const axes of [2, 3]) {
+  const edges = graph(1000);
+  const o = Object.assign(options("classic"), { dimensions: axes });
+  const run = new Layout(1000, edges, o);
+  let levels = 0;
+  let shaped = true;
+  do {
+    const words = run.takeLevel(0);
+    if (words) {
+      levels++;
+      const [nodes, entries, pulls, constants] = words;
+      const head = 5 + constants;
+      shaped &&= words[4] === axes && words.length === head + (nodes + 1) + entries + pulls + (3 + axes) * nodes && words[head + nodes] === entries;
+      run.levelFrame(new Int32Array(axes * nodes), new Uint32Array([9, 0]));
+      run.giveLevel(new Uint32Array(5));
+    }
+  } while (!run.step(1));
+  const result = run.result();
+  run.free();
+  expect(`takeLevel hands out classic's levels in ${axes}D (${levels}), whole`, levels > 1 && shaped);
+  expect(`a level taken in ${axes}D and never given back is laid out here, to the same bytes`, print(result) === direct(1000, edges, o));
+  result.free();
+}
+{
+  const tree = new Layout(60, graph(60), options("tree"));
+  expect("a placed layout hands out no level", tree.takeLevel(0) === undefined);
+  tree.free();
 }
 
 // b. Abort mid-run: at the frame after 40 iterations
@@ -185,6 +219,53 @@ for (const [what, n, edges, preset, resumeFrom, code] of [
     isKosmeoError(outcome.error) && outcome.error.code === code && frames === 0 && stepped.size === before && live() === 0,
   );
   expect(`b. ${what}: the caller's options keep no previous`, o.previous === undefined);
+}
+// device: Node has no WebGPU, so "gpu" is refused, on a layout that never runs there too, and "auto" says why
+for (const preset of ["classic", "layered"]) {
+  const o = options(preset);
+  o.device = "gpu";
+  const before = freed.size;
+  const outcome = await settle(runLayout(30, graph(30), o));
+  expect(
+    `b. device "gpu" on ${preset} rejects with the Unsupported KosmeoError, its run freed`,
+    isKosmeoError(outcome.error) && outcome.error.code === "Unsupported" && outcome.error.detail.option === "device" &&
+      outcome.error.detail.layout === preset && freed.size === before + 1,
+  );
+  expect(`b. device "gpu" on ${preset}: the caller's options are as they came`, o.device === "gpu");
+}
+// The options may be freed, and the control read, once runLayout has been called
+{
+  const o = options("classic");
+  o.device = "gpu";
+  const control: any = {};
+  const run = settle(runLayout(30, graph(30), o, { control }));
+  o.free();
+  expect('b. device "gpu": the control is filled at the call', control.canDrag === true);
+  const { error } = await run;
+  expect('b. device "gpu" with options freed after the call is still Unsupported', isKosmeoError(error) && error.code === "Unsupported");
+}
+// An abort while the GPU opens is an abort, whatever the GPU said
+{
+  const o = options("classic"), abort = new AbortController(), before = freed.size;
+  o.device = "gpu";
+  const run = settle(runLayout(30, graph(30), o, { signal: abort.signal }));
+  abort.abort();
+  const { error } = await run;
+  expect('b. device "gpu" aborted while the GPU opens rejects with AbortError, its run freed', error?.name === "AbortError" && freed.size === before + 1);
+}
+for (const [preset, n, device, reason] of [
+  ["classic", 300, undefined, "size"],
+  ["classic", 2999, "auto", "size"],
+  ["classic", 3000, "auto", "unavailable"],
+  ["classic", 3000, "cpu", "asked"],
+  ["tree", 3000, "auto", "unsupported"],
+] as const) {
+  const o = options(preset);
+  o.device = device;
+  const result = await runLayout(n, graph(n), o);
+  const { device: ran, deviceReason } = result.chosen;
+  result.free();
+  expect(`b. ${preset} of ${n} nodes under device ${device}: the CPU, ${reason}`, ran === "cpu" && deviceReason === reason);
 }
 // A sliceMs that would never yield is refused before a run is created
 for (const sliceMs of [Number.NaN, Number.POSITIVE_INFINITY]) {

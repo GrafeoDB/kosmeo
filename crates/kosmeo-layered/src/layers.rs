@@ -128,8 +128,7 @@ impl Dag {
             into[b] += 1;
         }
         // Topological order (Kahn, lowest index first), then ranks from the bottom up
-        let mut ready: std::collections::BTreeSet<usize> =
-            (0..self.n).filter(|&v| into[v] == 0).collect();
+        let mut ready = kosmeo_core::sort::set((0..self.n).filter(|&v| into[v] == 0));
         let mut order = Vec::with_capacity(self.n);
         while let Some(v) = ready.pop_first() {
             order.push(v);
@@ -452,7 +451,7 @@ impl Tree {
             .filter(|&v| self.inside[v] && v != root)
             .collect();
         order.retain(|&v| self.parent_edge[v] != NONE);
-        order.sort_by_key(|&v| self.lim[v]);
+        kosmeo_core::sort::nodes(&mut order, &mut |a, b| self.lim[a].cmp(&self.lim[b]));
         for child in order {
             let up = self.parent_edge[child];
             let (up_tail, up_head, weight) = dag.edges[up];

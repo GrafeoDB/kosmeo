@@ -15,6 +15,11 @@ export function drawnSize(shape: NodeShape, size: number): number {
 /** In a framed box, a node's ring in box units, as the home page strokes it (site.css: 1.5, lit 2.2). */
 export const FRAMED_RING = 1.5;
 export const FRAMED_LIT_RING = 2.2;
+/**
+ * There, the gap between a node as drawn and its caption: the home page puts a caption 4 units past r, which is 3.25
+ * past a circle's or square's ring centred on r (framedSize).
+ */
+export const FRAMED_GAP = 4 - FRAMED_RING / 2;
 
 /**
  * The size a node is drawn at in a framed box, with a ring `ring` units wide: the home page's stroke is centred on the

@@ -39,6 +39,20 @@ impl Budget {
         true
     }
 
+    /// Spends `checks` one by one, as far as they go: how many were paid for. Runs out when that isn't all of them.
+    pub fn spend_each(&mut self, checks: usize) -> usize {
+        let paid = usize::try_from(self.left).map_or(checks, |left| left.min(checks));
+        if !self.spend(checks as u64) {
+            return paid;
+        }
+        checks
+    }
+
+    /// The checks left; 0 once it ran out.
+    pub fn left(&self) -> u64 {
+        self.left
+    }
+
     /// Whether the budget ran out, so the work it paid for stopped early.
     pub fn ran_out(&self) -> bool {
         self.ran_out
@@ -76,6 +90,20 @@ mod tests {
         assert!(budget.ran_out());
         assert!(!budget.spend(0));
         assert!(Budget::unlimited().spend(u64::MAX - 1));
+    }
+
+    #[test]
+    fn checks_spent_one_by_one_are_paid_for_while_they_last() {
+        let mut budget = Budget::new(10);
+        assert_eq!(budget.spend_each(4), 4);
+        assert_eq!(budget.spend_each(6), 6);
+        assert!(!budget.ran_out());
+        assert_eq!(budget.spend_each(0), 0);
+        assert!(!budget.ran_out());
+        let mut budget = Budget::new(10);
+        assert_eq!(budget.spend_each(11), 10);
+        assert!(budget.ran_out());
+        assert_eq!(budget.spend_each(1), 0);
     }
 
     #[test]

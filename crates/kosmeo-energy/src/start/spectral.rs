@@ -9,8 +9,13 @@ use kosmeo_core::rng::Rng;
 
 /// Components this size or smaller use the exact dense solver; larger ones the sparse power iteration.
 const EXACT_UP_TO: usize = 200;
-/// Power iterations for a large component: fixed, so the result needs no clock and is the same every run.
+/// Power iterations for a large component: fixed, so the result needs no clock and is the same every run. On trees and
+/// other graphs with many small eigenvalues they end on a mix of the lowest eigenvectors, not on the 2nd and 3rd. That
+/// mix is the better start: the converged pair puts whole branches on one line, and `springs` crossed more from it (a
+/// binary tree of 511 nodes 22 to 59, 495 languages 6,354 to 6,846, means of 3 seeds).
 const POWER_ITERATIONS: u32 = 3000;
+/// Components within this share of the largest count as tied for it, so the last bits don't choose an axis's sign.
+const TIED: f64 = 1e-6;
 
 /// Spectral positions for every node: per component the Laplacian's eigenvectors 2 and 3, centred, unit variance
 /// per axis, each sign fixed so its largest absolute component is positive, the spread grown by the square root of the
@@ -54,16 +59,16 @@ pub fn spectral(graph: &Graph) -> Vec<Point> {
     p
 }
 
-/// Fixes the sign (the largest absolute component positive, the first one on a tie), then centres the axis and
+/// Fixes the sign (the largest absolute component positive, the first one of those [`TIED`]), then centres the axis and
 /// gives it unit variance.
 fn standardise(axis: &mut [f64]) {
-    let top = axis.iter().enumerate().fold(0, |best, (i, &value)| {
-        if value.abs() > axis[best].abs() {
-            i
-        } else {
-            best
-        }
-    });
+    let most = axis
+        .iter()
+        .fold(0.0, |most: f64, value| most.max(value.abs()));
+    let top = axis
+        .iter()
+        .position(|value| value.abs() >= most * (1.0 - TIED))
+        .unwrap_or(0);
     if axis[top] < 0.0 {
         for value in axis.iter_mut() {
             *value = -*value;
@@ -158,7 +163,7 @@ pub(crate) fn smallest_by_jacobi(graph: &Graph, nodes: &[usize]) -> [Vec<f64>; 2
         }
     }
     let mut order: Vec<usize> = (0..size).collect();
-    order.sort_by(|&left, &right| {
+    kosmeo_core::sort::nodes(&mut order, &mut |left, right| {
         matrix[left][left]
             .total_cmp(&matrix[right][right])
             .then(left.cmp(&right))
@@ -420,6 +425,18 @@ mod tests {
     #[test]
     fn the_same_graph_gives_the_same_positions() {
         assert_eq!(spectral(&karate()), spectral(&karate()));
+    }
+
+    #[test]
+    fn a_tie_for_the_largest_component_makes_the_first_one_positive() {
+        // The last bits decide which of the grid's four corners is largest; the first one is in the corner all agree on
+        for mut axis in [[-1.0, 0.3, 1.0 + 1e-12], [-1.0 - 1e-12, 0.3, 1.0]] {
+            super::standardise(&mut axis);
+            assert!(axis[0] > 0.0, "{axis:?}");
+        }
+        let p = spectral(&grid(5, 6));
+        let middle = p.iter().map(|q| q[0]).sum::<f64>() / 30.0;
+        assert!(p[0][0] > middle && p[0][1] > 0.0, "{:?}", p[0]);
     }
 
     #[test]

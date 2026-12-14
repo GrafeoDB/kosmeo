@@ -11,6 +11,10 @@
 
 /* The wordmark: the site name in the header, set like the mark's word. */
 .md-header__topic:first-child .md-ellipsis { font-weight: 700; }
+/* It stays on scroll (the theme swaps it for the page title) and links home (main.html wraps it). */
+.md-header__title--active .md-header__topic:first-child { opacity: 1; pointer-events: auto; transform: none; z-index: 0; }
+.md-header__topic + .md-header__topic { display: none; }
+.md-header__topic:first-child a { color: inherit; }
 
 /* Home: headline, stage, facts, gallery. Hairlines, 3px boxes, 7px controls. */
 .kosmeo-hero { padding: 1.2rem 0 0.4rem; }
@@ -29,13 +33,27 @@
 .kosmeo-stage__canvas { display: block; width: 100%; height: 26rem; }
 .md-typeset .kosmeo-stage__stat { margin: 0; padding: 0.5rem 0.8rem 0; border-top: 1px solid var(--md-default-bg-color--lightest); font: 0.65rem/1.5 var(--md-code-font-family); color: var(--md-default-fg-color--light); }
 .kosmeo-stage__live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.kosmeo-stage__bar { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; padding: 0.6rem; border-top: 1px solid var(--md-default-bg-color--lightest); }
-.kosmeo-stage__pick { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.kosmeo-stage__canvas { touch-action: pan-y; }
+.kosmeo-stage[data-dim="3D"] .kosmeo-stage__canvas { touch-action: none; cursor: grab; }
+.kosmeo-stage[data-dim="3D"] .kosmeo-stage__canvas:active { cursor: grabbing; }
+.kosmeo-stage__canvas:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
+.kosmeo-stage__dims { position: absolute; top: 0.6rem; right: 0.6rem; display: flex; gap: 0.25rem; padding: 0.25rem; border: 1px solid var(--md-default-bg-color--lightest); border-radius: 3px; background: var(--md-default-bg-color--light); }
+.kosmeo-stage__bar { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.6rem 1.2rem; padding: 0.6rem; border-top: 1px solid var(--md-default-bg-color--lightest); }
+.kosmeo-stage__data, .kosmeo-stage__presets { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.kosmeo-stage__presets { justify-content: flex-end; align-content: flex-start; }
+.kosmeo-stage__data { flex: none; }
+@media (max-width: 60em) {
+  .kosmeo-stage__bar { flex-direction: column; }
+  .kosmeo-stage__presets { justify-content: flex-start; }
+}
 .kosmeo-stage button { padding: 0.15rem 0.55rem; border: 1px solid var(--md-default-bg-color--lightest); border-radius: 7px; font: 0.65rem/1.6 var(--md-code-font-family); color: var(--md-default-fg-color--light); background: none; cursor: pointer; }
+.kosmeo-stage__data button { display: flex; flex-direction: column; align-items: flex-start; padding: 0.25rem 0.6rem; text-align: left; }
+.kosmeo-stage__sub { font-size: 0.55rem; color: var(--md-default-fg-color--light); font-variant-numeric: tabular-nums; }
 .kosmeo-stage button[aria-pressed="true"] { color: var(--md-default-fg-color); border-color: var(--md-typeset-a-color); }
-.kosmeo-stage button:hover { color: var(--md-default-fg-color); }
+.kosmeo-stage button:hover:enabled { color: var(--md-default-fg-color); }
+.kosmeo-stage button:disabled { opacity: 0.45; cursor: not-allowed; }
 .kosmeo-stage button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: 2px; }
-.kosmeo-stage__again { margin-left: auto; }
+.kosmeo-stage__again { margin-left: 0.6rem; }
 .md-typeset .kosmeo-stage__note { margin: 0.5rem 0 0; font-size: 0.7rem; color: var(--md-default-fg-color--light); }
 
 .kosmeo-facts { display: grid; grid-template-columns: repeat(4, 1fr); margin: 1.6rem 0 0.8rem; border-top: 1px solid var(--md-default-bg-color--lightest); }
@@ -101,6 +119,7 @@
   .kosmeo-facts, .kosmeo-parts { grid-template-columns: 1fr; }
   .kosmeo-parts > section + section { padding-left: 0; border-left: 0; border-top: 1px solid var(--md-default-bg-color--lightest); }
   .kosmeo-gallery { grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }
+  .kosmeo-stage__data { flex: initial; }
   .kosmeo-stage__again { margin-left: 0; }
 }
 .kosmeo-nowrap { white-space: nowrap; }

@@ -9,16 +9,17 @@
 //!
 //! ## Modules
 //!
+//! - [`cluster`]: the levels for `kosmeo`'s coarse path: leaves folded, nodes without edges bundled, label propagation
 //! - [`coarsen`]: the levels, by matching
-//! - [`barnes_hut`]: the quadtree, and the octree for 3D
-//! - [`forces`]: `classic`'s and the spring-electrical forces
+//! - [`forces`]: `classic`'s and the spring-electrical forces, on integers
 //! - [`run`]: the engine: levels, the convergence test and the result
 //! - [`space`]: points in 2 or 3 dimensions
 
 #![forbid(unsafe_code)]
 
-pub mod barnes_hut;
+pub mod cluster;
 pub mod coarsen;
+pub mod course;
 pub mod forces;
 pub mod run;
 pub mod space;
@@ -30,6 +31,7 @@ use kosmeo_core::{
 };
 
 use crate::forces::classic::{Motion, Settings};
+use crate::forces::fixed_spring::SPRING;
 use crate::run::{Begin, Finish, Held, Model, Plan, Run, Space, Stop};
 
 /// `classic`: a level ends when nodes move less than this many edge lengths per iteration on average. At 1,000 nodes /
@@ -91,7 +93,7 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// `start` (given positions are read up to scale and run once, without coarsening), `max_iterations` (per level and
 /// candidate), `project` and `floor_cap` (how far the layout may grow for room before the projection, in area;
 /// `compactness` sets it instead, at 9^(1 - compactness)). On
-/// `classic` it also honours the edge weights of the input and its force options (`hubs`, `gravity` and the rest); `multilevel` ignores those options and refuses edge weights. It ignores `shape`,
+/// `classic` it also honours the edge weights of the input and its force options (`hubs`, `gravity` and the rest); `multilevel` ignores those options and refuses edge weights. It ignores the input's edge lengths (`kosmeo` refuses them where it draws), `shape`,
 /// `dials`, `term_weights`, `steps_per_node` and `move_cap`.
 ///
 /// In 3D, `previous` and `pinned` are a start: nodes with a previous position start there and pinned ones stay there
@@ -103,6 +105,8 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// [`LayoutError::Unsupported`] for an option this engine doesn't honour yet (and for a spectral or planar start),
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length, and
 /// [`LayoutError::NotImplemented`] for a preset of another engine.
+// Called from several places (the facade, the coarse path): one copy in the WASM module, not one per caller
+#[inline(never)]
 pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Engine>> {
     let layout = options.preset.name();
     if let Some(option) = unsupported(options) {
@@ -140,6 +144,50 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
             start::<3>(input, options, begin.unwrap_or(Begin::Ball))
         }
     }
+}
+
+/// `classic`'s run from a given hierarchy (`levels`, finest first, as [`cluster::cluster`] builds it) and positions of
+/// its coarsest level's nodes (`p`, any unit): refined down level by level without coarsening, for multilevel
+/// `kosmeo`.
+///
+/// # Errors
+///
+/// As [`create`] for `classic`.
+pub fn create_coarse<const D: usize>(
+    input: &GraphInput,
+    options: &LayoutOptions,
+    levels: Vec<coarsen::Level>,
+    p: Vec<[f64; D]>,
+) -> Result<Box<dyn Engine>> {
+    let options = LayoutOptions {
+        preset: Preset::Classic,
+        ..options.clone()
+    };
+    if let Some(option) = coarse_refusal(&options) {
+        return Err(LayoutError::Unsupported {
+            option,
+            layout: options.preset.name(),
+        });
+    }
+    start::<D>(input, &options, Begin::Coarse { levels, p })
+}
+
+/// The option [`create_coarse`] refuses in `options`: what `classic` refuses, and the starts it would ignore (the
+/// coarse layout is the start); `None` when it takes them all.
+pub fn coarse_refusal(options: &LayoutOptions) -> Option<&'static str> {
+    if options.previous.is_some() {
+        return Some("previous");
+    }
+    if options.pinned.is_some() {
+        return Some("pinned");
+    }
+    if options.start != Start::Preset {
+        return Some("start");
+    }
+    unsupported(&LayoutOptions {
+        preset: Preset::Classic,
+        ..options.clone()
+    })
 }
 
 /// Given start positions, `D` floats per node; refused beside a `warm` start and for the starts this engine lacks.
@@ -244,6 +292,8 @@ fn held(options: &LayoutOptions, n: usize) -> Result<Option<Held<3>>> {
 }
 
 /// The run of `options`' preset in `D` dimensions from `begin`.
+// Called from several places (the facade, the coarse path): one copy in the WASM module, not one per caller
+#[inline(never)]
 fn start<const D: usize>(
     input: &GraphInput,
     options: &LayoutOptions,
@@ -311,7 +361,7 @@ fn start<const D: usize>(
                 cap: options.max_iterations.unwrap_or(MULTILEVEL_CAP),
                 work: None,
             },
-            unit: MULTILEVEL_UNIT,
+            unit: MULTILEVEL_UNIT * SPRING,
             space: Space {
                 room_step: options.tuning.room_step,
                 ..Space::default()
@@ -338,10 +388,11 @@ fn start<const D: usize>(
                     })
                     .sqrt()
             }),
+            clear: options.clear_overlaps,
             result_budget: options.result_budget,
             tuning: options.tuning,
             frame: options.frame.map(|frame| frame.map(f64::from)),
-            push_cap: options.push_cap.map(f64::from),
+            push_cap: options.frame_push().map(f64::from),
             measures: options.measures.unwrap_or(options.frame.is_none()),
             // The force options are `classic`'s; `multilevel` always packs at the default gap
             pack: match options.preset {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { serve, type EngineRequest } from "../../src/graph/engine-run.js";
+import { ranOf, serve, type EngineRequest } from "../../src/graph/engine-run.js";
 
 // kosmeo stand-ins: Options with the settings this build has, a Layout done after one step
 class Options {
@@ -181,6 +181,23 @@ describe("the engine worker's layers", () => {
     more.value = { drawnAs: "classic", drawnReason: "" };
     done = await run(request({ preset: "classic", hide: "auto", types: [""], nodeType: new Uint32Array(3), edgeType: new Uint32Array(3) }));
     expect(done.drawn).toBeUndefined();
+  });
+});
+
+describe("how a run went", () => {
+  const update = { positions: new Float32Array(), done: true };
+
+  it("says the preset that drew it, the device and kosmeo's reason for it", () => {
+    const chosen = { device: "gpu", deviceReason: "speed", engine: "force", budget: null };
+    expect(ranOf({ ...update, chosen }, "kosmeo")).toEqual({ preset: "kosmeo", device: "gpu", deviceReason: "speed", cut: false });
+    expect(ranOf({ ...update, chosen, drawn: { as: "classic", reason: "routed" } }, "kosmeo").preset).toBe("classic");
+  });
+
+  it("is cut by the time limit and by an energy run's budget, never by a force level that used its allowance", () => {
+    const cut = (engine: string) => ranOf({ ...update, chosen: { engine, budget: { cut: true } } }, "classic").cut;
+    expect(cut("energy")).toBe(true);
+    expect(cut("force")).toBe(false);
+    expect(ranOf({ ...update, stopped: { early: true, fraction: 0.2 } }, "classic").cut).toBe(true);
   });
 });
 

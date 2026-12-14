@@ -1085,8 +1085,10 @@ mod tests {
             (
                 "pivots",
                 5.0,
+                // With a second goal: alone, `stress` takes every node of a graph this small
                 LayoutOptions {
                     exact_below: 10,
+                    term_weights: vec![(kosmeo_core::Term::Length, 2_000.0)],
                     ..quick(Preset::Stress)
                 },
             ),

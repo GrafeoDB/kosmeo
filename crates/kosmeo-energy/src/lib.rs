@@ -159,7 +159,9 @@ pub fn create_with(
         };
     }
     let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
-    let prepared = Prepared::exact_below(input, exact_below, &options.tuning);
+    let alone = descends(&settings, &weights(&settings, options));
+    let tuning = tuning(options, input.node_count, alone);
+    let prepared = Prepared::exact_below(input, exact_below, &tuning);
     let n = prepared.n();
     if let Some(main) = options.main_node
         && main as usize >= n
@@ -427,12 +429,36 @@ pub const DESCENT_LIMIT: u32 = 1_000_000;
 /// The most nodes a run takes: [`DESCENT_LIMIT`] for one the descent alone draws under `detail: "auto"`, else
 /// [`NODE_LIMIT`]. A term with another weight than the preset's is annealed after the descent, which takes too long there.
 fn node_limit(options: &LayoutOptions, settings: &presets::Settings) -> u32 {
-    let weights = weights(settings, options);
-    let descends = settings.descent
-        && options.detail == kosmeo_core::options::Detail::Auto
-        && weights.get(Term::Stress) > 0.0
-        && plain(settings, &weights);
-    if descends { DESCENT_LIMIT } else { NODE_LIMIT }
+    let auto = options.detail == kosmeo_core::options::Detail::Auto;
+    if auto && descends(settings, &weights(settings, options)) {
+        DESCENT_LIMIT
+    } else {
+        NODE_LIMIT
+    }
+}
+
+/// Whether the descent alone draws the run.
+fn descends(settings: &presets::Settings, weights: &Weights) -> bool {
+    settings.descent && weights.get(Term::Stress) > 0.0 && plain(settings, weights)
+}
+
+/// Below this many nodes a run the descent alone draws has more pivots: as many times `tuning.pivots` as the graph is
+/// smaller, so a round goes over as many pairs. On nine graphs of 1,000 to 8,000 nodes (2026-12-14) that gives 17 %
+/// fewer crossings and 32 % fewer nodes on edges for half again the time; every pair gives 15 % and 36 % for four times.
+const MORE_PIVOTS_BELOW: u32 = 10_000;
+
+/// The constants of a run on `nodes`, `alone` when the descent draws it: with the pivots for that many.
+pub(crate) fn tuning(
+    options: &LayoutOptions,
+    nodes: u32,
+    alone: bool,
+) -> kosmeo_core::options::Tuning {
+    let mut tuning = options.tuning;
+    if alone && nodes > 0 {
+        tuning.pivots =
+            (tuning.pivots.saturating_mul(MORE_PIVOTS_BELOW) / nodes).max(tuning.pivots);
+    }
+    tuning
 }
 
 pub use kosmeo_core::pairs::EXACT_CAP;
@@ -1043,6 +1069,31 @@ mod tests {
             x * x + y * y
         });
         assert!(far.is_sorted(), "{far:?}");
+    }
+
+    #[test]
+    fn stress_is_measured_from_more_pivots_on_a_smaller_graph() {
+        use kosmeo_core::engine::Job;
+        let pivots = |nodes: u32, change: &dyn Fn(&mut LayoutOptions)| {
+            let input = GraphInput::new(nodes, (1..nodes).map(|v| [v / 2, v]).collect());
+            let mut options = LayoutOptions::preset(Preset::Stress);
+            change(&mut options);
+            match create(&input, &options).unwrap().take_level(0) {
+                Some(Job::Descent(job)) => job.pivots.len(),
+                other => panic!("{other:?}"),
+            }
+        };
+        for (nodes, want) in [(1_000, 500), (4_000, 125), (10_000, 50), (12_000, 50)] {
+            assert_eq!(pivots(nodes, &|_| ()), want, "{nodes} nodes");
+        }
+        assert_eq!(
+            pivots(4_000, &|o| o.dimensions = kosmeo_core::Dimensions::Three),
+            125
+        );
+        assert_eq!(pivots(4_000, &|o| o.tuning.pivots = 10), 25);
+        // The annealing goes over a node's pairs at every move
+        let lengths = |o: &mut LayoutOptions| o.term_weights = vec![(Term::Length, 2_000.0)];
+        assert_eq!(pivots(4_000, &lengths), 50);
     }
 
     #[test]

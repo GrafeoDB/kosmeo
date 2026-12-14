@@ -954,7 +954,8 @@ pub struct Tuning {
     pub drag_region: u32,
     /// A drag after done: the most iterations a drag or an unpin reopens.
     pub drag_cap: u32,
-    /// The energy engine from `exact_below` nodes: the pivots the stress pairs are measured from.
+    /// The energy engine from `exact_below` nodes: the pivots the stress pairs are measured from. `stress` without other
+    /// goals takes more below 10,000 nodes: as many times this as the graph is smaller.
     pub pivots: u32,
     /// `place: "new"`: the gap between the rings new nodes are seeded on around a node, in its sizes.
     pub seed_gap: f64,

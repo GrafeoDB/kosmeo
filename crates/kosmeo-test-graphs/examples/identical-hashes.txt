@@ -58,7 +58,7 @@ classic-home-framed-34.txt fdfcb382d8ea0bef
 kosmeo-home-framed-34.txt 761013af94c2fc32
 classic-home-hide-auto-34.txt 04dcae19b60160d3
 stress-lengths-200.txt 7f7a133fe8cae86f
-stress-lengths-1200.txt 010372c964536f8a
+stress-lengths-1200.txt 07b4460f55dc5f98
 stress-3d-lengths-200.txt 6b2fc6b601ab70f5
 kosmeo-lengths-200.txt cba6d7eed5870af1
 springs-3d-lengths-200.txt f285bc9820c52e39

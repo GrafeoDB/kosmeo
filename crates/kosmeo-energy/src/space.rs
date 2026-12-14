@@ -514,10 +514,16 @@ pub(crate) fn create(
     settings: &Settings,
 ) -> Result<Box<dyn Engine>> {
     let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
-    let prepared = Prepared::exact_below(input, exact_below, &options.tuning);
-    let n = prepared.n();
     let weights = crate::weights(settings, options);
     let w = weights_in_space(&weights, options);
+    // As the plane's, with the ball's weight, which has an option of its own
+    let preset = LayoutOptions::preset(options.preset);
+    let own = weights_in_space(&crate::weights(settings, &preset), &preset);
+    let plain = (0..w.len()).all(|term| term == STRESS || w[term] == own[term]);
+    let alone = settings.descent && plain && weights.get(Term::Stress) > 0.0;
+    let tuning = crate::tuning(options, input.node_count, alone);
+    let prepared = Prepared::exact_below(input, exact_below, &tuning);
+    let n = prepared.n();
     let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
     let length = f64::from(options.edge_length);
     let edgeless = input.edges.is_empty();
@@ -586,10 +592,6 @@ pub(crate) fn create(
                 crate::numeric(options.budget),
             )
         });
-    // As the plane's, with the ball's weight, which has an option of its own
-    let preset = LayoutOptions::preset(options.preset);
-    let own = weights_in_space(&crate::weights(settings, &preset), &preset);
-    let plain = (0..w.len()).all(|term| term == STRESS || w[term] == own[term]);
     let moves = if edgeless || descent.is_some() && plain {
         0
     } else {

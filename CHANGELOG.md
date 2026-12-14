@@ -2,9 +2,9 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-14
 
-GPU release: where the browser has WebGPU, the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` run on it, with the same positions as on the CPU. Every `classic`, `multilevel` and `stress` layout with edges changes position once, in 2D and 3D, and so do `kosmeo` from 50 nodes except on forests and every layout with `hide`; above 300 nodes `kosmeo` takes a coarse path, and `detail: "full"` keeps its exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
+GPU release: where the browser has WebGPU, the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` run on it, with the same positions as on the CPU. Every `classic`, `multilevel` and `stress` layout with edges changes position once, in 2D and 3D, and so do `kosmeo` from 50 nodes except on forests, 2D `focus`, every `bubble` and every layout with `hide`; above 300 nodes `kosmeo` takes a coarse path, and `detail: "full"` keeps its exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.
 
 ### Added
 
@@ -40,6 +40,9 @@ GPU release: where the browser has WebGPU, the large levels of `classic`, `multi
 - **The WebAssembly build is compiled for speed**: `kosmeo` runs 30 % and `classic` 8 % faster in the browser, and the module grows from 414 KB to 467 KB gzipped.
 - **Rust and Python lay out on several threads**: at most 8 per process, with the same positions whatever their number. Built `grouped` and `islands` take a third to a sixth of the time, five `restarts` about a third, and `classic` half to four fifths of it from 2,000 nodes.
 - **`Engine` requires `Send`** (Rust, breaking for other implementations): it also gains `to_end()`, which runs a layout to its end in one call.
+- **`focus` crosses fewer edges from 1,000 nodes**: built rings now place each node near its neighbours, so those layouts change once. On graphs of 1,000 to 20,000 nodes most have 2 to 5 times fewer crossings and a tree 20 times fewer, with no overlaps as before.
+- **Annealed `focus` starts near its neighbours**: below 1,000 nodes, and with `detail: "full"`, those layouts change once. Dense and clustered graphs have 7 to 60 % fewer crossings and trees as few as before, while a few small sparse graphs have more (the karate club 45 instead of 38, averaged over 12 seeds).
+- **A drag costs less while the layout runs**: at 9,000 nodes a step with a held node takes 1.1 to 1.2 times one without, where it took 1.3 to 2.3 times, with the same result.
 - **`result()` is quicker**: with the same output, it takes 30 to 55 % less time in 2D and a tenth to a quarter of it in 3D; a 3D `classic` layout of 4,000 nodes and 16,000 edges is measured in 0.3 s, from 3.0 s.
 - **Every energy run ends**: under `budget: "auto"` the runs of `kosmeo`, `springs`, `focus`, `grouped` and annealed `stress` have a cap on counted work, in 2D and 3D, and `chosen.budget.cut` says when it shortened one. `springs` on 999 nodes at 4 edges per node took hours and now takes about a minute and a half natively; dense graphs and `springs` from about 600 nodes change position.
 - **`chosen.crossingWork` counts all of a move's work**: the grid entries looked at and the node pairs compared per move on average, where it was the crossing candidates counted before the run.

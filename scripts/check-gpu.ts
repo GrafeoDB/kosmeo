@@ -95,9 +95,11 @@ const GRAPHS: Graph[] = [
       "uniform-1000, handed back on the way": { back: 100 },
       "clustered-9001": { nodes: 9_001, count: 36_004, clustered: true },
       "uniform-20000": { nodes: 20_000, count: 80_000 },
+      // Past 20,000 nodes the last rounds draw pivots of their own, each a job of its own
+      "uniform-30000": { nodes: 30_000, count: 120_000 },
       "a star of 2,000 leaves": { nodes: 2_001, count: 2_000, star: true },
-      // Not in 3D yet
-      ...(dimensions === 2 && { "a budget below one round": { options: { budget: 20_000 } }, "a budget of three rounds": { options: { budget: 200_000 } } }),
+      "a budget below one round": { options: { budget: 20_000 } },
+      "a budget of three rounds": { options: { budget: 200_000 } },
     } as Record<string, Partial<Graph>>).map(([name, graph]) => ({
       name: `stress in ${dimensions}D: ${name}`, nodes: 1_000, count: 4_000, ...graph, options: { preset: "stress", ...graph.options, dimensions },
     })),

@@ -148,7 +148,9 @@ fn nodes_on_edges(p: &[Point], edges: &[[u32; 2]], boxes: &Boxes, budget: &mut B
 
 /// Calls `pairs(i, js)` for every edge `i`, in order, with the later edges `j > i`, in no particular order, whose
 /// bounding boxes `rects` meet once `i`'s is grown by `by`. Each candidate (the earlier edges and `i` itself too)
-/// spends one check of `budget`; once it runs out, no further edge starts. Returns how many edges `i` were done in full.
+/// spends one check of `budget`; once it runs out, no further edge starts. The first edge is done whatever it costs: on
+/// a large graph its candidates alone can pass the budget, and nothing done would be reported as nothing found. Returns
+/// how many edges `i` were done in full.
 pub(crate) fn edge_pairs(
     rects: Vec<Rect>,
     by: f64,
@@ -159,7 +161,7 @@ pub(crate) fn edge_pairs(
     let mut near = Vec::new();
     for (i, &rect) in (0..).zip(&rects) {
         let seen = grid.later(&grow(rect, by), i, &mut near);
-        if !budget.spend(seen) {
+        if !budget.spend(seen) && i > 0 {
             return i as usize;
         }
         pairs(i as usize, &near);
@@ -326,10 +328,11 @@ fn measure_crossings(
             if cross(pa, pb, pc, pd) {
                 crossed.push(other);
             } else if segment_segment(pa, pb, pc, pd) < gap {
-                m.edge_edge += 1;
+                m.edge_edge = m.edge_edge.saturating_add(1);
             }
         }
-        m.crossings += count_u32(crossed.len());
+        // A caller's larger budget may count past a u32 on a large graph
+        m.crossings = m.crossings.saturating_add(count_u32(crossed.len()));
         // In the order of the all-pairs loop, so the sum comes out the same
         crossed.sort_unstable();
         for &other in &crossed {
@@ -587,6 +590,10 @@ mod tests {
         assert!(budget.ran_out() && cut.partial);
         let error = (f64::from(cut.crossings) / f64::from(exact.crossings) - 1.0).abs();
         assert!(error < 0.3, "{} against {}", cut.crossings, exact.crossings);
+        // Less than the first edge takes: an estimate still, not 0
+        let mut budget = Budget::new(100);
+        let cut = measure(&p, &graph, &pairs, &boxes, Shape::Circle, 55.0, &mut budget);
+        assert!(cut.partial && cut.crossings > 0);
     }
 
     #[test]

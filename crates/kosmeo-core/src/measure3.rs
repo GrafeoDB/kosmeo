@@ -44,8 +44,8 @@ fn round_count(value: f64) -> u32 {
 /// Crossings seen from the default camera, `(crossings, separated, edges done)`: edge pairs that cross in x, y without
 /// sharing an end (the plane test of [`crate::measure::crossings`], over the same kind of grid), and of those the ones
 /// whose edges are apart in z at the crossing by at least a node diameter (twice the largest radius of the four ends).
-/// Each candidate pair spends one check of `budget`; once it runs out, no further edge starts, and fewer than all
-/// edges are done.
+/// Each candidate pair spends one check of `budget`; once it runs out, no further edge starts after the first, and
+/// fewer than all edges are done.
 pub fn view(
     p: &[Point3],
     edges: &[[u32; 2]],
@@ -302,8 +302,10 @@ pub fn clutter(
         .map(|&[a, b]| distance(&p[a as usize], &p[b as usize]))
         .sum();
     // Cells at least this wide, so a mean edge takes at most 512 samples however many gaps it spans (a warm start's
-    // nodes may lie millions of units apart); wider cells only offer more pairs to the exact tests below
-    let widest = total / (256 * edges.len().max(1)) as f64;
+    // nodes may lie millions of units apart); wider cells only offer more pairs to the exact tests below. On a large
+    // graph at most 64, as they are kept for every edge: 512 take 1.5 GB at 400,000 edges
+    let samples = if p.len() > 20_000 { 32 } else { 256 };
+    let widest = total / (samples * edges.len().max(1)) as f64;
     let mut nodes = Still3::new(reach.max(widest), p.iter().map(|q| [q, q]));
     let mut lines = Still3::new(
         edge_gap.max(widest),
@@ -581,7 +583,7 @@ mod tests {
                         }
                     },
                 );
-                if !budget.spend(seen) {
+                if !budget.spend(seen) && i > 0 {
                     return (crossings, separated, i);
                 }
                 near.sort_unstable();

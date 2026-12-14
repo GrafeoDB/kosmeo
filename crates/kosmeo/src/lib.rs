@@ -376,6 +376,10 @@ impl Engine for Drawn {
         self.inner.step(n)
     }
 
+    fn to_end(&mut self) {
+        self.inner.to_end();
+    }
+
     fn positions(&self) -> &[f32] {
         self.inner.positions()
     }
@@ -478,14 +482,14 @@ pub(crate) fn engine(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
     }
 }
 
-/// Lays out a graph to the end: [`create_layout`], then steps until the engine is done.
+/// Lays out a graph to the end: [`create_layout`], then [`Engine::to_end`].
 ///
 /// # Errors
 ///
 /// As [`create_layout`].
 pub fn layout(input: &GraphInput, options: &LayoutOptions) -> Result<LayoutResult> {
     let mut run = create_layout(input, options)?;
-    while !run.step(1000).done {}
+    run.to_end();
     Ok(run.result())
 }
 

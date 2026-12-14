@@ -575,3 +575,64 @@ fn gives_levels_says_whether_a_run_hands_any_out() {
         "classic, multilevel and the coarse path, in 2D and 3D, and stress"
     );
 }
+
+/// All a finished run says.
+fn said(run: &dyn Engine) -> String {
+    let (progress, budget) = (run.progress(), run.budget());
+    let (energy, result) = (run.energy(), run.result());
+    format!("{progress:?} {budget:?} {energy:?} {result:?}")
+}
+
+#[test]
+fn run_to_the_end_at_once_is_the_stepped_run() {
+    let groups = GraphInput {
+        node_type: Some((0..1_200).map(|v| v % 7).collect()),
+        ..GraphInput::new(1_200, (0..1_199).map(|v| [v / 3, v + 1]).collect())
+    };
+    let mut seen = Vec::new();
+    for (input, presets) in [(&ring(), Preset::ALL), (&groups, &[Preset::Grouped][..])] {
+        for &preset in presets {
+            for (dimensions, restarts) in [
+                (Dimensions::Two, 1),
+                (Dimensions::Two, 5),
+                (Dimensions::Three, 1),
+                (Dimensions::Three, 5),
+            ] {
+                let options = LayoutOptions {
+                    dimensions,
+                    restarts,
+                    ..quick(preset)
+                };
+                let Ok(mut stepped) = kosmeo::create_layout(input, &options) else {
+                    continue;
+                };
+                let what = format!(
+                    "{preset:?} {dimensions:?} {restarts} of {}",
+                    input.node_count
+                );
+                while !stepped.step(7).done {}
+                let want = said(&*stepped);
+                // From the start, from a run under way and from one already done
+                for before in [0, 1, 90, u32::MAX] {
+                    let mut run = kosmeo::create_layout(input, &options).unwrap();
+                    for _ in 0..before {
+                        if run.step(7).done {
+                            break;
+                        }
+                    }
+                    run.to_end();
+                    assert_eq!(said(&*run), want, "{what}, {before} steps in");
+                    assert!(run.step(1).done, "{what}");
+                }
+                seen.push(what);
+            }
+        }
+    }
+    for what in [
+        "Kosmeo Two 5 of 19",
+        "Grouped Two 1 of 1200",
+        "Grouped Three 1 of 19",
+    ] {
+        assert!(seen.iter().any(|s| s == what), "{what} is not in {seen:?}");
+    }
+}

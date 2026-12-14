@@ -128,9 +128,15 @@ pub struct LevelState {
 }
 
 /// A layout in progress.
-pub trait Engine {
+pub trait Engine: Send {
     /// Runs up to `n` optimiser steps.
     fn step(&mut self, n: u32) -> Step;
+
+    /// Steps until the run is done. Outside a browser the parts of a run that don't need each other (the groups of
+    /// `grouped`, the `restarts`) go side by side, to the same result.
+    fn to_end(&mut self) {
+        while !self.step(1_000).done {}
+    }
 
     /// The current positions, `dimensions` floats per node.
     fn positions(&self) -> &[f32];

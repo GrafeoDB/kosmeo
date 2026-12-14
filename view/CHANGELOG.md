@@ -2,6 +2,12 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
+## [0.4.1] - Unreleased
+
+### Fixed
+
+- **A selected node's relationships light up in 3D**: they are drawn in the highlight colour over the others, which covered them.
+
 ## [0.4.0] - Unreleased
 
 2.5D and 3D release, with kosmeo 0.4.0: several types hide at once, and the 3D view names its nodes and takes the 2D view's keys. In 3D the arrow keys now step between nodes and Shift with an arrow turns the view. Apps that pass `hide` with `tree`, `radial` or another structured layout get the plain 2D layout instead of an error.

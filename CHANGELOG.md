@@ -54,6 +54,7 @@ GPU release: where the browser has WebGPU, the large levels of `classic`, `multi
 - **A numeric `budget` is split under `hide`**: the visible part gets its share of the nodes plus edges, the pass underneath the rest.
 - **`Hide` has a `Several` variant** (Rust, breaking): `Hide::Several { node, edge }` takes lists of type indices, and `Hide` is no longer `Copy`.
 - **`classic` levels no longer stop at their second iteration**: with `clusterSeparation` 1 the runs this touched have 13 % fewer crossings for 54 % more work. Layouts with default options are unchanged by it.
+- **The Python adapters need newer libraries**: `kosmeo[networkx]` requires networkx 3.7 (was 3.4) and `kosmeo[igraph]` igraph 1.0.0 (was 0.11).
 
 ### Removed
 

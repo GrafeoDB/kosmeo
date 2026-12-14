@@ -142,7 +142,7 @@ injectStyles();
 
 `kosmeo-view/styles` is on npm too. Its `STYLES` holds the same CSS as a string, for a page that places it itself (a shadow root, a server-rendered head). A view whose container has no height shows a note saying so, and waits.
 
-kosmeo-view versions move in step with kosmeo: kosmeo-view 0.3 draws what kosmeo 0.3 returns.
+kosmeo-view versions move in step with kosmeo: kosmeo-view 0.4 draws what kosmeo 0.4 returns.
 
 ## Licence
 

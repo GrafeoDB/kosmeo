@@ -9,7 +9,7 @@
     "edges": 67,
     "crossings": 7,
     "overlaps": 0,
-    "ms": 365
+    "ms": 262
   },
   {
     "tile": "dolphins-kosmeo-3d",
@@ -21,7 +21,7 @@
     "edges": 159,
     "crossings": null,
     "overlaps": 0,
-    "ms": 762
+    "ms": 551
   },
   {
     "tile": "commanche-multilevel-3d-spectrum",
@@ -33,7 +33,7 @@
     "edges": 11880,
     "crossings": null,
     "overlaps": 0,
-    "ms": 1811
+    "ms": 516
   },
   {
     "tile": "jagmesh1-stress-3d-spectrum",
@@ -45,7 +45,7 @@
     "edges": 2664,
     "crossings": null,
     "overlaps": 0,
-    "ms": 40644
+    "ms": 500
   },
   {
     "tile": "counties-multilevel-spectrum",
@@ -55,9 +55,9 @@
     "graph": "counties",
     "nodes": 3109,
     "edges": 9231,
-    "crossings": 340,
+    "crossings": 335,
     "overlaps": 0,
-    "ms": 1012
+    "ms": 312
   },
   {
     "tile": "counties-grouped",
@@ -67,9 +67,9 @@
     "graph": "counties",
     "nodes": 3109,
     "edges": 9231,
-    "crossings": 22881,
+    "crossings": 23675,
     "overlaps": 0,
-    "ms": 757
+    "ms": 248
   },
   {
     "tile": "lesmis-circle",
@@ -81,7 +81,7 @@
     "edges": 254,
     "crossings": 1329,
     "overlaps": 0,
-    "ms": 8
+    "ms": 5
   },
   {
     "tile": "lesmis-circle-3d",
@@ -93,7 +93,7 @@
     "edges": 254,
     "crossings": null,
     "overlaps": 0,
-    "ms": 27
+    "ms": 5
   },
   {
     "tile": "karate-classic",
@@ -103,9 +103,9 @@
     "graph": "karate",
     "nodes": 34,
     "edges": 78,
-    "crossings": 66,
+    "crossings": 64,
     "overlaps": 0,
-    "ms": 10
+    "ms": 4
   },
   {
     "tile": "languages-layered",
@@ -117,7 +117,7 @@
     "edges": 980,
     "crossings": 25049,
     "overlaps": 0,
-    "ms": 132
+    "ms": 63
   },
   {
     "tile": "reactome-balloon",
@@ -129,7 +129,7 @@
     "edges": 2934,
     "crossings": 509,
     "overlaps": 0,
-    "ms": 106
+    "ms": 45
   },
   {
     "tile": "reactome-radial-3d",
@@ -141,7 +141,7 @@
     "edges": 2934,
     "crossings": null,
     "overlaps": 0,
-    "ms": 5488
+    "ms": 80
   },
   {
     "tile": "sicilian-tree",
@@ -153,7 +153,7 @@
     "edges": 909,
     "crossings": 0,
     "overlaps": 0,
-    "ms": 1056
+    "ms": 36
   },
   {
     "tile": "pied-piper-focus-spectrum",
@@ -163,9 +163,9 @@
     "graph": "pied-piper",
     "nodes": 64,
     "edges": 153,
-    "crossings": 179,
+    "crossings": 177,
     "overlaps": 0,
-    "ms": 5553
+    "ms": 680
   },
   {
     "tile": "ams-focus-3d",
@@ -177,7 +177,7 @@
     "edges": 4791,
     "crossings": null,
     "overlaps": 0,
-    "ms": 11721
+    "ms": 149
   },
   {
     "tile": "cldr-kosmeo-hide-3d",
@@ -189,7 +189,7 @@
     "edges": 691,
     "crossings": null,
     "overlaps": 0,
-    "ms": 30592
+    "ms": 9
   },
   {
     "tile": "folders-cone",
@@ -201,7 +201,7 @@
     "edges": 379,
     "crossings": null,
     "overlaps": 0,
-    "ms": 123
+    "ms": 10
   },
   {
     "tile": "folders-stack",
@@ -213,7 +213,7 @@
     "edges": 379,
     "crossings": null,
     "overlaps": 0,
-    "ms": 41
+    "ms": 5
   },
   {
     "tile": "flavor-bi-kosmeo-hide",
@@ -223,9 +223,9 @@
     "graph": "flavor-bi",
     "nodes": 316,
     "edges": 6382,
-    "crossings": 2130513,
-    "overlaps": 6,
-    "ms": 141824
+    "crossings": 0,
+    "overlaps": 0,
+    "ms": 10
   },
   {
     "tile": "grid2000-multilevel-spectrum",
@@ -235,9 +235,9 @@
     "graph": "grid2000",
     "nodes": 2000,
     "edges": 2667,
-    "crossings": 2238,
-    "overlaps": 46,
-    "ms": 344
+    "crossings": 2233,
+    "overlaps": 67,
+    "ms": 181
   },
   {
     "tile": "polblogs-grouped-3d",
@@ -249,7 +249,7 @@
     "edges": 5198,
     "crossings": null,
     "overlaps": 0,
-    "ms": 1833
+    "ms": 283
   },
   {
     "tile": "primates-radial",
@@ -261,7 +261,7 @@
     "edges": 228,
     "crossings": 0,
     "overlaps": 1,
-    "ms": 3
+    "ms": 2
   },
   {
     "tile": "netscience-springs",
@@ -271,9 +271,9 @@
     "graph": "netscience",
     "nodes": 379,
     "edges": 914,
-    "crossings": 611,
+    "crossings": 541,
     "overlaps": 0,
-    "ms": 10805
+    "ms": 6685
   },
   {
     "tile": "flare-balloon-3d-spectrum",
@@ -285,6 +285,6 @@
     "edges": 251,
     "crossings": null,
     "overlaps": 0,
-    "ms": 11
+    "ms": 2
   }
 ]

@@ -233,10 +233,11 @@ export function createScene3D(
   derivedLines.frustumCulled = false;
   lines.add(derivedLines);
   let derivedIds: [number, number][] = [];
-  // The selection's own edges, whole whatever the alpha
+  // The selection's own edges, whole whatever the alpha: transparent as the others are, to be drawn after them
   const litGeometry = new BufferGeometry();
-  const litMaterial = new LineBasicMaterial({ vertexColors: true });
+  const litMaterial = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
   const litLines = new LineSegments(litGeometry, litMaterial);
+  litLines.renderOrder = 1;
   litLines.frustumCulled = false;
   scene.add(litLines);
   // Each node's neighbours, for the selection's dimming

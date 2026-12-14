@@ -202,6 +202,9 @@ pub struct Finish {
     pub tuning: kosmeo_core::options::Tuning,
 }
 
+/// Every node as drawn, and the turn and stretch of a framed run (see [`Run::frame`]).
+type Frame<const D: usize> = (Vec<[f64; D]>, Option<(f64, f64)>);
+
 /// A force layout in progress, in `D` dimensions.
 #[derive(Debug)]
 pub struct Run<const D: usize> {
@@ -250,6 +253,8 @@ pub struct Run<const D: usize> {
     /// The positions as `positions()` hands them out, built when first asked for after a step: a caller that steps
     /// one iteration at a time but draws once a frame doesn't pay for every iteration's mapping and packing.
     flat: std::cell::OnceCell<Vec<f32>>,
+    /// While a node is held, the frame `flat` was made from: the next iteration reads the held node's place in it.
+    framed: std::cell::OnceCell<Frame<D>>,
     /// For a warm or held run, its mapping to the caller's coordinates.
     warmed: Option<Warmed<D>>,
     /// The nodes that move, for the convergence test of a warm run (pinned ones don't).
@@ -444,6 +449,7 @@ impl<const D: usize> Run<D> {
             energy: 0.0,
             cut: false,
             flat: std::cell::OnceCell::new(),
+            framed: std::cell::OnceCell::new(),
             warmed: None,
             free: n,
             parts,
@@ -820,7 +826,7 @@ impl<const D: usize> Run<D> {
         self.rewind();
         if let Some(taken) = self.taken.take() {
             self.p = taken.p;
-            self.flat = std::cell::OnceCell::new();
+            self.moved();
         }
     }
 
@@ -840,7 +846,7 @@ impl<const D: usize> Run<D> {
     fn land(&mut self, positions: &[i32]) {
         let places = positions.as_chunks().0.iter();
         self.p = places.map(|q| q.map(kosmeo_fixed::to_f64)).collect();
-        self.flat = std::cell::OnceCell::new();
+        self.moved();
     }
 
     /// One iteration of a reopened relax: the region moves, the rest is fixed; it ends at [`DRAG_CAP`] iterations or
@@ -905,7 +911,7 @@ impl<const D: usize> Run<D> {
         let Model::Classic(settings) = self.plan.model else {
             return;
         };
-        self.flat = std::cell::OnceCell::new();
+        self.moved();
         self.finished = std::cell::OnceCell::new();
         // Only while the relax runs: once it is done, the drawn layout is its finished one, so a new relax re-bases
         // from it like any other drag
@@ -1021,6 +1027,7 @@ impl<const D: usize> Run<D> {
     /// the finer level at its parent's spot, spread by the growth in nodes, plus a little jitter so merged pairs come
     /// apart.
     fn finish_level(&mut self) {
+        self.moved();
         self.course.limits[self.course.level] = self.course.iterations;
         if self.course.level == 0 {
             self.finish_candidate();
@@ -1313,19 +1320,29 @@ impl<const D: usize> Run<D> {
         p
     }
 
+    /// Forgets what was drawn: the positions, or what is held, changed.
+    fn moved(&mut self) {
+        self.flat = std::cell::OnceCell::new();
+        self.framed = std::cell::OnceCell::new();
+    }
+
     fn flatten(&self) -> Vec<f32> {
         // Done: the frame is the result, so a caller's last frame jumps to nothing
         if self.done {
             return self.finished().positions.clone();
         }
-        let (mut p, _) = self.frame();
+        let mut p = if self.targets.iter().any(Option::is_some) {
+            self.framed.get_or_init(|| self.frame()).0.clone()
+        } else {
+            self.frame().0
+        };
         self.place_held(&mut p);
         p.iter().flatten().map(|&x| narrow(x)).collect()
     }
 
     /// The frame as drawn before a held node is put at its target, and the turn and stretch on the finest level of a
     /// framed run. A held node is left out of the outliers' pull, so the frame maps it as it maps the rest.
-    fn frame(&self) -> (Vec<[f64; D]>, Option<(f64, f64)>) {
+    fn frame(&self) -> Frame<D> {
         let mut p = if self.course.level == 0 {
             self.output()
         } else {
@@ -1380,7 +1397,7 @@ impl<const D: usize> Run<D> {
             .cloned()
             .unwrap_or_else(|| vec![false; self.p.len()]);
         if self.targets.iter().any(Option::is_some) {
-            let (frame, shaped) = self.frame();
+            let (frame, shaped) = self.framed.take().unwrap_or_else(|| self.frame());
             let scale = match (self.course.level, self.warmed) {
                 (0, Some(warmed)) => 1.0 / warmed.shrink,
                 (0, None) => self.scale(),
@@ -1817,7 +1834,7 @@ impl<const D: usize> Engine for Run<D> {
                 break;
             }
         }
-        self.flat = std::cell::OnceCell::new();
+        self.moved();
         Step {
             energy: narrow(self.energy),
             done: self.done,
@@ -1956,7 +1973,7 @@ impl<const D: usize> Engine for Run<D> {
         }
         // A level that is out ends where it was last shown
         self.taken = None;
-        self.flat = std::cell::OnceCell::new();
+        self.moved();
         // A reopened relax ends where it stands; the run itself had finished
         if self.reopen.is_some() {
             self.done = true;
@@ -1988,8 +2005,12 @@ impl<const D: usize> Engine for Run<D> {
         let mut at = [0.0; D];
         at[0] = f64::from(x);
         at[1] = f64::from(y);
-        self.targets[v] = Some(at);
-        self.flat = std::cell::OnceCell::new();
+        // A node held before is drawn where it was: only its target moved
+        if self.targets[v].replace(at).is_some() {
+            self.flat = std::cell::OnceCell::new();
+        } else {
+            self.moved();
+        }
         if let Some(base) = base {
             self.reopen_from(v, base);
         }
@@ -2021,7 +2042,7 @@ impl<const D: usize> Engine for Run<D> {
         if self.targets.is_empty() {
             self.targets = vec![None; self.graph.node_count()];
         }
-        self.flat = std::cell::OnceCell::new();
+        self.moved();
         if let Some(base) = base {
             self.reopen_from(v, base);
         }

@@ -377,7 +377,7 @@ fn scaling() {
                         kosmeo_core::FocusRings::Hops,
                         FocusSettings::default().on_ring,
                     );
-                    std::hint::black_box(focus::start(&graph, &rings));
+                    std::hint::black_box(focus::start(&graph, &rings, 0.7));
                 });
             let communities_ms = 1e3
                 * per_call(|| {

@@ -2,7 +2,7 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-14
 
 2.5D and 3D release, with kosmeo 0.4.0: several types hide at once, and the 3D view names its nodes and takes the 2D view's keys. In 3D the arrow keys now step between nodes and Shift with an arrow turns the view. Apps that pass `hide` with `tree`, `radial` or another structured layout get the plain 2D layout instead of an error.
 
@@ -26,6 +26,7 @@ All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
 - **Captions in a `viewBox` stay on the stage**: the box shrinks to 85 % at most to make room, and past that the captions give way.
 - **The 3D fit keeps clear of the buttons**: the graph moves up where a node would land under Fly, Fit or the meter.
+- **A selected node's relationships light up in 3D**: they are drawn in the highlight colour over the others, which covered them.
 - **A selected 3D caption keeps clear of other nodes**: it goes right, left, below or above its node, to the first side that covers none.
 - **Path captions stay apart above 1,000 nodes**: the captions of a lit path are placed clear of each other, as on smaller graphs.
 

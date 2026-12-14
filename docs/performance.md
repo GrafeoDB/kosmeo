@@ -1,6 +1,6 @@
 # Performance
 
-Where a layout's time goes in the browser, measured on this page for `classic` (the force engine) and `kosmeo` (the energy engine), on the shared [test graphs](test-graphs.md). These numbers are the baseline that kosmeo 0.4.0's speed work is measured against; each later release adds its own.
+Where a layout's time goes in the browser, measured on this page for `classic` (the force engine) and `kosmeo` (the energy engine), on the shared [test graphs](test-graphs.md). The `classic` and `kosmeo` sections were measured before kosmeo 0.4.0's speed work and are the baseline for it: 0.4.0 itself is faster. The [GPU section](#on-the-gpu) has 0.4.0's own times.
 
 ## How it was measured
 
@@ -102,25 +102,32 @@ A graph whose coarse graph keeps more than 3 edges per node is drawn as `classic
 
 ## On the GPU
 
-From 0.4.0, `runLayout` can hand whole levels of 2D `classic` and `multilevel` to the GPU, with the same positions to the byte ([`device`](api.md#gpu)). Each time is how long a call to `runLayout` takes until it returns the result: the shortest of 7 runs on a page whose GPU is already open, on a desktop with an RTX 4090, for graphs with 4 edges per node:
+From 0.4.0, `runLayout` can hand whole levels of 2D `classic` and `multilevel`, and the descent of `stress`, to the GPU, with the same positions to the byte ([`device`](api.md#gpu)). Each time is how long a call to `runLayout` takes until it returns the result: the shortest of at least 5 runs in Chrome, on a page whose GPU is already open, on a desktop with an RTX 4090, for graphs with 4 edges per node:
 
-| Graph | Chrome, `"cpu"` | Chrome, `"auto"` | Firefox, `"cpu"` | Firefox, `"auto"` |
-| --- | ---: | ---: | ---: | ---: |
-| `classic`, uniform, 4,000 | 547 ms | 518 ms | 557 ms | 529 ms |
-| `classic`, uniform, 9,000 | 710 ms | 585 ms | 723 ms | 606 ms |
-| `classic`, uniform, 20,000 | 796 ms | 730 ms | 793 ms | 755 ms |
-| `classic`, clustered, 4,000 | 334 ms | 317 ms | 349 ms | 327 ms |
-| `classic`, clustered, 9,000 | 670 ms | 544 ms | 691 ms | 569 ms |
-| `classic`, clustered, 20,000 | 809 ms | 614 ms | 823 ms | 654 ms |
-| `multilevel`, uniform, 4,000 | 625 ms | 549 ms | 627 ms | 544 ms |
-| `multilevel`, uniform, 9,000 | 698 ms | 559 ms | 679 ms | 572 ms |
-| `multilevel`, uniform, 20,000 | 791 ms | 663 ms | 786 ms | 671 ms |
-| `multilevel`, clustered, 4,000 | 603 ms | 484 ms | 608 ms | 516 ms |
-| `multilevel`, clustered, 9,000 | 720 ms | 558 ms | 712 ms | 560 ms |
-| `multilevel`, clustered, 20,000 | 749 ms | 548 ms | 724 ms | 558 ms |
+| Graph | `"cpu"` | `"auto"` |
+| --- | ---: | ---: |
+| `classic`, uniform, 4,000 | 376 ms | 377 ms |
+| `classic`, uniform, 9,000 | 558 ms | 436 ms |
+| `classic`, uniform, 20,000 | 604 ms | 553 ms |
+| `classic`, clustered, 4,000 | 261 ms | 241 ms |
+| `classic`, clustered, 9,000 | 524 ms | 408 ms |
+| `classic`, clustered, 20,000 | 637 ms | 475 ms |
+| `multilevel`, uniform, 4,000 | 444 ms | 451 ms |
+| `multilevel`, uniform, 9,000 | 623 ms | 448 ms |
+| `multilevel`, uniform, 20,000 | 698 ms | 526 ms |
+| `multilevel`, clustered, 4,000 | 469 ms | 379 ms |
+| `multilevel`, clustered, 9,000 | 538 ms | 402 ms |
+| `multilevel`, clustered, 20,000 | 539 ms | 391 ms |
+| `stress`, uniform, 4,000 | 1,186 ms | 1,109 ms |
+| `stress`, uniform, 9,000 | 1,343 ms | 1,277 ms |
+| `stress`, uniform, 20,000 | 1,965 ms | 1,754 ms |
+| `stress`, clustered, 4,000 | 1,025 ms | 969 ms |
+| `stress`, clustered, 9,000 | 1,396 ms | 1,309 ms |
+| `stress`, clustered, 20,000 | 2,001 ms | 1,756 ms |
 
-- **300 to 400 ms of each time from 9,000 nodes is `result()`'s measures**, which stay on the CPU; `measures: false` skips them.
-- **Larger budgets gain more**: with ten times the default budget, `classic` on 20,000 uniform nodes takes 821 ms under `"auto"` and 1,348 ms on the CPU.
+- **`classic` and `multilevel` gain from 9,000 nodes**: a run takes 8 to 28 % less time than on the CPU there. At 4,000 nodes the gain is at most 19 % and often nothing, and `stress` gains 5 to 12 %.
+- **60 to 170 ms of each time on the CPU is `result()`'s measures**, which stay there under every `device`; `measures: false` skips them.
+- **Larger budgets gain more**, as the GPU then does a larger share of the work.
 - **Levels below 3,000 nodes stay on the CPU** under `"auto"`: starting and reading back a level costs more than the GPU saves there, so `device: "gpu"`, which sends every level, is slower than the CPU at the default budget.
 - **An integrated GPU gains nothing**: on the same desktop's AMD RDNA 2 graphics, levels are slower than on the CPU at nearly every size up to 20,000 nodes. `"auto"` measures that and stays on the CPU, within 3 % of `"cpu"`.
 - **A page's first run usually ends on the CPU**, as the GPU takes 0.3 to 0.6 s to open in Chrome and about 1.3 s in Firefox; opening it made that run up to about 10 % slower in most cases. A GPU that was idle for a few seconds also needs 0.3 s to reach its speed, so a run after a pause often ends on the CPU too, within 5 % of its time there.
@@ -128,4 +135,4 @@ From 0.4.0, `runLayout` can hand whole levels of 2D `classic` and `multilevel` t
 ## What this means for 0.4.0
 
 - **`classic` on the GPU**: the repulsion walk is a third of its layout time and grows with size, so it was the first pass to move.
-- **`kosmeo` scales by coarsening, not by the GPU**: its time is in the crossing term and the scene's spatial index, not in repulsion, so the coarse path keeps the energy engine to a few hundred nodes and leaves the rest to `classic`'s forces. The exact engine's setup is still not bounded by the time limit.
+- **`kosmeo` scales by coarsening, not by the GPU**: its time is in the crossing term and the scene's spatial index, not in repulsion, so the coarse path keeps the energy engine to a few hundred nodes and leaves the rest to `classic`'s forces. The exact engine keeps to the time limit better too: in kosmeo-view, whose limit is 30 s, 9,001 nodes end after 33 s instead of 72 s, and 20,000 nodes after 43 s.

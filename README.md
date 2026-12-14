@@ -159,7 +159,7 @@ Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`:
 <details>
 <summary>Loading</summary>
 
-`kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 365, 217 and 255 KB gzipped, against 465 KB for every engine.
+`kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 401, 237 and 226 KB gzipped, against 483 KB for every engine.
 
 </details>
 

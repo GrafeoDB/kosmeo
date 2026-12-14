@@ -3,6 +3,8 @@
 //! over the breadth-first tree from the focus node, so each subtree keeps to its parent's patch. Constructive, placed
 //! at create: no annealing. `focus` in 2D from 1,000 nodes is built the same way in the plane (see [`plane`]).
 
+use std::f64::consts::TAU;
+
 use kosmeo_core::boxes::Boxes;
 use kosmeo_core::budget::Budget;
 use kosmeo_core::geometry::Point;
@@ -101,15 +103,17 @@ pub(crate) fn create(
     })))
 }
 
-/// Why a 2D `focus` was built as `orbit` in the plane rather than annealed.
-const BUILT: &str = "focus from 1,000 nodes: rings around the focus node in the ring start's order, placed apart (orbit in 2D)";
+/// How often the built rings are put in order: up to 32 sweeps cut a few crossings more, at twice the time.
+const SWEEPS: usize = 16;
 
-/// `focus` in the plane, built: the rings of the 2D `focus` (by hops, or by rank `on_ring` apart), each ring in the
-/// angular order of the ring start (each subtree of the breadth-first tree in its parent's wedge). On ring k every
-/// gap between neighbours keeps the start's angle where it has room and is widened to a node's width (twice the widest
-/// `reach`, a node's box with its caption) plus the gap where it hasn't, the wider gaps taking what that costs; the
-/// ring's radius is one spacing past ring k - 1 and at least its nodes' widths over pi, so the widened gaps fit in a
-/// turn. No two nodes or captions overlap. Returns the positions and the ring count. O(n log n).
+/// Why a 2D `focus` was built as `orbit` in the plane rather than annealed.
+const BUILT: &str = "focus from 1,000 nodes: rings around the focus node, each node near its neighbours, placed apart (orbit in 2D)";
+
+/// `focus` in the plane, built: the rings of the 2D `focus` (by hops, or by rank `on_ring` apart), each node near
+/// its neighbours ([`by_neighbours`], from each subtree of the breadth-first tree in its parent's wedge). Neighbours on a ring keep a node's width (twice the widest `reach`, a
+/// node's box with its caption) plus the gap; the ring's radius is one spacing past ring k - 1 and at least its nodes'
+/// widths over pi, so they take at most half of it. No two nodes or captions overlap. Returns the positions and the
+/// ring count.
 fn plane(
     graph: &Graph,
     options: &LayoutOptions,
@@ -123,7 +127,7 @@ fn plane(
     }
     let focus = focus::focus_node(graph, options.main_node);
     let ring = focus::rings(graph, focus, options.focus_rings, on_ring).ring;
-    let turn = focus::turns(graph, focus);
+    let angle = focus::turns(graph, focus);
     let rings = ring.iter().max().map_or(1, |&k| k as usize + 1);
     let mut on = vec![Vec::new(); rings];
     for v in 0..n {
@@ -131,33 +135,134 @@ fn plane(
     }
     let width = 2.0 * reach.iter().copied().fold(0.0, f64::max) + NODE_GAP * length;
     let spacing = length.max(width);
-    let tau = std::f64::consts::TAU;
-    let mut p = vec![[0.0; 2]; n];
-    let mut at = 0.0_f64;
-    for nodes in on.iter_mut().skip(1) {
-        let count = nodes.len() as f64;
-        at = (at + spacing).max(count * width / std::f64::consts::PI);
-        kosmeo_core::sort::nodes(nodes, &mut |a, b| {
-            turn[a].total_cmp(&turn[b]).then(a.cmp(&b))
-        });
-        // The angle at which two nodes on this ring are a width apart (the chord, not the arc)
-        let least = 2.0 * math::asin((width / (2.0 * at)).min(1.0));
-        let gap: Vec<f64> = (0..nodes.len())
-            .map(|i| {
-                let next = nodes.get(i + 1).map_or(turn[nodes[0]] + tau, |&u| turn[u]);
-                (next - turn[nodes[i]]).max(least)
-            })
-            .collect();
-        let total: f64 = gap.iter().sum();
-        // The room above `least` shrunk so the gaps make one turn; `count * least` fits by the radius
-        let keep = (tau - count * least) / (total - count * least).max(f64::MIN_POSITIVE);
-        let mut angle = turn[nodes[0]];
-        for (&v, &g) in nodes.iter().zip(&gap) {
-            p[v] = [at * math::cos(angle), at * math::sin(angle)];
-            angle += least + (g - least) * keep.min(1.0);
+    let mut at = vec![0.0_f64; rings];
+    // The angle at which two nodes on a ring are a width apart (the chord, not the arc)
+    let mut least = vec![0.0_f64; rings];
+    for k in 1..rings {
+        at[k] = (at[k - 1] + spacing).max(on[k].len() as f64 * width / std::f64::consts::PI);
+        least[k] = 2.0 * math::asin((width / (2.0 * at[k])).min(1.0));
+    }
+    let towards = by_neighbours(graph, &mut on, angle, &least);
+    let p = (0..n)
+        .map(|v| towards[v].map(|x| x * at[ring[v] as usize]))
+        .collect();
+    (p, rings)
+}
+
+/// The directions of the nodes of rings 1 and up (`on`, per ring), each at the mean angle of its neighbours as far as
+/// `least`, per ring the angle two of its nodes keep, has room ([`spread`]). It starts from `angle` and goes over the
+/// rings [`SWEEPS`] times, outwards and inwards in turn, as a layered layout orders its rows. O(m + n log n) a sweep.
+pub(crate) fn by_neighbours(
+    graph: &Graph,
+    on: &mut [Vec<usize>],
+    mut angle: Vec<f64>,
+    least: &[f64],
+) -> Vec<Point> {
+    let rings = on.len();
+    let mut towards = vec![[0.0; 2]; angle.len()];
+    let set = |nodes: &mut [usize], angle: &mut [f64], towards: &mut [Point], least| {
+        spread(nodes, angle, least);
+        for &v in &*nodes {
+            towards[v] = [math::cos(angle[v]), math::sin(angle[v])];
+        }
+    };
+    for k in 1..rings {
+        set(&mut on[k], &mut angle, &mut towards, least[k]);
+    }
+    for sweep in 0..SWEEPS {
+        fill(&on[1..], &mut angle, &mut towards);
+        for step in 1..rings {
+            let k = if sweep % 2 == 0 { step } else { rings - step };
+            for &v in &on[k] {
+                let mut sum = [0.0; 2];
+                for &u in graph.neighbours(v) {
+                    sum[0] += towards[u as usize][0];
+                    sum[1] += towards[u as usize][1];
+                }
+                // Neighbours all around it, or only the focus node: it stays
+                if sum[0] * sum[0] + sum[1] * sum[1] > 1e-12 {
+                    angle[v] = math::atan2(sum[1], sum[0]);
+                }
+            }
+            set(&mut on[k], &mut angle, &mut towards, least[k]);
         }
     }
-    (p, rings)
+    towards
+}
+
+/// Turns the angles of all rings by one rule, so that their nodes together fill the turn evenly: the sweeps pull them
+/// to one side. Edges between rings keep their slant, as both ends turn alike.
+fn fill(on: &[Vec<usize>], angle: &mut [f64], towards: &mut [Point]) {
+    const BINS: usize = 1_024;
+    let place = |angle: f64| {
+        let turns = angle / TAU;
+        let x = (turns - turns.floor()) * BINS as f64;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "from 0 to BINS"
+        )]
+        let bin = (x as usize).min(BINS - 1);
+        (bin, x - bin as f64)
+    };
+    // The share of the nodes before each bin, in turn
+    let mut before = [0.0_f64; BINS + 1];
+    for &v in on.iter().flatten() {
+        before[place(angle[v]).0 + 1] += 1.0;
+    }
+    for bin in 0..BINS {
+        before[bin + 1] += before[bin];
+    }
+    let scale = TAU / before[BINS].max(1.0);
+    for &v in on.iter().flatten() {
+        let (bin, along) = place(angle[v]);
+        angle[v] = scale * (before[bin] + along * (before[bin + 1] - before[bin]));
+        towards[v] = [math::cos(angle[v]), math::sin(angle[v])];
+    }
+}
+
+/// Puts the nodes of one ring in the order of their angles, then moves them at least `least` apart, each as near to
+/// its angle as that allows (least squares: nodes too close share the mean of where they'd start). Room for all of
+/// them in the turn is the caller's.
+fn spread(nodes: &mut [usize], angle: &mut [f64], least: f64) {
+    let count = nodes.len();
+    for &v in &*nodes {
+        let turns = angle[v] / TAU;
+        angle[v] = TAU * (turns - turns.floor());
+    }
+    // Stable: nodes of one angle, a parent's leaves, keep their order
+    kosmeo_core::sort::nodes(nodes, &mut |a, b| angle[a].total_cmp(&angle[b]));
+    // The row starts after the widest gap
+    let gap = |i: usize| match i {
+        0 => angle[nodes[0]] + TAU - angle[nodes[count - 1]],
+        _ => angle[nodes[i]] - angle[nodes[i - 1]],
+    };
+    let start = (1..count).fold(0, |best, i| if gap(i) > gap(best) { i } else { best });
+    for &v in &nodes[..start] {
+        angle[v] += TAU;
+    }
+    nodes.rotate_left(start);
+    // Runs of nodes at `least`: the sum of where each would have its first node, and how many
+    let mut runs: Vec<(f64, usize)> = Vec::with_capacity(count);
+    for (i, &v) in nodes.iter().enumerate() {
+        let mut run = (angle[v] - i as f64 * least, 1);
+        while let Some(&(sum, size)) = runs.last()
+            && sum / size as f64 >= run.0 / run.1 as f64
+        {
+            runs.pop();
+            run = (sum + run.0, size + run.1);
+        }
+        runs.push(run);
+    }
+    let mut i = 0;
+    for &(sum, size) in &runs {
+        for &v in &nodes[i..i + size] {
+            // Up to `least` before the first node, a turn on
+            let end = runs[0].0 / runs[0].1 as f64 + TAU - (count - i) as f64 * least;
+            angle[v] = (sum / size as f64 + i as f64 * least).min(end);
+            i += 1;
+        }
+    }
 }
 
 /// A placed `orbit`: per node its position, per shell its radius.
@@ -425,5 +530,49 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// `focus` built in the plane: its points and its result.
+    fn flat(input: &GraphInput) -> (Vec<[f64; 2]>, LayoutResult) {
+        let options = LayoutOptions::preset(Preset::Focus);
+        let result = crate::create(input, &options).unwrap().result();
+        assert!(result.drawn_reason.starts_with("focus from 1,000 nodes"));
+        let (points, _) = result.positions.as_chunks::<2>();
+        (points.iter().map(|q| q.map(f64::from)).collect(), result)
+    }
+
+    #[test]
+    fn built_rings_put_nodes_by_their_neighbours() {
+        // Without the sweeps: 2,424,384, 2,046,339 and 928 crossings
+        let tree = (1..1_200).map(|v| [(v - 1) / 3, v]).collect();
+        for (what, edges, most) in [
+            (
+                "clustered",
+                kosmeo_test_graphs::clustered(1_200, 6_000).edges,
+                800_000,
+            ),
+            (
+                "communities",
+                kosmeo_test_graphs::communities(1_200, 6_000).0,
+                450_000,
+            ),
+            ("tree", tree, 400),
+        ] {
+            let (_, result) = flat(&GraphInput::new(1_200, edges));
+            let m = &result.measures;
+            assert_eq!(m.node_overlaps, 0, "{what}");
+            assert!(m.crossings <= most, "{what}: {} crossings", m.crossings);
+        }
+    }
+
+    #[test]
+    fn built_rings_fill_the_turn() {
+        // Every node pulled to its neighbours ends on one side of the rings unless the sweeps make up for it
+        let input = GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 4_000));
+        let (p, _) = flat(&input);
+        let mean = [0, 1].map(|axis| p.iter().map(|q| q[axis]).sum::<f64>() / 1_000.0);
+        let size = p.iter().map(|q| math::hypot(q[0], q[1])).sum::<f64>() / 1_000.0;
+        let off = math::hypot(mean[0], mean[1]) / size;
+        assert!(off < 0.1, "{off}");
     }
 }

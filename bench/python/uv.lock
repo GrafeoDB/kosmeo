@@ -52,7 +52,7 @@ wheels = [
 
 [[package]]
 name = "kosmeo"
-version = "0.3.0"
+version = "0.4.0"
 source = { directory = "../../crates/bindings/python" }
 
 [package.metadata]

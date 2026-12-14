@@ -137,6 +137,9 @@ result.free();
 - **Presets:** 12 standard layouts. Force-directed and energy: `kosmeo`, `classic` (the classic force-directed look), `stress` (drawn distances follow hop distances), `springs` (spring forces from a spectral start) and `multilevel` (spring-electrical forces on a coarsened hierarchy).
 - **Recipes:** a preset plus a few options, as JSON files to copy or load, checked with every release: one per standard layout, and looks such as `spectral`, `compact`, `smooth` and the tidy tree. See [recipes](recipes/README.md).
 - **Structured layouts:** `layered`, `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group), annealed below 1,000 nodes (slow above a few hundred) and built from 1,000 up to 1,000,000.
+- **GPU:** with WebGPU, `runLayout` hands the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` to the GPU, with the same positions as on the CPU; `device` picks `"auto"` (the default), `"cpu"` or `"gpu"`.
+- **Edge lengths:** `edgeLengths` gives each edge a target length relative to the others, on `stress`, `kosmeo` and `springs`.
+- **Clearing overlaps:** `clearOverlaps: true` pushes apart the nodes that overlap, on every preset; off by default.
 - **Runs without blocking:** `runLayout` steps a layout in slices on the main thread, in a Worker or in Node, with frames, abort and resume, and gives the same result bytes as a direct run.
 - **A work budget:** `budget` ("auto", or a number of work units: force evaluations on the force presets, annealing moves on the energy ones) bounds the work the same way on every machine; large force layouts stop at it, coarse levels first.
 - **Adding nodes:** `place: "new"` adds nodes to a drawn layout without moving the others; each new node lands within 2 edge lengths of its anchor.
@@ -163,7 +166,7 @@ Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`:
 <details>
 <summary>Tuning</summary>
 
-`tuning` sets any of 32 engine constants (clearances, the anneal schedule, coarsening, the measures' gaps) and `restarts` keeps the best of several energy runs; unset, both leave the layout as it was.
+`tuning` sets any of 33 engine constants (clearances, the anneal schedule, coarsening, the measures' gaps) and `restarts` keeps the best of several energy runs; unset, both leave the layout as it was.
 
 </details>
 
@@ -208,6 +211,7 @@ More in [view/README.md](view/README.md).
 | --- | --- | --- |
 | `kosmeo` | [crates.io](https://crates.io/crates/kosmeo) | The Rust facade: `layout`, `create_layout`, presets |
 | `kosmeo-core` | [crates.io](https://crates.io/crates/kosmeo-core) | Input, options, output, graph, shapes, the `Engine` trait |
+| `kosmeo-fixed` | [crates.io](https://crates.io/crates/kosmeo-fixed) | The integer math the CPU and the GPU share |
 | `kosmeo-energy` | [crates.io](https://crates.io/crates/kosmeo-energy) | The energy engine |
 | `kosmeo-multilevel` | [crates.io](https://crates.io/crates/kosmeo-multilevel) | The multilevel force engine |
 | `kosmeo-layered` | [crates.io](https://crates.io/crates/kosmeo-layered) | The layered engine |
@@ -215,7 +219,7 @@ More in [view/README.md](view/README.md).
 | `kosmeo` | [PyPI](https://pypi.org/project/kosmeo/) | The engine for Python |
 | `kosmeo-view` | [npm](https://www.npmjs.com/package/kosmeo-view), [JSR](https://jsr.io/@kosmeo/view) (`@kosmeo/view`) | The React views |
 
-kosmeo and kosmeo-view share a version: kosmeo-view 0.3 draws what kosmeo 0.3 returns.
+kosmeo and kosmeo-view share a version: kosmeo-view 0.4 draws what kosmeo 0.4 returns.
 
 ## Licence
 

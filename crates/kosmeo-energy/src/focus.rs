@@ -8,7 +8,9 @@
 
 use std::collections::VecDeque;
 
+use kosmeo_core::budget::Budget;
 use kosmeo_core::geometry::Point;
+use kosmeo_core::measure::crossings;
 use kosmeo_core::{FocusRings, Graph, math};
 
 /// How `focus` is drawn. The preset sets these; a caller of [`crate::create_with`] may set any of them.
@@ -168,20 +170,42 @@ fn bfs(graph: &Graph, from: usize) -> Vec<u32> {
     hops
 }
 
-/// The ring start, in ring spacings: every node on its ring, at the middle of its wedge in a breadth-first tree from
-/// the focus node (children by lowest index; the unreached after, a tree from each in index order), each wedge in
-/// proportion to the leaves below it, as a radial tree layout, so no two tree edges cross. O(n + m).
-pub fn start(graph: &Graph, rings: &Rings) -> Vec<Point> {
+/// The crossing counts' work per start (candidate pairs); one that runs out leaves the choice to the sweeps.
+const COUNT_WORK: u64 = 10_000_000;
+
+/// The ring start, in ring spacings: every node on its ring at the middle of its wedge ([`turns`]), or near its
+/// neighbours ([`crate::orbit::by_neighbours`]) and at least `on_ring` from the next one along the ring when that
+/// crosses fewer edges. Trees and graphs close to one are best left in their wedges.
+pub fn start(graph: &Graph, rings: &Rings, on_ring: f64) -> Vec<Point> {
     let turn = turns(graph, rings.focus);
-    let mut p = vec![[0.0; 2]; turn.len()];
-    for (v, &t) in turn.iter().enumerate() {
-        let r = rings.of(v);
-        p[v] = [r * math::cos(t), r * math::sin(t)];
+    let wedges: Vec<Point> = (0..turn.len())
+        .map(|v| [math::cos(turn[v]), math::sin(turn[v])].map(|x| x * rings.of(v)))
+        .collect();
+    let edges = graph.edges();
+    let count = |p: &[Point]| crossings(p, &edges, &mut Budget::new(COUNT_WORK));
+    let crossed = count(&wedges);
+    if crossed == Some(0) {
+        return wedges;
     }
-    p
+    let mut on = vec![Vec::new(); rings.radius.len()];
+    for (v, &k) in rings.ring.iter().enumerate() {
+        on[k as usize].push(v);
+    }
+    // The focus node's own ring has no turn
+    let least: Vec<f64> = rings.radius.iter().map(|&r| on_ring / r.max(1.0)).collect();
+    let towards = crate::orbit::by_neighbours(graph, &mut on, turn, &least);
+    let near: Vec<Point> = (0..towards.len())
+        .map(|v| towards[v].map(|x| x * rings.of(v)))
+        .collect();
+    match (crossed, count(&near)) {
+        (Some(wedged), Some(swept)) if wedged <= swept => wedges,
+        _ => near,
+    }
 }
 
-/// Per node, the angle of the ring start: the middle of its wedge (see [`start`]).
+/// Per node, its angle in a radial tree: the middle of its wedge in a breadth-first tree from the focus node (children
+/// by lowest index; the unreached after, a tree from each in index order), each wedge in proportion to the leaves below
+/// it, so no two tree edges cross. O(n + m).
 pub(crate) fn turns(graph: &Graph, focus: usize) -> Vec<f64> {
     let n = graph.node_count();
     let (roots, children) = forest(graph, focus);
@@ -281,6 +305,20 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_starts_without_crossings() {
+        // Uneven branches, whose neighbour means pull nodes past the wedge next to theirs
+        let edges: Vec<[u32; 2]> = (1..200).map(|v| [v * v % 7 * (v - 1) / 7, v]).collect();
+        let g = graph(200, edges);
+        let rings = rings(&g, 0, FocusRings::Hops, ON_RING);
+        let crossed = crossings(
+            &start(&g, &rings, ON_RING),
+            &g.edges(),
+            &mut Budget::new(u64::MAX),
+        );
+        assert_eq!(crossed, Some(0));
+    }
+
+    #[test]
     fn a_crowded_ring_is_widened_for_its_nodes() {
         let star = graph(41, (1..41).map(|v| [0, v]).collect());
         let rings = rings(&star, 0, FocusRings::Hops, ON_RING);
@@ -325,10 +363,28 @@ mod tests {
     }
 
     #[test]
+    fn the_start_puts_nodes_near_their_neighbours() {
+        let edges = kosmeo_test_graphs::communities(300, 1_200).0;
+        let g = graph(300, edges.clone());
+        let rings = rings(&g, focus_node(&g, None), FocusRings::Hops, ON_RING);
+        let count = |p: &[Point]| {
+            let mut budget = kosmeo_core::budget::Budget::new(u64::MAX);
+            kosmeo_core::measure::crossings(p, &edges, &mut budget).unwrap()
+        };
+        let wedges: Vec<Point> = turns(&g, rings.focus)
+            .iter()
+            .enumerate()
+            .map(|(v, &t)| [rings.of(v) * math::cos(t), rings.of(v) * math::sin(t)])
+            .collect();
+        let (before, after) = (count(&wedges), count(&start(&g, &rings, ON_RING)));
+        assert!(after < before / 3, "{after} crossings, {before} in wedges");
+    }
+
+    #[test]
     fn the_start_puts_every_node_on_its_ring() {
         let g = graph(8, vec![[0, 1], [0, 2], [1, 3], [1, 4], [2, 5], [6, 7]]);
         let rings = rings(&g, 0, FocusRings::Hops, ON_RING);
-        let p = start(&g, &rings);
+        let p = start(&g, &rings, ON_RING);
         for (v, q) in p.iter().enumerate() {
             let r = math::hypot(q[0], q[1]);
             assert!((r - rings.of(v)).abs() < 1e-9, "node {v}");

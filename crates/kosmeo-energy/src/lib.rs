@@ -80,7 +80,8 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// isn't a finite number of 0 or more;
 /// [`LayoutError::TooLarge`] for any other preset with `settings.focus` or `settings.grouped` in 2D from
 /// [`PLANNED_LIMIT`] up (`focus` and `grouped` are built there), except under `detail: "full"`, which anneals them, for `springs` from the lower of `exact_below` and
-/// `tuning.exact_cap` ([`EXACT_CAP`] unless set, at most 20,000) up (its repel term compares every pair), and for any preset past [`NODE_LIMIT`]; as [`grouped::groups`] for a group
+/// `tuning.exact_cap` ([`EXACT_CAP`] unless set, at most 20,000) up (its repel term compares every pair), and for any preset past [`NODE_LIMIT`]
+/// ([`DESCENT_LIMIT`] for `stress` under `detail: "auto"` with its own weights); as [`grouped::groups`] for a group
 /// source the input lacks.
 pub fn create_with(
     input: &GraphInput,
@@ -114,11 +115,12 @@ pub fn create_with(
             limit: PLANNED_LIMIT,
         });
     }
-    if input.node_count > NODE_LIMIT {
+    let limit = node_limit(options, &settings);
+    if input.node_count > limit {
         return Err(LayoutError::TooLarge {
             layout,
             node_count: input.node_count,
-            limit: NODE_LIMIT,
+            limit,
         });
     }
     // springs repels every pair at every size, so it ends with the exact mode (a full run near 5,000 nodes takes hours)
@@ -413,10 +415,25 @@ pub const AUTO_BAND: u32 = kosmeo_core::options::Tuning::DEFAULT.auto_band;
 
 pub use kosmeo_core::pairs::PLANNED_LIMIT;
 
-/// The most nodes this engine takes (the top of the shared test ladder). Every pair's hop distance is kept only below
+/// The most nodes an annealed run takes (the top of the shared test ladder). Every pair's hop distance is kept only below
 /// `LayoutOptions::exact_below` (1,000 unless set, at most `tuning.exact_cap`, [`EXACT_CAP`] unless set); from there up, edges plus pivots (design
 /// 17.1), so memory stays linear up to the limit.
 pub const NODE_LIMIT: u32 = 20_000;
+
+/// The most nodes `stress` takes under `detail: "auto"`, where the descent is the whole run and grows with the nodes and
+/// edges alone: the largest graph it was run on.
+pub const DESCENT_LIMIT: u32 = 1_000_000;
+
+/// The most nodes a run takes: [`DESCENT_LIMIT`] for one the descent alone draws under `detail: "auto"`, else
+/// [`NODE_LIMIT`]. A term with another weight than the preset's is annealed after the descent, which takes too long there.
+fn node_limit(options: &LayoutOptions, settings: &presets::Settings) -> u32 {
+    let weights = weights(settings, options);
+    let descends = settings.descent
+        && options.detail == kosmeo_core::options::Detail::Auto
+        && weights.get(Term::Stress) > 0.0
+        && plain(settings, &weights);
+    if descends { DESCENT_LIMIT } else { NODE_LIMIT }
+}
 
 pub use kosmeo_core::pairs::EXACT_CAP;
 
@@ -621,6 +638,44 @@ mod tests {
                 limit: NODE_LIMIT
             })
         );
+    }
+
+    #[test]
+    fn only_the_descent_alone_goes_past_the_node_limit_and_only_under_auto() {
+        use kosmeo_core::options::Detail;
+        let limit = |options: LayoutOptions, nodes| {
+            let input = GraphInput::new(nodes, Vec::new());
+            match create(&input, &options).err() {
+                Some(LayoutError::TooLarge { limit, .. }) => Some(limit),
+                None => None,
+                Some(other) => panic!("{other}"),
+            }
+        };
+        let stress = || LayoutOptions::preset(Preset::Stress);
+        for dimensions in [kosmeo_core::Dimensions::Two, kosmeo_core::Dimensions::Three] {
+            let auto = LayoutOptions {
+                dimensions,
+                ..stress()
+            };
+            assert_eq!(limit(auto.clone(), NODE_LIMIT + 1), None);
+            assert_eq!(limit(auto, DESCENT_LIMIT + 1), Some(DESCENT_LIMIT));
+        }
+        let full = LayoutOptions {
+            detail: Detail::Full,
+            ..stress()
+        };
+        // Another term's weight brings the annealing back, and without stress nothing descends
+        let crossing = LayoutOptions {
+            term_weights: vec![(Term::Cross, 100.0)],
+            ..stress()
+        };
+        let unstressed = LayoutOptions {
+            term_weights: vec![(Term::Stress, 0.0)],
+            ..stress()
+        };
+        for options in [full, crossing, unstressed] {
+            assert_eq!(limit(options, NODE_LIMIT + 1), Some(NODE_LIMIT));
+        }
     }
 
     #[test]
@@ -971,6 +1026,23 @@ mod tests {
         let mut run = create(&input, &options).unwrap();
         while !run.step(1_000).done {}
         assert_eq!(run.result().measures.crossings, 0);
+    }
+
+    #[test]
+    fn stress_draws_a_path_longer_than_the_hop_tables_count() {
+        let n = 70_000;
+        let input = GraphInput::new(n, (1..n).map(|v| [v - 1, v]).collect());
+        let mut options = LayoutOptions::preset(Preset::Stress);
+        options.tuning.pivots = 8;
+        let mut run = create(&input, &options).unwrap();
+        while !run.step(1_000).done {}
+        let p = run.result().positions;
+        // Farther along the path is farther apart drawn, past 65,534 hops too
+        let far = [10_000, 30_000, 50_000, 69_999].map(|v: usize| {
+            let [x, y] = [p[2 * v] - p[0], p[2 * v + 1] - p[1]];
+            x * x + y * y
+        });
+        assert!(far.is_sorted(), "{far:?}");
     }
 
     #[test]

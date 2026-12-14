@@ -928,6 +928,10 @@ impl Annealing3 {
         if clear && !budget.ran_out() {
             return true;
         }
+        // The clutter there takes gigabytes to count, and its budget ends the count before an answer
+        if self.scene.p.len() > crate::NODE_LIMIT as usize {
+            return false;
+        }
         let mut copy = self.scene.p.clone();
         let mut budget = Budget::new(ROOM_BUDGET / ROOM_SHARE);
         separate_spheres(

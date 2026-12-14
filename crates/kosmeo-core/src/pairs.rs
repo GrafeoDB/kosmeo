@@ -7,6 +7,7 @@
 //! in mean edges. An edge keeps its own length there, also when a detour is shorter.
 
 use crate::graph::{Graph, LENGTH};
+use crate::rng::Rng;
 
 /// Graphs with fewer nodes than this keep every pair (the exact mode, design section 6.3).
 pub const EXACT_BELOW: usize = 1_000;
@@ -198,6 +199,35 @@ impl Pairs {
                 break;
             }
         }
+        Self::Pivots {
+            n,
+            pivots,
+            rank,
+            distances,
+            unit: in_means(grain),
+        }
+    }
+
+    /// Edges plus `k` pivots drawn by `rng`, any node as likely as another; one may come twice.
+    ///
+    /// # Panics
+    ///
+    /// On a graph without nodes.
+    pub fn drawn(graph: &Graph, k: usize, rng: &mut Rng) -> Self {
+        let n = graph.node_count();
+        let grain = grain(graph);
+        let mut distances = vec![u16::MAX; k * n];
+        let mut rank = vec![u32::MAX; n];
+        let pivots = distances
+            .chunks_mut(n)
+            .zip(0..)
+            .map(|(row, j)| {
+                let v = rng.below(n);
+                rank[v] = j;
+                from(graph, v, grain, false, row);
+                u32::try_from(v).expect("node indices come from a u32 node count")
+            })
+            .collect();
         Self::Pivots {
             n,
             pivots,
@@ -452,6 +482,22 @@ mod tests {
             .iter()
             .fold(0.0, |far: f32, &(_, d)| far.max(d));
         assert!((far - 2_999.0).abs() < 2.0, "{far} mean edges end to end");
+    }
+
+    #[test]
+    fn drawn_pivots_have_the_hops_of_the_graph() {
+        let graph = random_graph(2, 300, 400);
+        let hops = graph.hops();
+        let Pairs::Pivots {
+            pivots, distances, ..
+        } = Pairs::drawn(&graph, 12, &mut Rng::new(9))
+        else {
+            panic!("pivots asked for");
+        };
+        assert_eq!(pivots.len(), 12);
+        for (&pivot, row) in pivots.iter().zip(distances.chunks(300)) {
+            assert_eq!(row, &hops[pivot as usize * 300..][..300]);
+        }
     }
 
     #[test]

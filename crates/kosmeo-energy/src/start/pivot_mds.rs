@@ -5,6 +5,8 @@
 use kosmeo_core::math;
 use std::collections::VecDeque;
 
+use crate::NODE_LIMIT;
+
 use kosmeo_core::Graph;
 use kosmeo_core::geometry::Point;
 use kosmeo_core::measure3::Point3;
@@ -20,7 +22,8 @@ const POWER_ITERATIONS: u32 = 300;
 
 /// Positions in hop units for every node: per component Pivot MDS from up to [`PIVOTS`] max-min pivots, then stress
 /// SGD over the component's edges and pivot distances, the components packed left to right, the largest first, one
-/// unit apart. `seed` orders the SGD's pairs.
+/// unit apart. `seed` orders the SGD's pairs. Past [`NODE_LIMIT`] nodes there is no SGD: only `stress` goes there, whose
+/// descent meets the same pairs and ends with no less stress from the refined start.
 pub fn pivot_mds(graph: &Graph, seed: u64) -> Vec<Point> {
     let n = graph.node_count();
     let mut p = vec![[0.0; 2]; n];
@@ -37,9 +40,13 @@ pub fn pivot_mds(graph: &Graph, seed: u64) -> Vec<Point> {
             2 => vec![[-0.5, 0.0], [0.5, 0.0]],
             _ => {
                 let (pivots, distances) = pivot_distances(graph, &nodes, &local);
-                let mut q = classical::<2>(&distances, pivots.len(), nodes.len());
-                refine(graph, &nodes, &local, &pivots, &distances, &mut q, &mut rng);
-                q
+                if n > NODE_LIMIT as usize {
+                    classical(distances, pivots.len(), nodes.len())
+                } else {
+                    let mut q = classical(distances.clone(), pivots.len(), nodes.len());
+                    refine(graph, &nodes, &local, &pivots, &distances, &mut q, &mut rng);
+                    q
+                }
             }
         };
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
@@ -73,7 +80,7 @@ pub fn pivot_mds3(graph: &Graph) -> Vec<Point3> {
             2 => vec![[-0.5, 0.0, 0.0], [0.5, 0.0, 0.0]],
             _ => {
                 let (pivots, distances) = pivot_distances(graph, &nodes, &local);
-                classical::<3>(&distances, pivots.len(), nodes.len())
+                classical(distances, pivots.len(), nodes.len())
             }
         };
         let size = placed.len() as f64;
@@ -142,8 +149,12 @@ fn pivot_distances(graph: &Graph, nodes: &[usize], local: &[usize]) -> (Vec<usiz
 /// Pivot MDS: the double-centred squared distances C (size x k), the `D` leading eigenvectors of C^T C by block power
 /// iteration from a fixed start, and each node at C v scaled by the eigenvalue's fourth root (so the axes keep their
 /// proportions).
-fn classical<const D: usize>(distances: &[f64], k: usize, size: usize) -> Vec<[f64; D]> {
-    let mut c: Vec<f64> = distances.iter().map(|d| d * d).collect();
+fn classical<const D: usize>(distances: Vec<f64>, k: usize, size: usize) -> Vec<[f64; D]> {
+    // Squared in place: the table is 400 bytes a node
+    let mut c = distances;
+    for d in &mut c {
+        *d *= *d;
+    }
     let row_mean: Vec<f64> = (0..size)
         .map(|i| (0..k).map(|j| c[j * size + i]).sum::<f64>() / k as f64)
         .collect();

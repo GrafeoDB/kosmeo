@@ -7,10 +7,17 @@ use kosmeo_core::engine::DescentJob;
 use kosmeo_core::{Graph, math, pairs::Pairs, rng::Rng};
 use kosmeo_fixed::{POS_MAX, part, quantise};
 
+use crate::NODE_LIMIT;
+
 /// The rounds over every pair (Zheng et al. use 15 to 30; stress barely falls further with 60).
 pub const ROUNDS: u32 = 30;
 /// The share of what it is off that the pair of greatest weight still moves in the last round.
 const LAST: f64 = 0.1;
+/// The last rounds, whose pivots are drawn anew each round past [`NODE_LIMIT`] nodes. The fixed ones lie far out and grow
+/// too few for the graph: nodes as far as each other from all of them fall on one spot. Measured on 100,000 nodes
+/// (2026-12-14), five such rounds take a tree's overlaps from 114,000 to 33,000 and the stress over every pair of a random
+/// graph from 0.24 to 0.19, as 10 and 30 do, with the fewest crossings added.
+const DRAWN: u32 = 5;
 /// The places in a round, between the pivots, where the edges run.
 const PLACES: usize = 5;
 /// The farthest pair and the start's extent, in units: a quarter of [`POS_MAX`], so the moves have room.
@@ -66,6 +73,9 @@ pub struct Sgd<const D: usize> {
     full: u64,
     planned: u64,
     spent: u64,
+    /// Past [`NODE_LIMIT`] nodes the graph, to draw the pivots of the last rounds from, and the pairs of such a round.
+    graph: Option<Graph>,
+    drawn: Option<Pairs>,
     /// The batches of the job handed out that are back, and all it has; `None` without one, or when the run went on here.
     landed: Option<[usize; 2]>,
 }
@@ -180,6 +190,33 @@ fn leaves_of(graph: &Graph) -> (Vec<u32>, Vec<usize>) {
     (leaves, hubs)
 }
 
+/// [`Work::Pivots`]' `row` and `stands_for` for pivots at these `distances`, the longest edge `own` hops long.
+fn regions(n: usize, distances: &[u16], own: u32, lengths: bool) -> (usize, Vec<u32>) {
+    let pivots = distances.len() / n.max(1);
+    let joined = distances.iter().copied().filter(|&h| h != u16::MAX).max();
+    let row = bin(own.max(joined.unwrap_or(0).into()), lengths) + 1;
+    let mut stands_for = vec![0; pivots * row];
+    for v in 0..n {
+        let nearest = (0..pivots)
+            .min_by_key(|j| distances[j * n + v])
+            .map(|j| (j, distances[j * n + v]));
+        if let Some((j, hop)) = nearest.filter(|&(_, hop)| hop != u16::MAX) {
+            stands_for[j * row + bin(hop.into(), lengths)] += 1;
+        }
+    }
+    for counts in stands_for.chunks_mut(row) {
+        // Up to each distance, then read at half: from the far end, so the near half is still whole
+        for h in 1..row {
+            counts[h] += counts[h - 1];
+        }
+        for h in (0..row).rev() {
+            let half = u32::try_from(least(h, lengths) / 2).expect("a distance");
+            counts[h] = counts[bin(half, lengths)].max(1);
+        }
+    }
+    (row, stands_for)
+}
+
 impl Work {
     /// The batches, the weights of the farthest and the heaviest pair, and the pairs of a round.
     fn new(graph: &Graph, pairs: &Pairs) -> (Self, [f64; 2], u64) {
@@ -222,27 +259,7 @@ impl Work {
                     (near, far) = (near.min(own), far.max(own));
                 }
                 let mut weights = [far, near].map(|own| weight(f64::from(own) / 65_536.0));
-                let far = (far >> 16).max(joined(distances).unwrap_or(0).into());
-                let row = bin(far, lengths) + 1;
-                let mut stands_for = vec![0; pivots.len() * row];
-                for v in 0..*n {
-                    let nearest = (0..pivots.len())
-                        .min_by_key(|j| distances[j * n + v])
-                        .map(|j| (j, distances[j * n + v]));
-                    if let Some((j, hop)) = nearest.filter(|&(_, hop)| hop != u16::MAX) {
-                        stands_for[j * row + bin(hop.into(), lengths)] += 1;
-                    }
-                }
-                for counts in stands_for.chunks_mut(row) {
-                    // Up to each distance, then read at half: from the far end, so the near half is still whole
-                    for h in 1..row {
-                        counts[h] += counts[h - 1];
-                    }
-                    for h in (0..row).rev() {
-                        let half = u32::try_from(least(h, lengths) / 2).expect("a distance");
-                        counts[h] = counts[bin(half, lengths)].max(1);
-                    }
-                }
+                let (row, stands_for) = regions(*n, distances, far >> 16, lengths);
                 let (leaves, hubs) = leaves_of(graph);
                 let met: usize = hubs.windows(2).map(|w| (w[1] - w[0]) / 2).sum();
                 let mut count = (edges.len() + met) as u64;
@@ -269,6 +286,26 @@ impl Work {
                 (work, weights, count)
             }
         }
+    }
+
+    /// Draws as many pivots as it has anew, and gives their pairs.
+    fn draw(&mut self, graph: &Graph, rng: &mut Rng) -> Pairs {
+        let Self::Pivots {
+            row,
+            stands_for,
+            own,
+            pivots,
+            ..
+        } = self
+        else {
+            unreachable!("a large graph keeps no table of every pair");
+        };
+        let pairs = Pairs::drawn(graph, *pivots, rng);
+        if let Pairs::Pivots { n, distances, .. } = &pairs {
+            let longest = own.iter().fold(0, |far, &own| own.max(far));
+            (*row, *stands_for) = regions(*n, distances, longest >> 16, graph.has_lengths());
+        }
+        pairs
     }
 
     /// Draws a round's order, and gives each distance's share for the step size `eta`.
@@ -458,7 +495,12 @@ impl<const D: usize> Sgd<D> {
         seed: u64,
         budget: Option<u64>,
     ) -> Self {
-        let (work, [least, most], per_round) = Work::new(graph, pairs);
+        let (work, [least, most], mut per_round) = Work::new(graph, pairs);
+        let large = graph.node_count() > NODE_LIMIT as usize;
+        if large && let Work::Pivots { edges, pivots, .. } = &work {
+            // The drawn pivots may reach more nodes than the fixed ones: no round takes more than this
+            per_round = (edges.len() + (pivots + 1) * graph.node_count()) as u64;
+        }
         let hop = f64::from(pairs.unit());
         let start = in_hops(graph, start, hop);
         let far = 1.0 / least.sqrt();
@@ -493,16 +535,26 @@ impl<const D: usize> Sgd<D> {
             full: per_round * u64::from(ROUNDS),
             planned: budget.min(per_round * u64::from(rounds)),
             spent: 0,
+            graph: large.then(|| graph.clone()),
+            drawn: None,
             landed: None,
         };
         run.begin();
         run
     }
 
+    /// Whether the round at hand is one of the last [`DRAWN`], whose pivots are drawn on a large graph.
+    fn draws(&self) -> bool {
+        self.round + DRAWN >= self.rounds
+    }
+
     /// Sets up the round, unless every one has run.
     fn begin(&mut self) {
         self.at = 0;
         if self.round < self.rounds {
+            if let Some(graph) = self.graph.as_ref().filter(|_| self.draws()) {
+                self.drawn = Some(self.work.draw(graph, &mut self.rng));
+            }
             let [first, last] = self.steps;
             let share = f64::from(self.round) / f64::from((self.rounds - 1).max(1));
             let eta = first * math::exp(math::ln(last / first) * share);
@@ -519,6 +571,7 @@ impl<const D: usize> Sgd<D> {
         }
         let mut count = 0;
         let (q, unit, round) = (&mut self.q, self.unit, self.round);
+        let pairs = self.drawn.as_ref().unwrap_or(pairs);
         self.work.each(
             self.lengths,
             pairs,
@@ -553,7 +606,7 @@ impl<const D: usize> Sgd<D> {
             let mut count = 0;
             self.work.each(
                 self.lengths,
-                pairs,
+                self.drawn.as_ref().unwrap_or(pairs),
                 &self.shares,
                 self.at,
                 |_, _, _, _, _| count += 1,
@@ -577,8 +630,16 @@ impl<const D: usize> Sgd<D> {
 
     /// Hands out the next batches, at most `most`, to run elsewhere: they come back by [`Sgd::land`], and a
     /// [`Sgd::batch`] before that goes on here. `None` for a run over every pair, whose batches are small, or with lengths,
-    /// when none is left, or when the job is too large.
+    /// when none is left, or when the job is too large. A round with pivots of its own is a job of its own.
     pub fn job(&mut self, pairs: &Pairs, most: usize) -> Option<DescentJob> {
+        let drawn = self.drawn.take();
+        let job = self.job_over(drawn.as_ref().unwrap_or(pairs), most);
+        self.drawn = drawn;
+        job
+    }
+
+    /// [`Sgd::job`] over the pairs of the round at hand.
+    fn job_over(&mut self, pairs: &Pairs, most: usize) -> Option<DescentJob> {
         let Pairs::Pivots {
             n,
             pivots,
@@ -609,14 +670,19 @@ impl<const D: usize> Sgd<D> {
             .chunks(*n)
             .map(|hops| index(hops.iter().filter(|&&h| h >= 2 && h != u16::MAX).count()))
             .collect();
-        // The run itself draws the orders, on a copy
+        // The run itself draws the orders, on a copy that stops short of drawing pivots
+        let large = self.graph.take();
         let mut ahead = Self {
             q: Vec::new(),
             ..self.clone()
         };
+        self.graph = large;
         // The round whose shares and leaves the job has
         let (mut round, mut base, mut met) = (None, 0, 0);
         while job.batches.len() < most && !ahead.over(pairs) {
+            if self.graph.is_some() && ahead.round != self.round && ahead.draws() {
+                break;
+            }
             let Work::Pivots {
                 stands_for,
                 edges,
@@ -1156,6 +1222,33 @@ pub(crate) mod tests {
     fn a_run_handed_out_ends_with_the_same_bytes() {
         handed_out::<2>();
         handed_out::<3>();
+    }
+
+    #[test]
+    fn a_large_run_draws_its_last_pivots_and_hands_out_each_such_round() {
+        let nodes = NODE_LIMIT + 1;
+        let graph = graph(nodes, kosmeo_test_graphs::deep_tree(nodes));
+        let pairs = Pairs::pivots(&graph, 10);
+        let start = scattered::<2>(nodes as usize);
+        let round = Sgd::new(&graph, &pairs, &start, 42, None).full() / u64::from(ROUNDS);
+        // Two rounds over the fixed pivots, then the drawn ones'
+        let budget = Some(round * u64::from(DRAWN + 2));
+        let mut here = Sgd::new(&graph, &pairs, &start, 42, budget);
+        let mut away = Sgd::new(&graph, &pairs, &start, 42, budget);
+        while !here.batch(&pairs) {}
+        let mut pivots = Vec::new();
+        while let Some(job) = away.job(&pairs, usize::MAX) {
+            let (q, costs) = replay::<2>(&job, job.batches.len());
+            assert_eq!(away.land(&q, &costs), Some(costs.len()));
+            pivots.push(job.pivots);
+        }
+        assert_eq!(away.q, here.q);
+        assert_eq!(away.spent(), here.spent());
+        assert!(here.spent() <= here.planned());
+        assert_eq!(pivots.len(), 1 + DRAWN as usize);
+        for two in pivots.windows(2) {
+            assert_ne!(two[0], two[1]);
+        }
     }
 
     #[test]

@@ -1264,6 +1264,7 @@ impl Layout {
             clash: result.measures.node_overlaps,
             angular_resolution: result.measures.angular_resolution,
             spread: result.measures.spread,
+            partial: result.measures.partial,
             missed: result
                 .missed
                 .iter()
@@ -1401,9 +1402,9 @@ fn run_of(words: &[u32]) -> Option<LevelRun> {
 pub struct Finished {
     /// `dimensions` floats per node.
     pub positions: Vec<f32>,
-    /// Edge crossings.
+    /// Edge crossings; an estimate where `partial` is true.
     pub crossings: u32,
-    /// Node boxes that overlap.
+    /// Node boxes that overlap; those found so far where `partial` is true.
     pub clash: u32,
     /// 2D: the smallest angle between two edges of a node over the even share of its degree (360 degrees over its
     /// neighbours), the mean over the nodes with two neighbours or more: 0 to 1, higher is better. 0 in 3D.
@@ -1411,6 +1412,9 @@ pub struct Finished {
     pub angular_resolution: f32,
     /// How uneven edge lengths are: their standard deviation over their mean, 0 when all are equally long.
     pub spread: f32,
+    /// Whether `resultBudget` ran out while measuring, as on large graphs: `crossings` is then an estimate and `clash` a
+    /// lower bound.
+    pub partial: bool,
     /// The goals the layout missed, as `"Goal: count"`.
     pub missed: Vec<String>,
     /// Per node: 0 visible, -1 the first hidden layer.

@@ -78,6 +78,7 @@ const print = (r: any): string =>
     clash: r.clash,
     angularResolution: r.angularResolution,
     spread: r.spread,
+    partial: r.partial,
     missed: r.missed,
     layer: hex(r.layer),
     opacity: hex(r.opacity),

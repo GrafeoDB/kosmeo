@@ -588,6 +588,13 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     expect(`angularResolution in ${dimensions}D is ${angularResolution}`, dimensions === 2 ? angularResolution > 0.5 && angularResolution <= 1 : angularResolution === 0);
     expect(`spread in ${dimensions}D is ${spread}`, spread >= 0 && spread < 0.5);
   }
+  // The crossings of a result whose budget ran out are an estimate, and it says so
+  const wheel = new Uint32Array(800).map((_, i) => (i % 2 === 0 ? i / 2 : (i * 7) % 400));
+  for (const [resultBudget, partial] of [[undefined, false], [1000, true]] as const) {
+    const layout = new Layout(400, wheel, Object.assign(new Options(), { preset: "classic", resultBudget }));
+    while (!layout.step(1000)) {}
+    expect(`partial with a result budget of ${resultBudget} is ${partial}`, layout.result().partial === partial);
+  }
 }
 
 {

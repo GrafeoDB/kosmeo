@@ -63,6 +63,8 @@ import { watchPresses } from "../page/press.js";
 import type { Emphasis, Live, Renderer } from "./renderer.js";
 import { ZoomControls } from "./ZoomControls.js";
 import { hideFor } from "../graph3d/names.js";
+import { gridPath } from "../location/grid.js";
+import { placeLocated, type Places, type PositionOf } from "../location/places.js";
 import { applyLayers, choiceOf, clearLayers, hiddenTypesOf, hideResult, typesOf, type HiddenType, type HideChoice, type LayerData } from "./layers.js";
 
 /** The canvas's description of the lower layer, for screen readers. */
@@ -293,6 +295,14 @@ export interface GraphViewProps {
    */
   layout?: LayoutName;
   /**
+   * Where each node is: `locationOf` for the first point among its properties, or a function of the app's own. Nodes
+   * with a location are drawn there, on a map (Equal Earth) for longitudes and latitudes, and stay there: they can't
+   * be dragged. The other nodes are laid out around them with "classic", whatever `layout` says, and `hide` and
+   * `viewBox` are not read. Points in two kinds of coordinate system: the kind most nodes have is drawn, the others
+   * count as without a location, and a note says so. Read with a new result, and when it comes or goes.
+   */
+  positionOf?: PositionOf;
+  /**
    * With `layout="given"`: the box the positions are in, y growing down as in an SVG `viewBox` (`x` and `y` default
    * 0). The graph then draws as an SVG with that `viewBox` does: the camera frames the whole box instead of fitting the
    * nodes, node sizes, rings and edges are box units (the home page's strokes), and every caption shows on the right,
@@ -484,6 +494,10 @@ function repaint(
 interface Shown {
   result: GraphData | null;
   graph: MultiDirectedGraph | null;
+  /** Whether the view had a `positionOf` for this graph. */
+  mapped: boolean;
+  /** The nodes drawn at their location; null when none is, or without `positionOf`. */
+  places: Places | null;
   /** The nodes shown before and where they were: they stay there through the first layout. */
   kept: Map<string, Point> | null;
   /** The graph `kept` came from, whose view an update without a layout takes over. */
@@ -577,6 +591,7 @@ function GraphCanvas({
   onConnect,
   onConnectCancel,
   pins,
+  places,
   view,
   hostRef,
   liveRef,
@@ -612,6 +627,7 @@ function GraphCanvas({
   result: GraphData;
   texts: ViewNotes;
   pins: Map<string, Point>;
+  places: Places | null;
   view: RefObject<View | null>;
   hostRef: RefObject<Host | null>;
   liveRef: RefObject<Live>;
@@ -1098,6 +1114,22 @@ function GraphCanvas({
     placeBadges();
     rendererRef.current?.relabel();
   }, [badgesKey, layout]);
+  // The map's grid behind the graph, drawn in stage pixels for each frame: exact at any zoom, and of one width
+  const gridRef = useRef<SVGPathElement>(null);
+  const earth = places?.frame.ground === "earth" ? places.frame : null;
+  const placeGrid = useEffectEvent(() => {
+    const sigma = rendererRef.current?.sigma;
+    if (!earth || !gridRef.current || !sigma) return;
+    const { width, height } = sigma.getDimensions();
+    const d = gridPath(
+      earth,
+      width,
+      height,
+      (at) => sigma.viewportToGraph(at),
+      (at) => sigma.graphToViewport(at),
+    );
+    gridRef.current.setAttribute("d", d);
+  });
   // Read when a kosmeo layout starts: the box it lays the graph out for, the stage above a drawer inside the padding
   // (not the room beside the legend: the fit keeps the graph clear of that, whatever its shape)
   const layoutFrame = useEffectEvent((stage: HTMLElement, padding: number) => fitFrame(stage.clientWidth, stage.clientHeight, shellCover, padding));
@@ -1131,7 +1163,8 @@ function GraphCanvas({
       setLayoutOf({ graph, plan, state });
     };
     const worker = plan.iterations === null;
-    const isPinned = (id: string) => callbacks.current.pinnedIds?.includes(id) ?? pins.has(id);
+    // A located node is never a pin: its place is its own
+    const isPinned = (id: string) => !places?.at.has(id) && (callbacks.current.pinnedIds?.includes(id) ?? pins.has(id));
     for (const id of pins.keys()) if (!isPinned(id)) pins.delete(id);
     // Pinned nodes, and the nodes an expansion shows again, start where they were and stay there through the layout;
     // they are placed again when it stops, as it hands positions back through 32-bit floats. An edit laid out by
@@ -1307,6 +1340,7 @@ function GraphCanvas({
         }
         view.current = { graph, bbox: sigma.getCustomBBox() ?? sigma.getBBox(), camera: sigma.getCamera().getState() };
         placeBadges();
+        placeGrid();
         if (!drawn) {
           drawn = true;
           own.layer.style.visibility = "";
@@ -1533,7 +1567,27 @@ function GraphCanvas({
       rendererGraph.current = null;
       stage.style.visibility = "";
     };
-  }, [graph, plan, pins, kept, from, still, anchor, warmEdit, hideMove, arrangement, engine, expanding, view, hostRef, liveRef, result, givenBox, layoutName]);
+  }, [
+    graph,
+    plan,
+    pins,
+    places,
+    kept,
+    from,
+    still,
+    anchor,
+    warmEdit,
+    hideMove,
+    arrangement,
+    engine,
+    expanding,
+    view,
+    hostRef,
+    liveRef,
+    result,
+    givenBox,
+    layoutName,
+  ]);
 
   // The fitted camera: the whole graph, clear of the floating legend
   const coverRef = useRef(shellCover);
@@ -1761,7 +1815,8 @@ function GraphCanvas({
   // The floats along the bottom (the legend, Box select) keep clear of the app's tools and note along the top: the
   // bottom of the lowest, plus a gap, goes on the view as --gu-graph-top-clear, which their heights and room read
   const fallbackNote = fellBack ? texts.layoutFallback(fellBack.preset, fellBack.error, fellBack.ran) : null;
-  const hasNote = isSlotContent(note) || fallbackNote !== null;
+  const elsewhereNote = places?.elsewhere ? texts.elsewhere(places.elsewhere) : null;
+  const hasNote = isSlotContent(note) || fallbackNote !== null || elsewhereNote !== null;
   useEffect(() => {
     const root = rootRef.current;
     const top = root?.querySelector<HTMLElement>(".gu-graph-top");
@@ -1968,6 +2023,11 @@ function GraphCanvas({
       ref={rootRef}
       style={{ "--gu-graph-cover": `${cover}px` } as CSSProperties}
     >
+      {earth ? (
+        <svg className="gu-graph-map" aria-hidden="true">
+          <path ref={gridRef} />
+        </svg>
+      ) : null}
       <div className="gu-graph-stage" ref={stageRef} />
       {showFloats && badges.length > 0 ? (
         <div className="gu-graph-badges" ref={badgesRef} aria-hidden="true">
@@ -1986,6 +2046,7 @@ function GraphCanvas({
           <div className="gu-graph-note" role="status">
             {isSlotContent(note) ? <p className="gu-float">{note}</p> : null}
             {fallbackNote ? <p className="gu-float">{fallbackNote}</p> : null}
+            {elsewhereNote ? <p className="gu-float">{elsewhereNote}</p> : null}
             {pathLines.map((line, i) => (
               <p key={i} className="gu-float gu-graph-path-note">
                 {line}
@@ -2099,14 +2160,16 @@ export function GraphView(props: GraphViewProps) {
 }
 
 function GraphViewBody(props: GraphViewProps) {
-  const { nodes, edges, placeholder, anchorId = null, relayout = "auto", layout = "classic" } = props;
+  const { nodes, edges, placeholder, anchorId = null, relayout = "auto", layout = "classic", positionOf } = props;
+  const mapped = positionOf !== undefined;
   // One graph per nodes and edges given: a new array is a new graph, the same ones the same
   const result = useMemo<GraphData | null>(() => (nodes ? graphData(nodes, edges ?? []) : null), [nodes, edges]);
   const texts = useMemo(() => viewNotes(props.notes), [props.notes]);
   const categories = useOptionalCategories();
   const categoryOf = categories?.categoryOf;
   // Where pinned nodes were, kept while the view shows a written state between two results
-  const [pins] = useState(() => new Map<string, Point>());
+  // Two sets: a place in a layout says nothing on a map
+  const [pins] = useState(() => ({ layout: new Map<string, Point>(), map: new Map<string, Point>() }));
   // The view as last drawn, kept like the pins
   const view = useRef<View | null>(null);
   // The one renderer, and what it reads by reference (the palette comes from the canvas before the renderer starts)
@@ -2135,6 +2198,8 @@ function GraphViewBody(props: GraphViewProps) {
   const [shown, setShown] = useState<Shown>({
     result: null,
     graph: null,
+    mapped,
+    places: null,
     kept: null,
     from: null,
     still: false,
@@ -2159,18 +2224,25 @@ function GraphViewBody(props: GraphViewProps) {
     );
   }
   let current = shown;
-  if (shown.result !== result) {
+  if (shown.result !== result || shown.mapped !== mapped) {
     const graph = buildGraph(result, categoryOf, categories?.caption);
     // An edit ("none", or "warm" for kosmeo) is placed the same way; only kosmeo lays a warm one out after
     const edit = relayout === "none" || relayout === "warm";
-    const kept = shown.graph && (anchorId !== null || edit) ? placeFrom(graph, shown.graph, result, { anchorId, still: edit }) : null;
-    const any = kept !== null && kept.size > 0;
+    const grown =
+      shown.graph && shown.mapped === mapped && (anchorId !== null || edit) ? placeFrom(graph, shown.graph, result, { anchorId, still: edit }) : null;
+    const places = positionOf ? placeLocated(graph, result, positionOf, grown?.size ? shown.places?.frame : undefined) : null;
+    // Another frame than the graph it grew from: the places there mean nothing here
+    const before = places?.frame === shown.places?.frame ? grown : null;
+    const any = before !== null && before.size > 0;
+    const kept = new Map([...(before ?? []), ...(places?.at ?? [])]);
     current = {
       result,
       graph,
-      kept: any ? kept : null,
+      mapped,
+      places,
+      kept: kept.size > 0 ? kept : null,
       from: any ? shown.graph : null,
-      still: any && (edit || kept.size === graph.order),
+      still: (any && edit) || (kept.size > 0 && kept.size === graph.order),
       anchor: any ? anchorId : null,
       warmEdit: any && relayout === "warm",
       layout,
@@ -2178,10 +2250,10 @@ function GraphViewBody(props: GraphViewProps) {
       hideMove: false,
     };
     setShown(current);
-  } else if (shown.layout !== layout) {
+  } else if (!shown.places && shown.layout !== layout) {
     current = { ...shown, kept: null, from: null, still: false, anchor: null, warmEdit: false, layout, hide: hideKey, hideMove: false };
     setShown(current);
-  } else if (shown.hide !== hideKey) {
+  } else if (!shown.places && shown.hide !== hideKey) {
     // A new hidden type on a graph kosmeo lays out: its warm start from where the nodes are, which keeps the visible ones
     // in place (moveKind "hide"). Hide off only takes the layers away: the nodes stay where they are
     const graph = shown.graph!;
@@ -2193,10 +2265,11 @@ function GraphViewBody(props: GraphViewProps) {
   return (
     <GraphCanvas
       {...props}
-      hide={hide}
+      {...(current.places ? { layout: "given", viewBox: undefined, hide: null } : { hide })}
       result={result}
       texts={texts}
-      pins={pins}
+      pins={current.places ? pins.map : pins.layout}
+      places={current.places}
       view={view}
       hostRef={host}
       liveRef={live}

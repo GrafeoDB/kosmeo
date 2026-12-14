@@ -43,3 +43,12 @@ export function pointText(point: GraphPoint): string {
       return `x ${point.x}, y ${point.y}, z ${point.z}`;
   }
 }
+
+/** The first of a node's properties that is a point: pass it as a view's `positionOf` where nodes have one location. */
+export function locationOf(node: { properties: Readonly<Record<string, unknown>> }): GraphPoint | null {
+  for (const value of Object.values(node.properties)) {
+    const point = pointOf(value);
+    if (point) return point;
+  }
+  return null;
+}

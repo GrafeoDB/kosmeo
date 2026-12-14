@@ -6,7 +6,8 @@ All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
 ### Added
 
-- **Points read as coordinates**: `PropertyList` and the details cards show a `$point` value as `52.3676, 4.9041` instead of JSON. `pointOf` reads one.
+- **Nodes can be drawn at their location**: `positionOf` on `GraphStage` (in 2D) and `GraphView` puts them on an Equal Earth map, with the other nodes laid out around them. `locationOf` and `pointOf` read Grafeo's point values.
+- **Points read as coordinates**: `PropertyList` and the details cards show a `$point` value as `52.3676, 4.9041` instead of JSON.
 
 ## [0.4.0] - Unreleased
 

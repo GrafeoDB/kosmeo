@@ -49,8 +49,9 @@ export { NODE_SHAPES } from "./graph/shapes.js";
 export type { NodeShape } from "./graph/shapes.js";
 export { GraphView } from "./graph/GraphView.js";
 export type { GraphShown } from "./graph/shown.js";
-// Grafeo's point values
-export { pointOf, type GraphPoint } from "./location/point.js";
+// Where a node is: Grafeo's point values as a view's `positionOf` takes them
+export { locationOf, pointOf, type GraphPoint } from "./location/point.js";
+export type { PositionOf } from "./location/places.js";
 export { Timeline, type TimelineProps } from "./timeline/Timeline.js";
 export type { GraphMatch, GraphViewApi, GraphViewProps, LayoutEngineOptions } from "./graph/GraphView.js";
 export type { HiddenType, HideChoice } from "./graph/layers.js";

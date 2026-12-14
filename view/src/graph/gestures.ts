@@ -270,8 +270,9 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
   on("doubleClickStage", ({ event }) => double(stageTarget(event), event));
 
   on("nodeDragStart", ({ node, preventSigmaDefault }) => {
-    // Only the primary button (or a finger) drags a node; a right press is a context menu. A lowered node is the stage
-    if ((pointer && !pointer.left) || lowered(node)) return preventSigmaDefault();
+    // Only the primary button (or a finger) drags a node; a right press is a context menu. A lowered node is the stage,
+    // and a located one is where it is: a drag must not look as if it changed that
+    if ((pointer && !pointer.left) || lowered(node) || graph.getNodeAttribute(node, "located") === true) return preventSigmaDefault();
     dragging = true;
   });
   // Past the drag tolerance only: a click with a little jitter moves nothing but the node

@@ -144,12 +144,13 @@ describe("GraphStage", () => {
     expect(screen.getByRole("button", { name: "Hide: auto" })).toBeTruthy();
   });
 
-  it("gives positionOf to the 2D view", () => {
+  it("gives positionOf to the view of every dimension", () => {
     const positionOf = () => null;
-
-    render(<GraphStage nodes={research.nodes} edges={research.edges} positionOf={positionOf} />);
-
+    const { rerender } = render(<GraphStage nodes={research.nodes} edges={research.edges} positionOf={positionOf} />);
     expect(screen.getByTestId("view")).toHaveAttribute("data-mapped", "true");
+
+    rerender(<GraphStage nodes={research.nodes} edges={research.edges} positionOf={positionOf} dimension="3d" />);
+    expect(screen.getByTestId("view3d")).toHaveAttribute("data-mapped", "true");
   });
 
   it("draws no switch without onDimensionChange", () => {

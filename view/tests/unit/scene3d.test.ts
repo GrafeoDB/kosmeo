@@ -22,6 +22,8 @@ vi.mock("three", async (original) => {
   };
 });
 
+import type { Globe } from "../../src/location/places.js";
+
 const { createScene3D } = await import("../../src/graph3d/scene3d.js");
 
 afterEach(() => {
@@ -31,7 +33,7 @@ afterEach(() => {
 });
 
 /** A scene of three nodes and one edge, and the three.js scene it built (caught as it is filled). */
-function setup(options: { floats?: () => { left: number; top: number; right: number; bottom: number }[] } = {}) {
+function setup(options: { floats?: () => { left: number; top: number; right: number; bottom: number }[]; globe?: Globe } = {}) {
   const added: Object3D[] = [];
   const add = Scene.prototype.add;
   vi.spyOn(Scene.prototype, "add").mockImplementation(function (this: Scene, ...objects: Object3D[]) {
@@ -50,7 +52,7 @@ function setup(options: { floats?: () => { left: number; top: number; right: num
   const scene = createScene3D(stage, labels, nodes, [["a", "b"]], { reducedMotion: true, onPick: () => {}, given, ...options });
   scene.setPositions(given);
   const halo = added.find((o): o is Mesh => o instanceof Mesh && (o.material as Material).side === BackSide)!;
-  const lines = added.find((o): o is LineSegments => o instanceof LineSegments)!;
+  const lines = added.find((o): o is LineSegments => o instanceof LineSegments && o.renderOrder === 0)!;
   // Every geometry and material in the scene, each once
   const geometries = new Set<BufferGeometry>();
   const materials = new Set<Material>();
@@ -202,5 +204,72 @@ describe("the 3D scene", () => {
     expect(controls).toHaveBeenCalledOnce();
     expect(stage.querySelector("canvas")).toBeNull();
     expect(labels.children).toHaveLength(0);
+  });
+});
+
+describe("the globe", () => {
+  // Radius 10 around (0, 0, -10): the fixture's a and b are in front, on or above the ground
+  const globe: Globe = { centre: [0, 0, -10], radius: 10, facing: [0, 0, 1] };
+  const FAR: [number, number, number] = [0, 0, -20];
+
+  /** The scene with node c on the far side of the globe, on an 800 by 600 stage. */
+  function onGlobe() {
+    vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLCanvasElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    const made = setup({ globe });
+    made.scene.setPositions(new Map([["c", FAR]]));
+    made.scene.fit(false);
+    return made;
+  }
+
+  it("takes a node on its far side out of view, for captions, the pointer and the arrow keys", () => {
+    const { scene } = onGlobe();
+
+    expect([...scene.screen().keys()]).toEqual(["a", "b"]);
+    scene.dispose();
+  });
+
+  it("turns to a node on its far side to reveal it", () => {
+    const { scene } = onGlobe();
+
+    scene.reveal("c", true);
+    // The camera turns to its target on a frame, or on an orbit of nothing
+    scene.orbit(0, 0);
+
+    expect([...scene.screen().keys()]).toContain("c");
+    expect(scene.camera().target).toEqual(FAR);
+    scene.dispose();
+  });
+
+  it("draws a relationship over the ground, not through it", () => {
+    const { scene, lines } = setup({ globe });
+    scene.setPositions(
+      new Map([
+        ["a", [0, 0, 0]],
+        ["b", [10, 0, -10]],
+      ]),
+    );
+
+    const at = lines.geometry.getAttribute("position");
+    const heights = Array.from({ length: at.count }, (_, i) => Math.hypot(at.getX(i), at.getY(i), at.getZ(i) + 10));
+    expect(Math.min(...heights)).toBeCloseTo(10, 4);
+    expect(Math.max(...heights)).toBeGreaterThan(11);
+    scene.dispose();
+  });
+
+  it("starts above the nodes", () => {
+    const { scene } = setup({ globe: { ...globe, facing: [0, 1, 0] } });
+
+    expect(scene.camera().position[1]).toBeGreaterThan(scene.camera().position[2]);
+    scene.dispose();
+  });
+
+  it("is freed with the scene", () => {
+    const { scene, geometries, materials } = setup({ globe });
+    const freed = [...geometries, ...materials].map((one) => vi.spyOn(one, "dispose"));
+
+    scene.dispose();
+
+    for (const dispose of freed) expect(dispose).toHaveBeenCalled();
   });
 });

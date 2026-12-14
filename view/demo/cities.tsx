@@ -4,7 +4,7 @@
 //   &graph=world          cities around the Earth, with a flight across the 180th meridian
 //   &graph=cafes          one city, with three cafés at one address
 //   &map=off              the same graph without positionOf
-//   &view=3d              opens in 3D
+//   &view=3d              opens on the globe
 import { useState } from "react";
 import { GraphStage, locationOf, type Dimension } from "../src/index.ts";
 import { cafesGraph, citiesGraph, peopleInCities, worldGraph } from "../tests/fixtures/cities.ts";

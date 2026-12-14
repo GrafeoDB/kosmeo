@@ -1,6 +1,8 @@
-// The Equal Earth map. Pure math, so the tests run it in Node.
+// The two projections: the Equal Earth map and the globe. Pure math, so the tests run it in Node.
 
 const RADIANS = Math.PI / 180;
+/** The Earth's mean radius, in metres. */
+const EARTH_RADIUS = 6_371_000;
 
 // Equal Earth (Šavrič, Patterson and Jenny, 2018): its polynomial's coefficients
 const [A1, A2, A3, A4] = [1.340264, -0.081106, 0.000893, 0.003796];
@@ -43,4 +45,14 @@ export function fromMap(x: number, y: number): { longitude: number; latitude: nu
   }
   const longitude = (x * WIDTH * northing(t).slope) / Math.cos(t) / RADIANS;
   return { longitude: clamp(longitude, 180), latitude: Math.asin(clamp(Math.sin(t) / WIDTH, 1)) / RADIANS };
+}
+
+/**
+ * A place on a globe of radius 1: y to the north pole, z to where the Greenwich meridian crosses the equator. A height
+ * is drawn to scale, so a satellite stands off the globe and a mountain does not.
+ */
+export function toGlobe(longitude: number, latitude: number, height = 0): [number, number, number] {
+  const radius = Math.max(0, 1 + height / EARTH_RADIUS);
+  const [lambda, phi] = [longitude * RADIANS, latitude * RADIANS];
+  return [radius * Math.cos(phi) * Math.sin(lambda), radius * Math.sin(phi), radius * Math.cos(phi) * Math.cos(lambda)];
 }

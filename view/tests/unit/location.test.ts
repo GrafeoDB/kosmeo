@@ -1,9 +1,11 @@
+import { Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { graphData } from "../../src/graph/data.js";
 import { gridPath, gridStep } from "../../src/location/grid.js";
-import { frameOf, locate, mapPositions, middleMeridian } from "../../src/location/places.js";
+import { aboveGround, isBehind } from "../../src/graph3d/globe.js";
+import { frameOf, locate, mapPositions, middleMeridian, placeInSpace } from "../../src/location/places.js";
 import { locationOf, pointOf, pointText, type GraphPoint } from "../../src/location/point.js";
-import { fromMap, toMap, wrapLongitude } from "../../src/location/project.js";
+import { fromMap, toGlobe, toMap, wrapLongitude } from "../../src/location/project.js";
 
 const at = (longitude: number, latitude: number): GraphPoint => ({ crs: "wgs-84", longitude, latitude });
 const AMSTERDAM = at(4.9041, 52.3676);
@@ -114,6 +116,21 @@ describe("the Equal Earth map", () => {
     expect(fromMap(-40, 0)).toEqual({ longitude: -180, latitude: 0 });
     expect(fromMap(0, 1.32).latitude).toBeCloseTo(90, 5);
     expect(fromMap(0, -40).latitude).toBeCloseTo(-90, 5);
+  });
+});
+
+describe("the globe", () => {
+  it("puts Greenwich in front, the east to the right and the north pole on top", () => {
+    const round = (point: number[]) => point.map((n) => Math.round(n * 1e9) / 1e9 + 0);
+
+    expect(round(toGlobe(0, 0))).toEqual([0, 0, 1]);
+    expect(round(toGlobe(90, 0))).toEqual([1, 0, 0]);
+    expect(round(toGlobe(0, 90))).toEqual([0, 1, 0]);
+  });
+
+  it("draws a height to scale, and never past the Earth's centre", () => {
+    expect(Math.hypot(...toGlobe(30, 40, 6_371_000))).toBeCloseTo(2, 9);
+    expect(Math.hypot(...toGlobe(30, 40, -1e9))).toBe(0);
   });
 });
 
@@ -239,5 +256,61 @@ describe("placing the located nodes", () => {
 
     expect(locate(data, () => null)).toBeNull();
     expect(locate(data, () => at(0, 200))).toBeNull();
+  });
+});
+
+describe("placing the located nodes in 3D", () => {
+  const inSpace = (points: GraphPoint[]) =>
+    placeInSpace(
+      graphData(
+        points.map((point, i) => ({ id: String(i), properties: { point } })),
+        [],
+      ),
+      (node) => node.properties.point as GraphPoint,
+      points.length,
+      10,
+    )!;
+
+  it("puts every node on the globe's ground", () => {
+    const { at: placed, globe } = inSpace([AMSTERDAM, PARIS, at(174.8, -36.8)]);
+
+    for (const [x, y, z] of placed.values()) {
+      expect(Math.hypot(x - globe!.centre[0], y - globe!.centre[1], z - globe!.centre[2])).toBeCloseTo(globe!.radius, 6);
+    }
+  });
+
+  it("keeps the app's own space as it is, without a globe", () => {
+    const { at: placed, globe } = inSpace([
+      { crs: "cartesian-3d", x: 0, y: 0, z: 0 },
+      { crs: "cartesian-3d", x: 4, y: 0, z: 2 },
+      { crs: "cartesian", x: 4, y: 2 },
+    ]);
+    const [a, b, c] = [...placed.values()];
+
+    expect(globe).toBeNull();
+    expect((b[2] - a[2]) / (b[0] - a[0])).toBeCloseTo(0.5, 9);
+    expect((c[1] - a[1]) / (c[0] - a[0])).toBeCloseTo(0.5, 9);
+  });
+
+  it("opens nodes at one address into places of their own", () => {
+    const { at: placed } = inSpace([AMSTERDAM, AMSTERDAM, AMSTERDAM, PARIS]);
+
+    expect(new Set([...placed.values()].map(String)).size).toBe(4);
+  });
+
+  it("sees what is in front of the globe and not what is behind it", () => {
+    const globe = { centre: [0, 0, 0] as [number, number, number], radius: 10, facing: [0, 0, 1] as [number, number, number] };
+    const camera = new Vector3(0, 0, 50);
+
+    expect(isBehind(globe, camera, new Vector3(0, 0, 10))).toBe(false);
+    expect(isBehind(globe, camera, new Vector3(0, 0, -10))).toBe(true);
+    expect(isBehind(globe, camera, new Vector3(0, 30, -10))).toBe(false);
+  });
+
+  it("lifts a node off the ground in its own direction, from under the ground too", () => {
+    const globe = { centre: [0, 0, 0] as [number, number, number], radius: 10, facing: [0, 0, 1] as [number, number, number] };
+
+    expect(aboveGround([0, 12, 0], globe, 1)).toEqual([0, 12, 0]);
+    expect(aboveGround([0, 6, 0], globe, 1)).toEqual([0, 13, 0]);
   });
 });

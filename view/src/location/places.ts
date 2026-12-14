@@ -1,16 +1,16 @@
-// Where a graph's located nodes are drawn, in layout units: on the map, or on the app's own plane
+// Where a graph's located nodes are drawn, in layout units: on the map or plane (2D), on the globe or in space (3D)
 import type { MultiDirectedGraph } from "graphology";
 import type { GraphData, GraphNode } from "../graph/data.js";
 import { seedPosition } from "../graph/model.js";
 import { pointOf, type GraphPoint } from "./point.js";
-import { toMap, wrapLongitude } from "./project.js";
+import { toGlobe, toMap, wrapLongitude } from "./project.js";
 
 /** Reads where a node is; null or undefined for a node without a location. */
 export type PositionOf = (node: GraphNode) => GraphPoint | null | undefined;
 
 type Spot = { x: number; y: number };
 
-/** What the located nodes are on: the Earth, for longitudes and latitudes, or the app's own plane. */
+/** What the located nodes are on: the Earth, for longitudes and latitudes, or the app's own plane or space. */
 export type Ground = "earth" | "plane";
 
 /** How a map point becomes a graph position: `(point - middle) * scale`. Kept through an expansion, so nothing moves. */
@@ -117,4 +117,64 @@ export function placeLocated(graph: MultiDirectedGraph, result: GraphData, posit
   const at = mapPositions(points, frame);
   for (const [id, spot] of at) graph.mergeNodeAttributes(id, { ...spot, located: true });
   return { at, frame, elsewhere };
+}
+
+type Spot3 = [number, number, number];
+
+/** The globe the located nodes are on, in layout units. */
+export interface Globe {
+  centre: Spot3;
+  radius: number;
+  /** From the centre to the middle of the nodes, on a globe of radius 1: near 0 when they are all around the Earth. */
+  facing: Spot3;
+}
+
+/** The room per node a located graph is scaled to in 3D, and between nodes at one place, in link lengths. */
+const ROOM_3D = 1.5;
+const ASIDE_3D = 0.04;
+
+/**
+ * Every located node's position in 3D, around the origin: on the globe, which is returned with them, or in the app's
+ * own space. `unit` is the layout's link length and `count` the graph's nodes, also those without a location. Nodes at
+ * one place open into a spiral as on the map. Null when no node has a location.
+ */
+export function placeInSpace(
+  result: GraphData,
+  positionOf: PositionOf,
+  count: number,
+  unit: number,
+): { at: Map<string, Spot3>; globe: Globe | null; elsewhere: number } | null {
+  const located = locate(result, positionOf);
+  if (!located) return null;
+  const spot = (point: GraphPoint, east = 0, north = 0): Spot3 =>
+    "longitude" in point
+      ? toGlobe(
+          point.longitude + east / Math.max(0.01, Math.cos((point.latitude * Math.PI) / 180)),
+          point.latitude + north,
+          "height" in point ? point.height : 0,
+        )
+      : [point.x + east, point.y + north, "z" in point ? point.z : 0];
+  const spots = [...located.points.values()].map((point) => spot(point));
+  const sides = [0, 1, 2].map((axis) => {
+    const values = spots.map((one) => one[axis]);
+    return { low: Math.min(...values), high: Math.max(...values), mean: values.reduce((sum, value) => sum + value / values.length, 0) };
+  });
+  const scale = (unit * ROOM_3D * Math.sqrt(count)) / (Math.max(...sides.map(({ low, high }) => high - low)) || ONE_PLACE);
+  const middle = sides.map(({ low, high }) => (low + high) / 2);
+  const placed = (point: Spot3): Spot3 => [(point[0] - middle[0]) * scale, (point[1] - middle[1]) * scale, (point[2] - middle[2]) * scale];
+  const onEarth = located.ground === "earth";
+  // In the points' own units: degrees on the Earth
+  const aside = ((ASIDE_3D * unit) / scale) * (onEarth ? 180 / Math.PI : 1);
+  const nth = crowd();
+  const at = new Map(
+    [...located.points].map(([id, point], i) => {
+      const { x, y } = seedPosition(nth(spots[i].join()));
+      return [id, placed(spot(point, x * aside, y * aside))];
+    }),
+  );
+  return {
+    at,
+    globe: onEarth ? { centre: placed([0, 0, 0]), radius: scale, facing: [sides[0].mean, sides[1].mean, sides[2].mean] } : null,
+    elsewhere: located.elsewhere,
+  };
 }

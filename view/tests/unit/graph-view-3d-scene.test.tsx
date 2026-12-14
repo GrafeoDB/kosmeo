@@ -1,8 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CategoryProvider, GraphView3D, ThemeProvider, type GraphData, type GraphView3DApi, type GraphView3DProps } from "../../src/index.js";
+import {
+  CategoryProvider,
+  GraphView3D,
+  locationOf,
+  ThemeProvider,
+  VIEW_NOTES,
+  type GraphData,
+  type GraphView3DApi,
+  type GraphView3DProps,
+} from "../../src/index.js";
 import { FLY_HELP } from "../../src/graph3d/GraphView3D.js";
 import type { Scene3D } from "../../src/graph3d/scene3d.js";
+import { citiesGraph, peopleInCities } from "../fixtures/cities.js";
 
 // jsdom has no WebGL: a scene that records its calls stands in for three.js; the layout code stays real
 const scene = vi.hoisted(() => ({
@@ -463,5 +473,31 @@ describe("GraphView3D without providers", () => {
     view.rerender(<BareGraphView3D nodes={graph.nodes} edges={graph.edges} placeholder={0} />);
     expect(document.querySelector(".gu-graph3d")).toHaveAttribute("data-layout", "idle");
     expect(document.querySelector(".gu-graph3d")).toHaveTextContent(/^0$/);
+  });
+});
+
+describe("GraphView3D with positionOf", () => {
+  it("draws a graph of located nodes at once, without a layout", async () => {
+    const ready = vi.fn();
+
+    view(ready, { ...citiesGraph(), positionOf: locationOf });
+    await vi.waitFor(() => expect(ready).toHaveBeenCalled());
+
+    expect(document.querySelector(".gu-graph3d")).toHaveAttribute("data-layout", "done");
+    expect((ready.mock.calls[0][0] as GraphView3DApi).positions().size).toBe(16);
+    expect((ready.mock.calls[0][0] as GraphView3DApi).drawing()).toMatchObject({ run: null });
+  });
+
+  it("puts the nodes without a location among the others, and says how many are in another system", async () => {
+    const ready = vi.fn();
+    const { nodes, edges } = peopleInCities();
+    const desk = { id: "desk", labels: ["Desk"], properties: { location: { $point: { crs: "cartesian", x: 1, y: 2 } } } };
+
+    view(ready, { nodes: [...nodes, desk], edges, positionOf: locationOf });
+    await vi.waitFor(() => expect(document.querySelector(".gu-graph3d")).toHaveAttribute("data-layout", "done"));
+
+    const placed = (ready.mock.calls[0][0] as GraphView3DApi).positions();
+    expect([placed.has("Alix"), placed.has("desk")]).toEqual([true, true]);
+    expect(screen.getByText(VIEW_NOTES.elsewhere(1))).toBeInTheDocument();
   });
 });

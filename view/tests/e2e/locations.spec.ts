@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// ?part=cities: nodes drawn at their location, on the map (demo/cities.tsx)
+// ?part=cities: nodes drawn at their location, on the map and the globe (demo/cities.tsx)
 
 type Spot = { x: number; y: number };
 
@@ -14,6 +14,25 @@ async function onMap(page: Page, params = "") {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate(() => (window as any).__gu.settled());
   await page.evaluate(() => document.fonts.ready);
+}
+
+/** Wait until the globe is drawn and its camera and density have come to rest. */
+async function onGlobe(page: Page, params = "") {
+  await page.goto(`/?part=cities&view=3d&${params}`);
+  await page.waitForFunction(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return !!(window as any).__gu?.three && document.querySelector(".gu-graph3d")?.getAttribute("data-layout") === "done";
+  });
+  await page.evaluate(() => document.fonts.ready);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const read = () => page.evaluate(() => JSON.stringify([(window as any).__gu.three.camera(), (window as any).__gu.three.drawing()]));
+  await expect
+    .poll(async () => {
+      const before = await read();
+      await page.waitForTimeout(500);
+      return before === (await read());
+    })
+    .toBe(true);
 }
 
 /** A node's place in the graph and on the page. */
@@ -54,14 +73,26 @@ test("the grid is drawn over one city, and goes when the map does", async ({ pag
   await expect(page.locator(".gu-graph-map")).toHaveCount(0);
 });
 
+test("the selection stays from the map to the globe", async ({ page }) => {
+  await onMap(page, "graph=cities");
+  const { page: paris } = await placeOf(page, "Paris");
+  await page.mouse.click(paris.x, paris.y);
+
+  await page.getByRole("radio", { name: "3D", exact: true }).click();
+
+  await expect(page.locator(".gu-graph3d-labels [data-selected]").filter({ hasText: "Paris" }).first()).toBeAttached();
+});
+
 for (const theme of ["dark", "light"] as const) {
   test(`people around the cities they know, on the map ${theme} screenshot`, async ({ page }, info) => {
     await onMap(page, `theme=${theme}`);
     await expect(page).toHaveScreenshot(`locations-map-${theme}-${info.project.name}.png`);
   });
 
-  test(`cities around the Earth, on the map ${theme} screenshot`, async ({ page }, info) => {
+  test(`cities around the Earth, on the map and the globe ${theme} screenshot`, async ({ page }, info) => {
     await onMap(page, `graph=world&theme=${theme}`);
     await expect(page).toHaveScreenshot(`locations-world-${theme}-${info.project.name}.png`);
+    await onGlobe(page, `graph=world&theme=${theme}`);
+    await expect(page).toHaveScreenshot(`locations-globe-${theme}-${info.project.name}.png`);
   });
 }

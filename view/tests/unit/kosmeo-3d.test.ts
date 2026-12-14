@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { autoLinkDistance, SPHERE_RADIUS, type Point3 } from "../../src/graph3d/space.js";
 import { startLayout3d } from "../../src/graph3d/scene3d.js";
 import type { LayerData } from "../../src/graph/layers.js";
+import type { Globe } from "../../src/location/places.js";
 
 // kosmeo with a 3D name: "ball" lays node i at (i, 2i, 3i); "orbit" isn't built, as a KosmeoError says; with hide,
 // the nodes of type 1 go behind
@@ -10,7 +11,21 @@ vi.mock("kosmeo", () => {
   class Options {
     free() {}
   }
-  for (const name of ["preset", "seed", "size", "captions", "edgeLength", "measures", "dimensions", "types", "nodeType", "edgeType", "hide"])
+  for (const name of [
+    "preset",
+    "seed",
+    "size",
+    "captions",
+    "edgeLength",
+    "measures",
+    "dimensions",
+    "types",
+    "nodeType",
+    "edgeType",
+    "hide",
+    "previous",
+    "pinned",
+  ])
     Object.defineProperty(Options.prototype, name, { value: undefined, writable: true });
   class Layout {
     n: number;
@@ -121,5 +136,34 @@ describe("startLayout3d with a kosmeo 3D name", () => {
     } finally {
       seen.refuse = "";
     }
+  });
+});
+
+describe("located nodes in 3D", () => {
+  const at = new Map<string, Point3>([
+    ["a", [0, 0, 10]],
+    ["b", [10, 0, 0]],
+  ]);
+  const layOut = (globe: Globe | null) =>
+    new Promise<Map<string, Point3>>((resolve) => {
+      startLayout3d(nodes, edges, { progress: false, places: { at, globe } }, (positions, done) => done && resolve(positions));
+    });
+
+  it("asks kosmeo to hold them and to place the others, and keeps them exactly where they are", async () => {
+    const placed = await layOut(null);
+
+    const { previous, pinned } = seen.options.at(-1)!;
+    expect([...(previous as Float32Array)]).toEqual([0, 0, 10, 10, 0, 0, NaN, NaN, NaN]);
+    expect([...(pinned as Uint8Array)]).toEqual([1, 1, 0]);
+    expect([placed.get("a"), placed.get("b")]).toEqual([at.get("a"), at.get("b")]);
+  });
+
+  it("puts the others above the ground, where kosmeo has them inside the globe", async () => {
+    const radius = 100;
+
+    const placed = await layOut({ centre: [0, 0, 0], radius, facing: [0, 0, 1] });
+
+    // kosmeo's place for c is (2, 4, 6), in the middle of the globe
+    expect(Math.hypot(...placed.get("c")!)).toBeGreaterThan(radius + autoLinkDistance(nodes.length) - 1e-6);
   });
 });

@@ -20,7 +20,8 @@ use crate::focus::{self, FocusSettings};
 /// The gap between two spheres on a shell, in edge lengths: `kosmeo-layered`'s `NODE_GAP`, the gap the 3D forms keep.
 const NODE_GAP: f64 = 0.5;
 
-/// Lays out `orbit` on `input`, done at once.
+/// Lays out `orbit` on `input`, done at once: a numeric budget has no moves to bound, so it is accepted and none is
+/// reported.
 ///
 /// # Errors
 ///
@@ -368,7 +369,23 @@ mod tests {
     }
 
     #[test]
-    fn orbit_refuses_a_ring_weight_and_a_budget() {
+    fn orbit_takes_a_number_budget_it_spends_none_of() {
+        let input = GraphInput::new(3, vec![[0, 1], [1, 2]]);
+        let on = |budget| {
+            let options = LayoutOptions {
+                budget,
+                ..orbit(FocusRings::Hops)
+            };
+            crate::create(&input, &options).unwrap().result()
+        };
+        let plain = on(kosmeo_core::WorkBudget::Auto);
+        let bounded = on(kosmeo_core::WorkBudget::Units(319));
+        assert_eq!(plain.positions, bounded.positions);
+        assert_eq!(bounded.chosen.budget, None);
+    }
+
+    #[test]
+    fn orbit_refuses_a_ring_weight() {
         let input = GraphInput::new(2, vec![[0, 1]]);
         for (options, option) in [
             (
@@ -377,13 +394,6 @@ mod tests {
                     ..orbit(FocusRings::Hops)
                 },
                 "ring_weight",
-            ),
-            (
-                LayoutOptions {
-                    budget: kosmeo_core::WorkBudget::Units(319),
-                    ..orbit(FocusRings::Hops)
-                },
-                "budget",
             ),
             (
                 LayoutOptions {

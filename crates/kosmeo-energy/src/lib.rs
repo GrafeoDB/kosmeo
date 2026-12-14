@@ -439,10 +439,10 @@ fn plain(settings: &presets::Settings, weights: &Weights) -> bool {
 }
 
 /// The first option set that this engine doesn't honour yet. The 3D forms and the built 2D `focus` and `grouped`
-/// (`formed`) also refuse what has no meaning there (spec 3b, 2.1): a frame, a given start, a numeric budget (several
-/// runs share it, or none steps), the term weights and the plane's packing options.
+/// (`formed`) also refuse what has no meaning there (spec 3b, 2.1): a frame, a given start, the term weights and the
+/// plane's packing options.
 fn unsupported(options: &LayoutOptions, formed: bool) -> Option<&'static str> {
-    use kosmeo_core::{Hide, Place, Switch, WorkBudget};
+    use kosmeo_core::{Hide, Place, Switch};
     let space = formed;
     [
         ("previous", options.previous.is_some()),
@@ -458,7 +458,6 @@ fn unsupported(options: &LayoutOptions, formed: bool) -> Option<&'static str> {
         ("frame", space && options.frame.is_some()),
         ("place", space && options.place == Place::New),
         ("start", space && options.start != Start::Preset),
-        ("budget", space && options.budget != WorkBudget::Auto),
         ("ring_weight", space && options.ring_weight.is_some()),
         ("group_weight", space && options.group_weight.is_some()),
         (
@@ -857,6 +856,45 @@ mod tests {
             );
             // Counted, never timed: the same every run
             assert_eq!(capped(Some(cap), auto()), cut);
+        }
+    }
+
+    #[test]
+    fn the_cap_and_a_number_budget_bound_a_run_in_space() {
+        for preset in [Preset::Kosmeo, Preset::Springs, Preset::Stress] {
+            let on = |cap, budget| {
+                let options = LayoutOptions {
+                    dimensions: kosmeo_core::Dimensions::Three,
+                    budget,
+                    // `stress` anneals only when a term it doesn't descend on weighs other than the preset's
+                    term_weights: vec![(Term::Length, 3.0)],
+                    ..LayoutOptions::preset(preset)
+                };
+                capped(cap, options)
+            };
+            let free = on(None, WorkBudget::Auto);
+            let full = free.chosen.budget.unwrap();
+            assert!(full.auto && !full.cut, "{preset:?}: {full:?}");
+            let wide = on(Some(u64::MAX), WorkBudget::Auto);
+            assert_eq!(wide.positions, free.positions, "{preset:?}");
+            let cut = on(Some(1), WorkBudget::Auto).chosen.budget.unwrap();
+            assert!(cut.auto && cut.cut, "{preset:?}: {cut:?}");
+            assert!(cut.units < full.units, "{preset:?}: {cut:?} of {full:?}");
+            // A number is the caller's bound: kept to, whatever the cap
+            let units = full.units / 2;
+            let numeric = on(Some(1), WorkBudget::Units(units));
+            let used = numeric.chosen.budget.unwrap();
+            assert!(used.cut && !used.auto, "{preset:?}: {used:?}");
+            // One iteration of the force engine, or one batch of the descent, may pass it
+            assert!(
+                used.units <= units + 60 * 60 && used.units * 4 > units,
+                "{preset:?}: {used:?} of {units}"
+            );
+            assert_eq!(
+                numeric.positions,
+                on(None, WorkBudget::Units(units)).positions,
+                "{preset:?}"
+            );
         }
     }
 

@@ -17,7 +17,7 @@ use kosmeo_core::pairs::Pairs;
 use kosmeo_core::project::missed;
 use kosmeo_core::{
     BudgetUse, Chosen, Dimensions, Engine, Graph, GraphInput, LayoutOptions, LayoutResult, Preset,
-    Progress, Result, Shape, Step, measure,
+    Progress, Result, Shape, Step, WorkBudget, measure,
 };
 
 use crate::grouped::{self, GroupSettings, Groups};
@@ -59,7 +59,22 @@ pub(crate) fn create(
         ..options.clone()
     };
     let mut runs = Vec::with_capacity(count + 1);
+    // A numeric budget is split over the runs by their nodes and edges
+    let all = groups.of.len() + count + links.len() + inner.iter().map(Vec::len).sum::<usize>();
+    let share = |size: usize| LayoutOptions {
+        budget: match options.budget {
+            WorkBudget::Units(units) => WorkBudget::Units(
+                // In u128: a budget near u64::MAX times a size overflows u64
+                u64::try_from(u128::from(units) * size as u128 / all.max(1) as u128)
+                    .unwrap_or(units)
+                    .max(1),
+            ),
+            WorkBudget::Auto => WorkBudget::Auto,
+        },
+        ..classic.clone()
+    };
     for (nodes, edges) in members.iter().zip(inner) {
+        let options_of = share(nodes.len() + edges.len());
         let part = GraphInput {
             size: input
                 .size
@@ -73,10 +88,11 @@ pub(crate) fn create(
                 .map(|caption| nodes.iter().map(|&v| caption[v]).collect()),
             ..GraphInput::new(index(nodes.len()), edges)
         };
-        runs.push(kosmeo_multilevel::create(&part, &classic)?);
+        runs.push(kosmeo_multilevel::create(&part, &options_of)?);
     }
+    let options_of = share(count + links.len());
     let group_graph = GraphInput::new(index(count), links.into_iter().collect());
-    runs.push(kosmeo_multilevel::create(&group_graph, &classic)?);
+    runs.push(kosmeo_multilevel::create(&group_graph, &options_of)?);
     let weight = members
         .iter()
         .map(|nodes| nodes.len() as f64)
@@ -571,6 +587,27 @@ mod tests {
     }
 
     #[test]
+    fn a_number_budget_is_shared_by_the_runs_and_reported() {
+        let input = clustered();
+        let on = |budget| {
+            let options = LayoutOptions {
+                budget,
+                ..islands()
+            };
+            let mut run = crate::create(&input, &options).expect("creates");
+            while !run.step(100).done {}
+            run.result().chosen.budget.expect("the runs spend")
+        };
+        let auto = on(WorkBudget::Auto);
+        let half = on(WorkBudget::Units(auto.units / 2));
+        assert!(half.cut && !half.auto, "{half:?}");
+        assert!(half.units < auto.units, "{half:?} against {auto:?}");
+        // The largest splits without overflow and cuts nothing
+        let most = on(WorkBudget::Units(u64::MAX));
+        assert!(!most.cut, "{most:?}");
+    }
+
+    #[test]
     fn islands_refuses_what_it_has_no_use_for() {
         let input = GraphInput::new(2, vec![[0, 1]]);
         for (options, option) in [
@@ -580,13 +617,6 @@ mod tests {
                     ..islands()
                 },
                 "group_weight",
-            ),
-            (
-                LayoutOptions {
-                    budget: WorkBudget::Units(319),
-                    ..islands()
-                },
-                "budget",
             ),
             (
                 LayoutOptions {

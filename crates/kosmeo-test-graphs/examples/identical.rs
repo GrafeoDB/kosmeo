@@ -777,19 +777,35 @@ fn main() {
     }
     // ---- end of track B ----
     // The work budget (T1): `budget: "auto"` named on a force preset, and a small number that cuts the run, so the
-    // plan and the counted force evaluations match across platforms
-    for (name, preset, family, budget) in [
+    // plan and the counted force evaluations match across platforms; the number in 3D and shared by built `grouped`
+    for (name, preset, family, budget, dimensions) in [
         (
             "multilevel-budget-auto-1000.txt",
             "multilevel",
             clustered(1_000, 4_000).edges,
             kosmeo::WorkBudget::Auto,
+            kosmeo::Dimensions::Two,
         ),
         (
             "classic-budget-cut-1000.txt",
             "classic",
             gnm(1_000, 4_000),
             kosmeo::WorkBudget::Units(2_000_000),
+            kosmeo::Dimensions::Two,
+        ),
+        (
+            "kosmeo-3d-budget-cut-1000.txt",
+            "kosmeo",
+            clustered(1_000, 4_000).edges,
+            kosmeo::WorkBudget::Units(2_000_000),
+            kosmeo::Dimensions::Three,
+        ),
+        (
+            "grouped-budget-cut-1000.txt",
+            "grouped",
+            clustered(1_000, 4_000).edges,
+            kosmeo::WorkBudget::Units(2_000_000),
+            kosmeo::Dimensions::Two,
         ),
     ] {
         jobs.push(Box::new(move || {
@@ -802,25 +818,31 @@ fn main() {
             };
             let options = LayoutOptions {
                 budget,
+                dimensions,
                 ..LayoutOptions::named(preset).expect("a known preset")
             };
             let result = kosmeo::layout(&input, &options).expect("the case lays out");
             let used = result
                 .chosen
                 .budget
-                .expect("a force run reports its budget");
+                .expect("a run that iterates reports its budget");
             assert_eq!(
                 used.cut,
                 budget != kosmeo::WorkBudget::Auto,
                 "{name}: {used:?}"
             );
+            let space = if dimensions == kosmeo::Dimensions::Three {
+                "dimensions=3 "
+            } else {
+                ""
+            };
             let extra = match budget {
                 kosmeo::WorkBudget::Auto => "auto".to_owned(),
                 kosmeo::WorkBudget::Units(units) => units.to_string(),
             };
             _ = writeln!(
                 index,
-                "{name} {preset} 1000 {:016x} budget={extra}",
+                "{name} {preset} 1000 {:016x} {space}budget={extra}",
                 hash(&result.positions)
             );
             index

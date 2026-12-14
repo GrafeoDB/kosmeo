@@ -647,8 +647,9 @@ pub enum WorkBudget {
     /// At most this many units, planned across the run so a cut run is the best layout for that work. Above 0. The
     /// force engine checks it between iterations, so a run may overshoot it by the one iteration that crossed it; the
     /// annealing engine stops on it exactly; `kosmeo`'s `classic` start (from 50 nodes) takes a quarter of it, the
-    /// annealing the rest. The layouts placed at create (`layered`, `tree`, `radial`, `balloon`,
-    /// `circle`) refuse it.
+    /// annealing the rest. `grouped` built of `classic` runs shares it between them by nodes and edges; `focus` built
+    /// at create takes it and spends none. The layouts placed at create at every size (`layered`, `tree`, `radial`,
+    /// `balloon`, `circle`) refuse it.
     Units(u64),
 }
 

@@ -49,6 +49,8 @@ focus-1200.txt 4554245103a4282a
 grouped-1200.txt e1ea10122904c2a1
 multilevel-budget-auto-1000.txt 7dda38395ff97b1b
 classic-budget-cut-1000.txt 35db8ebaf243e68a
+kosmeo-3d-budget-cut-1000.txt 2722cb166cbc8ea6
+grouped-budget-cut-1000.txt 59545820dfd06cb1
 classic-place-new-320.txt 82403efa7d8e70ae
 classic-place-new-hide-320.txt 8bb27dfaed14a9f7
 classic-home-framed-34.txt fdfcb382d8ea0bef

@@ -274,7 +274,7 @@ pub(crate) const STALLED: &str =
 #[cfg(all(feature = "energy", feature = "multilevel"))]
 pub(crate) const DENSE: &str = "drawn as classic: coarsened, the graph is dense (more than 3 edges per node), with no structure for the energy engine";
 /// The coarse path's size, with an option it has no place for.
-pub(crate) const KEPT_EXACT: &str = "the exact energy engine: a given start, previous positions, pins, restarts, a frame, edge lengths or a numeric budget in 3D has no place in the coarse path";
+pub(crate) const KEPT_EXACT: &str = "the exact energy engine: a given start, previous positions, pins, restarts, a frame or edge lengths have no place in the coarse path";
 
 /// Whether `kosmeo` on `n` nodes is past the coarse path's size: under `detail: "auto"` only (Steven, 2026-12-10: no
 /// hidden engine switches), above `tuning.coarse_target` or `exact_below`, whichever is lower.
@@ -294,8 +294,6 @@ fn coarse_fits(options: &LayoutOptions, n: usize) -> bool {
         && options.pinned.is_none()
         && options.restarts <= 1
         && options.frame.is_none()
-        && !(options.dimensions == Dimensions::Three
-            && matches!(options.budget, WorkBudget::Units(_)))
         && classic_takes(options)
 }
 

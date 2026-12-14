@@ -459,26 +459,25 @@ mod tests {
             frame: Some([800.0, 600.0]),
             ..base.clone()
         };
-        let space = LayoutOptions {
-            dimensions: Dimensions::Three,
-            budget: WorkBudget::Units(10_000),
-            ..base
-        };
         for options in [given, restarts, framed] {
             assert_eq!(engine_of(&options, n), "energy", "{options:?}");
             let mut run = create_layout(&grid(n), &options).expect("creates");
             run.finish();
             assert_eq!(run.result().drawn_reason, KEPT_EXACT, "{options:?}");
         }
-        // The exact engine in 3D refuses a numeric budget, as before the coarse path
-        assert_eq!(engine_of(&space, n), "energy");
-        assert!(matches!(
-            create_layout(&grid(n), &space),
-            Err(kosmeo_core::LayoutError::Unsupported {
-                option: "budget",
-                ..
-            })
-        ));
+    }
+
+    #[test]
+    fn a_number_budget_bounds_the_coarse_path_in_3d() {
+        let options = LayoutOptions {
+            dimensions: Dimensions::Three,
+            budget: WorkBudget::Units(10_000),
+            ..small_target()
+        };
+        assert_eq!(engine_of(&options, 2_000), "force");
+        let used = layout(&grid(2_000), &options).expect("lays out");
+        let used = used.chosen.budget.expect("a budget");
+        assert!(used.cut && !used.auto, "{used:?}");
     }
 
     #[test]

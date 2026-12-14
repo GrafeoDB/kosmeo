@@ -81,9 +81,11 @@ impl Grid3 {
     }
 
     /// Every item filed near the segment `a`-`b` (a point when `a` is `b`), into `out` in id order, each once: a
-    /// superset of the items within `reach` of it.
-    pub fn near(&self, a: &Point3, b: &Point3, reach: f64, out: &mut Vec<u32>) {
+    /// superset of the items within `reach` of it. Returns how many cubes and listings it looked at, the work of the
+    /// query.
+    pub fn near(&self, a: &Point3, b: &Point3, reach: f64, out: &mut Vec<u32>) -> u64 {
         out.clear();
+        let mut looked = 0;
         let k = cubes_apart(self.cell, a != b, self.segments, reach);
         // The cubes within k of each path cell, each once: a cube within k of an earlier path cell and of this one is
         // within k of the one before this (the path steps forward along each axis), so only cubes the last missed
@@ -99,6 +101,7 @@ impl Grid3 {
                         }) {
                             continue;
                         }
+                        looked += 1;
                         out.extend(
                             self.buckets[self.bucket(&cube)]
                                 .iter()
@@ -110,8 +113,10 @@ impl Grid3 {
             }
             last = Some(key);
         });
+        looked += out.len() as u64;
         out.sort_unstable();
         out.dedup();
+        looked
     }
 }
 

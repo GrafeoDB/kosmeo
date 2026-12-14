@@ -7,16 +7,14 @@ use kosmeo_core::engine::DescentJob;
 use kosmeo_core::{Graph, math, pairs::Pairs, rng::Rng};
 use kosmeo_fixed::{POS_MAX, part, quantise};
 
-use crate::NODE_LIMIT;
-
 /// The rounds over every pair (Zheng et al. use 15 to 30; stress barely falls further with 60).
 pub const ROUNDS: u32 = 30;
 /// The share of what it is off that the pair of greatest weight still moves in the last round.
 const LAST: f64 = 0.1;
-/// The last rounds, whose pivots are drawn anew each round past [`NODE_LIMIT`] nodes. The fixed ones lie far out and grow
-/// too few for the graph: nodes as far as each other from all of them fall on one spot. Measured on 100,000 nodes
-/// (2026-12-14), five such rounds take a tree's overlaps from 114,000 to 33,000 and the stress over every pair of a random
-/// graph from 0.24 to 0.19, as 10 and 30 do, with the fewest crossings added.
+/// The last rounds, whose pivots are drawn anew each round. The fixed ones lie far out and are few for the graph: nodes as
+/// far as each other from all of them fall on one spot. Measured on 100,000 nodes (2026-12-14), five such rounds take a
+/// tree's overlaps from 114,000 to 33,000 and the stress over every pair of a random graph from 0.24 to 0.19, as 10 and
+/// 30 do, with the fewest crossings added; on nine graphs of 1,000 to 8,000 nodes the nodes on edges fall by 39 %.
 const DRAWN: u32 = 5;
 /// The places in a round, between the pivots, where the edges run.
 const PLACES: usize = 5;
@@ -73,7 +71,7 @@ pub struct Sgd<const D: usize> {
     full: u64,
     planned: u64,
     spent: u64,
-    /// Past [`NODE_LIMIT`] nodes the graph, to draw the pivots of the last rounds from, and the pairs of such a round.
+    /// With pivots the graph, to draw the pivots of the last rounds from, and the pairs of such a round.
     graph: Option<Graph>,
     drawn: Option<Pairs>,
     /// The batches of the job handed out that are back, and all it has; `None` without one, or when the run went on here.
@@ -496,8 +494,7 @@ impl<const D: usize> Sgd<D> {
         budget: Option<u64>,
     ) -> Self {
         let (work, [least, most], mut per_round) = Work::new(graph, pairs);
-        let large = graph.node_count() > NODE_LIMIT as usize;
-        if large && let Work::Pivots { edges, pivots, .. } = &work {
+        if let Work::Pivots { edges, pivots, .. } = &work {
             // The drawn pivots may reach more nodes than the fixed ones: no round takes more than this
             per_round = (edges.len() + (pivots + 1) * graph.node_count()) as u64;
         }
@@ -535,7 +532,7 @@ impl<const D: usize> Sgd<D> {
             full: per_round * u64::from(ROUNDS),
             planned: budget.min(per_round * u64::from(rounds)),
             spent: 0,
-            graph: large.then(|| graph.clone()),
+            graph: matches!(pairs, Pairs::Pivots { .. }).then(|| graph.clone()),
             drawn: None,
             landed: None,
         };
@@ -543,7 +540,7 @@ impl<const D: usize> Sgd<D> {
         run
     }
 
-    /// Whether the round at hand is one of the last [`DRAWN`], whose pivots are drawn on a large graph.
+    /// Whether the round at hand is one of the last [`DRAWN`], whose pivots are drawn.
     fn draws(&self) -> bool {
         self.round + DRAWN >= self.rounds
     }
@@ -1207,11 +1204,12 @@ pub(crate) mod tests {
             assert!(!away.batch(&pairs));
             let (q, costs) = replay::<D>(&job, half + 2);
             assert_eq!(away.land(&q, &costs), None, "a job the run went past");
-            let job = away.job(&pairs, usize::MAX).expect("a job");
-            let (q, costs) = replay::<D>(&job, job.batches.len());
-            assert_eq!(away.land(&q[1..], &costs), None);
-            assert_eq!(away.land(&q, &costs), Some(costs.len()));
-            assert!(away.batch(&pairs), "the job is the whole run");
+            while let Some(job) = away.job(&pairs, usize::MAX) {
+                let (q, costs) = replay::<D>(&job, job.batches.len());
+                assert_eq!(away.land(&q[1..], &costs), None);
+                assert_eq!(away.land(&q, &costs), Some(costs.len()));
+            }
+            assert!(away.batch(&pairs), "the jobs are the whole run");
             while !here.batch(&pairs) {}
             assert_eq!(away.q, here.q, "budget {budget:?}");
             assert_eq!(away.spent(), here.spent(), "budget {budget:?}");
@@ -1225,8 +1223,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_large_run_draws_its_last_pivots_and_hands_out_each_such_round() {
-        let nodes = NODE_LIMIT + 1;
+    fn a_run_draws_its_last_pivots_and_hands_out_each_such_round() {
+        let nodes = 1_200;
         let graph = graph(nodes, kosmeo_test_graphs::deep_tree(nodes));
         let pairs = Pairs::pivots(&graph, 10);
         let start = scattered::<2>(nodes as usize);
@@ -1272,11 +1270,19 @@ pub(crate) mod tests {
         let graph = graph(1_000, gnm(1_000, 4_000));
         let pairs = Pairs::of(&graph);
         let full = run::<2>(&graph, &pairs, None);
-        assert_eq!((full.spent(), full.planned()), (full.full(), full.full()));
+        // Drawn pivots may reach more nodes than the fixed ones, so a run plans for the most they can
+        let close = |run: &Sgd<2>, planned: u64| {
+            run.spent() <= planned && run.spent() * 20 > planned * 19 && run.planned() == planned
+        };
+        assert!(close(&full, full.full()), "{} spent", full.spent());
         let one = full.full() / u64::from(ROUNDS);
         for (budget, rounds) in [(3 * one + 5, 3), (one, 1)] {
             let run = run::<2>(&graph, &pairs, Some(budget));
-            assert_eq!(run.spent(), rounds * one, "budget {budget}");
+            assert!(
+                close(&run, rounds * one),
+                "budget {budget}: {}",
+                run.spent()
+            );
         }
         for budget in [one / 2, 10, 0] {
             let run = run::<2>(&graph, &pairs, Some(budget));
@@ -1308,8 +1314,8 @@ pub(crate) mod tests {
         assert_eq!(
             [hash::<2>(), hash::<3>()],
             [
-                [15_948_932_160_450_011_019, 12_484_304_054_616_991_680],
-                [15_736_978_403_427_198_887, 9_573_491_155_700_530_725]
+                [15_948_932_160_450_011_019, 3_646_964_201_247_970_872],
+                [15_736_978_403_427_198_887, 9_932_638_135_655_905_866]
             ]
         );
     }

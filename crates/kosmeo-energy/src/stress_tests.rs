@@ -336,12 +336,12 @@ fn a_descent_run_elsewhere_gives_the_same_layout() {
         budget: WorkBudget::Units(3_000_000),
         ..options(Dimensions::Two)
     };
-    // The size is learned at three quarters, a framed run's turn at half
+    // The size is learned at three quarters, a framed run's turn at half; each of the last five rounds has its own pivots
     for (options, parts) in [
-        (options(Dimensions::Two), 2),
-        (options(Dimensions::Three), 2),
-        (framed, 3),
-        (annealed, 2),
+        (options(Dimensions::Two), 7),
+        (options(Dimensions::Three), 7),
+        (framed, 8),
+        (annealed, 7),
     ] {
         let (away, jobs) = elsewhere(&input, &options);
         assert_eq!(jobs, parts);

@@ -16,6 +16,8 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
 
 Starts a layout and hands back the engine, so the caller drives `step(n)` itself, for animated layouts and caller-side time caps. No engine reads a clock. Every refusal comes from `create_layout`: once a layout starts, `step` and `result` don't fail. A graph of 0 or 1 node, or without edges on the energy and force engines, is placed here, done before its first step (a single node at the origin).
 
+`Engine::to_end()` steps a layout to its end, as `layout` does, to the same result as stepping it yourself. In Rust and Python the parts of a layout that don't need each other then run on several threads: the groups of the built `grouped` and `islands`, the runs of `restarts`, and the repulsion of `classic` from 2,000 nodes (that one also while stepping). A process uses at most 8 threads for all its layouts together, and their number never changes a layout. Python's `on_progress` steps the layout, so it doesn't share out groups and runs. The WebAssembly build uses one thread.
+
 ## Progress
 
 `step(n)` returns a `Step` with `done` and `fraction`; `progress()` gives a `Progress` at any time:
@@ -205,7 +207,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 | `captionGap` / `caption_gap` | 9 | 0 to 1,000 | How far right of a node's centre its caption starts, in drawn units |
 | `coarseTarget` / `coarse_target` | 300 | whole, 50 to 20,000 | `kosmeo` under `detail: "auto"`: above this many nodes, or above `exactBelow` when that is lower, the coarse path (see [presets](presets.md#sizes)); also where `detail: "fast"` draws `kosmeo` as `classic` |
 
-`restarts` (the energy presets in 2D and 3D, 1 to 100, default 1) runs the layout from `seed`, `seed + 1` and so on, one after the other, and keeps the run of lowest energy (the sum of every node's local energy where it ends; the first of equals). Frames show the run in progress, `progress().fraction` counts every run, and `chosen.restarts` reports `{ runs, kept }`, `kept` counted from 0 (absent for one run). Each run has the whole `budget` to itself, or under `"auto"` the whole cap, and `chosen.budget` reports their sum. The other layouts, an energy preset drawn by `classic`, `hide` and the built `focus` and `grouped` refuse more than 1 with `Unsupported`.
+`restarts` (the energy presets in 2D and 3D, 1 to 100, default 1) runs the layout from `seed`, `seed + 1` and so on, one after the other (side by side in Rust's `layout` and in Python), and keeps the run of lowest energy (the sum of every node's local energy where it ends; the first of equals). Frames show the run in progress, `progress().fraction` counts every run, and `chosen.restarts` reports `{ runs, kept }`, `kept` counted from 0 (absent for one run). Each run has the whole `budget` to itself, or under `"auto"` the whole cap, and `chosen.budget` reports their sum. The other layouts, an energy preset drawn by `classic`, `hide` and the built `focus` and `grouped` refuse more than 1 with `Unsupported`.
 
 ## WASM package
 

@@ -28,8 +28,8 @@ Homepage = "https://kosmeo.dev"
 Repository = "https://github.com/GrafeoDB/kosmeo"
 
 [project.optional-dependencies]
-networkx = ["networkx>=3.7"]
-igraph = ["igraph>=1.0.0"]
+networkx = ["networkx>=3.4"]
+igraph = ["igraph>=0.11"]
 
 [tool.maturin]
 features = ["pyo3/extension-module", "pyo3/abi3-py313"]

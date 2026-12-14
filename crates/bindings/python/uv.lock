@@ -37,8 +37,8 @@ networkx = [
 
 [package.metadata]
 requires-dist = [
-    { name = "igraph", marker = "extra == 'igraph'", specifier = ">=1.0.0" },
-    { name = "networkx", marker = "extra == 'networkx'", specifier = ">=3.7" },
+    { name = "igraph", marker = "extra == 'igraph'", specifier = ">=0.11" },
+    { name = "networkx", marker = "extra == 'networkx'", specifier = ">=3.4" },
 ]
 provides-extras = ["networkx", "igraph"]
 

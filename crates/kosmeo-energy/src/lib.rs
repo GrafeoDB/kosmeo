@@ -81,7 +81,8 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// [`LayoutError::TooLarge`] for any other preset with `settings.focus` or `settings.grouped` in 2D from
 /// [`PLANNED_LIMIT`] up (`focus` and `grouped` are built there), except under `detail: "full"`, which anneals them, for `springs` from the lower of `exact_below` and
 /// `tuning.exact_cap` ([`EXACT_CAP`] unless set, at most 20,000) up (its repel term compares every pair), and for any preset past [`NODE_LIMIT`]
-/// ([`DESCENT_LIMIT`] for `stress` under `detail: "auto"` with its own weights); as [`grouped::groups`] for a group
+/// ([`DESCENT_LIMIT`] for `stress` under `detail: "auto"` with its own weights, and for `focus` and `grouped` in 3D or
+/// built); as [`grouped::groups`] for a group
 /// source the input lacks.
 pub fn create_with(
     input: &GraphInput,
@@ -115,7 +116,12 @@ pub fn create_with(
             limit: PLANNED_LIMIT,
         });
     }
-    let limit = node_limit(options, &settings);
+    let placed = built || space && matches!(options.preset, Preset::Focus | Preset::Grouped);
+    let limit = if placed {
+        DESCENT_LIMIT
+    } else {
+        node_limit(options, &settings)
+    };
     if input.node_count > limit {
         return Err(LayoutError::TooLarge {
             layout,
@@ -423,7 +429,7 @@ pub use kosmeo_core::pairs::PLANNED_LIMIT;
 pub const NODE_LIMIT: u32 = 20_000;
 
 /// The most nodes `stress` takes under `detail: "auto"`, where the descent is the whole run and grows with the nodes and
-/// edges alone: the largest graph it was run on.
+/// edges alone, and the built `focus` and `grouped`: the largest graph they were run on.
 pub const DESCENT_LIMIT: u32 = 1_000_000;
 
 /// The most nodes a run takes: [`DESCENT_LIMIT`] for one the descent alone draws under `detail: "auto"`, else
@@ -701,6 +707,23 @@ mod tests {
         };
         for options in [full, crossing, unstressed] {
             assert_eq!(limit(options, NODE_LIMIT + 1), Some(NODE_LIMIT));
+        }
+        // Built, `focus` and `grouped` anneal nothing either
+        for preset in [Preset::Focus, Preset::Grouped] {
+            let built = || LayoutOptions::preset(preset);
+            let space = LayoutOptions {
+                dimensions: kosmeo_core::Dimensions::Three,
+                ..built()
+            };
+            for options in [built(), space] {
+                assert_eq!(limit(options.clone(), NODE_LIMIT + 1), None);
+                assert_eq!(limit(options, DESCENT_LIMIT + 1), Some(DESCENT_LIMIT));
+            }
+            let annealed = LayoutOptions {
+                detail: Detail::Full,
+                ..built()
+            };
+            assert_eq!(limit(annealed, NODE_LIMIT + 1), Some(NODE_LIMIT));
         }
     }
 

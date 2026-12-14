@@ -205,7 +205,7 @@ Out of range is `OptionOutOfRange` with the Rust name (`weight`, `edge_weight_po
 | `captionGap` / `caption_gap` | 9 | 0 to 1,000 | How far right of a node's centre its caption starts, in drawn units |
 | `coarseTarget` / `coarse_target` | 300 | whole, 50 to 20,000 | `kosmeo` under `detail: "auto"`: above this many nodes, or above `exactBelow` when that is lower, the coarse path (see [presets](presets.md#sizes)); also where `detail: "fast"` draws `kosmeo` as `classic` |
 
-`restarts` (the energy presets in 2D and 3D, 1 to 100, default 1) runs the layout from `seed`, `seed + 1` and so on, one after the other, and keeps the run of lowest energy (the sum of every node's local energy where it ends; the first of equals). Frames show the run in progress, `progress().fraction` counts every run, and `chosen.restarts` reports `{ runs, kept }`, `kept` counted from 0 (absent for one run). The other layouts, an energy preset drawn by `classic`, `hide` and the built `focus` and `grouped` refuse more than 1 with `Unsupported`.
+`restarts` (the energy presets in 2D and 3D, 1 to 100, default 1) runs the layout from `seed`, `seed + 1` and so on, one after the other, and keeps the run of lowest energy (the sum of every node's local energy where it ends; the first of equals). Frames show the run in progress, `progress().fraction` counts every run, and `chosen.restarts` reports `{ runs, kept }`, `kept` counted from 0 (absent for one run). Each run has the whole `budget` to itself, or under `"auto"` the whole cap, and `chosen.budget` reports their sum. The other layouts, an energy preset drawn by `classic`, `hide` and the built `focus` and `grouped` refuse more than 1 with `Unsupported`.
 
 ## WASM package
 

@@ -20,6 +20,9 @@ use kosmeo_core::{
     Progress, Result, Shape, Step, WorkBudget, measure,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use kosmeo_fixed::side_by_side;
+
 use crate::grouped::{self, GroupSettings, Groups};
 
 /// Starts `islands` on `input`: the groups from `settings.source`, one `classic` run per group and one for the group
@@ -118,6 +121,7 @@ pub(crate) fn create(
         ran,
         at: 0,
         flat: OnceCell::new(),
+        cleared: OnceCell::new(),
         edge_length: f64::from(options.edge_length),
         result_budget: options.result_budget,
         measures: options.measures.unwrap_or(true),
@@ -156,6 +160,8 @@ struct Islands {
     /// The run being stepped, in stepping order (see [`Islands::run_at`]); `runs.len()` once all are done.
     at: usize,
     flat: OnceCell<Vec<f32>>,
+    /// A finished 2D run's groups as their results have them, their overlaps cleared.
+    cleared: OnceCell<Vec<Vec<f32>>>,
     edge_length: f64,
     result_budget: u64,
     measures: bool,
@@ -201,14 +207,20 @@ impl Islands {
         let d = self.dims;
         let clean = d == 2 && self.at == self.runs.len();
         let count = self.members.len();
+        let cleared: &[Vec<f32>] = if clean {
+            self.cleared.get_or_init(|| {
+                let groups = &self.runs[..count];
+                groups.iter().map(|run| run.result().positions).collect()
+            })
+        } else {
+            &[]
+        };
         let radius = &self.boxes.radius;
         let mut p = vec![0.0; radius.len() * d];
         let mut balls = Vec::with_capacity(count);
         for (g, nodes) in self.members.iter().enumerate() {
-            let result;
             let at = if clean {
-                result = self.runs[g].result().positions;
-                result.as_slice()
+                cleared[g].as_slice()
             } else {
                 self.runs[g].positions()
             };
@@ -323,6 +335,29 @@ impl Engine for Islands {
             done: self.at == self.runs.len(),
             fraction: self.fraction(),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn to_end(&mut self) {
+        if self.at == self.runs.len() {
+            return;
+        }
+        let groups = self.members.len();
+        self.runs[groups].to_end();
+        let plane = self.dims == 2;
+        let ended = side_by_side(self.runs[..groups].iter_mut().collect(), |run| {
+            run.to_end();
+            if plane {
+                run.result().positions
+            } else {
+                Vec::new()
+            }
+        });
+        if plane {
+            self.cleared = OnceCell::from(ended);
+        }
+        self.at = self.runs.len();
+        self.flat = OnceCell::new();
     }
 
     fn positions(&self) -> &[f32] {

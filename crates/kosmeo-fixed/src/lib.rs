@@ -12,8 +12,12 @@
 
 mod pair;
 mod scalar;
+#[cfg(not(target_arch = "wasm32"))]
+mod threads;
 mod tree;
 
 pub use pair::part;
 pub use scalar::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub use threads::side_by_side;
 pub use tree::{Lists, Tree, pair_term};

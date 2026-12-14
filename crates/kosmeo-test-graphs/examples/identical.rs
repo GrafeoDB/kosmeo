@@ -135,12 +135,14 @@ fn main() {
         .nth(1)
         .expect("the directory to write the cases into");
     let pin = std::env::args().nth(2).as_deref() == Some("--pin");
-    let cases: [(&str, &str, u32, Vec<[u32; 2]>); 5] = [
+    let cases: [(&str, &str, u32, Vec<[u32; 2]>); 6] = [
         ("spectral", "gnm", 60, gnm(60, 150)),
         ("springs", "gnm", 200, gnm(200, 500)),
         ("classic", "gnm", 1_000, gnm(1_000, 4_000)),
         ("classic", "clustered", 1_000, clustered(1_000, 4_000).edges),
         ("multilevel", "gnm", 1_000, gnm(1_000, 4_000)),
+        // Past 20,000 nodes the last rounds of `stress` draw pivots of their own
+        ("stress", "gnm", 20_100, gnm(20_100, 40_000)),
     ];
     let mut rng = kosmeo_core::rng::Rng::new(13);
     let tree: Vec<[u32; 2]> = (1..300_u32)

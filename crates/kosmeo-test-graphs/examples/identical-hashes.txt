@@ -3,6 +3,7 @@ springs-gnm-200.txt cdc373f3a60a598e
 classic-gnm-1000.txt 34ccbdde2c2949da
 classic-clustered-1000.txt fd673a0b170c3f64
 multilevel-gnm-1000.txt 9a5f80f7e7ea2c8d
+stress-gnm-20100.txt ecbc5ab8b4574956
 classic-warm-expand-320.txt 8dec1a0d16df4e1d
 classic-warm-slider-300.txt c972c96e86e12b68
 tree-tidy-300.txt c4aa6425b1dcbc32

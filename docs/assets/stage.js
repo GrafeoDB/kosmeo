@@ -145,7 +145,7 @@ export function optionsFor(o, g, preset, dim, seed) {
   if (preset === "radial" || preset === "focus") o.mainNode = mainNodeOf(g);
   if (dim === "3D") o.dimensions = 3;
   if (dim === "2.5D") o.hide = { node: DATASETS.find((d) => d.file === g.name)?.hide };
-  // a numeric budget is refused in 3D
+  // the two budgets were measured in the plane; a 3D run keeps "auto"
   // above 300 nodes kosmeo takes its coarse path, about 1 s on Large; a cap there starves classic's refinement
   if (preset === "kosmeo" && dim !== "3D" && g.nodeType.length <= 300) o.budget = KOSMEO_BUDGET;
   if (preset === "grouped" && dim !== "3D" && g.nodeType.length < 1000) o.budget = GROUPED_BUDGET;

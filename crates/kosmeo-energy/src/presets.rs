@@ -55,7 +55,7 @@ pub struct Settings {
 /// crossings fall by 7% at most.
 pub const WORK_CAP: u64 = 4_000_000_000;
 
-/// `focus`' cap: its rings leave it the most crossings, and the second 4,000,000,000 units still clear 11 to 17%.
+/// `focus`' cap: its rings leave it the most crossings, and the second 4,000,000,000 units still clear 11 to 19%.
 pub const FOCUS_WORK_CAP: u64 = 8_000_000_000;
 
 /// The settings of an energy preset.

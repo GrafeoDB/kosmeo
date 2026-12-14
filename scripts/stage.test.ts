@@ -161,7 +161,7 @@ test("grouped is capped below 1,000 nodes in 2D and 2.5D only", () => {
   const medium = graphOf("pied-piper"), large = graphOf("reactome");
   assert.equal(optionsFor({}, medium, "grouped", "2.5D", 1).budget, 60000);
   assert.equal(optionsFor({}, medium, "grouped", "2D", 1).budget, 60000);
-  // a numeric budget is refused in 3D and by the built grouped from 1,000 nodes
+  // measured on the annealed runs: 3D and the built grouped from 1,000 nodes keep "auto"
   assert.equal(optionsFor({}, medium, "grouped", "3D", 1).budget, undefined);
   assert.equal(optionsFor({}, large, "grouped", "2.5D", 1).budget, undefined);
 });

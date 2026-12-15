@@ -70,10 +70,10 @@ export const TILES: Tile[] = [
   { id: "sicilian-tree", preset: "tree", graph: "sicilian", main: "root", options: { subtreeRows: "auto" }, caption: "tree · 2D · Sicilian Defence openings" },
   { id: "pied-piper-focus-spectrum", preset: "focus", graph: "pied-piper", main: "Richard Hendricks", spectrum: "hops", caption: "focus · 2D · Pied Piper" },
   { id: "ams-focus-3d", preset: "focus", graph: "ams", main: "AMS", options: { dimensions: 3 }, caption: "focus (orbit) · 3D · Flights from Amsterdam" },
-  { id: "cldr-kosmeo-hide-3d", preset: "kosmeo", graph: "cldr", options: { dimensions: 3, hide: "auto" }, caption: "kosmeo (hide) · 3D · Languages of the world's territories" },
+  { id: "cldr-kosmeo-hide-3d", preset: "kosmeo", graph: "cldr", options: { dimensions: 3, hide: { node: "language" } }, caption: "kosmeo (hide) · 3D · Languages of the world's territories" },
   { id: "folders-cone", preset: "tree", graph: "folders", main: "root", options: { dimensions: 3 }, caption: "tree (cone) · 3D · Folder tree" },
   { id: "folders-stack", preset: "layered", graph: "folders", main: "root", options: { dimensions: 3 }, caption: "layered (stack) · 3D · Folder tree" },
-  { id: "flavor-bi-kosmeo-hide", preset: "kosmeo", graph: "flavor-bi", options: { hide: "auto" }, caption: "kosmeo (hide) · 2.5D · Ingredients and compounds" },
+  { id: "flavor-bi-kosmeo-hide", preset: "kosmeo", graph: "flavor-bi", options: { hide: { node: "compound" } }, caption: "kosmeo (hide) · 2.5D · Ingredients and compounds" },
   { id: "grid2000-multilevel-spectrum", preset: "multilevel", graph: "grid2000", spectrum: "radius", caption: "multilevel · 2D · Texas synthetic power grid" },
   { id: "polblogs-grouped-3d", preset: "grouped", graph: "polblogs", options: { dimensions: 3 }, caption: "grouped (islands) · 3D · Political blogs 2004" },
   { id: "primates-radial", preset: "radial", graph: "primates", main: "root", caption: "radial · 2D · Primates, to genus" },
@@ -254,9 +254,10 @@ function spectrum(tile: Tile, g: Graph, res: Drawn, pts: Point[]): Float64Array 
   const edgeOpacity = n > 500 ? 0.28 : 0.5;
   if (far) parts.push(`<path d="${far}" stroke="${t["edge-strong"]}" stroke-opacity="${(edgeOpacity / 2.5).toFixed(2)}" fill="none"/>`);
   if (near) parts.push(`<path d="${near}" stroke="${t["edge-strong"]}" stroke-opacity="${edgeOpacity}" fill="none"/>`);
-  let dashed = "";
-  for (let d = 0; d + 2 < res.derived.length; d += 3) { const pa = p(res.derived[d]), pb = p(res.derived[d + 1]); dashed += line(pa, pb); }
-  if (dashed) parts.push(`<path d="${dashed}" stroke="${t["edge-strong"]}" stroke-dasharray="3 3" fill="none"/>`);
+  // Links through the hidden layer, solid and light as the views draw them
+  let through = "";
+  for (let d = 0; d + 2 < res.derived.length; d += 3) { const pa = p(res.derived[d]), pb = p(res.derived[d + 1]); through += line(pa, pb); }
+  if (through) parts.push(`<path d="${through}" stroke="${t["edge-strong"]}" stroke-width=".5" stroke-opacity="${edgeOpacity / 2}" fill="none"/>`);
   // nodes, far to near, grouped by colour and fade
   const order = [...Array(n).keys()].sort((a, b) => at.pts[a].depth - at.pts[b].depth || a - b);
   // One class per fill, stroke and fade: a 3D tile changes style at almost every node (drawn far to near), and a

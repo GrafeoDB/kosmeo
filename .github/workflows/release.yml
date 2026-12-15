@@ -9,9 +9,10 @@ name: Release
 # - view-vX.Y.Z, a kit patch (Z above 0): the kit only, once npm holds the kosmeo its range needs.
 #
 # kosmeo-view: npm sets a trusted publisher only on a package that exists, so a first publish by hand (a 0.0.1 name
-# placeholder), then its trusted publisher (GrafeoDB/kosmeo, release.yml, environment npm). JSR publishes
-# @kosmeo/kosmeo with the engine and @kosmeo/view with the kit (environment jsr, both packages linked to GrafeoDB/kosmeo
-# on jsr.io).
+# placeholder), then its trusted publisher (GrafeoDB/kosmeo, release.yml, environment npm-view). JSR publishes
+# @kosmeo/kosmeo with the engine and @kosmeo/view with the kit (both packages linked to GrafeoDB/kosmeo
+# on jsr.io). The kit publishes in environments of its own, npm-view and jsr-view, so GitHub's Deployments list it apart
+# from the engine's npm and jsr.
 #
 # Before the first release:
 # - The tag must be above 0.0.1, which the name placeholders hold on all three registries.
@@ -438,7 +439,7 @@ jobs:
       ${{ !cancelled() && needs.check-version.result == 'success' && needs.check-version.outputs.publish == 'true'
       && needs.check-version.outputs.view == 'true'
       && (needs.check-version.outputs.engine != 'true' || needs.publish-npm.result == 'success') }}
-    environment: npm
+    environment: npm-view
     permissions:
       contents: read
       id-token: write
@@ -509,7 +510,7 @@ jobs:
       && needs.check-version.outputs.view == 'true' && needs.publish-view.result == 'success'
       && (needs.check-version.outputs.engine != 'true'
       || (needs.publish-npm.result == 'success' && needs.publish-jsr.result == 'success')) }}
-    environment: jsr
+    environment: jsr-view
     permissions:
       contents: read
       id-token: write

@@ -64,7 +64,7 @@ function setup(options: { floats?: () => { left: number; top: number; right: num
     });
   }
   const node = added.find((o): o is Mesh => o instanceof Mesh && o !== halo)!;
-  return { scene, halo, lines, labels, stage, geometries, materials, node };
+  return { scene, halo, lines, litLines, labels, stage, geometries, materials, node };
 }
 
 describe("the 3D scene", () => {
@@ -82,6 +82,17 @@ describe("the 3D scene", () => {
     expect(halo.scale.x).toBeGreaterThan(sphere.getMaxScaleOnAxis());
     scene.select(null);
     expect(halo.visible).toBe(false);
+    scene.dispose();
+  });
+
+  it("draws the selected node's relationships over the others, not under them", () => {
+    const { scene, lines, litLines } = setup();
+
+    scene.select("a");
+
+    // three.js draws every opaque object before the first transparent one, and each kind by its render order
+    expect((litLines.material as Material).transparent).toBe((lines.material as Material).transparent);
+    expect(litLines.renderOrder).toBeGreaterThan(lines.renderOrder);
     scene.dispose();
   });
 

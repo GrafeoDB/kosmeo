@@ -282,9 +282,10 @@ pub fn create_with(
         }
         _ if pick.is_some() => (planar(), "planar"),
         // Both are O(n + m) plus the pivot start, so they stay at any size
-        (Start::Preset, PresetStart::Rings, Some((rings, _)), _) => {
-            (scaled(focus::start(&prepared.graph, rings)), "rings")
-        }
+        (Start::Preset, PresetStart::Rings, Some((rings, chosen)), _) => (
+            scaled(focus::start(&prepared.graph, rings, chosen.on_ring)),
+            "rings",
+        ),
         (Start::Preset, PresetStart::Groups, _, Some((groups, chosen))) => {
             // Without edges the pivot start is one line, and no run would spread a region's part of it
             let start = if edgeless {

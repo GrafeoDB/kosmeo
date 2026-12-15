@@ -1682,6 +1682,51 @@ fn the_same_drags_give_the_same_bytes() {
 }
 
 #[test]
+fn a_drag_is_the_same_however_often_the_frame_is_read() {
+    let ring = ringed(400);
+    let coarse = GraphInput::new(3_000, kosmeo_test_graphs::gnm(3_000, 9_000));
+    for (input, aspect, budget) in [
+        (&ring, None, WorkBudget::Auto),
+        (&ring, Some([16.0, 9.0]), WorkBudget::Auto),
+        // Levels cut short by the budget
+        (&coarse, None, WorkBudget::Units(3_000)),
+    ] {
+        let run = |read: bool| {
+            let options = LayoutOptions {
+                frame: aspect,
+                budget,
+                ..LayoutOptions::preset(Preset::Classic)
+            };
+            let mut engine = create(input, &options).unwrap();
+            for k in 0..1_000 {
+                let at = 5.0 * k as f32;
+                engine.drag(5, at, -3.0).unwrap();
+                match k % 10 {
+                    // Far out, let go and held again: an outlier the frame pulls in until it is held
+                    3 => engine.drag(9, -9_000.0, at).unwrap(),
+                    6 => engine.release(9, true).unwrap(),
+                    8 => engine.drag(9, -at, at).unwrap(),
+                    _ => {}
+                }
+                if read {
+                    engine.positions();
+                }
+                // Two iterations in some steps, so a level ends and the next goes on within one
+                let n = if k % 4 == 0 { input.node_count + 1 } else { 1 };
+                if engine.step(n).done {
+                    break;
+                }
+                if read {
+                    engine.positions();
+                }
+            }
+            bits(&engine.result().positions)
+        };
+        assert!(run(false) == run(true), "{aspect:?} {budget:?}");
+    }
+}
+
+#[test]
 fn unpin_frees_a_node_and_reopens_the_relax() {
     let input = ringed(120);
     let mut engine = create(&input, &LayoutOptions::preset(Preset::Classic)).unwrap();

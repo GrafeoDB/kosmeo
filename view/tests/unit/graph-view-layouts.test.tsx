@@ -6,7 +6,8 @@ import { VIEW_NOTES } from "../../src/graph/texts.js";
 import { ViewCoverContext } from "../../src/page/host.js";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CategoryProvider, GraphView, ThemeProvider, type GraphData, type GraphViewProps } from "../../src/index.js";
+import { CategoryProvider, GraphView, locationOf, ThemeProvider, type GraphData, type GraphViewProps } from "../../src/index.js";
+import { citiesGraph, peopleInCities } from "../fixtures/cities.js";
 
 // GraphView with a stand-in renderer (jsdom has no WebGL); the graph comes out through onReady. Each graph the
 // renderer shows (each swap) starts a camera, which records every move (a fit or a view taken over), a framing (a
@@ -1152,5 +1153,97 @@ describe("the renderer's wait for an early kosmeo run", () => {
     // 36,004 edges: a refresh is predicted at 5.5 µs an edge, 198 ms; kosmeo at 30 µs an edge is 1,080 ms in all
     expect(swapBudget("auto", 0.03, 950, 36_004)).toEqual({ wait: (0.03 * 36_004 - 950) * 1.25 + 50 });
     expect(swapBudget("auto", 0.03, 100, 36_004)).toEqual({ swapped: "kosmeo 980 ms to go, a refresh 198 ms" });
+  });
+});
+
+describe("GraphView with positionOf", () => {
+  const cities = citiesGraph();
+  const people = peopleInCities();
+  const onMap = { positionOf: locationOf } satisfies Partial<GraphViewProps>;
+  const place = (longitude: number, latitude: number) => ({ location: { $point: { crs: "wgs-84", longitude, latitude } } });
+
+  /** The view once kosmeo's first run, if it starts one, has stopped. */
+  async function shown(props: Partial<GraphViewProps>) {
+    const view = render(ui(props));
+    await waitFor(() => expect(graph).not.toBeNull());
+    act(() => runs.forEach((run) => run.stop()));
+    await done();
+    return view;
+  }
+
+  it("draws a graph of located nodes at once, without a layout", async () => {
+    await shown({ ...cities, ...onMap, layout: "classic" });
+
+    expect(engineRuns).toHaveLength(0);
+    const at = positions();
+    expect(at.get("Berlin")!.x).toBeGreaterThan(at.get("Amsterdam")!.x);
+    expect(at.get("Oslo")!.y).toBeGreaterThan(at.get("Berlin")!.y);
+  });
+
+  it("lays out only the nodes without a location, with classic, whatever the layout", async () => {
+    await shown({ ...people, ...onMap, layout: "tree" });
+
+    const { preset, warm } = engineRuns[0];
+    expect(preset).toBe("classic");
+    expect(warm).toMatchObject({ placeNew: true, anchor: null });
+    expect([...warm!.previous.keys()].sort()).toEqual(cities.nodes.map((n) => n.id).sort());
+  });
+
+  it("keeps every located node at its place through that layout", async () => {
+    await shown({ ...people, ...onMap });
+
+    const { previous } = engineRuns[0].warm!;
+    for (const [id, at] of previous) expect(positions().get(id), id).toEqual(at);
+  });
+
+  it("is the plain layout when no node has a location", async () => {
+    await shown({ ...onMap, layout: "multilevel" });
+
+    expect(engineRuns).toMatchObject([{ preset: "multilevel", warm: null }]);
+  });
+
+  it("keeps the map and the nodes on it through an expansion", async () => {
+    const view = await shown({ ...people, ...onMap });
+    const before = positions();
+    const old = graph;
+    const more = {
+      nodes: [...people.nodes, person("Django"), { ...person("Seville"), properties: place(-5.9845, 37.3891) }],
+      edges: [...people.edges, knows("Gus", "Django")],
+    };
+
+    view.rerender(ui({ ...more, ...onMap, anchorId: "Gus" }));
+    await waitFor(() => expect(graph).not.toBe(old));
+    act(() => runs.forEach((run) => run.stop()));
+    await done();
+
+    for (const [id, at] of before) expect(distance(positions().get(id)!, at), id).toBeLessThan(1e-3);
+    expect([...engineRuns.at(-1)!.warm!.previous.keys()]).toContain("Seville");
+    expect([...engineRuns.at(-1)!.warm!.previous.keys()]).not.toContain("Django");
+  });
+
+  it("lays the graph out again when positionOf comes or goes", async () => {
+    const view = await shown({ ...people, layout: "multilevel" });
+
+    view.rerender(ui({ ...people, ...onMap, layout: "multilevel" }));
+    await waitFor(() => expect(engineRuns).toHaveLength(2));
+    view.rerender(ui({ ...people, layout: "multilevel" }));
+    await waitFor(() => expect(engineRuns).toHaveLength(3));
+
+    expect(engineRuns.map((run) => run.warm === null)).toEqual([true, false, true]);
+  });
+
+  it("draws the kind of coordinate system most nodes have, and says how many are in the other", async () => {
+    const desk = { id: "desk", labels: ["Desk"], properties: { location: { $point: { crs: "cartesian", x: 1, y: 2 } } } };
+
+    await shown({ nodes: [...cities.nodes, desk], edges: cities.edges, ...onMap });
+
+    expect(screen.getByText(VIEW_NOTES.elsewhere(1))).toBeInTheDocument();
+    expect(engineRuns[0].warm!.previous.has("desk")).toBe(false);
+  });
+
+  it("leaves the 2.5D layers out", async () => {
+    await shown({ ...people, ...onMap, hide: "auto" });
+
+    expect(engineRuns[0].layers).toBeNull();
   });
 });

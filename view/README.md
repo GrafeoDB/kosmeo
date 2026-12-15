@@ -91,6 +91,23 @@ const [shown, setShown] = useState<GraphShown | null>(null);
 - **Undated items** stay shown; `undated="hide"` hides them. An undated edge shows when both its ends do.
 - **Keyboard**: the handles are sliders that say their dates. The arrow keys move the focused handle a bin, up to the other one, Home and End take it to its end, and Shift with an arrow moves the whole range. The count of shown nodes is a live region.
 
+## Nodes at their location
+
+`positionOf` on `GraphStage`, `GraphView` or `GraphView3D` says where a node is. Nodes with a location are drawn there, on a map in 2D and on a globe in 3D, and the other nodes are laid out around them:
+
+```tsx
+import { GraphStage, locationOf } from "kosmeo-view";
+
+<GraphStage nodes={nodes} edges={edges} dimension={dimension} onDimensionChange={setDimension} positionOf={locationOf} />;
+```
+
+- **Where it reads**: `locationOf` takes the first property that is a point as Grafeo writes it, `{ "$point": { "crs": "wgs-84", "longitude": 4.9041, "latitude": 52.3676 } }`. For one property of several, pass `(node) => pointOf(node.properties.home)`; for an app's own fields, return `{ crs: "wgs-84", longitude, latitude }`, or null for a node without a location. A longitude outside -180 to 180 or a latitude outside -90 to 90 counts as no location. It is read with a new result, and when the prop comes or goes.
+- **The map** is Equal Earth, which keeps areas, with its outline and a grid that gets finer as you zoom in. It is centred on the nodes when they lie within half the Earth, also across the 180th meridian, and on Greenwich otherwise: then a relationship across the 180th meridian runs across the whole map, and the globe shows it short.
+- **The globe** starts above most of the nodes. Relationships go over the ground, heights are to scale, and a node on the far side is faint and takes no pointer; Home and End, or turning the view, bring it to the front.
+- **Located nodes stay where they are**: a drag on one moves the map. Nodes at one place open into a small spiral around it, and `PropertyList` and the details cards show the exact coordinates.
+- **The layout** of the other nodes is `classic`, whatever `layout` says, and `hide` and `viewBox` are not read.
+- **An app's own plane or space**: points with `crs: "cartesian"` or `"cartesian-3d"` are drawn at their x, y and z, without a map. In a graph with both kinds, the kind most nodes have is drawn and a note says how many nodes are in the other (`notes.elsewhere`).
+
 ## Types on a lower layer
 
 `hide` on `GraphView` draws types on a lower layer, faint under the rest (2.5D); on `GraphView3D` they go behind. `"auto"` lets kosmeo pick one type, and a choice names one or several of each kind:

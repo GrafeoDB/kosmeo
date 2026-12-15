@@ -61,6 +61,19 @@ describe("PropertyList", () => {
     ]);
   });
 
+  it("shows a point as its coordinates, also in a list, and a broken one as JSON", () => {
+    const amsterdam = { $point: { crs: "wgs-84", longitude: 4.9041, latitude: 52.3676 } };
+    const nowhere = { $point: { crs: "wgs-84", longitude: 4.9041, latitude: 152 } };
+
+    render(<PropertyList properties={{ home: amsterdam, seen: [amsterdam, 3], broken: nowhere }} />);
+
+    expect(screen.getAllByRole("listitem").map((r) => r.textContent)).toEqual([
+      "home52.3676, 4.9041",
+      "seen52.3676, 4.9041, 3",
+      'broken{"$point":{"crs":"wgs-84","longitude":4.9041,"latitude":152}}',
+    ]);
+  });
+
   it("says when there is nothing to list", () => {
     render(<PropertyList properties={{}} />);
     expect(screen.getByText("No properties.")).toBeInTheDocument();

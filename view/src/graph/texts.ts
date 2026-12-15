@@ -27,6 +27,8 @@ export interface ViewNotes {
   fallback3d(name: string, failure: { error: string; code?: string }): string;
   /** kosmeo refused classic in 3D too: its reason. */
   layout3dFailed(error: string): string;
+  /** With `positionOf`: how many nodes' points are in another kind of coordinate system than the one drawn. */
+  elsewhere(count: number): string;
   /** The `meter`'s line: how the layout ran. */
   meter(run: LayoutRan): string;
   /** A leg of the path between selected nodes, found in the loaded graph: its hops and its ends' captions. */
@@ -80,6 +82,10 @@ export const VIEW_NOTES: ViewNotes = {
       ? `${name} in 3D isn't built yet: showing it with classic.`
       : layoutFallback(name, failure.error, "classic"),
   layout3dFailed: (error) => `The 3D layout failed: ${error.replace(/\.$/, "")}.`,
+  elsewhere: (count) =>
+    count === 1
+      ? "1 node is in another coordinate system, so the layout places it."
+      : `${count} nodes are in another coordinate system, so the layout places them.`,
   meter: ({ preset, device, ms, cut }) =>
     [preset, device.toUpperCase(), ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`, ...(cut ? ["stopped early"] : [])].join(" · "),
   pathHops: (hops, from, to) => `${hopsText(hops)} from ${from} to ${to}`,

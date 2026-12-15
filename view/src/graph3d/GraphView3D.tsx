@@ -14,7 +14,8 @@ import { ViewDefaults } from "../graph/bare.js";
 import { applyStyles } from "../style/label-style.js";
 import { useTheme } from "../theme/ThemeProvider.js";
 import type { Palette } from "../theme/types.js";
-import type { Clearance, Point3 } from "./space.js";
+import { autoLinkDistance, type Clearance, type Point3 } from "./space.js";
+import { placeInSpace, type PositionOf } from "../location/places.js";
 import type { Faint, Layout3DRun, Scene3D, SceneNode } from "./scene3d.js";
 import { hideResult, LOWER_OPACITY, type HiddenType, type HideChoice, type LayerData } from "../graph/layers.js";
 import { isSlotContent } from "../page/slot.js";
@@ -48,6 +49,12 @@ export interface GraphView3DProps {
   notes?: Partial<ViewNotes>;
   /** Where each node goes (a vector space's PCA, say): used as given, without a layout. Default: kosmeo's `layout`. */
   positions?: Map<string, Point3>;
+  /**
+   * As GraphView's: where each node is (`locationOf`, or a function of the app's own). Longitudes and latitudes are drawn
+   * on a globe, with heights to scale and relationships over the ground; the nodes without a location are laid out
+   * above it with "classic", and `layout` and `hide` are not read. Not read with `positions`.
+   */
+  positionOf?: PositionOf;
   /** The selected node. Leave it undefined to let the view keep its own selection. */
   selectedId?: string | null;
   /** A tap on a node selects it; a tap on the empty space clears the selection (null). */
@@ -195,6 +202,7 @@ function faintOf(layers: LayerData, ids: string[], edges: [string, string][]): F
 function Canvas3D({
   result,
   positions,
+  positionOf,
   selectedId,
   onSelect,
   showEdges = true,
@@ -204,7 +212,7 @@ function Canvas3D({
   onShowLabelsChange,
   tools,
   note,
-  layout: preset,
+  layout,
   layoutCapMs,
   hide: hideAsked = null,
   onHideResult,
@@ -222,6 +230,13 @@ function Canvas3D({
   const { registry, version, assignFrom, styles, categoryOf, caption } = useCategories();
   const graph = useMemo(() => buildGraph(result, categoryOf, caption), [result]); // eslint-disable-line react-hooks/exhaustive-deps -- a new categoryOf categorises this graph again (below), it is not a new graph
   useMemo(() => categorise(graph, result, categoryOf), [graph, result, categoryOf]);
+  const mapped = positionOf !== undefined && positions === undefined;
+  const places = useMemo(
+    () => (mapped ? placeInSpace(result, positionOf, graph.order, autoLinkDistance(graph.order)) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read with a new graph, as in 2D, so an inline function does not lay it out each render
+    [graph, mapped],
+  );
+  const preset = places ? undefined : layout;
   const stageRef = useRef<HTMLDivElement>(null);
   const labelsRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene3D | null>(null);
@@ -261,7 +276,7 @@ function Canvas3D({
   }, [sized]);
   // The layout state belongs to one graph: a new result starts from "idle"
   const [layoutOf, setLayoutOf] = useState<{ graph: typeof graph | null; state: "running" | "done" }>({ graph: null, state: "running" });
-  const layout = layoutOf.graph === graph ? layoutOf.state : "idle";
+  const state = layoutOf.graph === graph ? layoutOf.state : "idle";
   // How the run on show went, set as its final positions are drawn and cleared when another starts
   const [ran, setRan] = useState<LayoutRan | null>(null);
   const [own, setOwn] = useState<{ graph: typeof graph | null; id: string | null }>({ graph: null, id: null });
@@ -279,6 +294,7 @@ function Canvas3D({
   // kosmeo refused the layout and classic drew the graph: never silent, the note says so on the stage
   const [fellBack, setFellBack] = useState<{ graph: typeof graph; note: string } | null>(null);
   const fallbackNote = fellBack?.graph === graph ? fellBack.note : null;
+  const viewNote = fallbackNote ?? (places?.elsewhere ? texts.elsewhere(places.elsewhere) : null);
   // kosmeo refused classic too: the view says why in place of the canvas, for this graph and layout only
   const [refused, setRefused] = useState<{ graph: typeof graph; layout: string; note: string } | null>(null);
 
@@ -289,7 +305,7 @@ function Canvas3D({
     [edgeAlpha, edgeTint, nodeScale, edgesOnMove, depthCue],
   );
   // A new choice lays out again; the same one from a new object does not. A preset that refuses hide lays out without it
-  const hide = hideFor(preset ?? "classic", hideAsked);
+  const hide = hideFor(preset ?? "classic", places ? null : hideAsked);
   const hideKey = hide === null ? null : JSON.stringify(hide);
   const latest = {
     onSelect,
@@ -350,12 +366,13 @@ function Canvas3D({
       ({ createScene3D, startLayout3d }) => {
         if (cancelled) return;
         // Read now, not when the import started: positions given while it loaded are the ones to show
-        const given = props.current.positions;
+        const given = props.current.positions ?? (places?.at.size === graph.order ? places.at : undefined);
         const reducedMotion = prefersReducedMotion();
         try {
           scene = createScene3D(stage, labels, live.current.nodes, edges, {
             reducedMotion,
-            given,
+            given: props.current.positions,
+            globe: places?.globe,
             clearance: () => clearanceOf(stage),
             floats: () => floatsOver(stage).map(({ box }) => box),
             onPick: (id) => {
@@ -421,7 +438,7 @@ function Canvas3D({
         run = startLayout3d(
           nodes,
           edges,
-          { progress: !reducedMotion, preset, hide, onRefused, onFailed, capMs: props.current.layoutCapMs },
+          { progress: !reducedMotion, preset, hide, places, onRefused, onFailed, capMs: props.current.layoutCapMs },
           (placed, done, end) => {
             if (cancelled) return;
             if (done) stoppedEarly = end?.stopped ?? null;
@@ -459,7 +476,7 @@ function Canvas3D({
       scene?.dispose();
       sceneRef.current = null;
     };
-  }, [graph, sized, preset, hideKey]);
+  }, [graph, sized, preset, hideKey, places]);
 
   const keysId = useId();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -546,7 +563,7 @@ function Canvas3D({
     );
   }
   return (
-    <div className="gu-graph3d" data-layout={layout} data-flat={flat || undefined}>
+    <div className="gu-graph3d" data-layout={state} data-flat={flat || undefined}>
       {flat ? <ViewNote kind="note" message={texts.noSize} /> : null}
       {/* The app's tools first in the Tab order, before the stage, at the top as they are on screen */}
       <div className="gu-graph-top">
@@ -567,10 +584,10 @@ function Canvas3D({
         ) : null}
         {/* Mounted from the start: a live region born with its text can go unannounced */}
         <div className="gu-graph-note" role="status">
-          {isSlotContent(note) || fallbackNote ? (
+          {isSlotContent(note) || viewNote ? (
             <p className="gu-float">
-              {fallbackNote}
-              {fallbackNote && isSlotContent(note) ? " " : null}
+              {viewNote}
+              {viewNote && isSlotContent(note) ? " " : null}
               {isSlotContent(note) ? note : null}
             </p>
           ) : null}

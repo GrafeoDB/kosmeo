@@ -36,6 +36,7 @@ import { engineStart, lastEngineTiming, type EngineTiming } from "../src/graph/l
 import { researchGraph } from "../tests/fixtures/research.ts";
 import { boxGraph, communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
 import "./demo.css";
+import { CitiesPart } from "./cities.tsx";
 import { PathPart } from "./path.tsx";
 import { TimelinePart } from "./timeline.tsx";
 
@@ -48,6 +49,7 @@ import { TimelinePart } from "./timeline.tsx";
 //   ?part=details          the first relationship's card, or with &node=1 the hub's full properties; &sheet=1 as a sheet
 //   ?part=plain            GraphView on a plain graph: 12 nodes by id alone, 14 edges by their ends alone (one pair twice)
 //   ?part=path             the path between nodes selected one by one (path.tsx)
+//   ?part=cities           nodes at their location, on the map and the globe (cities.tsx)
 //   ?part=timeline         the timeline under the stage, over the dated research graph (timeline.tsx)
 //   &theme=dark|light      the theme when none is stored
 //   &preset=<name>         one of the kit's presets on the ThemeProvider (default kosmeo)
@@ -412,6 +414,8 @@ function Demo() {
         <Plain />
       ) : part === "path" ? (
         <PathPart />
+      ) : part === "cities" ? (
+        <CitiesPart />
       ) : part === "timeline" ? (
         <TimelinePart />
       ) : part === "graph3d" ? (

@@ -326,7 +326,7 @@ jobs:
           uv run --no-project --python 3.13 --with "$(ls crates/bindings/python/dist/*.whl)" --with numpy --with networkx \
             --with scipy python lab/test_rust.py
 
-  # Typos and cargo-deny on every change: cheap, and typos covers every file
+  # Typos and cargo-deny (without advisories) on every change: cheap, and typos covers every file
   policy:
     name: Policy
     runs-on: ubuntu-latest
@@ -334,6 +334,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: crate-ci/typos@v1.53.0
       - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check bans licenses sources
       # The repo scripts' own tests, and the engine never reaching into the kit, on every change
       - run: bash scripts/test_check_versions.sh
       - run: bash scripts/test_check_view_boundary.sh
@@ -497,6 +499,16 @@ jobs:
           mkdir -p docs/assets/kosmeo
           cp -r crates/bindings/wasm/pkg/asset crates/bindings/wasm/pkg/gpu crates/bindings/wasm/pkg/js crates/bindings/wasm/pkg/runner.js docs/assets/kosmeo/
       - run: uvx zensical build
+
+  # Known problems in dependencies. Apart and not in ci-ok, because a new advisory can turn it red without any change here
+  advisories:
+    name: Advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories
 
   # The one required check: red when any job that ran failed or was cancelled; skipped jobs are fine
   ci-ok:

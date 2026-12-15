@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- The link preview card (1200x627), rendered by scripts/og.ts; never published. The script fills the tokens, the
+     mark and the graph from the site's own files. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <style id="tokens"></style>
+    <style>
+      @font-face { font-family: "Instrument Sans"; font-weight: 700; src: url("/fonts/instrument-sans-latin-700-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Instrument Sans"; font-weight: 400; src: url("/fonts/instrument-sans-latin-400-normal.woff2") format("woff2"); }
+      @font-face { font-family: "JetBrains Mono"; font-weight: 400; src: url("/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); }
+      html, body { margin: 0; width: 1200px; height: 627px; overflow: hidden; background: var(--background); color: var(--foreground); }
+      body { display: grid; grid-template-columns: 580px 1fr; box-sizing: border-box; padding: 64px 0 56px 72px; font-family: "Instrument Sans", sans-serif; }
+      .brand { display: flex; align-items: center; gap: 18px; font-weight: 700; font-size: 40px; letter-spacing: -0.01em; }
+      .brand svg { width: 84px; height: 84px; }
+      h1 { margin: 52px 0 18px; font-size: 50px; line-height: 1.08; letter-spacing: -0.02em; font-weight: 700; }
+      p { margin: 0; color: var(--muted-foreground); font-size: 24px; line-height: 1.45; }
+      .url { position: absolute; left: 72px; bottom: 48px; color: var(--muted-foreground); font: 20px "JetBrains Mono", monospace; }
+      .graph { display: flex; align-items: center; justify-content: center; margin: -32px 8px 0 -24px; }
+      .graph svg { width: 660px; height: auto; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <div class="brand"><span id="mark"></span>kosmeo</div>
+      <h1>Fast, fully customisable graph layout in 2D, 2.5D and 3D.</h1>
+      <p>Force-directed, for the web: one call, with the same positions in Rust, WebAssembly and Python.</p>
+    </div>
+    <div class="graph" id="graph"></div>
+    <div class="url">kosmeo.dev</div>
+  </body>
+</html>

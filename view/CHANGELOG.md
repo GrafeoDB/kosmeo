@@ -9,7 +9,7 @@ All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 - **Nodes can be drawn at their location**: `positionOf` on `GraphStage`, `GraphView` and `GraphView3D` puts them on an Equal Earth map in 2D and on a globe in 3D, with the other nodes laid out around them. `locationOf` and `pointOf` read Grafeo's point values.
 - **Points read as coordinates**: `PropertyList` and the details cards show a `$point` value as `52.3676, 4.9041` instead of JSON.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-14
 
 2.5D and 3D release, with kosmeo 0.4.0: several types hide at once, and the 3D view names its nodes and takes the 2D view's keys. In 3D the arrow keys now step between nodes and Shift with an arrow turns the view. Apps that pass `hide` with `tree`, `radial` or another structured layout get the plain 2D layout instead of an error.
 

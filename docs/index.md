@@ -51,7 +51,7 @@ Each tile is a preset with its default options, on a graph it suits, drawn by ko
 uv add kosmeo             # Python
 cargo add kosmeo          # Rust
 npm install kosmeo        # browser and Node, WebAssembly
-npm install kosmeo-view kosmeo react react-dom   # the React views
+npm install kosmeo-view   # the React views, for React 19
 ```
 
 ## Example

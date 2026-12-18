@@ -3,9 +3,11 @@
 React views for [kosmeo](https://kosmeo.dev)'s graph layouts: the graph is laid out by the kosmeo engine and drawn by these views, in 2D, 2.5D and 3D, with pan, zoom, drag, a legend and keyboard use.
 
 ```sh
-npm install kosmeo-view kosmeo react react-dom   # npm
-npx jsr add @kosmeo/view                         # JSR
+npm install kosmeo-view    # npm
+npx jsr add @kosmeo/view   # JSR
 ```
+
+It needs React 19 (`react` and `react-dom`); npm installs the kosmeo engine with it.
 
 ```tsx
 import { GraphView } from "kosmeo-view";

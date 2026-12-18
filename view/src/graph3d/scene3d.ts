@@ -250,7 +250,7 @@ export function createScene3D(
   let derivedIds: [number, number][] = [];
   // The selection's own edges, whole whatever the alpha: transparent as the others are, to be drawn after them
   const litGeometry = new BufferGeometry();
-  const litMaterial = new LineBasicMaterial();
+  const litMaterial = new LineBasicMaterial({ transparent: true, depthWrite: false });
   const litLines = new LineSegments(litGeometry, litMaterial);
   litLines.renderOrder = 1;
   litLines.frustumCulled = false;

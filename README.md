@@ -34,7 +34,7 @@ Kosmeo is a fast, fully customisable, force-directed graph layout for the web, i
 <a href="#the-layout">The layout</a>
 </td>
 <td width="50%" valign="top">
-<code>npm install kosmeo-view kosmeo react react-dom</code><br><br>
+<code>npm install kosmeo-view</code><br><br>
 <a href="#the-viewer">The viewer</a>
 </td>
 </tr>
@@ -175,8 +175,10 @@ Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`:
 `kosmeo-view` draws kosmeo's layouts in React: the graph is laid out by the kosmeo engine and drawn by these views, in 2D, 2.5D and 3D.
 
 ```sh
-npm install kosmeo-view kosmeo react react-dom
+npm install kosmeo-view
 ```
+
+It needs React 19 (`react` and `react-dom`); npm installs the kosmeo engine with it.
 
 ```tsx
 import { GraphView } from "kosmeo-view";

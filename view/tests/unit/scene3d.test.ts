@@ -53,6 +53,7 @@ function setup(options: { floats?: () => { left: number; top: number; right: num
   scene.setPositions(given);
   const halo = added.find((o): o is Mesh => o instanceof Mesh && (o.material as Material).side === BackSide)!;
   const lines = added.find((o): o is LineSegments => o instanceof LineSegments && o.renderOrder === 0)!;
+  const litLines = added.find((o): o is LineSegments => o instanceof LineSegments && o.renderOrder === 1)!;
   // Every geometry and material in the scene, each once
   const geometries = new Set<BufferGeometry>();
   const materials = new Set<Material>();

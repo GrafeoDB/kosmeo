@@ -19,7 +19,8 @@ const stub = vi.hoisted(
       tools,
       onHideResult,
       placeholder,
-    }: Pick<GraphViewProps & GraphView3DProps, "layout" | "hide" | "tools" | "onHideResult"> & { placeholder?: ReactNode }) => {
+      positionOf,
+    }: Pick<GraphViewProps & GraphView3DProps, "layout" | "hide" | "tools" | "onHideResult" | "positionOf"> & { placeholder?: ReactNode }) => {
       useEffect(() => {
         const of = (kind: "node" | "edge", types: string | string[] = []) => [types].flat().map((type) => ({ kind, type }));
         const types = hide === "auto" ? (auto.hides ? [auto.hides] : []) : hide ? [...of("node", hide.node), ...of("edge", hide.edge)] : null;
@@ -28,7 +29,7 @@ const stub = vi.hoisted(
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [hide]);
       return (
-        <div data-testid={testId} data-layout={layout} data-hide={JSON.stringify(hide)}>
+        <div data-testid={testId} data-layout={layout} data-hide={JSON.stringify(hide)} data-mapped={positionOf !== undefined}>
           {tools}
           {placeholder}
         </div>
@@ -141,6 +142,15 @@ describe("GraphStage", () => {
     // The same nodes with new edges are a new graph, which the stub's view hasn't reported on
     view.rerender(<ViewStage nodes={research.nodes} edges={research.edges.slice()} dimension="2.5d" />);
     expect(screen.getByRole("button", { name: "Hide: auto" })).toBeTruthy();
+  });
+
+  it("gives positionOf to the view of every dimension", () => {
+    const positionOf = () => null;
+    const { rerender } = render(<GraphStage nodes={research.nodes} edges={research.edges} positionOf={positionOf} />);
+    expect(screen.getByTestId("view")).toHaveAttribute("data-mapped", "true");
+
+    rerender(<GraphStage nodes={research.nodes} edges={research.edges} positionOf={positionOf} dimension="3d" />);
+    expect(screen.getByTestId("view3d")).toHaveAttribute("data-mapped", "true");
   });
 
   it("draws no switch without onDimensionChange", () => {

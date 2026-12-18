@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useOptionalCategories } from "../colour/CategoryProvider.js";
+import { pointOf, pointText } from "../location/point.js";
 import { toJson } from "./json.js";
 
 /**
@@ -23,10 +24,13 @@ export function shownProperties(
   return hideUnderscored ? entries.filter(([key]) => !key.startsWith("_")) : entries;
 }
 
-/** A value as text: a list as its items, comma separated (an item that is itself a list or a map as JSON), any other map as JSON. */
+/** A value as text: a point as its coordinates, a list as its items, comma separated (an item that is itself a list or a map as JSON), any other map as JSON. */
 function show(value: unknown): string {
   if (value === null || value === undefined) return "-";
-  if (Array.isArray(value) && value.length > 0) return value.map((item) => (item !== null && typeof item === "object" ? toJson(item) : show(item))).join(", ");
+  const point = pointOf(value);
+  if (point) return pointText(point);
+  if (Array.isArray(value) && value.length > 0)
+    return value.map((item) => (item !== null && typeof item === "object" && !pointOf(item) ? toJson(item) : show(item))).join(", ");
   return typeof value === "object" ? toJson(value) : String(value);
 }
 

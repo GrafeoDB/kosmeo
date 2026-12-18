@@ -22,6 +22,15 @@
   inset: 0;
 }
 
+/* The map behind located nodes: its outline and grid */
+.gu-graph-map {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--gu-border);
+}
+
 /* The view's one renderer draws here, across results and the written states between them */
 .gu-graph-layer {
   position: absolute;

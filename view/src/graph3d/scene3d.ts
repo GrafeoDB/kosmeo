@@ -48,6 +48,8 @@ import { DIM, EDGE_TINT } from "../graph/model.js";
 import { applyInk } from "./ink.js";
 import { autoLinkDistance, captionPlaces, fitBand, fitDistance, SPHERE_RADIUS, toPositions, type Clearance, type LayoutNode, type Point3 } from "./space.js";
 import { startKosmeo3d } from "./kosmeo3d.js";
+import { aboveGround, drawGlobe, isBehind } from "./globe.js";
+import type { Globe } from "../location/places.js";
 import { ranOf, type EngineFailure, type EngineRequest, type LayoutStopped } from "../graph/engine-run.js";
 import type { LayerData } from "../graph/layers.js";
 import { LAYOUT_CAP_MS } from "../graph/layout.js";
@@ -129,6 +131,8 @@ const RING_GAP = 5;
 const NAME_REACH = 6;
 /** The density is measured once the view has drawn nothing new for this long: never during a drag, an ease or a layout. */
 const INK_QUIET_MS = 200;
+/** The globe's grid, as a share of the relationships' colour over the background. */
+const GRID_INK = 0.3;
 /** The halo around the selected node, as a share of its radius. */
 const HALO = 1.45;
 
@@ -142,12 +146,15 @@ export function createScene3D(
     reducedMotion,
     onPick,
     given,
+    globe,
     clearance,
     floats,
   }: {
     reducedMotion: boolean;
     onPick(id: string | null): void;
     given?: Map<string, Point3>;
+    /** The globe the located nodes are on: drawn, and between the camera and what is on its far side. */
+    globe?: Globe | null;
     /** What lies over the stage (the tools, the note, the view switch, the buttons, the meter), which the fit keeps clear. */
     clearance?: () => Clearance;
     /** Their boxes in stage pixels, which `reveal` keeps a node clear of. */
@@ -165,6 +172,8 @@ export function createScene3D(
   scene.background = new Color();
   const camera = new PerspectiveCamera(FOV, 1, 0.1, 1000);
   camera.position.set(0, 0, 100);
+  // Above most of the located nodes, or Greenwich when they are all around the Earth
+  if (globe) camera.position.add(new Vector3(...globe.facing).multiplyScalar(500));
   scene.add(new AmbientLight("white", 0.55));
   const sun = new DirectionalLight("white", 0.9);
   sun.position.set(5, 10, 7);
@@ -211,14 +220,20 @@ export function createScene3D(
   mesh.frustumCulled = false;
   scene.add(mesh);
 
+  const earth = globe ? drawGlobe(globe) : null;
+  if (earth) scene.add(earth.ball, earth.grid);
+
   // The drawn edges, as indices into `edges` (no loops, no unknown ends), and as node index pairs
   const kept = edges.flatMap(([s, t], j) => (s !== t && index.has(s) && index.has(t) ? [j] : []));
   const edgeIds = kept.map((j) => [index.get(edges[j][0])!, index.get(edges[j][1])!]);
+  // The pieces a relationship is drawn in: one, or on a globe enough to go round the Earth and not through it
+  const pieces = globe ? 16 : 1;
+  const vertices = 6 * pieces;
   const edgeGeometry = new BufferGeometry();
-  const edgePositions = new BufferAttribute(new Float32Array(edgeIds.length * 6), 3);
+  const edgePositions = new BufferAttribute(new Float32Array(edgeIds.length * vertices), 3);
   edgeGeometry.setAttribute("position", edgePositions);
   // Each end's colour: the edge grey, a category's tint, or either dimmed outside the selection
-  const edgeColors = new BufferAttribute(new Float32Array(edgeIds.length * 6), 3);
+  const edgeColors = new BufferAttribute(new Float32Array(edgeIds.length * vertices), 3);
   edgeGeometry.setAttribute("color", edgeColors);
   // Faded by the density's alpha: drawn after the opaque nodes and writing no depth, so a faint edge never cuts a node
   const edgeMaterial = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
@@ -235,7 +250,7 @@ export function createScene3D(
   let derivedIds: [number, number][] = [];
   // The selection's own edges, whole whatever the alpha: transparent as the others are, to be drawn after them
   const litGeometry = new BufferGeometry();
-  const litMaterial = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+  const litMaterial = new LineBasicMaterial();
   const litLines = new LineSegments(litGeometry, litMaterial);
   litLines.renderOrder = 1;
   litLines.frustumCulled = false;
@@ -310,10 +325,7 @@ export function createScene3D(
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
     extent = Math.max(2 * (mesh.boundingSphere?.radius ?? 0), unit);
-    edgeIds.forEach(([a, b], k) => {
-      edgePositions.setXYZ(k * 2, pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]);
-      edgePositions.setXYZ(k * 2 + 1, pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]);
-    });
+    edgePositions.copyArray(linesBetween(edgeIds));
     edgePositions.needsUpdate = true;
     placeDerived();
     placeHalo();
@@ -321,30 +333,42 @@ export function createScene3D(
     dirty = true;
   }
 
+  const from = new Vector3();
+  const to = new Vector3();
+  /** The point `t` along the relationship from node a to b: on a globe, over the ground and higher in the middle. */
+  function along(a: number, b: number, t: number): Vector3 {
+    from.fromArray(pos, a * 3);
+    to.fromArray(pos, b * 3);
+    if (!globe) return from.lerp(to, t);
+    const centre = v.fromArray(globe.centre);
+    const height = from.distanceTo(centre) * (1 - t) + to.distanceTo(centre) * t + from.distanceTo(to) * 0.6 * t * (1 - t);
+    return from.lerp(to, t).sub(centre).setLength(height).add(centre);
+  }
+
+  /** The line segments that draw these relationships, `pieces` each. */
+  function linesBetween(pairs: number[][]): Float32Array {
+    const at = new Float32Array(pairs.length * vertices);
+    pairs.forEach(([a, b], k) => {
+      for (let i = 0; i < 2 * pieces; i++) along(a, b, Math.ceil(i / 2) / pieces).toArray(at, k * vertices + i * 3);
+    });
+    return at;
+  }
+
+  /** One colour over the whole of the k-th relationship drawn. */
+  function paintLine(colours: Float32Array, k: number, colour: Color): void {
+    for (let i = k * vertices; i < (k + 1) * vertices; i += 3) colour.toArray(colours, i);
+  }
+
   /** The derived relationships between their ends. */
   function placeDerived(): void {
-    const at = new Float32Array(derivedIds.length * 6);
-    derivedIds.forEach(([a, b], k) => at.set([pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]], k * 6));
-    derivedGeometry.setAttribute("position", new BufferAttribute(at, 3));
+    derivedGeometry.setAttribute("position", new BufferAttribute(linesBetween(derivedIds), 3));
   }
 
   /** The selection's edges, whole and in the highlight colour, over the faded ones. */
   function placeLit(): void {
-    const ks = selected === null ? [] : incident[selected];
-    const at = new Float32Array(ks.length * 6);
-    ks.forEach((k, j) => {
-      const [a, b] = edgeIds[k];
-      at.set([pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]], j * 6);
-    });
+    const at = linesBetween(selected === null ? [] : incident[selected].map((k) => edgeIds[k]));
     litGeometry.setAttribute("position", new BufferAttribute(at, 3));
-    const lit = new Color(colours.highlight);
-    litGeometry.setAttribute(
-      "color",
-      new BufferAttribute(
-        Float32Array.from({ length: ks.length * 6 }, (_, i) => [lit.r, lit.g, lit.b][i % 3]),
-        3,
-      ),
-    );
+    litMaterial.color.set(colours.highlight);
   }
 
   // Mixed colours, a handful per paint
@@ -377,15 +401,11 @@ export function createScene3D(
     edgeIds.forEach(([a, b], k) => {
       const base = tinted && nodes[a].color === nodes[b].color ? mix(nodes[a].color, colours.edge, EDGE_TINT) : colours.edge;
       tmp.set(shade(base, a === selected || b === selected, lower?.edges[kept[k]]));
-      edgeColors.setXYZ(k * 2, tmp.r, tmp.g, tmp.b);
-      edgeColors.setXYZ(k * 2 + 1, tmp.r, tmp.g, tmp.b);
+      paintLine(edgeColors.array as Float32Array, k, tmp);
     });
     edgeColors.needsUpdate = true;
-    const derived = new Float32Array(derivedIds.length * 6);
-    derivedIds.forEach(([a, b], k) => {
-      tmp.set(shade(colours.edge, a === selected || b === selected));
-      derived.set([tmp.r, tmp.g, tmp.b, tmp.r, tmp.g, tmp.b], k * 6);
-    });
+    const derived = new Float32Array(derivedIds.length * vertices);
+    derivedIds.forEach(([a, b], k) => paintLine(derived, k, tmp.set(shade(colours.edge, a === selected || b === selected))));
     derivedGeometry.setAttribute("color", new BufferAttribute(derived, 3));
     placeLit();
     drawn = { ...drawn, edgeTint: tinted };
@@ -454,13 +474,18 @@ export function createScene3D(
   }
 
   const v = new Vector3();
-  /** Each node's centre in canvas pixels, and its depth in normalised device coordinates (in view between -1 and 1). */
+  /**
+   * Each node's centre in canvas pixels, and its depth in normalised device coordinates (in view between -1 and 1). A
+   * node behind the globe is not in view: it gets no caption and no pointer.
+   */
   function projected(): (ScreenPoint & { depth: number })[] {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     return nodes.map((n, i) => {
-      v.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]).project(camera);
-      return { id: n.id, x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h, depth: v.z };
+      v.fromArray(pos, i * 3);
+      const behind = globe ? isBehind(globe, camera.position, v) : false;
+      v.project(camera);
+      return { id: n.id, x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h, depth: behind ? 2 : v.z };
     });
   }
 
@@ -599,8 +624,9 @@ export function createScene3D(
   /** The node at a canvas point, in pixels: the nearest sphere there, else the nearest centre within `reach`. */
   function pick(x: number, y: number, reach: number): string | null {
     raycaster.setFromCamera(new Vector2((x / canvas.clientWidth) * 2 - 1, -(y / canvas.clientHeight) * 2 + 1), camera);
-    const hit = raycaster.intersectObject(mesh)[0];
-    const visible = projected().filter((p) => p.depth > -1 && p.depth < 1);
+    const all = projected();
+    const visible = all.filter((p) => p.depth > -1 && p.depth < 1);
+    const hit = raycaster.intersectObject(mesh).find(({ instanceId }) => visible.includes(all[instanceId!]));
     return hit?.instanceId !== undefined ? nodes[hit.instanceId].id : pickNearest(visible, x, y, reach);
   }
   // The mouse's place over the canvas, for the name of the node a click there would pick; null away from it
@@ -744,6 +770,8 @@ export function createScene3D(
       colours = { edge: palette.edge, background: palette.background, highlight: palette.highlight };
       mixes.clear();
       colour();
+      earth?.ball.material.color.set(palette.background);
+      earth?.grid.material.color.set(mix(palette.edge, palette.background, GRID_INK));
       haloMaterial.color.set(palette.selection);
       labelLayer.style.color = palette.label;
       nameLayer.style.color = palette.label;
@@ -780,6 +808,12 @@ export function createScene3D(
         const unitsPerPixel = (2 * Math.tan((FOV * Math.PI) / 360) * away.dot(camera.getWorldDirection(new Vector3()))) / h;
         const [right, up] = [0, 1].map((column) => new Vector3().setFromMatrixColumn(camera.matrixWorld, column));
         by.addScaledVector(right, (at.x - to.x) * unitsPerPixel).addScaledVector(up, (to.y - at.y) * unitsPerPixel);
+      } else if (globe) {
+        // On the far side: look at it from as far above as now, at once, as an ease would go through the Earth
+        const node = new Vector3().fromArray(pos, i * 3);
+        const height = camera.position.distanceTo(controls.target);
+        userMoved = true;
+        return cameraTo(node.clone().sub(v.fromArray(globe.centre)).setLength(height).add(node), node, false);
       } else {
         // Behind the camera, after a zoom or a flight into the graph: look at it
         by.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]).sub(controls.target);
@@ -883,6 +917,10 @@ export function createScene3D(
       derivedGeometry.dispose();
       derivedMaterial.dispose();
       mesh.dispose();
+      for (const part of earth ? [earth.ball, earth.grid] : []) {
+        part.geometry.dispose();
+        part.material.dispose();
+      }
       for (const m of [nodeMaterial, edgeMaterial, litMaterial, haloMaterial]) m.dispose();
       renderer.dispose();
       // Browsers keep only a handful of WebGL contexts: give this one back now, not when it is collected
@@ -905,7 +943,15 @@ function spreadOf(positions: Map<string, Point3>): number {
  * kosmeo's request for a 3D layout, in the view's units: its link length, and each node's sphere radius. Always
  * 3 dimensions, so a 2D preset that has a 3D form (classic, tree, radial…) lays out in 3D too; one without is refused.
  */
-function kosmeoRequest(nodes: LayoutNode[], edges: [string, string][], preset: string, capMs: number, progress: boolean, hide?: Hide3D): EngineRequest {
+function kosmeoRequest(
+  nodes: LayoutNode[],
+  edges: [string, string][],
+  preset: string,
+  capMs: number,
+  progress: boolean,
+  hide?: Hide3D,
+  held?: ReadonlyMap<string, Point3>,
+): EngineRequest {
   const unit = autoLinkDistance(nodes.length);
   const index = new Map(nodes.map((node, i) => [node.id, i]));
   // One index space for node and edge types, as the 2D view's
@@ -928,8 +974,8 @@ function kosmeoRequest(nodes: LayoutNode[], edges: [string, string][], preset: s
     captions: null,
     edgeLength: unit,
     frame: null,
-    previous: null,
-    pinned: null,
+    previous: held ? Float32Array.from(nodes.flatMap(({ id }) => held.get(id) ?? [NaN, NaN, NaN])) : null,
+    pinned: held ? Uint8Array.from(nodes, ({ id }) => Number(held.has(id))) : null,
     anchor: null,
     capMs,
     progress,
@@ -968,6 +1014,7 @@ export function startLayout3d(
     capMs = LAYOUT_CAP_MS,
     preset = DEFAULT_3D_LAYOUT,
     hide,
+    places,
     onRefused,
     onFailed,
   }: {
@@ -975,6 +1022,8 @@ export function startLayout3d(
     capMs?: number | null;
     preset?: string;
     hide?: Hide3D;
+    /** The located nodes, which stay where they are, and the globe the other nodes stay above. */
+    places?: { at: ReadonlyMap<string, Point3>; globe: Globe | null } | null;
     onRefused?(failure: EngineFailure): void;
     onFailed?(failure: EngineFailure): void;
   },
@@ -984,11 +1033,16 @@ export function startLayout3d(
     end?: { stopped: LayoutStopped | null; layers?: LayerData; ran: ReturnType<typeof ranOf> },
   ) => void,
 ): Layout3DRun {
+  const unit = autoLinkDistance(nodes.length);
+  const settle = (positions: Map<string, Point3>) => {
+    if (places) for (const [id, at] of positions) positions.set(id, places.at.get(id) ?? (places.globe ? aboveGround(at, places.globe, unit) : at));
+    return positions;
+  };
   let run: Layout3DRun = startKosmeo3d(
-    kosmeoRequest(nodes, edges, preset, capMs || Infinity, progress, hide),
+    kosmeoRequest(nodes, edges, preset, capMs || Infinity, progress, hide, places?.at),
     (update) =>
       onPositions(
-        toPositions(nodes, update.positions),
+        settle(toPositions(nodes, update.positions)),
         update.done,
         update.done ? { stopped: update.stopped ?? null, layers: update.layers, ran: ranOf(update, preset) } : undefined,
       ),

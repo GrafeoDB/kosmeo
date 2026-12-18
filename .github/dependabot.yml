@@ -1,11 +1,12 @@
 version: 2
+# Version updates come from Renovate (StevenBtw/renovate). Limit 0 stops them here; security updates still come.
 updates:
   # Rust dependencies
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 0
     groups:
       rust-dependencies:
         patterns:
@@ -18,7 +19,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "deps(actions)"
     ignore:
@@ -31,7 +32,7 @@ updates:
     directory: "/crates/bindings/python"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "deps(python)"
 

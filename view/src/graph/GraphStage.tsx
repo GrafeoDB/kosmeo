@@ -7,6 +7,7 @@ import { DimensionSwitch, type Dimension } from "./DimensionSwitch.js";
 import { GraphView, type GraphViewProps } from "./GraphView.js";
 import { typesOf, type HiddenType, type HideChoice } from "./layers.js";
 import { viewNotes } from "./texts.js";
+import type { PositionOf } from "../location/places.js";
 import { isSlotContent } from "../page/slot.js";
 import type { LayoutName } from "./layouts.js";
 
@@ -36,12 +37,14 @@ export interface GraphStageProps {
    * 2D and 2.5D draw the path; 3D says it shows in the 2D view.
    */
   directed?: boolean;
+  /** As the views': where each node is, on the map in 2D and the globe in 3D. Located nodes take no `hide`. */
+  positionOf?: PositionOf;
   /** As GraphView's: the path's "Find in the database". */
   onFindPath?: GraphViewProps["onFindPath"];
   /** The 2D and 2.5D view's other props. */
-  view?: Omit<GraphViewProps, "nodes" | "edges" | "layout" | "hide" | "onHideChange">;
+  view?: Omit<GraphViewProps, "nodes" | "edges" | "layout" | "hide" | "onHideChange" | "positionOf">;
   /** The 3D view's other props. */
-  view3d?: Omit<GraphView3DProps, "nodes" | "edges" | "layout" | "hide">;
+  view3d?: Omit<GraphView3DProps, "nodes" | "edges" | "layout" | "hide" | "positionOf">;
 }
 
 /** The first of these types, and how many more: the menu button keeps its width. */
@@ -63,6 +66,7 @@ export function GraphStage({
   onHideChange,
   hideHint,
   directed,
+  positionOf,
   onFindPath,
   view,
   view3d,
@@ -176,7 +180,19 @@ export function GraphStage({
     ) : (
       view3d?.note
     );
-    return <GraphView3D {...view3d} nodes={nodes} edges={edges} layout={name} hide={hiding} tools={tools} onHideResult={onHideResult} note={note} />;
+    return (
+      <GraphView3D
+        {...view3d}
+        nodes={nodes}
+        edges={edges}
+        layout={name}
+        hide={hiding}
+        positionOf={positionOf}
+        tools={tools}
+        onHideResult={onHideResult}
+        note={note}
+      />
+    );
   }
   return (
     <GraphView
@@ -185,6 +201,7 @@ export function GraphStage({
       edges={edges}
       layout={name as LayoutName | undefined}
       hide={hiding}
+      positionOf={positionOf}
       tools={tools}
       onHideChange={setHide}
       onHideResult={onHideResult}

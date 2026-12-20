@@ -209,7 +209,7 @@ jobs:
       - run: python3 scripts/check_jsr.py crates/bindings/wasm/pkg
       - working-directory: crates/bindings/wasm/pkg
         run: npx -y jsr@0.14.3 publish --dry-run
-      # The option surface and runLayout, on each of the four entries
+      # The option surface and runLayout, on each of the four entries, and each asset export loaded by name under Node
       - run: |
           node scripts/check-options.ts crates/bindings/wasm/pkg/wasm.js
           node scripts/check-options.ts crates/bindings/wasm/pkg/index.js
@@ -219,6 +219,7 @@ jobs:
           node scripts/check-runner.ts crates/bindings/wasm/pkg/index.js
           node scripts/check-runner.ts crates/bindings/wasm/pkg/js/index.js
           node scripts/check-runner.ts crates/bindings/wasm/pkg/asset/index.js
+          node scripts/check-node-exports.ts crates/bindings/wasm/pkg
       # The native side of the same-bytes check: its cases and hashes, which the identical job compares per entry. The
       # cases are written fresh, never taken from the cargo cache
       - run: |

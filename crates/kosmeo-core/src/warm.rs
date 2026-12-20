@@ -242,31 +242,61 @@ impl Warm {
             }
             return p;
         }
-        loop {
-            let before = fresh.len();
-            fresh.retain(|&v| {
-                let (mut sum, mut count) = ([0.0; 2], 0.0);
-                for &u in graph.neighbours(v) {
-                    let q = p[u as usize];
-                    if !q[0].is_nan() {
-                        sum = [sum[0] + q[0], sum[1] + q[1]];
-                        count += 1.0;
-                    }
-                }
-                if count == 0.0 {
-                    return true;
-                }
-                let turn = math::GOLDEN * v as f64;
-                p[v] = [
-                    sum[0] / count + self.tuning.beside * length * math::cos(turn),
-                    sum[1] / count + self.tuning.beside * length * math::sin(turn),
-                ];
-                false
-            });
-            if fresh.is_empty() || fresh.len() == before {
-                break;
+        // Each new node's pass, as passes over the new nodes in index order, repeated while they place more, would
+        // place it: a placed neighbour gives the first, a new one earlier in the same pass (a lower index) its own
+        // pass, a later one the pass after. A 0-1 breadth-first search finds them in O(n + m), and placing by pass,
+        // then by index, adds the same floats in the same order as the passes did
+        let mut pass = vec![usize::MAX; n];
+        let mut queue = std::collections::VecDeque::new();
+        for &v in &fresh {
+            if graph.neighbours(v).iter().any(|&u| self.placed(u as usize)) {
+                pass[v] = 1;
+                queue.push_back(v);
             }
         }
+        while let Some(u) = queue.pop_front() {
+            for &w in graph.neighbours(u) {
+                let w = w as usize;
+                if self.placed(w) {
+                    continue;
+                }
+                let next = if u < w { pass[u] } else { pass[u] + 1 };
+                if next < pass[w] {
+                    pass[w] = next;
+                    if u < w {
+                        queue.push_front(w);
+                    } else {
+                        queue.push_back(w);
+                    }
+                }
+            }
+        }
+        let last = fresh
+            .iter()
+            .map(|&v| pass[v])
+            .filter(|&k| k != usize::MAX)
+            .max()
+            .unwrap_or(0);
+        let mut by_pass = vec![Vec::new(); last + 1];
+        for &v in fresh.iter().filter(|&&v| pass[v] != usize::MAX) {
+            by_pass[pass[v]].push(v);
+        }
+        for v in by_pass.into_iter().flatten() {
+            let (mut sum, mut count) = ([0.0; 2], 0.0);
+            for &u in graph.neighbours(v) {
+                let q = p[u as usize];
+                if !q[0].is_nan() {
+                    sum = [sum[0] + q[0], sum[1] + q[1]];
+                    count += 1.0;
+                }
+            }
+            let turn = math::GOLDEN * v as f64;
+            p[v] = [
+                sum[0] / count + self.tuning.beside * length * math::cos(turn),
+                sum[1] / count + self.tuning.beside * length * math::sin(turn),
+            ];
+        }
+        fresh.retain(|&v| pass[v] == usize::MAX);
         if let Some(&first) = fresh.first() {
             let placed: Vec<Point> = (0..n).filter(|&v| self.placed(v)).map(|v| p[v]).collect();
             let count = placed.len() as f64;
@@ -388,6 +418,106 @@ mod tests {
         LayoutOptions {
             previous: Some(previous),
             ..LayoutOptions::default()
+        }
+    }
+
+    /// [`Warm::start`] as it was before its passes became one search: the reference the search must equal.
+    fn start_by_passes(warm: &Warm, graph: &Graph, radius: &[f64], length: f64) -> Vec<Point> {
+        let n = warm.previous.len();
+        let mut p = warm.previous.clone();
+        let mut fresh: Vec<usize> = (0..n).filter(|&v| !warm.placed(v)).collect();
+        let size_of = |v: usize| {
+            if radius[v] > 0.0 {
+                radius[v]
+            } else {
+                length / 4.0
+            }
+        };
+        loop {
+            let before = fresh.len();
+            fresh.retain(|&v| {
+                let (mut sum, mut count) = ([0.0; 2], 0.0);
+                for &u in graph.neighbours(v) {
+                    let q = p[u as usize];
+                    if !q[0].is_nan() {
+                        sum = [sum[0] + q[0], sum[1] + q[1]];
+                        count += 1.0;
+                    }
+                }
+                if count == 0.0 {
+                    return true;
+                }
+                let turn = math::GOLDEN * v as f64;
+                p[v] = [
+                    sum[0] / count + warm.tuning.beside * length * math::cos(turn),
+                    sum[1] / count + warm.tuning.beside * length * math::sin(turn),
+                ];
+                false
+            });
+            if fresh.is_empty() || fresh.len() == before {
+                break;
+            }
+        }
+        if let Some(&first) = fresh.first() {
+            let placed: Vec<Point> = (0..n).filter(|&v| warm.placed(v)).map(|v| p[v]).collect();
+            let count = placed.len() as f64;
+            let middle = placed.iter().fold([0.0; 2], |sum, q| {
+                [sum[0] + q[0] / count, sum[1] + q[1] / count]
+            });
+            for (&v, spot) in
+                fresh
+                    .iter()
+                    .zip(rings(middle, size_of(first), fresh.len(), &warm.tuning))
+            {
+                p[v] = spot;
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn the_start_places_new_nodes_as_the_passes_did() {
+        let mut rng = crate::rng::Rng::new(7);
+        let mut cases: Vec<(Graph, Vec<f32>)> = Vec::new();
+        // A path placed at its last node only: the passes placed one node each
+        let path = Graph::new(&GraphInput::new(
+            200,
+            (1..200).map(|v| [v - 1, v]).collect(),
+        ));
+        let mut at_end = vec![f32::NAN; 400];
+        at_end[398..].copy_from_slice(&[3.0, 4.0]);
+        cases.push((path, at_end));
+        // Random graphs, about half their nodes new, some new parts with no placed node
+        for _ in 0..20 {
+            let edges: Vec<[u32; 2]> = (0..90)
+                .map(|_| [rng.below(60), rng.below(60)].map(index))
+                .collect();
+            let previous: Vec<f32> = (0..60_u16)
+                .flat_map(|v| {
+                    if rng.next_f64() < 0.5 {
+                        [f32::NAN; 2]
+                    } else {
+                        [f32::from(v), f32::from(v * 7 % 11)]
+                    }
+                })
+                .collect();
+            cases.push((Graph::new(&GraphInput::new(60, edges)), previous));
+        }
+        let bits = |p: Vec<Point>| {
+            p.iter()
+                .flat_map(|q| q.map(f64::to_bits))
+                .collect::<Vec<_>>()
+        };
+        for (graph, previous) in cases {
+            let n = graph.node_count();
+            let Some(warm) = Warm::from_options(&options(previous), n).unwrap() else {
+                continue;
+            };
+            let radius = vec![1.5; n];
+            assert_eq!(
+                bits(warm.start(&graph, &radius, 20.0)),
+                bits(start_by_passes(&warm, &graph, &radius, 20.0))
+            );
         }
     }
 

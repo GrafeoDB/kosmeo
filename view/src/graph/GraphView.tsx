@@ -324,8 +324,8 @@ export interface GraphViewProps {
   /**
    * Where each node is: `locationOf` for the first point among its properties, or a function of the app's own. Nodes
    * with a location are drawn there, on a map (Equal Earth) for longitudes and latitudes, and stay there: they can't
-   * be dragged. The other nodes are laid out around them with `layout` where it holds them still (in 2D, "classic";
-   * `LOCATED_LAYOUTS`), else with "classic" and a note (`notes.locatedLayout`); `hide` and `viewBox` are not read. Points in two kinds of coordinate system: the kind most nodes have is drawn, the others
+   * be dragged. The other nodes are laid out around them with `layout` where it holds them still ("classic",
+   * "multilevel" and "stress"; `LOCATED_LAYOUTS`), else with "classic" and a note (`notes.locatedLayout`); `hide` and `viewBox` are not read. Points in two kinds of coordinate system: the kind most nodes have is drawn, the others
    * count as without a location, and a note says so. Read with a new result, and when it comes or goes.
    */
   positionOf?: PositionOf;

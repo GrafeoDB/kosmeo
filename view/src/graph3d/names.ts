@@ -44,10 +44,14 @@ export const HIDE_PRESETS: ReadonlySet<string> = new Set<PresetName>(["kosmeo", 
 
 /**
  * The layouts that lay out the nodes without a location around the located ones, holding those still (kosmeo's
- * `previous` and `pinned`), and the dimensions they do it in. Any other layout draws a located graph with classic, and
- * `notes.locatedLayout` says so. stress and 2D multilevel join this list once kosmeo takes pins in them (0.4.1).
+ * `previous` and `pinned`, from kosmeo 0.4.1 on stress and 2D multilevel), and the dimensions they do it in. Any other
+ * layout draws a located graph with classic, and `notes.locatedLayout` says so.
  */
-export const LOCATED_LAYOUTS: Record<string, readonly ("2d" | "3d")[]> = { classic: ["2d", "3d"], multilevel: ["3d"] };
+export const LOCATED_LAYOUTS: Record<string, readonly ("2d" | "3d")[]> = {
+  classic: ["2d", "3d"],
+  multilevel: ["2d", "3d"],
+  stress: ["2d", "3d"],
+};
 
 /** The layout a located graph is drawn with in `dimension`: `layout` (by its 2D or 3D name) where it holds located nodes, else classic. */
 export function locatedLayout(layout: string, dimension: "2d" | "3d"): string {

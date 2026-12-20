@@ -55,7 +55,7 @@ export interface GraphView3DProps {
   /**
    * As GraphView's: where each node is (`locationOf`, or a function of the app's own). Longitudes and latitudes are drawn
    * on a globe, with heights to scale and relationships over the ground; the nodes without a location are laid out
-   * above it with `layout` where it holds located nodes still ("classic" and "multilevel"; `LOCATED_LAYOUTS`), else
+   * above it with `layout` where it holds located nodes still ("classic", "multilevel" and "stress"; `LOCATED_LAYOUTS`), else
    * with "classic" and a note (`notes.locatedLayout`), and `hide` is not read. Not read with `positions`.
    */
   positionOf?: PositionOf;

@@ -1206,18 +1206,11 @@ describe("GraphView with positionOf", () => {
     expect(screen.queryByText(VIEW_NOTES.locatedLayout("tree"))).toBeNull();
   });
 
-  it("runs a layout listed as holding located nodes in 2D with them pinned, as stress and multilevel will be", async () => {
-    const { LOCATED_LAYOUTS } = await import("../../src/graph3d/names.js");
-    const before = LOCATED_LAYOUTS.multilevel;
-    LOCATED_LAYOUTS.multilevel = ["2d", "3d"];
-    try {
-      await shown({ ...people, ...onMap, layout: "multilevel" });
-    } finally {
-      LOCATED_LAYOUTS.multilevel = before;
-    }
+  it.each(["multilevel", "stress"] as const)("runs %s, which holds located nodes in 2D, with them pinned and says nothing", async (layout) => {
+    await shown({ ...people, ...onMap, layout });
 
     const { preset, warm } = engineRuns[0];
-    expect(preset).toBe("multilevel");
+    expect(preset).toBe(layout);
     expect(warm).toMatchObject({ holds: true, placeNew: false, anchor: null });
     expect([...warm!.pinned].sort()).toEqual(cities.nodes.map((n) => n.id).sort());
     expect(screen.queryByText(/can't hold located nodes/)).toBeNull();

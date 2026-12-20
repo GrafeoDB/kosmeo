@@ -541,18 +541,20 @@ describe("GraphView3D with positionOf", () => {
     expect(screen.getByText(VIEW_NOTES.elsewhere(1))).toBeInTheDocument();
   });
 
-  it("lays the others out with multilevel, which holds located nodes in 3D, and with classic and a note under tree", async () => {
+  it("lays the others out with multilevel and stress, which hold located nodes in 3D, and with classic and a note under tree", async () => {
     const people = peopleInCities();
     scene.layouts.length = 0;
-    const one = view(undefined, { ...people, positionOf: locationOf, layout: "multilevel" });
-    await vi.waitFor(() => expect(scene.layouts).toHaveLength(1));
-    expect(scene.layouts[0].preset).toBe("multilevel");
-    expect(screen.queryByText(/can't hold located nodes/)).toBeNull();
-    one.unmount();
+    for (const [at, layout] of (["multilevel", "stress"] as const).entries()) {
+      const one = view(undefined, { ...people, positionOf: locationOf, layout });
+      await vi.waitFor(() => expect(scene.layouts).toHaveLength(at + 1));
+      expect(scene.layouts[at].preset).toBe(layout);
+      expect(screen.queryByText(/can't hold located nodes/)).toBeNull();
+      one.unmount();
+    }
 
     view(undefined, { ...people, positionOf: locationOf, layout: "tree" });
-    await vi.waitFor(() => expect(scene.layouts).toHaveLength(2));
-    expect(scene.layouts[1].preset).toBe("classic");
+    await vi.waitFor(() => expect(scene.layouts).toHaveLength(3));
+    expect(scene.layouts[2].preset).toBe("classic");
     expect(screen.getByText(VIEW_NOTES.locatedLayout("cone"))).toBeInTheDocument();
   });
 });

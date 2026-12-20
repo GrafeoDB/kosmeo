@@ -49,11 +49,12 @@ import { ThemeProvider, ThemeSwitch } from "kosmeo-view";
 - **An app's own**: an object with `light` and `dark` sides, each any of the palette's fields (`data` for the 8 category colours, `background`, `edge`, ...) and `tokens` for the DOM. What it leaves out is kosmeo's (`resolvePreset` gives the full preset).
 - **Where it applies**: the canvases draw with the preset's palette, and its tokens are set as `--gu-*` custom properties on the kit's root, so nodes and legend swatches always agree. The page's own CSS is left alone.
 - **Categories in an app's own parts**: under a `CategoryProvider`, the views and an app's tables or chips share one set of category colours. `useOptionalCategories()` reads it where a provider may be missing (null without one), and `useAssignFrom(data)` feeds a result's categories in before the part paints, so its chips have their colours with no view mounted.
-- **Next**: a `PresetPicker` an app may place, and `print`'s node shapes per category (circle, square, triangle, diamond) in 2D and 3D.
+- **`print`'s shapes**: under `print` the 8 category slots draw as a circle, square, triangle and diamond, each in two shades, so no two categories look alike in greyscale. A label style's `shape` wins over the preset's; the legend's swatches and the details card show the shape, and 3D keeps its spheres.
+- **A preset picker**: `PresetPicker` is a labelled list of the kit's five presets and an app's own, each with its category colours (in `print`'s shapes). It is controlled and never shown by the kit on its own: `<PresetPicker value={preset} onChange={setPreset} presets={{ grafeo: grafeoPreset }} />`, with the same preset given to `ThemeProvider`. Its label and the presets' names are in the kit's texts (`notes.presetLabel`, `notes.presetName`), for an app that translates them.
 
 ## Paths between selected nodes
 
-Select nodes one by one (a click, then Shift+click or Shift+Enter) and the view lights the shortest path through them in selection order and fades the rest. Each selected node gets a badge ("start" on the first, its leg's hops on the others), the note gives the hops, and P and Shift+P walk the path. A box selection draws no path. `directed` follows relationships from source to target only; the default counts a hop either way. The path draws in 2D and 2.5D; in 3D the stage says it shows in the 2D view.
+Select nodes one by one (a click, then Shift+click, Ctrl+click (Cmd+click on macOS) or Shift+Enter) and the view lights the shortest path through them in selection order and fades the rest. Each selected node gets a badge ("start" on the first, its leg's hops on the others), the note gives the hops, and P and Shift+P walk the path. A box or lasso selection draws no path. `directed` follows relationships from source to target only; the default counts a hop either way. The path draws in 2D, 2.5D and 3D from one search, so a selection lights the same nodes and relationships in each; `GraphView3D` takes `selectedIds`, `onSelectMany`, `directed` and `onFindPath` as `GraphView` does. Box and lasso select stay 2D.
 
 The path is found in the graph the view holds. `onFindPath` lets the app ask its database for the full path instead: the note then offers "Find in the database", and the view calls it only when that is pressed.
 
@@ -74,6 +75,45 @@ async function onFindPath({ ids, directed, signal }: FindPathRequest) {
 ```
 
 The request's `signal` aborts when the selection changes, the graph drops a selected node, or the view unmounts. A rejected promise shows in the note.
+
+## Selecting several nodes
+
+With `onSelectMany`, the 2D view shows a Box select and a Lasso select toggle on the stage. Box select makes a drag on the stage draw a rectangle (Shift+drag does it without the toggle); Lasso select makes it draw a free path, and selects the nodes inside it by the even-odd rule. Escape cancels a lasso under way. Without a drag, a click selects one node and Shift+click, Ctrl+click (Cmd+click on macOS) or Shift+Enter adds one or takes it out.
+
+```tsx
+const [selected, setSelected] = useState<string[]>([]);
+const [relationships, setRelationships] = useState<(string | [string, string])[]>([]);
+
+<GraphView
+  nodes={nodes}
+  edges={edges}
+  selectedIds={selected}
+  onSelect={(id) => setSelected(id ? [id] : [])}
+  onSelectMany={(ids, by, edges) => {
+    setSelected(ids);
+    setRelationships(edges);
+  }}
+/>;
+```
+
+- **What it reports**: the selected ids; `by`, which is "click" for nodes picked one by one, "box" or "lasso"; and the relationships drawn between them (both ends selected, neither hidden), each as its `id`, or `[source, target]` for an edge given without one.
+- **The mode**: `selectionMode` (`"click"`, `"box"` or `"lasso"`) with `onSelectionModeChange` puts the toggles under the app's control; left undefined, the view keeps its own.
+- **An app's own lasso**: `nodesInPolygon(positions, polygon)` gives the ids inside a path of points, by the same rule.
+
+## Search
+
+`highlight` keeps the nodes whose name, a label or a property value contains the text lit and dims the rest. The camera frames the matches each time they change, zooming in up to 4 times past the fit for a few close ones (at once under reduced motion); a pan or zoom after that is left alone until the matches change.
+
+```tsx
+const [matches, setMatches] = useState<string[]>([]);
+const [at, setAt] = useState<number | undefined>();
+
+<GraphView nodes={nodes} edges={edges} highlight={text} highlightIndex={at} onHighlightMatches={setMatches} />;
+// A "next match" button: onClick={() => setAt((now) => (now ?? -1) + 1)}
+```
+
+- **The matches**: `onHighlightMatches` gives their ids in the order of `nodes`, without hidden ones, each time they change.
+- **One at a time**: `highlightIndex` picks a match by its place among them (past either end it wraps); the view centres it and says its name and place to a screen reader (`notes.highlightMatch`, "Ines Moreau, 2 of 5").
 
 ## A timeline over a date property
 
@@ -103,11 +143,11 @@ import { GraphStage, locationOf } from "kosmeo-view";
 <GraphStage nodes={nodes} edges={edges} dimension={dimension} onDimensionChange={setDimension} positionOf={locationOf} />;
 ```
 
-- **Where it reads**: `locationOf` takes the first property that is a point as Grafeo writes it, `{ "$point": { "crs": "wgs-84", "longitude": 4.9041, "latitude": 52.3676 } }`. For one property of several, pass `(node) => pointOf(node.properties.home)`; for an app's own fields, return `{ crs: "wgs-84", longitude, latitude }`, or null for a node without a location. A longitude outside -180 to 180 or a latitude outside -90 to 90 counts as no location. It is read with a new result, and when the prop comes or goes.
+- **Where it reads**: `locationOf` takes the first property that is a point as Grafeo writes it, `{ "$point": { "crs": "wgs-84", "longitude": 4.9041, "latitude": 52.3676 } }` (Grafeo 0.6.4 marks this tag experimental, so its names may change in a later 0.6.x; the kit reads it in `pointOf` alone). It reads what Grafeo reads as a point and nothing else: `$point` as the object's only key, holding one system's coordinates, with a `crs` name in any case or an `srid` (4326, 4979, 7203, 9157). For one property of several, pass `(node) => pointOf(node.properties.home)`; for an app's own fields, return `{ crs: "wgs-84", longitude, latitude }`, or null for a node without a location. A longitude outside -180 to 180 or a latitude outside -90 to 90 counts as no location. It is read with a new result, and when the prop comes or goes.
 - **The map** is Equal Earth, which keeps areas, with its outline and a grid that gets finer as you zoom in. It is centred on the nodes when they lie within half the Earth, also across the 180th meridian, and on Greenwich otherwise: then a relationship across the 180th meridian runs across the whole map, and the globe shows it short.
 - **The globe** starts above most of the nodes. Relationships go over the ground, heights are to scale, and a node on the far side is faint and takes no pointer; Home and End, or turning the view, bring it to the front.
-- **Located nodes stay where they are**: a drag on one moves the map. Nodes at one place open into a small spiral around it, and `PropertyList` and the details cards show the exact coordinates.
-- **The layout** of the other nodes is `classic`, whatever `layout` says, and `hide` and `viewBox` are not read.
+- **Located nodes stay where they are**: a drag on one moves the map. Nodes at one place open into a small spiral around it, and `PropertyList` and the details cards show the exact coordinates, as `pointText(point)` writes them (`52.3676, 4.9041`) for an app's own parts.
+- **The layout** of the other nodes is the view's `layout` where it holds located nodes still: `classic` in 2D and 3D, and `multilevel` in 3D. Any other layout draws them with `classic`, and a note says so (`notes.locatedLayout`); `hide` and `viewBox` are not read. `GraphStage` offers no 2.5D and no hide menu while located nodes are drawn.
 - **An app's own plane or space**: points with `crs: "cartesian"` or `"cartesian-3d"` are drawn at their x, y and z, without a map. In a graph with both kinds, the kind most nodes have is drawn and a note says how many nodes are in the other (`notes.elsewhere`).
 
 ## Types on a lower layer
@@ -129,9 +169,10 @@ The canvas is one Tab stop, in 2D and in 3D, with the same keys. Each step rings
 | Arrow keys          | Step to the nearest node that way; the first one starts on the selected node |
 | Home, End           | Go to the first and the last node                                            |
 | Enter               | Select the node                                                              |
+| Shift+Enter         | Add the node to the selection, or take it out (with `onSelectMany`)          |
 | Escape              | Clear the cursor                                                             |
 | R, Shift+R          | 2D: step through the node's relationships                                    |
-| P, Shift+P          | 2D: step along a lit path                                                    |
+| P, Shift+P          | Step along a lit path                                                        |
 | Shift with an arrow | 3D: turn the view                                                            |
 | +, -, 0             | 3D: zoom and fit                                                             |
 

@@ -42,7 +42,7 @@ kosmeo-3d-gnm-200.txt ad592ae018f6c1c9
 kosmeo-3d-gnm-1000.txt 331a5cf131cc2934
 stress-3d-gnm-100.txt d4a3daa743b6c9ca
 springs-3d-gnm-100.txt f415b2736c7c6bce
-kosmeo-dense-gnm-1000.txt da3aacc1a685c65e
+kosmeo-dense-gnm-1000.txt 8b6bb76e72b2bfa7
 tree-right-240.txt 49dcb23c4e881502
 focus-200.txt c5d1debf5b3288ec
 grouped-200.txt 5e05da0f5fb8f487

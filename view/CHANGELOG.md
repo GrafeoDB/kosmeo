@@ -4,10 +4,35 @@ All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
 ## [0.4.1] - Unreleased
 
+Place-by-location release: nodes with a point property can be drawn on a map or a globe, and a 2D multi-selection takes a lasso and reports its relationships. Before upgrading: `highlight` now moves the camera to its matches, and `onSelectMany`'s `by` can be "lasso".
+
 ### Added
 
-- **Nodes can be drawn at their location**: `positionOf` on `GraphStage`, `GraphView` and `GraphView3D` puts them on an Equal Earth map in 2D and on a globe in 3D, with the other nodes laid out around them. `locationOf` and `pointOf` read Grafeo's point values.
+- **Nodes can be drawn at their location**: `positionOf` on `GraphStage`, `GraphView` and `GraphView3D` puts them on an Equal Earth map in 2D and on a globe in 3D, with the other nodes laid out around them. `locationOf` and `pointOf` read Grafeo's point values, the `$point` tag that Grafeo 0.6.4 marks experimental, so its names may change in a later 0.6.x.
 - **Points read as coordinates**: `PropertyList` and the details cards show a `$point` value as `52.3676, 4.9041` instead of JSON.
+- **`DimensionSwitch` takes `dimensions`**: the settings it offers, all three by default. `GraphStage` offers 2D and 3D, and no hide menu, while located nodes are drawn.
+- **Lasso select in 2D**: with `onSelectMany`, a Lasso select toggle beside Box select makes a drag draw a free path and selects the nodes inside it; `selectionMode="lasso"` sets it from the app. Escape cancels a path under way, and `nodesInPolygon` gives an app's own lasso the same rule.
+- **A multi-selection reports its relationships**: `onSelectMany` gets a third argument, the relationships drawn between the selected nodes, each as its `id` or `[source, target]`, for a box, a lasso and nodes picked one by one.
+- **Ctrl+click and Cmd+click add to a selection**: in 2D, as Shift+click does; Cmd+click on macOS, Ctrl+click elsewhere.
+- **A search steps through its matches**: `highlightIndex` centres one match of `highlight` and says its name and place to a screen reader (`notes.highlightMatch`), and `onHighlightMatches` gives the matches' ids each time they change.
+- **The layout around located nodes is the view's own**: `classic` in 2D and 3D, and `multilevel` in 3D, lay out the other nodes with the located ones held still. Any other layout (`stress` and 2D `multilevel` among them, for now) draws them with `classic`, and a note says so (`notes.locatedLayout`).
+- **`pointText` is exported**: from the package root, beside `pointOf` and `locationOf`, so an app's own parts write a point as the details cards do (`52.3676, 4.9041`).
+- **The path draws in 3D**: `GraphView3D` takes `selectedIds`, `onSelectMany`, `directed` and `onFindPath` as `GraphView` does, and Shift+click, Ctrl+click (Cmd+click on macOS) and Shift+Enter add a node. The path between nodes picked one by one is lit there with its badges, its note and P and Shift+P, and `GraphStage` draws it in place of its note.
+- **`PresetPicker`**: a labelled list of the kit's five presets and an app's own (`presets`), each with its 8 category colours, built on UI SDK's select. It is controlled (`value`, `onChange`), and its label and the presets' names are `notes.presetLabel` and `notes.presetName`.
+- **`print` draws four shapes**: its 8 category slots are a circle, square, triangle and diamond in two shades each, in 2D, in the legend's swatches and on the details card; 3D keeps its spheres. A label style's `shape` still wins, and the style popover offers Triangle.
+
+### Changed
+
+- **`highlight` moves the camera to its matches**: the view frames them each time they change, zooming in up to 4 times past the fit, at once under reduced motion. The camera stayed where it was before; a pan or zoom after the frame is kept until the matches change.
+- **`onSelectMany`'s `by` can be "lasso"**: as can `selectionMode` and `onSelectionModeChange`'s mode. Code that handles only "box" and "click" needs a case for it.
+
+### Deprecated
+
+- **`notes.pathIn3d`**: unused now that the path draws in 3D. It stays in `ViewNotes` so an app's notes still type-check, and goes in 0.5.0.
+
+### Fixed
+
+- **A diamond at the density's floor is as large as a circle there**: a graph shrunk to the 3 px floor drew diamonds smaller than its circles; diamonds and `print`'s triangles now take the circle's size.
 
 ## [0.4.0] - 2026-12-14
 

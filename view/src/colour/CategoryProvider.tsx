@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { categoryOf as firstLabel, displayName, relationshipName, type CaptionOf, type CategoryOf, type RelationshipCaptionOf } from "../graph/display.js";
 import type { GraphData } from "../graph/data.js";
+import { NODE_SHAPES } from "../graph/shapes.js";
 import { propertyKeysOf, type LabelStyle, type LabelStyles } from "../style/label-style.js";
 import { CategoryRegistry, countBy, type SlotChoice } from "./slots.js";
 
@@ -57,7 +58,7 @@ export interface CategoryProviderProps {
    */
   scope?: string;
   /**
-   * The style popovers below offer a Shape choice (circle, square or diamond) for a label's nodes in the 2D view.
+   * The style popovers below offer a Shape choice (circle, square, triangle or diamond) for a label's nodes in the 2D view.
    * Default false: a style's `shape` still draws, but the popover does not offer it.
    */
   shapes?: boolean;
@@ -103,12 +104,12 @@ function cleaned(style: LabelStyle): LabelStyle | null {
   const out: LabelStyle = {};
   if (style.slot !== undefined) out.slot = style.slot;
   // Stored styles come from the app's storage: a caption is a property name, a size one of the three fixed sizes or a
-  // radius in pixels, a shape one of the three
+  // radius in pixels, a shape one of the four
   if (typeof style.caption === "string" && style.caption !== "") out.caption = style.caption;
   if (style.size === "small" || style.size === "medium" || style.size === "large") out.size = style.size;
   // A radius in pixels, within what a node can be drawn at
   else if (typeof style.size === "number" && style.size >= 3 && style.size <= 24) out.size = style.size;
-  if (style.shape === "circle" || style.shape === "square" || style.shape === "diamond") out.shape = style.shape;
+  if (style.shape && NODE_SHAPES.includes(style.shape)) out.shape = style.shape;
   return Object.keys(out).length > 0 ? out : null;
 }
 

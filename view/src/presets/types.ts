@@ -1,11 +1,9 @@
+import type { NodeShape } from "../graph/shapes.js";
 import type { Palette } from "../theme/types.js";
 
-export type { Palette };
+export type { NodeShape, Palette };
 
 export type Mode = "light" | "dark";
-
-/** A node's outline: print tells categories apart by shape as well as shade. */
-export type NodeShape = "circle" | "square" | "triangle" | "diamond";
 
 /** One side of a preset: what the canvases draw with, and the colour tokens the kit's DOM reads. */
 export interface PresetSide extends Palette {
@@ -20,7 +18,7 @@ export interface ViewPreset {
   name: string;
   light: PresetSide;
   dark: PresetSide;
-  /** A shape per category slot; missing draws every node as a circle. */
+  /** A shape per category slot, below a label style's `shape` (print tells categories apart by shape as well as shade); missing draws every node as a circle. */
   shapes?: NodeShape[];
 }
 

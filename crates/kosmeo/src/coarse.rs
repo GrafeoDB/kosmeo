@@ -1,6 +1,6 @@
 //! Multilevel `kosmeo` (`detail: "auto"` above `tuning.coarse_target` nodes): the graph is coarsened by
-//! [`kosmeo_multilevel::cluster::cluster`], the energy engine lays out the coarsest level, and `classic`'s forces
-//! refine it down level by level ([`kosmeo_multilevel::create_coarse`]).
+//! [`kosmeo_multilevel::cluster::cluster`], the energy engine lays out the coarsest level (`classic`'s forces where it is
+//! dense), and `classic`'s forces refine it down level by level ([`kosmeo_multilevel::create_coarse`]).
 
 use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::options::Detail;
@@ -18,16 +18,15 @@ const ENERGY_SHARE: f32 = 0.9;
 
 /// A coarse graph with more edges per node than this has no sparse structure to lay out: random graphs coarsen into
 /// nearly complete ones (20 to 25 nodes with 150 to 300 edges), real ones into sparse ones (Human pathways 347 nodes
-/// and 366 edges, US counties 300 and 819, commanche 237 and 623; measured 2026-12-10). Such a graph is coarsened on,
-/// to [`DENSE_TARGET`] nodes, where the energy engine lays it out in a fraction of the time (polblogs 432 ms instead of
-/// 11.6 s at 300 nodes, measured 2026-12-19).
+/// and 366 edges, US counties 300 and 819, commanche 237 and 623; measured 2026-12-10). The energy engine takes seconds
+/// on one (polblogs 10 s on 46 nodes and 718 edges) and draws it no better than `classic`'s forces, which take
+/// milliseconds (measured 2026-12-20), so they lay it out.
 const DENSE_FROM: usize = 3;
 
-/// The size a dense coarse graph is coarsened on to.
-const DENSE_TARGET: usize = 100;
-
-/// The coarse path for `kosmeo` on `input`, with why it is the exact energy engine instead when it is: the graph would
-/// not coarsen at its first level ([`crate::FIRST_STALL`]). A later stall lays out the last level reached.
+/// The coarse path for `kosmeo` on `input`, with why it is drawn as it is: on a coarse graph by the energy engine
+/// ([`crate::COARSE`]) or by `classic`'s forces, where it is dense or stalled above the target
+/// ([`crate::DENSE_COARSE`]), or by the exact energy engine where the graph would not coarsen at its first level
+/// ([`crate::FIRST_STALL`]).
 ///
 /// # Errors
 ///
@@ -35,33 +34,31 @@ const DENSE_TARGET: usize = 100;
 pub(crate) fn create(
     input: &GraphInput,
     options: &LayoutOptions,
-) -> Result<(Box<dyn Engine>, Option<&'static str>)> {
+) -> Result<(Box<dyn Engine>, &'static str)> {
     let graph = Graph::new(input);
-    let mut target = options.exact_below.min(options.tuning.coarse_target) as usize;
+    let target = options.exact_below.min(options.tuning.coarse_target) as usize;
     let mut rng = Rng::new(options.seed);
-    let shrink = options.tuning.shrink;
-    let mut levels = kosmeo_multilevel::cluster::cluster(&graph, target, shrink, &mut rng);
+    let levels =
+        kosmeo_multilevel::cluster::cluster(&graph, target, options.tuning.shrink, &mut rng);
     let Some(top) = levels.last().map(|level| &level.graph) else {
         let exact = LayoutOptions {
             detail: Detail::Full,
             ..options.clone()
         };
-        return Ok((
-            kosmeo_energy::create(input, &exact)?,
-            Some(crate::FIRST_STALL),
-        ));
+        return Ok((kosmeo_energy::create(input, &exact)?, crate::FIRST_STALL));
     };
-    if top.edge_count() > DENSE_FROM * top.node_count() && top.node_count() > DENSE_TARGET {
-        // Each new level's parents map the level below it, so the chain composes
-        let more = kosmeo_multilevel::cluster::cluster(top, DENSE_TARGET, shrink, &mut rng);
-        levels.extend(more);
-        target = DENSE_TARGET;
-    }
+    let forces = top.edge_count() > DENSE_FROM * top.node_count()
+        || !kosmeo_multilevel::cluster::small_enough(top, target);
+    let reason = if forces {
+        crate::DENSE_COARSE
+    } else {
+        crate::COARSE
+    };
     let run: Box<dyn Engine> = match options.dimensions {
-        Dimensions::Two => Box::new(Coarse::<2>::new(input, options, &graph, levels, target)?),
-        Dimensions::Three => Box::new(Coarse::<3>::new(input, options, &graph, levels, target)?),
+        Dimensions::Two => Box::new(Coarse::<2>::new(input, options, &graph, levels, forces)?),
+        Dimensions::Three => Box::new(Coarse::<3>::new(input, options, &graph, levels, forces)?),
     };
-    Ok((run, None))
+    Ok((run, reason))
 }
 
 /// The two phases of a coarse run: the energy engine on the coarsest level, then `classic` down to every node.
@@ -73,6 +70,7 @@ struct Coarse<const D: usize> {
     levels: Option<Vec<Level>>,
     /// Per input node, its node on the coarsest level.
     up: Vec<u32>,
+    /// The coarsest level's run: the energy engine, or `classic`'s forces on a dense coarse graph.
     energy: Box<dyn Engine>,
     force: Option<Box<dyn Engine>>,
     /// During the energy phase: every input node at its coarse node's place.
@@ -89,7 +87,7 @@ impl<const D: usize> Coarse<D> {
         options: &LayoutOptions,
         graph: &Graph,
         levels: Vec<Level>,
-        target: usize,
+        forces: bool,
     ) -> Result<Self> {
         let n = graph.node_count();
         let mut up: Vec<u32> = (0..input.node_count).collect();
@@ -100,6 +98,7 @@ impl<const D: usize> Coarse<D> {
         }
         let top = &levels.last().expect("the caller checked a level").graph;
         let count = top.node_count();
+        let target = options.exact_below.min(options.tuning.coarse_target).max(1);
         let coarse = coarse_input(input, top, &up, options.tuning.default_radius);
         // A numeric budget is split by the share of nodes each phase lays out
         let (energy_budget, force_budget) = match options.budget {
@@ -123,7 +122,15 @@ impl<const D: usize> Coarse<D> {
             hide: kosmeo_core::Hide::None,
             ..options.clone()
         };
-        let energy = kosmeo_energy::create(&coarse, &energy_options)?;
+        let energy = if forces {
+            let classic = LayoutOptions {
+                preset: Preset::Classic,
+                ..energy_options
+            };
+            kosmeo_multilevel::create(&coarse, &classic)?
+        } else {
+            kosmeo_energy::create(&coarse, &energy_options)?
+        };
         let force_options = LayoutOptions {
             preset: Preset::Classic,
             budget: force_budget,
@@ -142,7 +149,7 @@ impl<const D: usize> Coarse<D> {
             energy,
             force: None,
             frame: vec![0.0; D * n],
-            share: ENERGY_SHARE * (count as f32 / target.max(1) as f32).min(1.0),
+            share: ENERGY_SHARE * (count as f32 / target as f32).min(1.0),
             stopped: None,
         };
         run.draw_coarse();
@@ -317,7 +324,7 @@ impl<const D: usize> Engine for Coarse<D> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{COARSE, FIRST_STALL, KEPT_EXACT, create_layout, engine_of, layout};
+    use crate::{COARSE, DENSE_COARSE, FIRST_STALL, KEPT_EXACT, create_layout, engine_of, layout};
     use kosmeo_core::options::{COARSE_GRAVITY, COARSE_GRAVITY_3D, Detail, Tuning};
     use kosmeo_core::{
         Dimensions, GraphInput, GravityUse, Hide, LayoutError, LayoutOptions, Preset, Start,
@@ -351,12 +358,29 @@ mod tests {
     }
 
     #[test]
-    fn a_dense_graph_coarsens_further() {
-        // A random graph coarsens into a nearly complete one, which is coarsened on to a hundred nodes
+    fn a_dense_graph_is_laid_out_by_classic_s_forces() {
+        // A random graph coarsens into a nearly complete one: classic's forces lay it out, then refine it
         let result =
             layout(&GraphInput::new(2_000, gnm(2_000, 8_000)), &small_target()).expect("lays out");
         assert_eq!(result.drawn_as, "kosmeo");
-        assert_eq!(result.drawn_reason, COARSE);
+        assert_eq!(result.drawn_reason, DENSE_COARSE);
+        assert_eq!(result.chosen.engine, "force");
+        assert!(result.positions.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn a_later_stall_is_laid_out_by_classic_s_forces() {
+        // The grid's first level keeps 549 of 2,000 nodes, its second 180 of them: at 0.3 the second stalls, above
+        // the target
+        let options = LayoutOptions {
+            tuning: Tuning {
+                shrink: 0.3,
+                ..small_target().tuning
+            },
+            ..small_target()
+        };
+        let result = layout(&grid(2_000), &options).expect("lays out");
+        assert_eq!(result.drawn_reason, DENSE_COARSE);
         assert!(result.positions.iter().all(|x| x.is_finite()));
     }
 
@@ -393,14 +417,22 @@ mod tests {
 
     #[test]
     fn a_budget_holds_on_a_dense_graph() {
+        let budget = 5_000_000;
         let options = LayoutOptions {
-            budget: WorkBudget::Units(5_000_000),
+            budget: WorkBudget::Units(budget),
             ..small_target()
         };
-        let result =
-            layout(&GraphInput::new(2_000, gnm(2_000, 8_000)), &options).expect("lays out");
-        let used = result.chosen.budget.expect("a budget");
-        assert!(used.units <= 5_000_000, "{used:?}");
+        let mut run =
+            create_layout(&GraphInput::new(2_000, gnm(2_000, 8_000)), &options).expect("creates");
+        let (mut spent, mut largest) = (0, 0);
+        while !run.step(0).done {
+            let now = run.budget().expect("a budget").units;
+            largest = largest.max(now - spent);
+            spent = now;
+        }
+        // Both phases are classic's forces: each may pass its share by the iteration that crossed it
+        let used = run.result().chosen.budget.expect("a budget");
+        assert!(used.cut && used.units <= budget + 2 * largest, "{used:?}");
     }
 
     #[test]

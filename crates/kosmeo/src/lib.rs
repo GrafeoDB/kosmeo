@@ -193,10 +193,10 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         }
         run
     } else if coarse {
-        let (run, stalled) = coarse_engine(input, options)?;
-        reason = stalled.unwrap_or(COARSE);
+        let (run, why) = coarse_engine(input, options)?;
+        reason = why;
         // A graph that would not coarsen is drawn by the exact energy engine
-        exact = stalled.is_some();
+        exact = why == FIRST_STALL;
         run
     } else {
         engine(input, options)?
@@ -276,9 +276,12 @@ pub fn gives_levels(options: &LayoutOptions, n: u32) -> bool {
 const HIDE_STAGES: usize = 4;
 
 /// `kosmeo` laid out on a coarse graph and refined by `classic`'s forces.
-pub(crate) const COARSE: &str = "laid out on a coarse graph by the energy engine, then refined by classic's forces (detail: auto, above tuning.coarseTarget nodes)";
-/// The coarse path's graph would not coarsen at its first level.
 #[cfg(all(feature = "energy", feature = "multilevel"))]
+pub(crate) const COARSE: &str = "laid out on a coarse graph by the energy engine, then refined by classic's forces (detail: auto, above tuning.coarseTarget nodes)";
+/// `kosmeo` laid out on a coarse graph by `classic`'s forces, as it is dense or stalled above the target.
+#[cfg(all(feature = "energy", feature = "multilevel"))]
+pub(crate) const DENSE_COARSE: &str = "laid out on a coarse graph by classic's forces, as it is dense (more than 3 edges per node) or would not coarsen to the target, then refined by classic's forces (detail: auto, above tuning.coarseTarget nodes)";
+/// The coarse path's graph would not coarsen at its first level.
 pub(crate) const FIRST_STALL: &str =
     "the exact energy engine: the graph would not coarsen at its first level (tuning.shrink)";
 /// The coarse path's size, with an option it has no place for.
@@ -319,15 +322,12 @@ fn classic_takes(_: &LayoutOptions) -> bool {
 fn coarse_engine(
     input: &GraphInput,
     options: &LayoutOptions,
-) -> Result<(Box<dyn Engine>, Option<&'static str>)> {
+) -> Result<(Box<dyn Engine>, &'static str)> {
     coarse::create(input, options)
 }
 
 #[cfg(not(all(feature = "energy", feature = "multilevel")))]
-fn coarse_engine(
-    _: &GraphInput,
-    _: &LayoutOptions,
-) -> Result<(Box<dyn Engine>, Option<&'static str>)> {
+fn coarse_engine(_: &GraphInput, _: &LayoutOptions) -> Result<(Box<dyn Engine>, &'static str)> {
     unreachable!("the coarse path needs the energy and multilevel engines")
 }
 

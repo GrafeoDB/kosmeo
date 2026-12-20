@@ -259,6 +259,21 @@ injectStyles();
 
 `kosmeo-view/styles` is on npm too. Its `STYLES` holds the same CSS as a string, for a page that places it itself (a shadow root, a server-rendered head). A view whose container has no height shows a note saying so, and waits.
 
+## The engine in an app's build
+
+The views lay out with the `kosmeo` package npm installs beside them, in a web worker that imports it by name. The app's bundler builds that worker from `new Worker(new URL(..., import.meta.url))`, so the worker and the page share one `kosmeo_bg.wasm`, always of the same version.
+
+- **Vite** (its dev server included) and **webpack 5** build it with nothing to configure.
+- **Without a bundler** (an import map), browsers don't apply the import map inside a worker, so the views lay out on the page's main thread instead, in slices of a few milliseconds.
+
+kosmeo's plain-JavaScript build (about 2.5 MB) is for a page that refuses WebAssembly, under a Content Security Policy without `'wasm-unsafe-eval'` or in a browser without it. It is in an app's build only when the app imports it, once, anywhere:
+
+```ts
+import "kosmeo-view/js-engine";
+```
+
+A page that runs WebAssembly never fetches it. Without the import, a page that refuses WebAssembly gets a note that names the import: in 2D over the graph drawn on a circle, in 3D in place of the graph.
+
 kosmeo-view versions move in step with kosmeo: kosmeo-view 0.4 draws what kosmeo 0.4 returns.
 
 ## Licence

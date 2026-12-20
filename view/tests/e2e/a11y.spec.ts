@@ -35,12 +35,36 @@ const STATES: { name: string; url: string; open: string; known?: string[]; act?:
     known: LEGEND,
   })),
   {
+    name: "print in 2D, its categories in four shapes and the legend's swatches in them",
+    url: "/?preset=print&legend=1",
+    open: '.gu-graph[data-layout=done] .gu-swatch[data-shape="triangle"]',
+    known: LEGEND,
+  },
+  {
+    name: "a graph the density pass shrinks to the floor, its nodes 3 px",
+    url: "/?nodes=1500&edges=4500&gen=communities&layout=classic&legend=1",
+    open: ".gu-graph[data-layout=done]",
+    known: LEGEND,
+  },
+  {
     name: "a hidden category and a lower layer beside a search",
     url: "/?legend=1&hide=Person&layers=Lab&highlight=graph",
     open: ".gu-graph[data-layout=done]:has(li[data-hidden=true]) .gu-legend-lowered",
     known: LEGEND,
   },
+  {
+    name: "lasso select pressed",
+    url: "/?interact=1&legend=1",
+    open: ".gu-lasso-toggle[data-pressed]",
+    known: LEGEND,
+    act: (page) => page.getByRole("button", { name: "Lasso select" }).click(),
+  },
   { name: "3D", url: "/?part=graph3d&toggles=1&meter=1&tools=1", open: ".gu-graph3d[data-layout=done]" },
+  {
+    name: "3D with a lit path, its badges, note and Find in the database",
+    url: "/?part=path&dimension=3d",
+    open: '.gu-graph3d[data-layout=done] .gu-graph-badge[data-node="p17"]:not([hidden])',
+  },
   {
     name: "3D with a name on the keyboard cursor",
     url: "/?part=graph3d",
@@ -62,6 +86,13 @@ const STATES: { name: string; url: string; open: string; known?: string[]; act?:
     open: ".gu-menu",
     known: LEGEND,
     act: (page) => page.getByRole("button", { name: "Layout", exact: true }).click(),
+  },
+  {
+    name: "PresetPicker, its list open",
+    url: "/?part=presets",
+    open: '[role="listbox"] [role="option"]',
+    known: LEGEND,
+    act: (page) => page.getByRole("combobox", { name: "Colours" }).click(),
   },
   {
     name: "a label's style popover",

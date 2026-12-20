@@ -1,10 +1,18 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GraphView3DProps, GraphViewProps } from "../../src/index.js";
 import type { Dimension } from "../../src/graph/DimensionSwitch.js";
+import type { EdgeInput, NodeInput } from "../../src/graph/data.js";
+import { locationOf } from "../../src/location/point.js";
+import { peopleInCities } from "../fixtures/cities.js";
 import { research } from "../fixtures/research.js";
+
+// The 2D view's onSelectMany as the stage hands it down
+const seen = vi.hoisted(() => ({
+  onSelectMany: undefined as ((ids: string[], by: "box" | "click", edges: (string | [string, string])[]) => void) | undefined,
+}));
 
 // What the stub's kosmeo hides with "auto": a type, or nothing worth hiding
 const auto = vi.hoisted(() => ({ hides: { kind: "node", type: "Lab" } as { kind: "node" | "edge"; type: string } | null }));
@@ -20,7 +28,9 @@ const stub = vi.hoisted(
       onHideResult,
       placeholder,
       positionOf,
-    }: Pick<GraphViewProps & GraphView3DProps, "layout" | "hide" | "tools" | "onHideResult" | "positionOf"> & { placeholder?: ReactNode }) => {
+      onSelectMany,
+    }: Pick<GraphViewProps & GraphView3DProps, "layout" | "hide" | "tools" | "onHideResult" | "positionOf" | "onSelectMany"> & { placeholder?: ReactNode }) => {
+      seen.onSelectMany = onSelectMany;
       useEffect(() => {
         const of = (kind: "node" | "edge", types: string | string[] = []) => [types].flat().map((type) => ({ kind, type }));
         const types = hide === "auto" ? (auto.hides ? [auto.hides] : []) : hide ? [...of("node", hide.node), ...of("edge", hide.edge)] : null;
@@ -153,9 +163,43 @@ describe("GraphStage", () => {
     expect(screen.getByTestId("view3d")).toHaveAttribute("data-mapped", "true");
   });
 
+  it("hands the 2D view's multi-selection on with its relationships", () => {
+    const onSelectMany = vi.fn();
+    render(<GraphStage nodes={research.nodes} edges={research.edges} view={{ onSelectMany }} />);
+    act(() => seen.onSelectMany!(["p01", "p02"], "box", ["e0", ["p01", "p02"]]));
+    expect(onSelectMany).toHaveBeenCalledWith(["p01", "p02"], "box", ["e0", ["p01", "p02"]]);
+  });
+
   it("draws no switch without onDimensionChange", () => {
     render(<GraphStage nodes={research.nodes} edges={research.edges} dimension="2.5d" />);
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(screen.getByRole("button", { name: /^Hide:/ })).toBeTruthy();
+  });
+});
+
+describe("GraphStage with located nodes", () => {
+  const people = peopleInCities();
+  const stage = (dimension: Dimension, graph: { nodes: NodeInput[]; edges: EdgeInput[] } = people) => (
+    <GraphStage nodes={graph.nodes} edges={graph.edges} positionOf={locationOf} dimension={dimension} onDimensionChange={() => {}} />
+  );
+
+  it("offers 2D and 3D, without 2.5D, while located nodes are drawn", () => {
+    render(stage("2d"));
+    expect(screen.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["2D", "3D"]);
+  });
+
+  it("has no hide menu while located nodes are drawn, in 3D either", () => {
+    render(stage("3d"));
+    expect(screen.queryByRole("button", { name: /^Hide/ })).toBeNull();
+  });
+
+  it("shows an app's 2.5D as 2D over located nodes, and 2.5D with its hide menu again for a graph with none", () => {
+    const view = render(stage("2.5d"));
+    expect(screen.getByRole("radio", { name: "2D" })).toBeChecked();
+    expect(screen.queryByRole("button", { name: /^Hide/ })).toBeNull();
+
+    view.rerender(stage("2.5d", research));
+    expect(screen.getByRole("radio", { name: "2.5D" })).toBeChecked();
+    expect(screen.getByRole("button", { name: /^Hide/ })).toBeTruthy();
   });
 });

@@ -245,6 +245,45 @@ describe("GraphView keyboard", () => {
     expect(fake.cursors.at(-1)).toBeNull();
   });
 
+  it("a press on the stage takes focus out of a text field, with no ring or cursor until a key the canvas takes; out of a button it leaves focus", async () => {
+    await started({});
+    const user = userEvent.setup();
+    const canvas = screen.getByRole("group", { name: "Graph canvas" });
+    const stage = document.querySelector<HTMLElement>(".gu-graph-stage")!;
+    const status = screen.getByRole("status", { name: "Graph cursor" });
+    const field = document.body.appendChild(document.createElement("textarea"));
+    const button = document.body.appendChild(document.createElement("button"));
+    try {
+      // A cursor from before, then typing in a field beside the graph
+      await user.tab();
+      await user.keyboard("{ArrowRight}");
+      expect(fake.cursors.at(-1)).toBe("richard");
+      await user.type(field, "MATCH");
+      expect(fake.cursors.at(-1)).toBeNull();
+      // Pressed and released as a browser does: the press's mousedown keeps focus on the canvas
+      await user.pointer({ keys: "[MouseLeft]", target: stage });
+      expect(canvas).toHaveFocus();
+      expect(canvas).toHaveAttribute("data-pointer");
+      expect(fake.cursors.at(-1)).toBeNull();
+      expect(status).toHaveTextContent("");
+      // A key the canvas leaves (an app's own) types nothing and shows nothing; one it takes brings the ring and cursor
+      await user.keyboard("s");
+      expect(field).toHaveValue("MATCH");
+      expect(canvas).toHaveAttribute("data-pointer");
+      await user.keyboard("{ArrowRight}");
+      expect(canvas).not.toHaveAttribute("data-pointer");
+      expect(fake.cursors.at(-1)).not.toBeNull();
+      // Out of a button the press leaves focus alone, and the browser's own mousedown handling with it
+      act(() => button.focus());
+      fireEvent.pointerDown(stage);
+      expect(button).toHaveFocus();
+      expect(fireEvent.mouseDown(stage)).toBe(true);
+    } finally {
+      field.remove();
+      button.remove();
+    }
+  });
+
   it("starts on the selected node, and Enter, the menu key and Shift+F10 act on the cursor node", async () => {
     const onSelect = vi.fn();
     const onContextMenu = vi.fn();

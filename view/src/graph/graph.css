@@ -48,7 +48,8 @@
   outline: none;
 }
 
-.gu-graph-focus:focus-visible {
+/* None for a press's focus (data-pointer) until a key the canvas takes */
+.gu-graph-focus:focus-visible:not([data-pointer]) {
   outline: var(--gu-focus-width) solid var(--gu-ring);
   outline-offset: calc(-1 * var(--gu-focus-width));
 }

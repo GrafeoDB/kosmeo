@@ -118,12 +118,13 @@ export interface GraphViewApi {
   sigma: Sigma;
   /**
    * The graph canvas (a group named "Graph canvas", in the Tab order), for a popover's or menu's `returnFocus`. A
-   * click on the graph never focuses it, so focus stays where the user left it. With focus, the arrow keys move a
-   * keyboard cursor between nodes (Home and End: the first and last in the result order), R and Shift+R step it
-   * through the cursor node's relationships (in the result order) and back, Enter selects the cursor node or
-   * relationship, Shift+F10 or the menu key opens `onContextMenu` for it, and Escape goes back from a relationship to
-   * its node, then clears the cursor. A cursor node off screen or under a floating control pans into view at the same
-   * zoom.
+   * press on the graph focuses it only out of a text field or editor (`isEditableTarget`), so an app's keys stop typing
+   * there, with no ring or cursor until a key it takes; elsewhere focus stays where the user left it. With focus, the
+   * arrow keys move a keyboard cursor between nodes (Home and End: the first and last in the result order), R and
+   * Shift+R step it through the cursor node's relationships (in the result order) and back, Enter selects the cursor
+   * node or relationship, Shift+F10 or the menu key opens `onContextMenu` for it, and Escape goes back from a
+   * relationship to its node, then clears the cursor. A cursor node off screen or under a floating control pans into
+   * view at the same zoom.
    */
   focusTarget(): HTMLElement;
   /**
@@ -851,9 +852,10 @@ function GraphCanvas({
   const boxW = viewBox?.width;
   const boxH = viewBox?.height;
   const givenBox = useMemo(() => (boxW === undefined || boxH === undefined ? null : { x: boxX, y: boxY, width: boxW, height: boxH }), [boxX, boxY, boxW, boxH]);
-  // The keyboard cursor belongs to one graph and is drawn only while the canvas has focus; hidden nodes are skipped
+  // The keyboard cursor belongs to one graph and is drawn only while the canvas has focus from the keyboard (a press
+  // that took focus out of a text field shows it from the first key the canvas takes); hidden nodes are skipped
   const [cursorOf, setCursorOf] = useState<{ graph: MultiDirectedGraph; id: string } | null>(null);
-  const [focused, setFocused] = useState(false);
+  const [focused, setFocused] = useState<false | "key" | "press">(false);
   // The 2.5D layers (`hide`), shown through the api's showLayers for this graph
   const [layersOf, setLayersOf] = useState<{ graph: MultiDirectedGraph; data: LayerData } | null>(null);
   const layers = hide !== null && layersOf?.graph === graph ? layersOf.data : null;
@@ -879,7 +881,7 @@ function GraphCanvas({
   }, [graph, layers, selected, many]);
   const reachable = useMemo(() => graph.filterNodes((id) => !hidden.has(id) && !lowered.has(id)), [graph, hidden, lowered]);
   const cursor = cursorOf?.graph === graph && reachable.includes(cursorOf.id) ? cursorOf.id : null;
-  const drawnCursor = focused ? cursor : null;
+  const drawnCursor = focused === "key" ? cursor : null;
   const cursorRef = useRef(drawnCursor);
   const resultEdge = useMemo(() => new Map(result.edges.map((e, i) => [e.id, { edge: e, order: i }])), [result]);
   // The cursor node's relationships the cursor can step to (both ends shown), in the result order
@@ -2013,6 +2015,16 @@ function GraphCanvas({
     fitNow.current = () => camera("fit");
   });
 
+  // A press on the stage while a text field or editor has focus, and only then, takes focus to the canvas, so an app's
+  // keys stop typing there; held for the press's mousedown, which would otherwise move focus on to the page
+  const pressFocus = useRef(false);
+  const onStagePress = () => {
+    pressFocus.current = isEditableTarget(document.activeElement) && focusRef.current !== null;
+    if (!pressFocus.current) return;
+    focusRef.current!.focus({ preventScroll: true });
+    setFocused("press");
+  };
+
   const keysId = useId();
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     const sigma = rendererRef.current?.sigma;
@@ -2118,7 +2130,14 @@ function GraphCanvas({
           <path ref={gridRef} />
         </svg>
       ) : null}
-      <div className="gu-graph-stage" ref={stageRef} />
+      <div
+        className="gu-graph-stage"
+        ref={stageRef}
+        onPointerDownCapture={onStagePress}
+        onMouseDownCapture={(e) => {
+          if (pressFocus.current) e.preventDefault();
+        }}
+      />
       {showFloats && badges.length > 0 ? (
         <div className="gu-graph-badges" ref={badgesRef} aria-hidden="true">
           {badges.map((badge) => (
@@ -2153,7 +2172,7 @@ function GraphCanvas({
           {askButton}
         </div>
       ) : null}
-      {/* Beside the stage, not around it: a click on the graph must not move focus here */}
+      {/* Beside the stage, not around it: a click on the graph moves focus here only out of a text field (onStagePress) */}
       <div
         className="gu-graph-focus"
         ref={focusRef}
@@ -2162,8 +2181,14 @@ function GraphCanvas({
         aria-roledescription="graph"
         aria-describedby={keysId}
         tabIndex={0}
-        onKeyDown={onKeyDown}
-        onFocus={() => setFocused(true)}
+        // A pointer's focus shows no ring (graph.css) until a key the canvas takes
+        data-pointer={focused === "press" || undefined}
+        onKeyDown={(e) => {
+          const taken = e.defaultPrevented;
+          onKeyDown(e);
+          if (!taken && e.defaultPrevented) setFocused("key");
+        }}
+        onFocus={() => setFocused("key")}
         onBlur={() => setFocused(false)}
         // Pointers pass through this element, so a context menu here comes from the keyboard, which keydown handled
         onContextMenu={(e) => e.preventDefault()}

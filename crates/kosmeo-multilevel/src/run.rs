@@ -632,11 +632,13 @@ impl<const D: usize> Run<D> {
         }
     }
 
-    /// Whether the run starts from a layout that has settled: given positions, a warm start, or previous positions
-    /// for every node in space.
+    /// Whether the run starts from a layout that has settled: given positions, or previous positions for every node
+    /// (a warm start in the plane, held nodes in space). With new nodes a spring run starts at its adaptive step, as
+    /// cooling would cap every node's travel.
     fn settled(&self) -> bool {
         match &self.plan.begin {
-            Begin::Given(_) | Begin::Warm(_) | Begin::Coarse { .. } => true,
+            Begin::Given(_) | Begin::Coarse { .. } => true,
+            Begin::Warm(warm) => (0..warm.previous.len()).all(|v| warm.placed(v)),
             Begin::Held(held) => (0..held.previous.len()).all(|v| held.placed(v)),
             _ => false,
         }

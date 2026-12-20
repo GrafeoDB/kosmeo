@@ -47,7 +47,9 @@ mod hide;
 
 pub use kosmeo_core::engine::{DescentJob, Job, LevelJob, LevelRun, LevelState};
 pub use kosmeo_core::options::AUTO_UNITS;
-pub use kosmeo_core::options::{AUTO_GRAVITY, AUTO_GRAVITY_3D, TUNING, Tuning};
+pub use kosmeo_core::options::{
+    AUTO_GRAVITY, AUTO_GRAVITY_3D, COARSE_GRAVITY, COARSE_GRAVITY_3D, TUNING, Tuning,
+};
 pub use kosmeo_core::{
     BudgetUse, Chosen, CircleStart, Detail, Device, DialUse, Dimensions, Engine, EngineKind, Field,
     FocusRings, Goal, GoalUse, Goals, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs,
@@ -196,17 +198,21 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     } else {
         engine(input, options)?
     };
-    // What draws the coarse path's result is `classic`'s forces: its gravity and its goals are classic's
+    // What draws the coarse path's result is `classic`'s forces: its goals are classic's, its gravity the coarse
+    // path's own unless it fell back to plain `classic`
     let forces = if coarse { Preset::Classic } else { drawn };
+    let auto_gravity = if coarse && drawn == Preset::Kosmeo {
+        kosmeo_core::options::coarse_gravity(options.dimensions)
+    } else {
+        kosmeo_core::options::auto_gravity(options.dimensions)
+    };
     let mut run = Drawn {
         inner,
         name: drawn.name_in(options.dimensions),
         engine: engine_for(input, options),
         place: options.place.name(),
         gravity: (forces == Preset::Classic).then(|| GravityUse {
-            value: options
-                .gravity
-                .unwrap_or(kosmeo_core::options::auto_gravity(options.dimensions)),
+            value: options.gravity.unwrap_or(auto_gravity),
             auto: options.gravity.is_none(),
         }),
         reason,

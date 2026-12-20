@@ -62,7 +62,7 @@ pub(crate) fn create(
 /// The two phases of a coarse run: the energy engine on the coarsest level, then `classic` down to every node.
 struct Coarse<const D: usize> {
     input: GraphInput,
-    /// The force phase's options (`classic`, its share of a numeric budget).
+    /// The force phase's options (`classic`, its share of a numeric budget, the coarse path's gravity).
     force_options: LayoutOptions,
     /// The levels, until the force phase takes them.
     levels: Option<Vec<Level>>,
@@ -122,6 +122,11 @@ impl<const D: usize> Coarse<D> {
         let force_options = LayoutOptions {
             preset: Preset::Classic,
             budget: force_budget,
+            gravity: Some(
+                options
+                    .gravity
+                    .unwrap_or(kosmeo_core::options::coarse_gravity(options.dimensions)),
+            ),
             ..options.clone()
         };
         let mut run = Self {
@@ -308,8 +313,10 @@ impl<const D: usize> Engine for Coarse<D> {
 #[cfg(test)]
 mod tests {
     use crate::{COARSE, DENSE, KEPT_EXACT, STALLED, create_layout, engine_of, layout};
-    use kosmeo_core::options::{Detail, Tuning};
-    use kosmeo_core::{Dimensions, GraphInput, Hide, LayoutOptions, Preset, Start, WorkBudget};
+    use kosmeo_core::options::{AUTO_GRAVITY, COARSE_GRAVITY, COARSE_GRAVITY_3D, Detail, Tuning};
+    use kosmeo_core::{
+        Dimensions, GraphInput, GravityUse, Hide, LayoutOptions, Preset, Start, WorkBudget,
+    };
     use kosmeo_test_graphs::gnm;
 
     fn small_target() -> LayoutOptions {
@@ -708,6 +715,65 @@ mod tests {
         assert_eq!(result.drawn_as, "classic");
         assert_eq!(result.chosen.engine, "force");
         assert!(result.chosen.gravity.is_some());
+    }
+
+    #[test]
+    fn the_coarse_path_pulls_weakly() {
+        let result = layout(&grid(2_000), &small_target()).expect("lays out");
+        assert_eq!(
+            result.chosen.gravity,
+            Some(GravityUse {
+                value: COARSE_GRAVITY,
+                auto: true
+            })
+        );
+        let space = LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..small_target()
+        };
+        let result = layout(&grid(2_000), &space).expect("lays out");
+        assert_eq!(
+            result.chosen.gravity,
+            Some(GravityUse {
+                value: COARSE_GRAVITY_3D,
+                auto: true
+            })
+        );
+    }
+
+    #[test]
+    fn a_set_gravity_is_honoured() {
+        let set = LayoutOptions {
+            gravity: Some(0.05),
+            ..small_target()
+        };
+        let result = layout(&grid(2_000), &set).expect("lays out");
+        assert_eq!(
+            result.chosen.gravity,
+            Some(GravityUse {
+                value: 0.05,
+                auto: false
+            })
+        );
+        assert_ne!(
+            result.positions,
+            layout(&grid(2_000), &small_target())
+                .expect("lays out")
+                .positions
+        );
+    }
+
+    #[test]
+    fn the_fallback_to_classic_keeps_classic_s_pull() {
+        let result =
+            layout(&GraphInput::new(2_000, gnm(2_000, 8_000)), &small_target()).expect("lays out");
+        assert_eq!(
+            result.chosen.gravity,
+            Some(GravityUse {
+                value: AUTO_GRAVITY,
+                auto: true
+            })
+        );
     }
 
     #[test]

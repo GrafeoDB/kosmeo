@@ -231,10 +231,11 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// run that counts crossings, in 2D under `"auto"`, adds `chosen["crossing_work"]`, the work a move did on average.
 /// `clear_overlaps` (`False` by default): the node overlaps the finish leaves are cleared on every preset, the layout
 /// growing and boxes pushed apart; with a `frame` it is an uncapped push, unless `push_cap` is set.
-/// A warm start (`classic`): `previous`
+/// A warm start (`classic` and `multilevel`): `previous`
 /// (each node's `(x, y)`, NaN for a new node), `pinned` (per node, `True` keeps its position), `anchor` (the node
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
-/// lengths, or `"hide"`, 1.5). `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
+/// lengths, or `"hide"`, 1.5); `multilevel` takes `previous` only with `pinned`. `stress` takes `previous` with
+/// `pinned` too, with its own term weights, no anchor and no move cap. `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
 /// a previous position exactly still and places only the others; `chosen["place"]` reports it. `tree_style` (`tree` only): `"compact"` (the default: each node aligned with a median neighbour, rows packed) or `"tidy"`.
 /// `layering` (`layered` and `stack`): `"auto"` (the default: `"breadth"` when more than a tenth of the edges close
 /// cycles, else `"longest-path"`), `"longest-path"` or `"breadth"`, reported in `chosen["layering"]`.

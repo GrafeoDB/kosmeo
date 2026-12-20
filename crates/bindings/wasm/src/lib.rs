@@ -225,8 +225,10 @@ pub struct Options {
     /// The candidate checks `result()` may spend; 4,000,000 when unset.
     #[wasm_bindgen(js_name = resultBudget)]
     pub result_budget: Option<f64>,
-    /// A warm start (`classic`): each node's current `[x, y]`, flat, NaN for a new node. The result stays in these
-    /// coordinates; the nodes that had a position move at most `moveKind`'s cap on average.
+    /// A warm start (`classic` and 2D `multilevel`): each node's current `[x, y]`, flat, NaN for a new node. The result
+    /// stays in these coordinates; the nodes that had a position move at most `moveKind`'s cap on average. 2D
+    /// `multilevel` takes it only with `pinned`, and so does `stress` (2D and 3D, with its own term weights), with no
+    /// anchor and no move cap; 3D `multilevel` with or without `pinned`, with no move cap.
     pub previous: Option<Vec<f32>>,
     /// With `previous`: per node, 1 keeps its position exactly.
     pub pinned: Option<Vec<u8>>,

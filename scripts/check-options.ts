@@ -666,6 +666,34 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
 }
 
 {
+  // previous and pinned on stress (2D and 3D) and 2D multilevel: pinned nodes bit for bit, the others move
+  const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
+  for (const [preset, dimensions] of [["stress", 2], ["stress", 3], ["multilevel", 2]] as const) {
+    const cold = new Layout(30, ring, Object.assign(new Options(), { preset, dimensions }));
+    while (!cold.step(1000)) {}
+    const previous = cold.result().positions.map((x: number) => x + 100);
+    const pinned = new Uint8Array(30).map((_, v) => (v % 3 === 0 ? 1 : 0));
+    const held = new Layout(30, ring, Object.assign(new Options(), { preset, dimensions, previous, pinned }));
+    while (!held.step(1000)) {}
+    const after = held.result().positions;
+    let kept = true;
+    let moved = false;
+    for (let i = 0; i < after.length; i++) {
+      if (pinned[Math.floor(i / dimensions)]) kept &&= Object.is(after[i], previous[i]);
+      else moved ||= after[i] !== previous[i];
+    }
+    expect(`${preset} in ${dimensions}D keeps its pinned nodes bit for bit and moves the others`, kept && moved);
+  }
+  let refused: any = null;
+  try {
+    new Layout(30, ring, Object.assign(new Options(), { preset: "stress", dials: { node: 1 }, previous: new Float32Array(60), pinned: new Uint8Array(30) }));
+  } catch (error) {
+    refused = error;
+  }
+  expect("stress with another term weight refuses previous with Unsupported", refused?.code === "Unsupported" && refused.detail.option === "previous");
+}
+
+{
   // classic's force options: today's values by default, chosen.gravity reported, wrong values refused
   const caught = (build: () => unknown): any => {
     try {
@@ -848,6 +876,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     { mainNode: 0, focusRings: "pagerank", ringWeight: 0, groupWeight: 88 },
     { dimensions: 3 },
     { previous: "previous", pinned: "pinned", anchor: 0 },
+    { previous: "previous", pinned: "pinned" },
     { leafStacking: true, subtreeRows: true, circleLift: true, treeStyle: "tidy" },
     { layering: "breadth" },
     { maxIterations: 1, motion: "smooth" },

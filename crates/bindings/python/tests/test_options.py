@@ -368,6 +368,22 @@ def test_place_new_keeps_the_placed_nodes_still_and_is_reported():
     assert coded(unknown) == ("UnknownName", {"option": "place", "name": "every"})
 
 
+def test_pins_hold_on_stress_and_multilevel():
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    pinned = [v % 3 == 0 for v in range(30)]
+    # In the plane: `previous` takes (x, y) pairs here
+    for preset in ["stress", "multilevel"]:
+        cold = kosmeo.layout(30, ring, preset)["positions"]
+        # Doubled: exact in f32, so a pinned node can come back equal
+        previous = [tuple(2.0 * x for x in q) for q in cold]
+        positions = kosmeo.layout(30, ring, preset, previous=previous, pinned=pinned)["positions"]
+        assert all(tuple(positions[v]) == previous[v] for v in range(30) if pinned[v]), preset
+        assert any(tuple(positions[v]) != previous[v] for v in range(30) if not pinned[v]), preset
+    with pytest.raises(NotImplementedError) as refused:
+        kosmeo.layout(30, ring, "stress", previous=previous, pinned=pinned, dials={"node": 1.0})
+    assert coded(refused) == ("Unsupported", {"option": "previous", "layout": "stress"})
+
+
 def test_place_new_with_hide_keeps_the_hidden_nodes():
     ring = [(v, (v + 1) % 30) for v in range(30)]
     typed = {"types": ["A", "B"], "hide": {"node": "B"}}

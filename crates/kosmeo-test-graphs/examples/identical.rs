@@ -755,6 +755,24 @@ fn main() {
             index
         }));
     }
+    // `kosmeo` on a graph whose coarse graph is dense: `classic`'s forces lay that out, and the overlaps are cleared
+    jobs.push(Box::new(move || {
+        let name = "kosmeo-dense-gnm-1000.txt";
+        let (edges, captions) = (gnm(1_000, 4_000), captions_of(1_000));
+        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(1_000, edges)
+        };
+        let options = LayoutOptions::named("kosmeo").expect("a known preset");
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        assert!(
+            result.drawn_reason.contains("as it is dense"),
+            "{}",
+            result.drawn_reason
+        );
+        format!("{name} kosmeo 1000 {:016x}\n", hash(&result.positions))
+    }));
     // ---- End of track D ----
     // `tree` in a wide frame turned to grow right (`treeDirection: auto`): a path of 120 with a leaf on each
     jobs.push(Box::new(move || {

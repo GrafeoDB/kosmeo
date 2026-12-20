@@ -164,7 +164,8 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         });
     }
     let coarse = (drawn, kind) == (Preset::Kosmeo, EngineKind::Multilevel);
-    let (mut drawn, mut reason) = if drawn == options.preset {
+    let mut exact = false;
+    let (drawn, mut reason) = if drawn == options.preset {
         // The coarse path's size reached with an option it has no place for keeps the exact engine, and says so
         let kept = coarse_size(options, n) && !coarse;
         (drawn, if kept { KEPT_EXACT } else { "" })
@@ -192,16 +193,18 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         }
         run
     } else if coarse {
-        let (run, classic) = coarse_engine(input, options)?;
-        (drawn, reason) = classic.map_or((drawn, COARSE), |why| (Preset::Classic, why));
+        let (run, stalled) = coarse_engine(input, options)?;
+        reason = stalled.unwrap_or(COARSE);
+        // A graph that would not coarsen is drawn by the exact energy engine
+        exact = stalled.is_some();
         run
     } else {
         engine(input, options)?
     };
-    // What draws the coarse path's result is `classic`'s forces: its goals are classic's, its gravity the coarse
-    // path's own unless it fell back to plain `classic`
-    let forces = if coarse { Preset::Classic } else { drawn };
-    let auto_gravity = if coarse && drawn == Preset::Kosmeo {
+    // What draws the coarse path's result is `classic`'s forces: its goals are classic's, its gravity the coarse path's
+    let refined = coarse && !exact;
+    let forces = if refined { Preset::Classic } else { drawn };
+    let auto_gravity = if refined {
         kosmeo_core::options::coarse_gravity(options.dimensions)
     } else {
         kosmeo_core::options::auto_gravity(options.dimensions)
@@ -209,7 +212,11 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     let mut run = Drawn {
         inner,
         name: drawn.name_in(options.dimensions),
-        engine: engine_for(input, options),
+        engine: if exact {
+            EngineKind::Energy.name()
+        } else {
+            engine_for(input, options)
+        },
         place: options.place.name(),
         gravity: (forces == Preset::Classic).then(|| GravityUse {
             value: options.gravity.unwrap_or(auto_gravity),
@@ -217,9 +224,7 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         }),
         reason,
         goals: goals_of(options, forces, input),
-        // The coarse path's fallback is plain classic, which drags in 2D
-        drag: drags(options, input.node_count)
-            || (coarse && drawn == Preset::Classic && options.dimensions == Dimensions::Two),
+        drag: drags(options, input.node_count),
     };
     // With `hide`, what drew the visible part (the coarse path, or `classic` past its gates) is what drew the layout
     if let Some(shown) = visible {
@@ -272,13 +277,10 @@ const HIDE_STAGES: usize = 4;
 
 /// `kosmeo` laid out on a coarse graph and refined by `classic`'s forces.
 pub(crate) const COARSE: &str = "laid out on a coarse graph by the energy engine, then refined by classic's forces (detail: auto, above tuning.coarseTarget nodes)";
-/// The coarse path's graph would not coarsen to its target.
+/// The coarse path's graph would not coarsen at its first level.
 #[cfg(all(feature = "energy", feature = "multilevel"))]
-pub(crate) const STALLED: &str =
-    "drawn as classic: the graph would not coarsen to tuning.coarseTarget nodes";
-/// The coarse path's graph coarsened into a dense one (a random graph), with no structure to lay out.
-#[cfg(all(feature = "energy", feature = "multilevel"))]
-pub(crate) const DENSE: &str = "drawn as classic: coarsened, the graph is dense (more than 3 edges per node), with no structure for the energy engine";
+pub(crate) const FIRST_STALL: &str =
+    "the exact energy engine: the graph would not coarsen at its first level (tuning.shrink)";
 /// The coarse path's size, with an option it has no place for.
 pub(crate) const KEPT_EXACT: &str = "the exact energy engine: a given start, previous positions, pins, restarts, a frame or edge lengths have no place in the coarse path";
 

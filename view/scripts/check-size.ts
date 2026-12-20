@@ -3,18 +3,21 @@
 // imports when it mounts (the one built from src/graph3d/scene3d.ts) and every chunk only it reaches; core is every
 // other counted file, what a 2D app loads. The groups come from the built chunks' own imports from that one name, never
 // from a list of files, so a new chunk lands in its group by itself, and a chunk 2D shares with 3D counts in core.
-// The engine's files are kosmeo's, under kosmeo's own size gate, so an engine change doesn't move these. The ceilings
-// are final: at one, the kit gets smaller, the number is never raised. The declarations never reach a browser, and
+// The engine's two workers are left out: each is the views' run loop over kosmeo, and the app's bundler builds kosmeo
+// into it from the app's own copy, under kosmeo's own size gate; a worker over WORKER_BYTES has kosmeo built in, and
+// fails. The ceilings are final: at one, the kit gets smaller, the number is never raised. The declarations never reach a browser, and
 // styles.js's copy of style.css is the same CSS for an app that loads it that way: only its own code counts.
 // CI's Kit job is the authority: it runs Node 24, and a machine on Node 22 (or another zlib) can gzip a few bytes off,
 // so outside CI a group up to LOCAL_BAND bytes over its ceiling warns instead of failing. Run after the build.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-// kosmeo_bg.wasm, and the two workers that bundle kosmeo's glue (engine-wasm) and its JS build (engine-js)
-const ENGINE = /^(kosmeo_bg\.wasm|engine-(wasm|js)\.worker-[\w-]+\.js)$/;
+// The two workers, on kosmeo's WASM build (engine-wasm) and on its plain-JS build (engine-js, for kosmeo-view/js-engine)
+const ENGINE = /^engine-(wasm|js)\.worker-[\w-]+\.js$/;
+/** The most a worker may weigh, raw: the run loop is under 5 kB, kosmeo's glue alone 90 kB. */
+const WORKER_BYTES = 16_000;
 // The chunk Vite names after the 3D module, src/graph3d/scene3d.ts
 const SCENE = /^scene3d-[\w-]+\.js$/;
 // A chunk's own imports: `from "./x.js"` (imports and re-exports), `import "./x.js"` and `import("./x.js")`
@@ -92,9 +95,14 @@ if (import.meta.main) {
     .filter((entry) => entry.isFile())
     .map((entry) => relative(dist, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
   const engine = paths.filter((path) => ENGINE.test(path));
-  // The engine's three files are in every build: a rename of one would otherwise put it in the count unnoticed
-  if (engine.length !== 3) {
-    console.error(`kosmeo-view's size check expects the engine's 3 files in dist/, found ${engine.length}: ${engine.join(", ")}`);
+  // The two workers are in every build: a rename of one would otherwise put it in the count unnoticed
+  if (engine.length !== 2) {
+    console.error(`kosmeo-view's size check expects the engine's 2 workers in dist/, found ${engine.length}: ${engine.join(", ")}`);
+    process.exit(1);
+  }
+  const heavy = engine.filter((path) => statSync(join(dist, path)).size > WORKER_BYTES);
+  if (heavy.length > 0) {
+    console.error(`kosmeo-view's workers must leave kosmeo to the app's bundler (a bare import), but ${heavy.join(", ")} is over ${WORKER_BYTES} bytes`);
     process.exit(1);
   }
   const styles = withoutCss(readFileSync(join(dist, "styles.js"), "utf8"), readFileSync(join(dist, "style.css"), "utf8"));

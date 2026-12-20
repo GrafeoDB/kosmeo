@@ -7,10 +7,15 @@ import pkg from "./package.json" with { type: "json" };
 const names = [...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies)];
 const external = (id: string) => names.some((name) => id === name || id.startsWith(`${name}/`));
 
+// A worker's URL as library mode writes it, which an app's bundler copies as an asset without reading its imports
+const LIB_WORKER = /new URL\(\s*\/\* @vite-ignore \*\/\s*new URL\("([^"?]+\.worker-[\w-]+\.js)", import\.meta\.url\)\.href,\s*"" \+ import\.meta\.url\s*\)/g;
+const WORKER_FILE = /\.worker-[\w-]+\.js/g;
+
 /**
- * The workers stay files in an app's build: an app's Vite inlines a file under its assetsInlineLimit (4 kB; a small
- * worker entry can be) as a data: URL, which `worker-src 'self'` refuses. `?no-inline` keeps it a file (Vite drops the
- * query); a server ignores it.
+ * The workers' URLs as `new Worker(new URL("./x.worker-hash.js", import.meta.url), { type: "module" })`, the form
+ * Vite and webpack build a worker from, its bare kosmeo imports resolved to the app's kosmeo. `?no-inline` keeps a
+ * worker a file where a bundler takes it for an asset under its inline limit, a data: URL `worker-src 'self'` refuses
+ * (Vite drops the query); a server ignores it.
  */
 function workersStayFiles(): Plugin {
   return {
@@ -19,26 +24,12 @@ function workersStayFiles(): Plugin {
     enforce: "post",
     generateBundle(_options, bundle) {
       for (const chunk of Object.values(bundle)) {
-        if (chunk.type === "chunk") chunk.code = chunk.code.replace(/(new URL\("[^"?]*\.worker-[\w-]+\.js)(", import\.meta\.url\))/g, "$1?no-inline$2");
+        if (chunk.type !== "chunk" || chunk.fileName.includes(".worker-")) continue;
+        chunk.code = chunk.code.replace(LIB_WORKER, 'new URL("./$1?no-inline", import.meta.url)');
+        const named = chunk.code.match(WORKER_FILE)?.length ?? 0;
+        const plain = chunk.code.match(/new URL\("\.\/[^"?]+\.worker-[\w-]+\.js\?no-inline", import\.meta\.url\)/g)?.length ?? 0;
+        if (named !== plain) this.error(`${chunk.fileName} names a worker in a form other than new URL("./x.worker-hash.js", import.meta.url)`);
       }
-    },
-  };
-}
-
-/**
- * The engine worker gets kosmeo_bg.wasm's URL from the page (engine-wasm.ts), so kosmeo/asset's own default, the file
- * beside its glue, goes: library mode would otherwise inline a second copy into the worker, as base64.
- */
-function wasmFromPage(): Plugin {
-  return {
-    name: "kosmeo-view-wasm-from-page",
-    enforce: "pre",
-    transform(code, id) {
-      // kosmeo/asset/kosmeo.js, under node_modules or where the workspace link resolves it
-      if (!/[\\/]asset[\\/]kosmeo\.js$/.test(id)) return null;
-      const out = code.replace("new URL('kosmeo_bg.wasm', import.meta.url)", "undefined");
-      if (out === code) throw new Error("kosmeo/asset no longer loads kosmeo_bg.wasm by new URL: see wasmFromPage");
-      return out;
     },
   };
 }
@@ -59,15 +50,16 @@ function selfTypes(): Plugin {
 
 export default defineConfig({
   plugins: [react(), workersStayFiles(), selfTypes()],
-  // ES workers, as the views start them ({ type: "module" }): an IIFE one reads import.meta.url as self.location.href
-  // and each in one file, kosmeo's GPU driver with it: an app's bundler copies a worker without reading its imports
-  worker: { format: "es", plugins: () => [wasmFromPage()], rolldownOptions: { output: { codeSplitting: false } } },
-  // Relative asset URLs, so the workers and kosmeo_bg.wasm are found wherever the package is served from
+  // ES workers, as the views start them ({ type: "module" }): an IIFE one reads import.meta.url as self.location.href.
+  // kosmeo stays a bare import in them too, so the app's bundler builds each worker from the app's own kosmeo (one
+  // kosmeo_bg.wasm, the main thread's version) and the plain-JS build only into kosmeo-view/js-engine's worker
+  worker: { format: "es", rolldownOptions: { external, output: { codeSplitting: false } } },
+  // Relative asset URLs, so the workers are found wherever the package is served from
   base: "./",
   build: {
     target: "es2022",
     assetsDir: ".",
-    // The workers and the WASM module stay files (a page's CSP may allow `worker-src 'self'` only)
+    // The workers stay files (a page's CSP may allow `worker-src 'self'` only)
     assetsInlineLimit: 0,
     lib: { entry: { index: "src/index.ts", headless: "src/headless.ts", parts: "src/parts.ts", styles: "src/styles.ts" }, formats: ["es"], fileName: (_format, name) => `${name}.js`, cssFileName: "style" },
     rollupOptions: { external },

@@ -20,10 +20,12 @@ export interface DimensionSwitchProps {
   hints?: Partial<Record<Dimension, string>>;
   /** Takes focus as it mounts: the switch moved into another view's tools while it had focus. */
   focusOnMount?: boolean;
+  /** The settings offered, in this order (default all three, `DIMENSIONS`); `value` is one of them. */
+  dimensions?: readonly Dimension[];
 }
 
 /** 2D | 2.5D | 3D: a radio group with one tab stop, arrow keys moving the choice, and a hint on each setting. */
-export function DimensionSwitch({ value, onChange, hints, focusOnMount = false }: DimensionSwitchProps) {
+export function DimensionSwitch({ value, onChange, hints, focusOnMount = false, dimensions = DIMENSIONS }: DimensionSwitchProps) {
   const [controller] = useState(() => createSegmentedControlController());
   const focusIfAsked = useEffectEvent(() => {
     if (focusOnMount) controller.focus();
@@ -38,7 +40,7 @@ export function DimensionSwitch({ value, onChange, hints, focusOnMount = false }
       onValueChange={(v) => v && onChange(v as Dimension)}
     >
       <SegmentedControlIndicator className="gu-dimension-switch-indicator" />
-      {DIMENSIONS.map((d) => (
+      {dimensions.map((d) => (
         <Tooltip key={d} content={hints?.[d] ?? HINTS[d]} side="bottom" type="description">
           <SegmentedControlItem value={d}>{LABELS[d]}</SegmentedControlItem>
         </Tooltip>

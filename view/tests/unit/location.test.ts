@@ -24,6 +24,111 @@ describe("reading a point", () => {
     for (const point of points) expect(pointOf({ $point: point }), point.crs).toEqual(point);
   });
 
+  // grafeo 0.6.4's point tag, as its JSON, Node.js, WASM and C results give it (release candidate aa6c2e136,
+  // crates/bindings/common/src/json.rs, points_round_trip_as_point_tags): experimental in grafeo, so read only here
+  it("reads grafeo 0.6.4's point tag in each of its four systems, as a result's JSON gives it", () => {
+    const tags: [string, GraphPoint][] = [
+      ['{"$point": {"crs": "wgs-84", "longitude": 4.9041, "latitude": 52.3676}}', { crs: "wgs-84", longitude: 4.9041, latitude: 52.3676 }],
+      [
+        '{"$point": {"crs": "wgs-84-3d", "longitude": 6.8652, "latitude": 45.8326, "height": 4805.59}}',
+        { crs: "wgs-84-3d", longitude: 6.8652, latitude: 45.8326, height: 4805.59 },
+      ],
+      ['{"$point": {"crs": "cartesian", "x": 3.0, "y": -0.5}}', { crs: "cartesian", x: 3, y: -0.5 }],
+      ['{"$point": {"crs": "cartesian-3d", "x": 0.1, "y": 0.2, "z": 0.3}}', { crs: "cartesian-3d", x: 0.1, y: 0.2, z: 0.3 }],
+    ];
+
+    for (const [json, point] of tags) {
+      expect(pointOf(JSON.parse(json)), json).toEqual(point);
+      expect(locationOf({ properties: { name: "a", at: JSON.parse(json) } }), json).toEqual(point);
+    }
+  });
+
+  // grafeo's maps_shaped_like_points_stay_maps (aa6c2e136, crates/bindings/common/src/json.rs): grafeo keeps these maps
+  it("reads none of the eleven maps grafeo 0.6.4 keeps as maps, nor those with a system named", () => {
+    for (const json of [
+      '{"crs": "cartesian", "x": 1.0, "y": 2.0}',
+      '{"$point": {"x": 1.0, "y": 2.0}, "name": "Paris"}',
+      '{"$point": {"x": 1.0}}',
+      '{"$point": {"x": 1.0, "y": null}}',
+      '{"$point": {"x": 1.0, "y": 2.0, "note": "a"}}',
+      '{"$point": {"x": 1.0, "latitude": 2.0}}',
+      '{"$point": {"crs": "cartesian", "longitude": 1.0, "latitude": 2.0}}',
+      '{"$point": {"crs": "wgs-84", "x": 1.0, "y": 2.0, "z": 3.0}}',
+      '{"$point": {"longitude": 4.9, "latitude": 95.0}}',
+      '{"$point": [1.0, 2.0]}',
+      '{"$point": "1 2"}',
+      // The same with a system named, which grafeo keeps as maps too
+      '{"$point": {"crs": "cartesian", "x": 1, "y": 2, "note": "a"}}',
+      '{"$point": {"crs": "wgs-84", "longitude": 2.35, "latitude": 48.86}, "name": "Paris"}',
+    ]) {
+      expect(pointOf(JSON.parse(json)), json).toBeNull();
+      expect(locationOf({ properties: { at: JSON.parse(json) } }), json).toBeNull();
+    }
+  });
+
+  // grafeo's points_round_trip_as_point_tags reads these too, though its results always name the system in lower case
+  it("reads the coordinates alone, and x and y as degrees under a WGS84 system, as grafeo does", () => {
+    const read: [string, GraphPoint][] = [
+      ['{"$point": {"x": 1, "y": 2}}', { crs: "cartesian", x: 1, y: 2 }],
+      ['{"$point": {"x": 1, "y": 2, "z": 3}}', { crs: "cartesian-3d", x: 1, y: 2, z: 3 }],
+      ['{"$point": {"latitude": 52, "longitude": 5}}', at(5, 52)],
+      ['{"$point": {"latitude": 52, "longitude": 5, "height": 7}}', { crs: "wgs-84-3d", longitude: 5, latitude: 52, height: 7 }],
+      ['{"$point": {"x": 5, "y": 52, "crs": "wgs-84"}}', at(5, 52)],
+      ['{"$point": {"x": 5, "y": 52, "z": 7, "crs": "wgs-84-3d"}}', { crs: "wgs-84-3d", longitude: 5, latitude: 52, height: 7 }],
+    ];
+
+    for (const [json, point] of read) expect(pointOf(JSON.parse(json)), json).toEqual(point);
+    expect(pointOf(JSON.parse('{"$point": {"x": 5, "y": 95, "crs": "wgs-84"}}'))).toBeNull();
+  });
+
+  it("reads a system's name in any case", () => {
+    expect(pointOf(JSON.parse('{"$point": {"crs": "WGS-84", "longitude": 5, "latitude": 52}}'))).toEqual(at(5, 52));
+    expect(pointOf(JSON.parse('{"$point": {"crs": "Cartesian-3D", "x": 1, "y": 2, "z": 3}}'))).toEqual({ crs: "cartesian-3d", x: 1, y: 2, z: 3 });
+    expect(pointOf(JSON.parse('{"$point": {"crs": 4326, "longitude": 5, "latitude": 52}}'))).toBeNull();
+  });
+
+  it("reads an srid in place of a name, and refuses one that names no system or another than the name", () => {
+    const read: [string, GraphPoint][] = [
+      ['{"$point": {"srid": 4326, "longitude": 5, "latitude": 52}}', at(5, 52)],
+      ['{"$point": {"srid": 4979, "longitude": 5, "latitude": 52, "height": 7}}', { crs: "wgs-84-3d", longitude: 5, latitude: 52, height: 7 }],
+      ['{"$point": {"srid": 7203, "x": 1, "y": 2}}', { crs: "cartesian", x: 1, y: 2 }],
+      ['{"$point": {"srid": 9157, "x": 1, "y": 2, "z": 3}}', { crs: "cartesian-3d", x: 1, y: 2, z: 3 }],
+      ['{"$point": {"srid": 4326, "x": 5, "y": 52}}', at(5, 52)],
+      ['{"$point": {"srid": 4326, "crs": "wgs-84", "longitude": 5, "latitude": 52}}', at(5, 52)],
+    ];
+
+    for (const [json, point] of read) expect(pointOf(JSON.parse(json)), json).toEqual(point);
+    for (const json of [
+      '{"$point": {"srid": 4327, "longitude": 5, "latitude": 52}}',
+      '{"$point": {"srid": "4326", "longitude": 5, "latitude": 52}}',
+      '{"$point": {"srid": 4326.5, "longitude": 5, "latitude": 52}}',
+      '{"$point": {"srid": null, "longitude": 5, "latitude": 52}}',
+      '{"$point": {"srid": 7203, "crs": "wgs-84", "x": 5, "y": 52}}',
+      '{"$point": {"srid": 7203, "longitude": 5, "latitude": 52}}',
+      '{"$point": {"srid": 9157, "x": 1, "y": 2}}',
+    ])
+      expect(pointOf(JSON.parse(json)), json).toBeNull();
+  });
+
+  it("places grafeo 0.6.4's points at a pole, on the 180th meridian and beside a node without one", () => {
+    const nodes = [
+      { id: "pole", properties: JSON.parse('{"at": {"$point": {"crs": "wgs-84", "longitude": 0.0, "latitude": 90.0}}}') },
+      { id: "east", properties: JSON.parse('{"at": {"$point": {"crs": "wgs-84", "longitude": 180.0, "latitude": -16.8}}}') },
+      { id: "west", properties: JSON.parse('{"at": {"$point": {"crs": "wgs-84-3d", "longitude": -180.0, "latitude": -17.7, "height": 10.0}}}') },
+      { id: "none", properties: { name: "no point" } },
+    ];
+    const data = graphData(nodes, []);
+
+    const located = locate(data, locationOf)!;
+    const onMap = mapPositions(located.points, frameOf(located.points.values(), "earth", nodes.length));
+    const inSpace = placeInSpace(data, locationOf, nodes.length, 10)!;
+
+    expect([...located.points.keys()]).toEqual(["pole", "east", "west"]);
+    expect(onMap.size).toBe(3);
+    expect(inSpace.at.size).toBe(3);
+    for (const spot of [...onMap.values()].flatMap(({ x, y }) => [x, y]).concat([...inSpace.at.values()].flat())) expect(Number.isFinite(spot)).toBe(true);
+  });
+
   it("refuses degrees that are not on the Earth", () => {
     for (const [longitude, latitude] of [
       [0, 90.1],
@@ -44,7 +149,6 @@ describe("reading a point", () => {
       { crs: "cartesian", x: Number.POSITIVE_INFINITY, y: 1 },
       { crs: "cartesian-3d", x: 1, y: 1 },
       { crs: "mars-2000", x: 1, y: 1 },
-      { x: 1, y: 1 },
     ]) {
       expect(pointOf({ $point: point }), JSON.stringify(point)).toBeNull();
     }
@@ -65,6 +169,12 @@ describe("reading a point", () => {
     expect(pointText(AMSTERDAM)).toBe("52.3676, 4.9041");
     expect(pointText({ crs: "wgs-84-3d", longitude: 4.9041, latitude: 52.3676, height: 12 })).toBe("52.3676, 4.9041, 12 m");
     expect(pointText({ crs: "cartesian-3d", x: 3, y: 4, z: 5 })).toBe("x 3, y 4, z 5");
+  });
+
+  it("is exported from the package root, beside pointOf and locationOf", async () => {
+    const root = await import("../../src/index.js");
+    expect(root.pointText).toBe(pointText);
+    expect(root.pointText(AMSTERDAM)).toBe("52.3676, 4.9041");
   });
 });
 
@@ -172,6 +282,35 @@ describe("the grid", () => {
 
     expect(all.length).toBeGreaterThan(6);
     expect(all.length).toBeLessThan(30);
+  });
+
+  // The most lines the grid draws: the whole Earth at 30 degrees, 13 meridians, the two edges and 7 parallels. Any finer
+  // step comes from a span of at most 6 steps: at most 9 meridians, the 2 edges and 9 parallels
+  const MOST_LINES = 22;
+  const pole = toMap(0, 90).y;
+
+  it("draws a sliver of the map as wide as the Earth with a few meridians", () => {
+    // The whole map's width on the stage, its north edge 0.0001 Earth radii above the stage's foot
+    const all = lines(path({ scale: 100, middle: { x: 0, y: pole + 3 - 1e-4 } }));
+
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.length).toBeLessThanOrEqual(MOST_LINES);
+  });
+
+  it("draws a few lines near a pole", () => {
+    // Zoomed in on the south edge: the stage's top row just inside the map, 90 degrees of longitude across
+    const all = lines(path({ scale: 1000, middle: { x: 0, y: -pole - 0.3 + 1e-6 } }));
+
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.length).toBeLessThanOrEqual(MOST_LINES);
+  });
+
+  it("draws at most 22 lines wherever the stage is, at any zoom", () => {
+    for (const scale of [1, 100, 1e3, 1e4, 1e6, 1e8])
+      for (const x of [-3, -2.7, 0, 2.7, 3])
+        for (const y of [-pole - 300 / scale + 1e-6, -1, 0, 1, pole + 300 / scale - 1e-6])
+          for (const meridian of [0, 45, 180])
+            expect(lines(path({ scale, middle: { x, y }, meridian })).length, `${scale}, ${x}, ${y}, ${meridian}`).toBeLessThanOrEqual(MOST_LINES);
   });
 
   it("is empty beside the map", () => {
@@ -296,6 +435,32 @@ describe("placing the located nodes in 3D", () => {
     const { at: placed } = inSpace([AMSTERDAM, AMSTERDAM, AMSTERDAM, PARIS]);
 
     expect(new Set([...placed.values()].map(String)).size).toBe(4);
+  });
+
+  it("places 200,000 located nodes on the map and the globe", () => {
+    const count = 200_000;
+    const data = graphData(
+      Array.from({ length: count }, (_, i) => ({ id: String(i), properties: { point: at((i % 360) - 179.5, (i % 179) - 89) } })),
+      [],
+    );
+    const positionOf = (node: { properties: Record<string, unknown> }) => node.properties.point as GraphPoint;
+
+    const placed = placeInSpace(data, positionOf, count, 10)!;
+    const located = locate(data, positionOf)!;
+    const onMap = mapPositions(located.points, frameOf(located.points.values(), "earth", count));
+
+    expect(placed.at.size).toBe(count);
+    expect(placed.globe!.radius).toBeGreaterThan(0);
+    expect(onMap.size).toBe(count);
+  });
+
+  it("opens one place written two ways, across the 180th meridian or at a pole, into spots of its own", () => {
+    const apart = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+    const [east, west, pole, alsoPole] = [...inSpace([at(180, -16.8), at(-180, -16.8), at(0, 90), at(90, 90)]).at.values()];
+
+    expect(apart(east, west)).toBeGreaterThan(0.01);
+    expect(apart(pole, alsoPole)).toBeGreaterThan(0.01);
   });
 
   it("sees what is in front of the globe and not what is behind it", () => {

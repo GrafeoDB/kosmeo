@@ -155,9 +155,11 @@ export function placeInSpace(
         )
       : [point.x + east, point.y + north, "z" in point ? point.z : 0];
   const spots = [...located.points.values()].map((point) => spot(point));
+  // A loop, not Math.min(...): spreading hundreds of thousands of arguments overflows the stack
   const sides = [0, 1, 2].map((axis) => {
-    const values = spots.map((one) => one[axis]);
-    return { low: Math.min(...values), high: Math.max(...values), mean: values.reduce((sum, value) => sum + value / values.length, 0) };
+    let [low, high, mean] = [Infinity, -Infinity, 0];
+    for (const one of spots) [low, high, mean] = [Math.min(low, one[axis]), Math.max(high, one[axis]), mean + one[axis] / spots.length];
+    return { low, high, mean };
   });
   const scale = (unit * ROOM_3D * Math.sqrt(count)) / (Math.max(...sides.map(({ low, high }) => high - low)) || ONE_PLACE);
   const middle = sides.map(({ low, high }) => (low + high) / 2);
@@ -168,7 +170,8 @@ export function placeInSpace(
   const nth = crowd();
   const at = new Map(
     [...located.points].map(([id, point], i) => {
-      const { x, y } = seedPosition(nth(spots[i].join()));
+      // Rounded, so one place written two ways (longitude 180 and -180, any longitude at a pole) is one place
+      const { x, y } = seedPosition(nth(spots[i].map((v) => Math.round(v * 1e9)).join()));
       return [id, placed(spot(point, x * aside, y * aside))];
     }),
   );

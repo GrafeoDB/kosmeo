@@ -234,6 +234,15 @@ In 3D the node under the mouse says its name too, at any size and with the capti
 
 With `layout="given"` and a `viewBox`, the graph draws in an app's own coordinates, as an SVG with that `viewBox` does. The box shrinks, its aspect kept, where a float or a caption needs the room. `viewBoxFrame(stage, viewBox, floats, captions)` gives the scale and the corner the view will use, for an app that draws its own first frame under it.
 
+## A page without a graph
+
+`kosmeo-view/parts` holds what a page needs when it shows no graph: graph data and names, `ThemeProvider` and the presets, `CategoryProvider` and the label colours and styles, `LabelChip`, `PropertyList`, and the page parts (`Button`, `Tooltip`, `Select`, `Menu`, `AnchoredCard`, `ViewNote`). It loads no graphology, Sigma or three.js; the root exports the same names.
+
+```ts
+import { CategoryProvider, LabelChip, ThemeProvider } from "kosmeo-view/parts";
+import "kosmeo-view/style.css";
+```
+
 ## Styles
 
 The views need their stylesheet, loaded once per page.

@@ -2,7 +2,7 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
-## [0.4.1] - Unreleased
+## [0.4.1] - 2026-12-20
 
 Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes where they were, as `classic` does. `kosmeo` draws new layouts above 300 nodes in 2D and 3D, dense graphs included, which no longer draw as `classic` and carry a new `drawnReason`. An unset `clearOverlaps` in JS and Python is now auto, which clears the overlaps on `kosmeo`'s coarse path and leaves them elsewhere.
 

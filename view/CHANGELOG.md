@@ -2,9 +2,9 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
-## [0.4.1] - Unreleased
+## [0.4.1] - 2026-12-20
 
-Place-by-location release: nodes with a point property can be drawn on a map or a globe, and a 2D multi-selection takes a lasso and reports its relationships. Before upgrading: `highlight` now moves the camera to its matches, `onSelectMany`'s `by` can be "lasso", and a page that refuses WebAssembly lays out only with `import "kosmeo-view/js-engine"`.
+Place-by-location release: nodes with a point property can be drawn on a map or a globe, and a 2D multi-selection takes a lasso and reports its relationships. Before upgrading: `highlight` now moves the camera to its matches, `onSelectMany`'s `by` can be "lasso", and a page that refuses WebAssembly lays out only with `import "kosmeo-view/js-engine"`. The kit asks for kosmeo `~0.4.1`, whose `kosmeo` layouts of graphs from 300 nodes are new.
 
 ### Added
 

@@ -17,6 +17,8 @@ export { readStoredTheme, storeTheme } from "./theme/theme-store.js";
 export { ThemeProvider, useTheme } from "./theme/ThemeProvider.js";
 export type { ThemeContextValue, ThemeProviderProps } from "./theme/ThemeProvider.js";
 export { ThemeSwitch } from "./theme/ThemeSwitch.js";
+export { PresetPicker } from "./theme/PresetPicker.js";
+export type { PresetPickerProps } from "./theme/PresetPicker.js";
 
 export { CategoryRegistry, countBy, SLOTS } from "./colour/slots.js";
 export type { SlotChoice } from "./colour/slots.js";
@@ -50,7 +52,7 @@ export type { NodeShape } from "./graph/shapes.js";
 export { GraphView } from "./graph/GraphView.js";
 export type { GraphShown } from "./graph/shown.js";
 // Where a node is: Grafeo's point values as a view's `positionOf` takes them
-export { locationOf, pointOf, type GraphPoint } from "./location/point.js";
+export { locationOf, pointOf, pointText, type GraphPoint } from "./location/point.js";
 export type { PositionOf } from "./location/places.js";
 export { Timeline, type TimelineProps } from "./timeline/Timeline.js";
 export type { GraphMatch, GraphViewApi, GraphViewProps, LayoutEngineOptions } from "./graph/GraphView.js";
@@ -63,7 +65,7 @@ export type { LayoutName } from "./graph/layouts.js";
 export type { EnginePreset, LayoutFallback } from "./graph/layout.js";
 export type { LayoutRan, LayoutStopped } from "./graph/engine-run.js";
 export { layoutPositions } from "./graph/layout.js";
-export { matchesHighlight, neighbourhood, nodesInBox } from "./graph/interaction.js";
+export { matchesHighlight, neighbourhood, nodesInBox, nodesInPolygon } from "./graph/interaction.js";
 export type { GraphTarget } from "./graph/interaction.js";
 export { GraphMenu } from "./graph/GraphMenu.js";
 export type { GraphAction, GraphMenuProps } from "./graph/GraphMenu.js";

@@ -1,6 +1,6 @@
 {
   "name": "kosmeo-view",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "React views for kosmeo's graph layouts: the 2D and 3D graph views, legend and controls, drawn from what the kosmeo engine returns.",
   "keywords": [
     "graph",
@@ -79,7 +79,7 @@
     "@ui-sdk/react": "0.1.0-beta.17",
     "graphology": "^0.26.0",
     "graphology-layout": "^0.6.1",
-    "kosmeo": "~0.4.0",
+    "kosmeo": "~0.4.1",
     "sigma": "4.0.6",
     "three": "^0.187.0"
   },

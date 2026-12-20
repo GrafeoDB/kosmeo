@@ -620,7 +620,42 @@
   pointer-events: auto;
 }
 
-/* The Labels switch in the tools, as 3D's: the segmented look, pressed while on */
+/* The switches in the tools (2D's Labels, 3D's Edges and Labels): a segmented choice's item, pressed while on. The
+   selectors and their weight are grafeo-ui's, so its own stylesheet, loaded after the kit's, wins where it sets them */
+.gu-choice-item {
+  height: var(--gu-density-compact-control);
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--gu-radius-control) - 2px);
+  background: none;
+  color: var(--gu-muted-foreground);
+  font: 400 12px/1 var(--gu-font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gu-choice-item:hover:not(:disabled, [aria-disabled="true"]) {
+  color: var(--gu-foreground);
+}
+
+/* As a disabled button; aria-disabled keeps focus */
+.gu-choice-item:disabled,
+.gu-choice-item[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.gu-choice-item[data-pressed] {
+  background: var(--gu-selected);
+  color: var(--gu-foreground);
+}
+
+.gu-choice-item:focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: var(--gu-focus-offset);
+}
+
+/* The Labels switch in the tools, as 3D's */
 .gu-graph-switch {
   flex: none;
 }

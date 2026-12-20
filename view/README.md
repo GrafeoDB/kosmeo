@@ -236,7 +236,7 @@ With `layout="given"` and a `viewBox`, the graph draws in an app's own coordinat
 
 ## A page without a graph
 
-`kosmeo-view/parts` holds what a page needs when it shows no graph: graph data and names, `ThemeProvider` and the presets, `CategoryProvider` and the label colours and styles, `LabelChip`, `PropertyList`, and the page parts (`Button`, `Tooltip`, `Select`, `Menu`, `AnchoredCard`, `ViewNote`). It loads no graphology, Sigma or three.js; the root exports the same names.
+`kosmeo-view/parts` holds what a page needs when it shows no graph: graph data and names, point values (`pointOf`, `pointText`, `locationOf`), `ThemeProvider` and the presets, `CategoryProvider` and the label colours and styles, `LabelChip`, `PropertyList`, and the page parts (`Button`, `Tooltip`, `Select`, `Menu`, `AnchoredCard`, `ViewNote`). It loads no graphology, Sigma or three.js; the root exports the same names.
 
 ```ts
 import { CategoryProvider, LabelChip, ThemeProvider } from "kosmeo-view/parts";

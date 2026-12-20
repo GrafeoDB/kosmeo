@@ -69,7 +69,7 @@ export default defineConfig({
     assetsDir: ".",
     // The workers and the WASM module stay files (a page's CSP may allow `worker-src 'self'` only)
     assetsInlineLimit: 0,
-    lib: { entry: { index: "src/index.ts", headless: "src/headless.ts", styles: "src/styles.ts" }, formats: ["es"], fileName: (_format, name) => `${name}.js`, cssFileName: "style" },
+    lib: { entry: { index: "src/index.ts", headless: "src/headless.ts", parts: "src/parts.ts", styles: "src/styles.ts" }, formats: ["es"], fileName: (_format, name) => `${name}.js`, cssFileName: "style" },
     rollupOptions: { external },
   },
   test: {

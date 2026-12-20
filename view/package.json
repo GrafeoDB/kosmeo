@@ -33,6 +33,10 @@
       "types": "./dist/types/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./parts": {
+      "types": "./dist/types/parts.d.ts",
+      "import": "./dist/parts.js"
+    },
     "./styles": {
       "types": "./dist/types/styles.d.ts",
       "import": "./dist/styles.js"

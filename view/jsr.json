@@ -5,6 +5,7 @@
   "exports": {
     ".": "./dist/index.js",
     "./headless": "./dist/headless.js",
+    "./parts": "./dist/parts.js",
     "./styles": "./dist/styles.js"
   },
   "publish": {

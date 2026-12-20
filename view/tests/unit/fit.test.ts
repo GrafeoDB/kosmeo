@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CAMERA, fitBox, fitCamera, panTo, type FitView, type Float, type Rect, revealTarget, viewBoxFrame } from "../../src/graph/fit.js";
+import {
+  DEFAULT_CAMERA,
+  FRAME_MAX_ZOOM,
+  fitBox,
+  fitCamera,
+  frameCamera,
+  panTo,
+  type FitView,
+  type Float,
+  type Rect,
+  revealTarget,
+  viewBoxFrame,
+} from "../../src/graph/fit.js";
 
 /** A stage whose framed graph [0, 1] maps linearly onto it, like Sigma's at ratio 1 (y points down on screen). */
 function stage(width: number, height: number, nodes: [number, number][], size = 6): FitView {
@@ -528,5 +540,47 @@ describe("viewBoxFrame", () => {
     expect(frame.left).toBeCloseTo(corner.x, 6);
     expect(frame.top).toBeCloseTo(corner.y, 6);
     expect(frame.scale).toBeCloseTo(unit / camera.ratio, 6);
+  });
+});
+
+describe("frameCamera", () => {
+  it("frames one node at FRAME_MAX_ZOOM, in the middle of the stage", () => {
+    const view = stage(800, 600, [[0.3, 0.7]]);
+    const camera = frameCamera(view, []);
+    expect(camera.ratio).toBeCloseTo(1 / FRAME_MAX_ZOOM, 9);
+    const p = view.framedToViewport(view.nodes[0], camera);
+    expect(p.x).toBeCloseTo(400, 6);
+    expect(p.y).toBeCloseTo(300, 6);
+  });
+
+  it("zooms in on a cluster, every node inside the stage and clear of the legend", () => {
+    const view = stage(800, 600, [
+      [0.3, 0.3],
+      [0.6, 0.35],
+      [0.45, 0.55],
+    ]);
+    const legend = legendAt({ left: 12, top: 480, right: 162, bottom: 588 });
+    const camera = frameCamera(view, [legend]);
+    expect(camera.ratio).toBeLessThan(1);
+    expect(camera.ratio).toBeGreaterThan(1 / FRAME_MAX_ZOOM);
+    for (const b of boxes(view, camera)) {
+      expect(b.left >= 0 && b.top >= 0 && b.right <= 800 && b.bottom <= 600).toBe(true);
+      expect(clearOf(b, legend)).toBe(true);
+    }
+  });
+
+  it("zooms out for nodes past Sigma's fit", () => {
+    const view = stage(800, 600, [
+      [0, 0],
+      [1, 1],
+    ]);
+    const camera = frameCamera(view, []);
+    expect(camera.ratio).toBeGreaterThan(1);
+    for (const b of boxes(view, camera)) expect(b.left >= 0 && b.top >= 0 && b.right <= 800 && b.bottom <= 600).toBe(true);
+  });
+
+  it("is Sigma's own fit with no nodes or no stage", () => {
+    expect(frameCamera(stage(800, 600, []), [])).toEqual(DEFAULT_CAMERA);
+    expect(frameCamera(stage(0, 600, [[0.5, 0.5]]), [])).toEqual(DEFAULT_CAMERA);
   });
 });

@@ -1,6 +1,6 @@
 import { MultiDirectedGraph } from "graphology";
-import { describe, expect, it } from "vitest";
-import { matchesHighlight, nearestInDirection, neighbourhood, nodesInBox } from "../../src/graph/interaction.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { addsToSelection, edgesAmong, matchesHighlight, nearestInDirection, neighbourhood, nodesInBox, nodesInPolygon } from "../../src/graph/interaction.js";
 import type { GraphNode } from "../../src/graph/data.js";
 
 const richard: GraphNode = { id: "n1", labels: ["Person", "Founder"], properties: { name: "Richard", age: 42, city: "Palo Alto" } };
@@ -157,5 +157,119 @@ describe("nearestInDirection", () => {
       ["second", { x: 5, y: -3 }],
     ]);
     expect(nearestInDirection("c", tie, "right")).toBe("first");
+  });
+});
+
+describe("addsToSelection", () => {
+  const keys = (k: Partial<Record<"shiftKey" | "ctrlKey" | "metaKey", boolean>>) => ({ shiftKey: false, ctrlKey: false, metaKey: false, ...k });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("Shift adds on every platform", () => {
+    expect(addsToSelection(keys({ shiftKey: true }), true)).toBe(true);
+    expect(addsToSelection(keys({ shiftKey: true }), false)).toBe(true);
+  });
+
+  it("Cmd adds on macOS and iOS; Ctrl there is the context menu, not an add", () => {
+    expect(addsToSelection(keys({ metaKey: true }), true)).toBe(true);
+    expect(addsToSelection(keys({ ctrlKey: true }), true)).toBe(false);
+  });
+
+  it("Ctrl adds on Windows and Linux; Meta there does not", () => {
+    expect(addsToSelection(keys({ ctrlKey: true }), false)).toBe(true);
+    expect(addsToSelection(keys({ metaKey: true }), false)).toBe(false);
+  });
+
+  it("no modifier does not add", () => {
+    expect(addsToSelection(keys({}), true)).toBe(false);
+    expect(addsToSelection(keys({}), false)).toBe(false);
+  });
+
+  it("reads the platform from navigator.platform", () => {
+    const platform = vi.spyOn(navigator, "platform", "get");
+    for (const apple of ["MacIntel", "iPhone", "iPad"]) {
+      platform.mockReturnValue(apple);
+      expect(addsToSelection(keys({ metaKey: true })), apple).toBe(true);
+      expect(addsToSelection(keys({ ctrlKey: true })), apple).toBe(false);
+    }
+    for (const other of ["Win32", "Linux x86_64"]) {
+      platform.mockReturnValue(other);
+      expect(addsToSelection(keys({ ctrlKey: true })), other).toBe(true);
+      expect(addsToSelection(keys({ metaKey: true })), other).toBe(false);
+    }
+  });
+});
+
+describe("edgesAmong", () => {
+  const edges = [
+    { id: "ab", source: "a", target: "b" },
+    { id: "ac", source: "a", target: "c" },
+    { source: "b", target: "a" },
+    { source: "b", target: "a" },
+    { id: "aa", source: "a", target: "a" },
+  ];
+
+  it("keeps each relationship with both ends among the ids, in order, by the app's id or by its ends; one with an end out is left out", () => {
+    expect(edgesAmong(edges, ["a", "b"], () => true)).toEqual(["ab", ["b", "a"], ["b", "a"], "aa"]);
+  });
+
+  it("leaves out a relationship the view does not draw", () => {
+    expect(edgesAmong(edges, ["a", "b"], (i) => i !== 0 && i !== 3)).toEqual([["b", "a"], "aa"]);
+  });
+
+  it("is empty without ids", () => expect(edgesAmong(edges, [], () => true)).toEqual([]));
+});
+
+describe("nodesInPolygon", () => {
+  const at = (entries: [string, number, number][]) => new Map(entries.map(([id, x, y]) => [id, { x, y }]));
+  const path = (points: [number, number][]) => points.map(([x, y]) => ({ x, y }));
+
+  it("takes the arms and the bar of a concave U and leaves its notch out", () => {
+    const u = path([
+      [0, 0],
+      [30, 0],
+      [30, 30],
+      [20, 30],
+      [20, 10],
+      [10, 10],
+      [10, 30],
+      [0, 30],
+    ]);
+    const nodes = at([
+      ["left", 5, 20],
+      ["right", 25, 20],
+      ["bar", 15, 5],
+      ["notch", 15, 20],
+      ["out", 35, 5],
+    ]);
+    expect(nodesInPolygon(nodes, u).sort()).toEqual(["bar", "left", "right"]);
+  });
+
+  it("counts a self-crossing path by the even-odd rule: a star's points are in, its middle is out", () => {
+    const star = path([
+      [0, 10],
+      [6, -8],
+      [-10, 3],
+      [10, 3],
+      [-6, -8],
+    ]);
+    const nodes = at([
+      ["top", 0, 8],
+      ["arm", 7, 2],
+      ["middle", 0, 0],
+      ["above", 0, 12],
+    ]);
+    expect(nodesInPolygon(nodes, star).sort()).toEqual(["arm", "top"]);
+  });
+
+  it("selects nothing with fewer than three points", () => {
+    expect(
+      nodesInPolygon(
+        at([["a", 1, 1]]),
+        path([
+          [0, 0],
+          [2, 2],
+        ]),
+      ),
+    ).toEqual([]);
   });
 });

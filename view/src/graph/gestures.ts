@@ -1,12 +1,14 @@
 import type { MultiDirectedGraph } from "graphology";
 import type Sigma from "sigma";
 import type { MouseCoords, SigmaEvents } from "sigma/types";
-import { nodesInBox, type GraphTarget } from "./interaction.js";
+import { addsToSelection, nodesInBox, nodesInPolygon, type GraphTarget } from "./interaction.js";
 
 /** A touch held this long without moving opens the context menu. */
 export const LONG_PRESS_MS = 500;
 /** Clicks this soon after a long press ends are its own lift, not a click; after a box drag, only one at its end. */
 export const IGNORE_CLICKS_MS = 400;
+/** The lasso keeps a point of the pointer's path this far from the last one, in pixels: the hit test's cost stays bounded. */
+export const LASSO_STEP = 4;
 /** How far a pressed pointer may drift and still count as held in place (a long press, a click), in pixels. */
 const STILL_TOLERANCE = 10;
 /**
@@ -32,24 +34,25 @@ export function picksEdges(view: Pick<GestureView, "onSelect" | "onContextMenu" 
 
 /** What the gestures read from the view at each event, so a new prop never rewires them. */
 export interface GestureView {
-  selectionMode: "click" | "box";
+  selectionMode: "click" | "box" | "lasso";
   /** The node a connect starts from, while one is under way. */
   connecting: string | null;
-  /** Given, a click on a relationship selects it, and Shift+click a node toggles it in the box selection. */
+  /** Given, a click on a relationship selects it, and Shift+click (Ctrl+click, Cmd+click on macOS) a node toggles it in the selection. */
   onSelect?(id: string | null): void;
-  onSelectMany?(ids: string[], by: "box" | "click"): void;
+  onSelectMany?(ids: string[], by: "box" | "click" | "lasso", edges: (string | [string, string])[]): void;
   onContextMenu?(target: GraphTarget, point: { x: number; y: number }): void;
   onDoubleClick?(target: GraphTarget): void;
-  /** The box-select rectangle and the connect hairline, drawn without a React render per pointer move. */
+  /** The box-select rectangle, the lasso's path and the connect hairline, drawn without a React render per pointer move. */
   box: HTMLElement | null;
+  lasso: SVGPolygonElement | null;
   line: SVGLineElement | null;
 }
 
 export interface GestureActions {
   view(): GestureView;
   select(id: string | null): void;
-  selectMany(ids: string[]): void;
-  /** Shift+click: the node goes into the selection, or out of it. */
+  selectMany(ids: string[], by: "box" | "lasso"): void;
+  /** Shift+click (Ctrl+click, Cmd+click on macOS): the node goes into the selection, or out of it. */
   toggleMany(id: string): void;
   connect(target: string): void;
   cancelConnect(): void;
@@ -63,10 +66,10 @@ type Point = { x: number; y: number };
 
 /**
  * Sigma's pointer events turned into the view's gestures: click and stage click select (or finish a connect), a
- * click on a relationship selects it, Shift+click toggles a node in the selection,
+ * click on a relationship selects it, Shift+click (Ctrl+click, or Cmd+click on macOS) toggles a node in the selection,
  * right-click and a touch long press open the context menu, a double click reports its target, a drag on the stage in
- * box mode (or with Shift) selects the nodes in its rectangle, and a dropped node is reported for pinning. Returns
- * the function that takes them off the Sigma again.
+ * box mode (or with Shift) selects the nodes in its rectangle, in lasso mode those inside its path (Escape cancels it),
+ * and a dropped node is reported for pinning. Returns the function that takes them off the Sigma again.
  */
 export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTMLElement, actions: GestureActions): () => void {
   // The view keeps its Sigma across results: each graph's gestures come off it again (the returned function)
@@ -89,6 +92,10 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
   // Sigma starts its drag session on any move after a down on a node; it counts as a drag past the tolerance only
   let dragging = false;
   let box: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  // The lasso's path in stage pixels while one is drawn
+  let lasso: Point[] | null = null;
+  // Escape ended a lasso under way: until the lift the moves don't pan, and the lift's click is no clear
+  let escaped = false;
 
   const ignored = () => performance.now() < ignoreUntil;
   /** Whether a click is the lift of the box drag just ended: there, and in the window. It is taken only once. */
@@ -123,6 +130,21 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
     el.style.height = `${Math.abs(box.y1 - box.y0)}px`;
   };
 
+  const drawLasso = () => {
+    const el = actions.view().lasso;
+    if (!el) return;
+    el.toggleAttribute("data-on", lasso !== null);
+    el.setAttribute("points", lasso ? lasso.map(({ x, y }) => `${x},${y}`).join(" ") : "");
+  };
+  /** Where the shown nodes are on the stage, for a box or a lasso. */
+  const shownPositions = () => {
+    const positions = new Map<string, Point>();
+    graph.forEachNode((node, attrs) => {
+      if (!sigma.getNodeState(node).isHidden) positions.set(node, sigma.graphToViewport({ x: attrs.x, y: attrs.y }));
+    });
+    return positions;
+  };
+
   // The connect hairline, from the node it starts on to the last pointer position
   let hairTo: Point | null = null;
   const drawHairline = () => {
@@ -153,7 +175,10 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
       }, LONG_PRESS_MS);
     }
     const shift = !touch && original.shiftKey;
-    if (onStage && left && (actions.view().selectionMode === "box" || shift)) box = { x0: e.x, y0: e.y, x1: e.x, y1: e.y };
+    const mode = actions.view().selectionMode;
+    // In lasso mode Shift+drag is a lasso too
+    if (onStage && left && mode === "lasso") lasso = [{ x: e.x, y: e.y }];
+    else if (onStage && left && (mode === "box" || shift)) box = { x0: e.x, y0: e.y, x1: e.x, y1: e.y };
   };
 
   const up = () => {
@@ -162,6 +187,24 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
     const dragged = pointer?.moved ?? false;
     pointer = null;
     if (ignoreUntil === Number.POSITIVE_INFINITY) ignoreUntil = performance.now() + IGNORE_CLICKS_MS;
+    // The lift of a lasso Escape cancelled: its click keeps the selection as it was
+    if (escaped) {
+      escaped = false;
+      if (hairTo) boxLift = { at: hairTo, until: performance.now() + IGNORE_CLICKS_MS };
+      return;
+    }
+    if (lasso) {
+      const path = lasso;
+      lasso = null;
+      drawLasso();
+      // A press without a drag, or a path too short to enclose anything, is a click
+      if (!dragged || path.length < 3) return;
+      boxLift = { at: hairTo ?? path[path.length - 1], until: performance.now() + IGNORE_CLICKS_MS };
+      dragEnded = performance.now();
+      pressesSince = 0;
+      actions.selectMany(nodesInPolygon(shownPositions(), path), "lasso");
+      return;
+    }
     if (!box) return;
     const done = box;
     box = null;
@@ -172,11 +215,7 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
     boxLift = { at: { x: done.x1, y: done.y1 }, until: performance.now() + IGNORE_CLICKS_MS };
     dragEnded = performance.now();
     pressesSince = 0;
-    const positions = new Map<string, Point>();
-    graph.forEachNode((node, attrs) => {
-      if (!sigma.getNodeState(node).isHidden) positions.set(node, sigma.graphToViewport({ x: attrs.x, y: attrs.y }));
-    });
-    actions.selectMany(nodesInBox(positions, done));
+    actions.selectMany(nodesInBox(shownPositions(), done), "box");
   };
 
   // A node on the lower layer (2.5D) is not there for the pointer until the selection raises it: a press, click,
@@ -203,6 +242,13 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
       box.y1 = event.y;
       drawBox();
     }
+    // A lasso draws its path instead of panning, and so does the rest of a drag whose lasso Escape cancelled
+    if (lasso || escaped) event.preventSigmaDefault();
+    if (lasso) {
+      const last = lasso[lasso.length - 1];
+      if (Math.hypot(event.x - last.x, event.y - last.y) >= LASSO_STEP) lasso.push({ x: event.x, y: event.y });
+      drawLasso();
+    }
     hairTo = { x: event.x, y: event.y };
     drawHairline();
   });
@@ -210,10 +256,20 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
   const camera = sigma.getCamera();
   camera.on("updated", drawHairline);
   off.push(() => camera.removeListener("updated", drawHairline));
+  // Escape cancels a lasso under way, before the canvas's own Escape (which clears the cursor) sees it
+  const escape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || lasso === null || e.defaultPrevented) return;
+    e.preventDefault();
+    lasso = null;
+    escaped = true;
+    drawLasso();
+  };
+  window.addEventListener("keydown", escape, true);
+  off.push(() => window.removeEventListener("keydown", escape, true));
 
-  const clickNode = (node: string, shift = false) => {
+  const clickNode = (node: string, add = false) => {
     const { connecting, onSelectMany } = actions.view();
-    if (connecting === null && shift && onSelectMany) actions.toggleMany(node);
+    if (connecting === null && add && onSelectMany) actions.toggleMany(node);
     else if (connecting === null) actions.select(node);
     else if (node !== connecting) actions.connect(node);
   };
@@ -221,7 +277,7 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
   const clickEdge = (edge: string) => {
     if (actions.view().connecting === null) actions.select(edge);
   };
-  const shiftOf = (e: MouseCoords | undefined) => !!e?.original && !("touches" in e.original) && e.original.shiftKey;
+  const addOf = (e: MouseCoords | undefined) => !!e?.original && !("touches" in e.original) && addsToSelection(e.original);
   const clickStage = () => {
     if (actions.view().connecting !== null) actions.cancelConnect();
     else actions.select(null);
@@ -229,11 +285,11 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
   on("clickNode", ({ node, event }) => {
     if (liftOfBox(event) || ignored()) return;
     if (lowered(node)) return clickStage();
-    clickNode(node, shiftOf(event));
+    clickNode(node, addOf(event));
   });
   on("clickEdge", ({ edge, event }) => {
-    // Shift+click toggles nodes; one that lands on a line does nothing, so the selection stays
-    if (liftOfBox(event) || ignored() || shiftOf(event)) return;
+    // Shift+click (and Ctrl or Cmd) toggles nodes; one that lands on a line does nothing, so the selection stays
+    if (liftOfBox(event) || ignored() || addOf(event)) return;
     clickEdge(edge);
   });
   on("clickStage", ({ event }) => {
@@ -254,7 +310,7 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
       dragEnded = Number.NEGATIVE_INFINITY;
       e.preventSigmaDefault();
       if (ignored()) return;
-      if (target.kind === "node") clickNode(target.id, shiftOf(e));
+      if (target.kind === "node") clickNode(target.id, addOf(e));
       else if (target.kind === "edge") clickEdge(target.id);
       else if (target.kind === "stage") clickStage();
       return;
@@ -290,9 +346,12 @@ export function wireGestures(sigma: Sigma, graph: MultiDirectedGraph, stage: HTM
   });
   const cut = () => {
     endPress();
-    // A box drag cut off midway leaves no rectangle on screen
+    // A box or lasso drag cut off midway leaves no rectangle or path on screen
     box = null;
+    lasso = null;
+    escaped = false;
     drawBox();
+    drawLasso();
   };
   on("kill", cut);
 

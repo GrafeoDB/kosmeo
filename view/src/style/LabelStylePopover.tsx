@@ -5,7 +5,7 @@ import { SLOTS, type SlotChoice } from "../colour/slots.js";
 import { Button } from "../page/Button.js";
 import { OTHER_LABEL } from "../graph/texts.js";
 import { useOptionalTheme } from "../theme/ThemeProvider.js";
-import type { NodeShape } from "../graph/shapes.js";
+import { slotShape, type NodeShape } from "../graph/shapes.js";
 import { resolvedColour, swatchColour, type NodeSize } from "./label-style.js";
 
 export interface LabelStylePopoverProps {
@@ -30,6 +30,7 @@ const SIZES: { value: NodeSize; short: string; name: string }[] = [
 const SHAPES: { value: NodeShape; name: string }[] = [
   { value: "circle", name: "Circle" },
   { value: "square", name: "Square" },
+  { value: "triangle", name: "Triangle" },
   { value: "diamond", name: "Diamond" },
 ];
 
@@ -81,7 +82,8 @@ function spotOf(swatch: HTMLElement | null | undefined): DOMRect {
  */
 export function LabelStylePopover({ category, onClose, anchor }: LabelStylePopoverProps) {
   const { registry, styles, setStyle, resetStyle, propertyKeys, shapes } = useCategories();
-  const palette = useOptionalTheme()?.palette;
+  const theme = useOptionalTheme();
+  const palette = theme?.palette;
   const other = palette?.other;
   const root = useRef<HTMLDivElement>(null);
   const colourButtons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -109,7 +111,9 @@ export function LabelStylePopover({ category, onClose, anchor }: LabelStylePopov
   const colour: SlotChoice = registry.slot(category) ?? "other";
   // A size in pixels (from the app's styles) is none of the choices
   const size: NodeSize | number = style.size ?? "auto";
-  const shape: NodeShape = style.shape ?? "circle";
+  // The automatic shape: the preset's for the label's slot (print's), else a circle
+  const auto: NodeShape = slotShape(theme?.shapes, registry.slot(category)) ?? "circle";
+  const shape: NodeShape = style.shape ?? auto;
   const keys = propertyKeys(category);
   const captions = style.caption && !keys.includes(style.caption) ? [...keys, style.caption].sort() : keys;
 
@@ -162,8 +166,8 @@ export function LabelStylePopover({ category, onClose, anchor }: LabelStylePopov
   };
   const applyShape = (index: number) => {
     setShapeFocus(index);
-    // A circle is the automatic shape: the entry keeps none
-    setStyle(category, { shape: SHAPES[index].value === "circle" ? undefined : SHAPES[index].value });
+    // The automatic shape is kept as none, so it follows the preset
+    setStyle(category, { shape: SHAPES[index].value === auto ? undefined : SHAPES[index].value });
     shapeButtons.current[index]?.focus({ preventScroll: true });
   };
 

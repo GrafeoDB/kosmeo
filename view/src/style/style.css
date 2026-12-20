@@ -180,10 +180,6 @@
 }
 
 /* Shape: the same control, three choices, each a swatch in the label's colour */
-.gu-style-shapes {
-  grid-template-columns: repeat(3, 1fr);
-}
-
 .gu-style-shapes button {
   display: grid;
   place-items: center;

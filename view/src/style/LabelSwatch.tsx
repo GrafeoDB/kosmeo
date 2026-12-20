@@ -1,6 +1,7 @@
 import { useRef, useState, type CSSProperties } from "react";
 import { useOptionalCategories } from "../colour/CategoryProvider.js";
 import { useOptionalTheme } from "../theme/ThemeProvider.js";
+import { slotShape } from "../graph/shapes.js";
 import { resolvedColour, swatchColour } from "./label-style.js";
 import { LabelStylePopover } from "./LabelStylePopover.js";
 import { Tooltip } from "../page/Tooltip.js";
@@ -22,7 +23,8 @@ export interface LabelSwatchProps {
 export function LabelSwatch({ category, kind = "node", interactive = true }: LabelSwatchProps) {
   const categories = useOptionalCategories();
   // Other in the palette's Other colour, as its nodes are drawn; without a theme, the token it is generated from
-  const palette = useOptionalTheme()?.palette;
+  const theme = useOptionalTheme();
+  const palette = theme?.palette;
   const other = palette?.other;
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -30,8 +32,8 @@ export function LabelSwatch({ category, kind = "node", interactive = true }: Lab
   if (kind === "edge") return <span className="gu-swatch-edge" aria-hidden="true" />;
 
   const slot = category === null || !categories ? null : categories.registry.slot(category);
-  // In its label's shape, as its nodes are drawn; a circle (the default) carries none
-  const shape = category === null ? undefined : categories?.styles[category]?.shape;
+  // In its label's shape, as its nodes are drawn: its style's, else the preset's for its slot; a circle carries none
+  const shape = category === null ? undefined : (categories?.styles[category]?.shape ?? slotShape(theme?.shapes, slot));
   const dot = (
     <span
       className="gu-swatch gu-legend-swatch"

@@ -13,6 +13,8 @@ The test graphs have about 4 edges per node (`clustered` has communities, `gnm` 
 
 ## classic
 
+Measured before 0.4.0's speed work: a baseline, to be measured again.
+
 | Graph | Setup | Stepping | `result()` | Longest step call |
 | --- | ---: | ---: | ---: | ---: |
 | clustered, 1,000 / 4,000 | 1.4 ms | 96 ms | 91 ms | 0.8 ms |
@@ -44,6 +46,8 @@ Call to drawn in kosmeo-view, warm:
 At 9,001 nodes each progress frame the view draws holds the main thread for about 40 ms.
 
 ## kosmeo
+
+Measured before 0.4.0's speed work: a baseline, to be measured again.
 
 The tables in this section measure the exact energy engine, which `detail: "full"` keeps at every size. Under the default `detail: "auto"`, `kosmeo` takes the coarse path above 300 nodes (see below), and these test graphs, at 4 edges per node, draw as `classic` there.
 

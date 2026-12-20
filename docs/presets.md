@@ -82,4 +82,4 @@ Three engines sit behind the presets, each a Cargo feature:
 
 ## Determinism
 
-The same input and seed give the same positions on every platform: native, WASM and Python produce byte-identical layouts, and CI compares native against WASM. In 2D, `classic` computes its forces on whole numbers, with positions in steps of a 256th of its own unit, so the same sums come out on any hardware and in any order.
+The same input and seed give the same positions on every platform: native, WASM and Python produce byte-identical layouts, and CI compares native against WASM. Since 0.4.0, `classic` in 2D and 3D, `multilevel` in 2D and 3D, and `stress` compute on whole numbers, with positions in steps of a 256th of their unit, so the same sums come out on any hardware and in any order.

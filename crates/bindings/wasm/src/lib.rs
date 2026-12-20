@@ -335,8 +335,8 @@ pub struct Options {
     /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards logarithmic attraction (1).
     #[wasm_bindgen(js_name = clusterSeparation)]
     pub cluster_separation: Option<f64>,
-    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05) or a
-    /// number at least 0; `result().chosen.gravity` reports it.
+    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05, and 0.01 on `kosmeo`'s coarse path, 0.04
+    /// in 3D) or a number at least 0; `result().chosen.gravity` reports it.
     pub gravity: JsValue,
     /// `classic`: gravity growing with distance; `true` when unset.
     #[wasm_bindgen(js_name = gravityGrows)]

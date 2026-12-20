@@ -254,7 +254,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// `edge_weights` (per edge, finite and at least 0; the other
 /// presets refuse it) with `edge_weight_power` (1), `hubs` (`"neutral"`, `"outside"` for hubs pushed outward, or
 /// `"centre"`, kosmeo's own), `cluster_separation` (0 to 1, towards logarithmic attraction), `gravity` (`"auto"`, 0.05, or a number;
-/// `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `gravity_grows` (`True`), `pack` (1: the other
+/// 0.01 on `kosmeo`'s coarse path, 0.04 in 3D; `chosen["gravity"]` is `{"value", "auto"}`, `None` off `classic`), `gravity_grows` (`True`), `pack` (1: the other
 /// components packed this many edge lengths outside the main body; `None` leaves them unpacked) and `theta` (0.9).
 /// `edge_lengths` (`stress`, `kosmeo` and `springs`; the other presets refuse it): per edge, the length to draw it at
 /// beside the others, finite, above 0 and the longest at most 1,000 times the shortest; only their ratios count, and

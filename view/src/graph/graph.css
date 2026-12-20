@@ -619,6 +619,11 @@
   pointer-events: auto;
 }
 
+/* The Labels switch in the tools, as 3D's: the segmented look, pressed while on */
+.gu-graph-switch {
+  flex: none;
+}
+
 @container (max-width: 600px) {
   .gu-graph-top > .gu-graph-tools {
     margin-top: calc(var(--gu-view-switch-clear) - 12px);

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ViewCoverContext } from "../../src/page/host.js";
@@ -24,7 +24,7 @@ const fake = vi.hoisted(() => ({
   ease: null as null | (() => void),
   clamp: null as null | ((s: { x: number; y: number; ratio: number; angle: number }) => { x: number; y: number; ratio: number; angle: number }),
   // What the renderer reads its label placement from, and how often it was told to place labels again
-  live: null as null | { current: { obstacles?: [number, number, number, number][] } },
+  live: null as null | { current: { obstacles?: [number, number, number, number][]; captions?: boolean } },
   relabels: 0,
   refreshes: 0,
   // The density pass is still due (the renderer's inkPending)
@@ -967,5 +967,62 @@ describe("a search", () => {
     show({ hiddenCategories: ["Person", "Company"], highlight: "r" });
     await new Promise((r) => setTimeout(r, 50));
     expect(fake.moves).toBe(moves);
+  });
+});
+
+describe("fit() and the captions", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    fake.holdEases = false;
+    fake.ease = null;
+  });
+
+  /** A sized view with its layout done, and its API. */
+  async function ready(props: Partial<GraphViewProps> = {}) {
+    sized();
+    let api: GraphViewApi | null = null;
+    const view = render(ui({ ...pipers, layout: "circular", onReady: (a) => void (api = a), ...props }));
+    await waitFor(() => expect(document.querySelector(".gu-graph")).toHaveAttribute("data-layout", "done"));
+    return { api: () => api!, view };
+  }
+
+  it("fit() frames every node as Fit to view does: eased, or at once under reduced motion", async () => {
+    const { api } = await ready();
+    const away = { x: 3, y: 3, ratio: 9, angle: 0 };
+    fake.camera!.state = { ...away };
+    await act(async () => screen.getByRole("button", { name: "Fit to view" }).click());
+    const framed = { ...fake.camera!.state };
+    expect(framed).not.toEqual(away);
+    fake.camera!.state = { ...away };
+    await act(async () => api().fit());
+    expect(fake.camera!.state).toEqual(framed);
+    fake.holdEases = true;
+    act(() => api().fit());
+    expect(fake.ease).not.toBeNull();
+    act(() => fake.ease!());
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+    fake.camera!.state = { ...away };
+    const moves = fake.moves;
+    act(() => api().fit());
+    expect(fake.moves).toBe(moves + 1);
+    expect(fake.ease).toBeNull();
+    expect(fake.camera!.state).toEqual(framed);
+  });
+
+  it("showLabels (default true) reaches the renderer; with onShowLabelsChange a Labels switch in the tools says it and calls back", async () => {
+    const onShowLabelsChange = vi.fn();
+    const { view } = await ready();
+    expect(fake.live!.current.captions).toBe(true);
+    expect(screen.queryByRole("button", { name: "Labels" })).toBeNull();
+    const relabels = fake.relabels;
+    view.rerender(ui({ ...pipers, layout: "circular", showLabels: false, onShowLabelsChange, tools: <button type="button">Find</button> }));
+    expect(fake.live!.current.captions).toBe(false);
+    expect(fake.relabels).toBeGreaterThan(relabels);
+    const labels = screen.getByRole("button", { name: "Labels" });
+    expect(labels).toHaveAttribute("aria-pressed", "false");
+    expect(labels.closest(".gu-graph-tools")).toBe(screen.getByRole("button", { name: "Find" }).closest(".gu-graph-tools"));
+    fireEvent.click(labels);
+    expect(onShowLabelsChange.mock.calls[0][0]).toBe(true);
   });
 });

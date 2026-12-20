@@ -152,6 +152,13 @@ describe("renderer styles", () => {
     expect(node({ labelSide: "none" })).toMatchObject({ labelVisibility: "hidden" });
     expect(node({ labelSide: "left" })).toMatchObject({ labelVisibility: "visible", labelPosition: "left" });
     expect(node({ isHidden: true })).toMatchObject({ visibility: "hidden" });
+    // Captions off: hidden, framed or not, but the hovered, selected and cursor node keep theirs
+    expect(node({ labelSide: "off" })).toMatchObject({ labelVisibility: "hidden" });
+    expect(node({ labelSide: "off", isFramed: true })).toMatchObject({ labelVisibility: "hidden" });
+    for (const state of ["isHovered", "isSelected", "isCursor"])
+      expect(node({ labelSide: "off", [state]: true })).toMatchObject({ labelVisibility: "visible" });
+    // With them on, a framed box shows every caption, one placement hid too
+    expect(node({ labelSide: "none", isFramed: true })).toMatchObject({ labelVisibility: "visible" });
   });
 
   it("draws each node in its label's shape, a circle by default, with Sigma's own shape programs", async () => {

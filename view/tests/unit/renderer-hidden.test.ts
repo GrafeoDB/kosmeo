@@ -725,6 +725,32 @@ describe("label placement and hidden nodes", () => {
     expect(["A", "B"].map((n) => fake.getNodeState(n).labelSide)).toEqual(["auto", "auto"]);
   });
 
+  it("captions off: every node's label is off, also with the placement on and on a new graph; on again, they are placed", async () => {
+    const { createRenderer } = await import("../../src/graph/renderer.js");
+    const first = new MultiDirectedGraph();
+    for (const id of ["A", "B"]) first.addNode(id, { x: 0, y: 0, label: id });
+    const live = { current: { palette: DARK, captions: false } };
+    const { sigma, swap, relabel, placeLabels } = createRenderer(first, document.createElement("div"), "Inter", live);
+    const fake = sigma as unknown as { getNodeState(n: string): Record<string, unknown> };
+    const sides = (...ids: string[]) => ids.map((n) => fake.getNodeState(n).labelSide ?? "auto");
+    swap(first);
+    expect(sides("A", "B")).toEqual(["off", "off"]);
+    placeLabels(true);
+    flush();
+    expect(sides("A", "B")).toEqual(["off", "off"]);
+    live.current.captions = true;
+    relabel();
+    flush();
+    expect(sides("A", "B")).not.toContain("off");
+    live.current.captions = false;
+    relabel();
+    expect(sides("A", "B")).toEqual(["off", "off"]);
+    const next = new MultiDirectedGraph();
+    for (const id of ["C", "D"]) next.addNode(id, { x: 0, y: 0, label: id });
+    swap(next);
+    expect(sides("C", "D")).toEqual(["off", "off"]);
+  });
+
   it("swaps a graph in when Sigma has no edge-group index or drag helper to point at it", async () => {
     const { createRenderer } = await import("../../src/graph/renderer.js");
     const first = new MultiDirectedGraph();

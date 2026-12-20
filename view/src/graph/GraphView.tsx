@@ -146,6 +146,8 @@ export interface GraphViewApi {
   settled(): Promise<void>;
   /** What the drawing chose for the graph's density (the look's density fields): its edge alpha, tint, node scale and more. */
   drawing(): Drawing;
+  /** Frame every node shown, as the Fit button does: eased, or at once under reduced motion. */
+  fit(): void;
 }
 
 /**
@@ -280,6 +282,13 @@ export interface GraphViewProps {
    * phone, `defaultLegendFolded={usePhone()}`). Ignored with onLegendFoldChange.
    */
   defaultLegendFolded?: boolean;
+  /**
+   * Caption the nodes (default true): every node up to 1,000, sigma's label grid past that. Off, only the hovered,
+   * selected and cursor node show theirs, as in 3D.
+   */
+  showLabels?: boolean;
+  /** With it, a Labels switch in the tools turns the captions on and off (`showLabels` stays the app's). */
+  onShowLabelsChange?(on: boolean): void;
   /**
    * Controls of the app's own, such as a search field or a layout choice: a float at the top right, which moves under
    * the view switch on a stage up to 600px wide. Node captions and the keyboard cursor keep clear of it.
@@ -606,6 +615,8 @@ function GraphCanvas({
   legendFolded,
   onLegendFoldChange,
   defaultLegendFolded,
+  showLabels = true,
+  onShowLabelsChange,
   tools,
   note,
   connectFrom = null,
@@ -673,6 +684,8 @@ function GraphCanvas({
   const rootRef = useRef<HTMLDivElement>(null);
   // The renderer while it shows this canvas's graph
   const rendererRef = useRef<Renderer | null>(null);
+  // The Fit button's move, for the API's fit(), which is made before it
+  const fitNow = useRef(() => {});
   // Read as the renderer starts, which a change alone does not restart
   const naturalRef = useRef(fitNatural);
   useLayoutEffect(() => {
@@ -1483,6 +1496,9 @@ function GraphCanvas({
         },
         layoutState: () => (layoutNow === "done" ? "done" : plan.hold ? "held" : "running"),
         drawing: () => ({ ...created.drawing(), edgeTint: tintsEdges(graph, liveRef.current.density ?? {}), stopped: run?.stopped?.() ?? null, run: ran }),
+        fit: () => {
+          if (!gone) fitNow.current();
+        },
         showLayers: (data) => {
           if (!gone) setLayersOf(data ? { graph, data } : null);
         },
@@ -1627,6 +1643,11 @@ function GraphCanvas({
     liveRef.current.radial = radial;
     rendererRef.current?.relabel();
   }, [radial, liveRef]);
+  useLayoutEffect(() => {
+    if (liveRef.current.captions === showLabels) return;
+    liveRef.current.captions = showLabels;
+    rendererRef.current?.relabel();
+  }, [showLabels, liveRef]);
   // A change after the renderer started (its start reads naturalRef)
   useEffect(() => {
     rendererRef.current?.natural(fitNatural && layoutName !== "given");
@@ -1824,7 +1845,7 @@ function GraphCanvas({
   // A legend that changes (new labels, other counts) changes its box; so does one whose font loads late or whose rows
   // restyle, and the tools as the app changes them, which the observer catches. It places labels again only when a
   // box moved
-  const hasTools = isSlotContent(tools);
+  const hasTools = isSlotContent(tools) || onShowLabelsChange !== undefined;
   const ranNow = ranOf?.plan === plan ? ranOf : null;
   const hasMeter = meter && engine !== null && plan.iterations === null && ranNow?.run !== null;
   useEffect(() => {
@@ -1988,6 +2009,9 @@ function GraphCanvas({
     },
     [fitted, aimFit],
   );
+  useLayoutEffect(() => {
+    fitNow.current = () => camera("fit");
+  });
 
   const keysId = useId();
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -2107,7 +2131,16 @@ function GraphCanvas({
       {/* The app's tools first in the Tab order, before the canvas, at the top as they are on screen */}
       {showFloats ? (
         <div className="gu-graph-top">
-          {hasTools ? <div className="gu-float gu-graph-tools">{tools}</div> : null}
+          {hasTools ? (
+            <div className="gu-float gu-graph-tools">
+              {onShowLabelsChange ? (
+                <Toggle className="gu-choice-item gu-graph-switch" pressed={showLabels} onPressedChange={onShowLabelsChange}>
+                  Labels
+                </Toggle>
+              ) : null}
+              {tools}
+            </div>
+          ) : null}
           {/* Mounted from the start: a live region born with its text can go unannounced */}
           <div className="gu-graph-note" role="status">
             {isSlotContent(note) ? <p className="gu-float">{note}</p> : null}

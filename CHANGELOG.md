@@ -10,6 +10,10 @@ Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes whe
 
 - **Pins hold on `stress` and 2D `multilevel`**: `previous` with `pinned` keeps each pinned node at its previous position to the bit and lays out the other nodes around them, on `stress` in 2D and 3D and on `multilevel` in 2D. `previous` without `pinned` is still refused there with `Unsupported`, and `stress` takes pins only with its own term weights.
 
+### Changed
+
+- **`kosmeo` keeps its own look on large graphs**: above 300 nodes the coarse path's refinement pulls to the centre at 0.01 in 2D and 0.04 in 3D when `gravity` is auto, a fifth of `classic`'s, so the layout keeps the energy engine's types and branches instead of `classic`'s round disc. On a 2,890-node graph that gives 134 crossings and no overlaps (144 and none before) in the same time; `gravity: 0.05` (0.2 in 3D) draws the 0.4.0 layout.
+
 ## [0.4.0] - 2026-12-14
 
 GPU release: where the browser has WebGPU, the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` run on it, with the same positions as on the CPU. Every `classic`, `multilevel` and `stress` layout with edges changes position once, in 2D and 3D, and so do `kosmeo` from 50 nodes except on forests, 2D `focus`, every `bubble` and every layout with `hide`; above 300 nodes `kosmeo` takes a coarse path, and `detail: "full"` keeps its exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.

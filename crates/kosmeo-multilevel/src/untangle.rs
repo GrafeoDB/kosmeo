@@ -84,21 +84,21 @@ pub fn untangle(p: &mut [Point], graph: &Graph, boxes: &Boxes, budget: &mut Budg
             if here == 0 {
                 continue;
             }
-            let k = graph.neighbours(v).len() as f64;
+            let degree = graph.neighbours(v).len() as f64;
             let centre = graph.neighbours(v).iter().fold([0.0, 0.0], |sum, &u| {
                 [
-                    sum[0] + run.p[u as usize][0] / k,
-                    sum[1] + run.p[u as usize][1] / k,
+                    sum[0] + run.p[u as usize][0] / degree,
+                    sum[1] + run.p[u as usize][1] / degree,
                 ]
             });
-            let q = run.p[v];
-            let mut best = (here, q);
+            let from = run.p[v];
+            let mut best = (here, from);
             // One loop over every spot, so the shares don't each get a copy of it
             for i in 0..SHARES.len() * SPOTS.len() {
-                let (share, d) = (SHARES[i / SPOTS.len()], SPOTS[i % SPOTS.len()]);
+                let (share, step) = (SHARES[i / SPOTS.len()], SPOTS[i % SPOTS.len()]);
                 let at = [
-                    q[0] + (centre[0] - q[0]) * share + d[0] * ring,
-                    q[1] + (centre[1] - q[1]) * share + d[1] * ring,
+                    from[0] + (centre[0] - from[0]) * share + step[0] * ring,
+                    from[1] + (centre[1] - from[1]) * share + step[1] * ring,
                 ];
                 if !run.crowded(v, at) {
                     let count = run.crossings(v, at, best.0);
@@ -144,18 +144,20 @@ impl Untangle<'_> {
             if count >= limit {
                 break;
             }
-            let [a, b] = edges[e as usize];
-            let u = (a ^ b) as usize ^ v;
+            let ends = edges[e as usize];
+            let other = (ends[0] ^ ends[1]) as usize ^ v;
             // One instance of the grid's query for both grids
             let rect_of: &dyn Fn(u32) -> Rect = &|id| spans[id as usize];
-            // `v`'s own edges are listed where `v` is now; those of `u` share an end, which `cross` doesn't count
+            // Skips `v`'s own edges, listed where `v` is now; `cross` leaves out the other end's, which share that end
             let found: &mut dyn FnMut(u32) = &mut |id| {
                 let [a, b] = edges[id as usize].map(|x| x as usize);
                 if a != v && b != v {
-                    count += u32::from(cross(at, p[u], p[a], p[b]));
+                    count += u32::from(cross(at, p[other], p[a], p[b]));
                 }
             };
-            let looked = self.segments.visit(&segment_rect(at, p[u]), rect_of, found);
+            let looked = self
+                .segments
+                .visit(&segment_rect(at, p[other]), rect_of, found);
             self.budget.spend(looked);
         }
         count

@@ -36,6 +36,8 @@ lab/start-*.pkl
 
 # The site's copy of the WebAssembly package (pages.yml copies it from crates/bindings/wasm/pkg)
 docs/assets/kosmeo/
+# and of the gallery's tiles (pages.yml copies them from examples/)
+docs/examples/
 
 # npm workspaces (the root) and the kosmeo-view kit
 /node_modules/

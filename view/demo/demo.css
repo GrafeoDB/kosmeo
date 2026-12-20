@@ -81,6 +81,28 @@ body {
   font: 400 13px/1 var(--gu-font-ui);
 }
 
+/* ?part=select: the selects as a form's fields, one under the other */
+.demo-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px;
+  color: var(--gu-foreground);
+  font: 400 13px/1.4 var(--gu-font-ui);
+}
+
+.demo-field {
+  display: grid;
+  gap: 4px;
+}
+
+.demo-hint {
+  margin: 0;
+  color: var(--gu-muted-foreground);
+  font-size: 12px;
+}
+
 /* ?part=timeline: the stage over the timeline's strip */
 .timeline-demo {
   display: grid;

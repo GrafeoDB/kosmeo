@@ -40,6 +40,7 @@ import { boxGraph, communitiesGraph, largeGraph, oneGraph, starGraph } from "./g
 import "./demo.css";
 import { CitiesPart } from "./cities.tsx";
 import { PathPart } from "./path.tsx";
+import { SelectPart } from "./select.tsx";
 import { TimelinePart } from "./timeline.tsx";
 
 // The kit's test page. It routes by query string, so the end-to-end tests open one case at a time:
@@ -55,6 +56,7 @@ import { TimelinePart } from "./timeline.tsx";
 //   ?part=timeline         the timeline under the stage, over the dated research graph (timeline.tsx)
 //   ?part=presets          the default graph with a PresetPicker in the header driving the ThemeProvider, its list
 //                          the kit's five presets and an app's own (Reversed: kosmeo's category colours the other way)
+//   ?part=select           the kit's Select inside a UI SDK Field without its own label, disabled, and by aria-label (select.tsx)
 //   &theme=dark|light      the theme when none is stored
 //   &preset=<name>         one of the kit's presets on the ThemeProvider (default kosmeo)
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
@@ -432,6 +434,8 @@ function Demo({ picker }: { picker?: ReactNode }) {
         <CitiesPart />
       ) : part === "timeline" ? (
         <TimelinePart />
+      ) : part === "select" ? (
+        <SelectPart />
       ) : part === "graph3d" ? (
         <StrictMode>
           <Main />

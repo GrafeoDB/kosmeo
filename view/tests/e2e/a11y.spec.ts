@@ -95,6 +95,13 @@ const STATES: { name: string; url: string; open: string; known?: string[]; act?:
     act: (page) => page.getByRole("combobox", { name: "Colours" }).click(),
   },
   {
+    name: "Select without a label of its own in a UI SDK Field, its list open with each option's detail",
+    url: "/?part=select",
+    open: '[role="listbox"] .gu-select-item-detail',
+    act: (page) => page.getByRole("combobox", { name: "Role" }).click(),
+  },
+  { name: "a disabled Select, and one named by aria-label", url: "/?part=select", open: ".gu-select-trigger[data-disabled]" },
+  {
     name: "a label's style popover",
     url: "/?legend=1",
     open: ".gu-style-popover",

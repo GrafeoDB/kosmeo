@@ -19,38 +19,48 @@ const scene = vi.hoisted(() => ({
   current: null as null | Record<string, ReturnType<typeof vi.fn>>,
   nodes: [] as { id: string; label: string; size: number }[],
   edges: [] as [string, string][],
+  // The options of each layout the view started, newest last
+  layouts: [] as { preset?: string }[],
 }));
-vi.mock("../../src/graph3d/scene3d.js", async (original) => ({
-  ...(await original<typeof import("../../src/graph3d/scene3d.js")>()),
-  createScene3D: (...args: unknown[]): Scene3D => {
-    scene.nodes = args[2] as { id: string; label: string; size: number }[];
-    scene.edges = args[3] as [string, string][];
-    const placed = new Map();
-    const fake = {
-      setPositions: vi.fn((p: Map<string, unknown>) => p.forEach((v, k) => placed.set(k, v))),
-      positions: vi.fn(() => new Map(placed)),
-      paint: vi.fn(),
-      select: vi.fn(),
-      show: vi.fn(),
-      fit: vi.fn(),
-      orbit: vi.fn(),
-      zoom: vi.fn(),
-      camera: vi.fn(() => ({ position: [0, 0, 1], target: [0, 0, 0] })),
-      moved: vi.fn(() => false),
-      fly: vi.fn(),
-      flyKey: vi.fn(),
-      density: vi.fn(),
-      cursor: vi.fn(),
-      reveal: vi.fn(),
-      // a in the middle, b right of it and c below
-      screen: vi.fn(() => new Map(Object.entries({ a: { x: 100, y: 100 }, b: { x: 180, y: 100 }, c: { x: 100, y: 170 } }))),
-      drawing: vi.fn(),
-      dispose: vi.fn(),
-    };
-    scene.current = fake;
-    return fake as unknown as Scene3D;
-  },
-}));
+vi.mock("../../src/graph3d/scene3d.js", async (original) => {
+  const real = await original<typeof import("../../src/graph3d/scene3d.js")>();
+  return {
+    ...real,
+    startLayout3d: (...args: Parameters<typeof real.startLayout3d>) => {
+      scene.layouts.push(args[2]);
+      return real.startLayout3d(...args);
+    },
+    createScene3D: (...args: unknown[]): Scene3D => {
+      scene.nodes = args[2] as { id: string; label: string; size: number }[];
+      scene.edges = args[3] as [string, string][];
+      const placed = new Map();
+      const fake = {
+        setPositions: vi.fn((p: Map<string, unknown>) => p.forEach((v, k) => placed.set(k, v))),
+        positions: vi.fn(() => new Map(placed)),
+        paint: vi.fn(),
+        select: vi.fn(),
+        light: vi.fn(),
+        show: vi.fn(),
+        fit: vi.fn(),
+        orbit: vi.fn(),
+        zoom: vi.fn(),
+        camera: vi.fn(() => ({ position: [0, 0, 1], target: [0, 0, 0] })),
+        moved: vi.fn(() => false),
+        fly: vi.fn(),
+        flyKey: vi.fn(),
+        density: vi.fn(),
+        cursor: vi.fn(),
+        reveal: vi.fn(),
+        // a in the middle, b right of it and c below
+        screen: vi.fn(() => new Map(Object.entries({ a: { x: 100, y: 100 }, b: { x: 180, y: 100 }, c: { x: 100, y: 170 } }))),
+        drawing: vi.fn(),
+        dispose: vi.fn(),
+      };
+      scene.current = fake;
+      return fake as unknown as Scene3D;
+    },
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -499,5 +509,20 @@ describe("GraphView3D with positionOf", () => {
     const placed = (ready.mock.calls[0][0] as GraphView3DApi).positions();
     expect([placed.has("Alix"), placed.has("desk")]).toEqual([true, true]);
     expect(screen.getByText(VIEW_NOTES.elsewhere(1))).toBeInTheDocument();
+  });
+
+  it("lays the others out with multilevel, which holds located nodes in 3D, and with classic and a note under tree", async () => {
+    const people = peopleInCities();
+    scene.layouts.length = 0;
+    const one = view(undefined, { ...people, positionOf: locationOf, layout: "multilevel" });
+    await vi.waitFor(() => expect(scene.layouts).toHaveLength(1));
+    expect(scene.layouts[0].preset).toBe("multilevel");
+    expect(screen.queryByText(/can't hold located nodes/)).toBeNull();
+    one.unmount();
+
+    view(undefined, { ...people, positionOf: locationOf, layout: "tree" });
+    await vi.waitFor(() => expect(scene.layouts).toHaveLength(2));
+    expect(scene.layouts[1].preset).toBe("classic");
+    expect(screen.getByText(VIEW_NOTES.locatedLayout("cone"))).toBeInTheDocument();
   });
 });

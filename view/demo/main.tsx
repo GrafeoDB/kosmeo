@@ -48,7 +48,7 @@ import { TimelinePart } from "./timeline.tsx";
 //                          (Graph, Table); &dimension=2d|2.5d|3d puts it on GraphStage, writing a switch back to the URL
 //   ?part=graph3d          the same, opening on 3D, under StrictMode; window.__gu.workers counts the web workers started
 //                          and still running, window.__gu.remount() mounts the 3D view afresh; &given=1 places the nodes
-//                          at a PCA of made-up vectors; &toggles=1 adds the Edges and Labels switches
+//                          at a PCA of made-up vectors; &toggles=1 adds the Edges and Labels switches (in 2D: Labels)
 //   ?part=details          the first relationship's card, or with &node=1 the hub's full properties; &sheet=1 as a sheet
 //   ?part=plain            GraphView on a plain graph: 12 nodes by id alone, 14 edges by their ends alone (one pair twice)
 //   ?part=path             the path between nodes selected one by one (path.tsx)
@@ -219,7 +219,7 @@ function Main() {
   // ?legend=1: the legend's hide toggles and fold, held here as an app would
   const [hiddenNow, setHiddenNow] = useState(hidden ?? []);
   const [folded, setFolded] = useState(params.has("folded"));
-  // ?toggles=1: the 3D view's Edges and Labels switches, held here as an app would
+  // ?toggles=1: the 3D view's Edges and Labels switches and the 2D view's Labels switch, held here as an app would
   const [showEdges, setShowEdges] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
   const [dimension, setDimension] = useState(() => DIMENSIONS.find((d) => d === params.get("dimension")) ?? null);
@@ -263,6 +263,7 @@ function Main() {
     ...floats,
     ...(params.has("home") ? { stage: "surface" as const, labelFont: "sans" as const, arrows: false } : {}),
     ...(boxed ? { viewBox: { width: 620, height: 400 } } : {}),
+    ...(params.has("toggles") ? { showLabels, onShowLabelsChange: setShowLabels } : {}),
     onReady: (api) => {
       window.__gu = {
         ...window.__gu,
@@ -274,6 +275,7 @@ function Main() {
         screenOf: api?.screenOf,
         drawing: api?.drawing,
         unpin: api?.unpin,
+        fit: api?.fit,
       };
     },
     onSelect: select,

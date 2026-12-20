@@ -115,6 +115,54 @@ test("labels never cross a node or another label", async ({ page }, info) => {
   expect(found.shown.length).toBeGreaterThanOrEqual(12);
 });
 
+test("the Labels switch takes the captions off but the hovered node's, and puts them back", async ({ page }) => {
+  await page.goto(page_("theme=dark&toggles=1"));
+  await settled(page);
+  const shown = () =>
+    page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { graph, sigma } = (window as any).__gu;
+      return (graph.nodes() as string[]).filter((id) => sigma.getNodeDisplayData(id).labelVisibility === "visible");
+    });
+  const before = (await shown()).length;
+  expect(before).toBeGreaterThanOrEqual(12);
+  const labels = page.getByRole("button", { name: "Labels" });
+  await expect(labels).toHaveAttribute("aria-pressed", "true");
+  await labels.click();
+  await expect(labels).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(async () => (await shown()).length).toBe(0);
+  // The node under the pointer still says its name
+  const at = await page.evaluate((id) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { graph, sigma } = (window as any).__gu;
+    const p = sigma.graphToViewport({ x: graph.getNodeAttribute(id, "x"), y: graph.getNodeAttribute(id, "y") });
+    const box = document.querySelector(".gu-graph-stage")!.getBoundingClientRect();
+    return { x: box.left + p.x, y: box.top + p.y };
+  }, HUB);
+  await page.mouse.move(at.x, at.y);
+  await expect.poll(shown).toEqual([HUB]);
+  await page.mouse.move(1, 1);
+  await labels.click();
+  await expect.poll(async () => (await shown()).length).toBe(before);
+});
+
+test("fit() frames the graph as the Fit button does", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(page_("theme=dark"));
+  await settled(page);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const camera = () => page.evaluate(() => (window as any).__gu.sigma.getCamera().getState() as { x: number; y: number; ratio: number });
+  await page.getByRole("button", { name: "Fit to view" }).click();
+  const fitted = await camera();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  expect((await camera()).ratio).toBeLessThan(fitted.ratio);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate(() => (window as any).__gu.fit());
+  const after = await camera();
+  for (const key of ["x", "y", "ratio"] as const) expect(after[key]).toBeCloseTo(fitted[key], 6);
+});
+
 /** Each edge's drawn length over its length in layout units, and how far the nodes' middle is from the stage's. */
 function drawnScale(page: Page) {
   return page.evaluate(() => {

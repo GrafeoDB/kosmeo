@@ -1697,7 +1697,9 @@ function GraphCanvas({
       nodes.push({
         x: data.x,
         y: data.y,
-        size: data.size,
+        // Never the density's shrunk size (inkSize): its pass runs on a timer, before or after this fit, and the fit
+        // must frame the graph the same either way
+        size: Math.max(data.size, (attrs.size as number | undefined) ?? 5),
         ...(label === null
           ? {}
           : {

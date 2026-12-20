@@ -106,6 +106,17 @@ for (const preset of PRESETS) {
   }
 }
 
+test("a graph shrunk to the floor is fitted as Fit to view fits it", async ({ page }) => {
+  // kosmeo started after the renderer: its first fit comes before the density shrinks the nodes, Fit to view after
+  await drawn(page, `/?${FLOOR_GRAPH}&earlystart=0`);
+  const camera = () => page.evaluate(() => (window as any).__gu.sigma.getCamera().getState() as { x: number; y: number; ratio: number });
+  const first = await camera();
+  await page.getByRole("button", { name: "Fit to view" }).click();
+  await page.evaluate(() => (window as any).__gu.settled());
+  const fitted = await camera();
+  for (const key of ["x", "y", "ratio"] as const) expect(fitted[key], key).toBeCloseTo(first[key], 9);
+});
+
 for (const theme of THEMES) {
   test(`a graph shrunk to the floor ${theme} screenshot`, async ({ page }, info) => {
     await drawn(page, `/?${FLOOR_GRAPH}&theme=${theme}`);

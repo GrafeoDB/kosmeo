@@ -29,6 +29,8 @@ export interface ViewNotes {
   layout3dFailed(error: string): string;
   /** With `positionOf`: how many nodes' points are in another kind of coordinate system than the one drawn. */
   elsewhere(count: number): string;
+  /** With `positionOf`: the layout can't hold located nodes still, so classic lays out the others. */
+  locatedLayout(layout: string): string;
   /** The `meter`'s line: how the layout ran. */
   meter(run: LayoutRan): string;
   /** A leg of the path between selected nodes, found in the loaded graph: its hops and its ends' captions. */
@@ -53,9 +55,24 @@ export interface ViewNotes {
   pathBadge(hops: number): string;
   /** The badge on a selected node its leg does not reach. */
   pathNone: string;
-  /** In 3D, with a path selected: where the path shows. */
+  /** Unused since 0.4.1, which draws the path in 3D too: kept so an app's notes still type-check, and goes in 0.5.0. */
   pathIn3d: string;
+  /** With `highlightIndex`: the centred match's caption, its place and the number of matches, for the screen reader. */
+  highlightMatch(caption: string, at: number, of: number): string;
+  /** `PresetPicker`'s visible label. */
+  presetLabel: string;
+  /** `PresetPicker`'s name for a preset, by its key in `PRESETS` or in the app's `presets`. */
+  presetName(name: string): string;
 }
+
+/** The kit's presets by their names on screen; an app's own keep their keys. */
+const PRESET_NAMES: Record<string, string> = {
+  kosmeo: "kosmeo",
+  neutral: "Neutral",
+  "high-contrast": "High contrast",
+  "colour-blind": "Colour-blind",
+  print: "Print",
+};
 
 /** The legend's and the chips' name for nodes without a category. */
 export const OTHER_LABEL = "Other";
@@ -86,6 +103,7 @@ export const VIEW_NOTES: ViewNotes = {
     count === 1
       ? "1 node is in another coordinate system, so the layout places it."
       : `${count} nodes are in another coordinate system, so the layout places them.`,
+  locatedLayout: (layout) => `${layout} can't hold located nodes still: showing the others with classic.`,
   meter: ({ preset, device, ms, cut }) =>
     [preset, device.toUpperCase(), ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`, ...(cut ? ["stopped early"] : [])].join(" · "),
   pathHops: (hops, from, to) => `${hopsText(hops)} from ${from} to ${to}`,
@@ -101,6 +119,9 @@ export const VIEW_NOTES: ViewNotes = {
   pathBadge: (hops) => hopsText(hops),
   pathNone: "no path",
   pathIn3d: "The path shows in the 2D view.",
+  highlightMatch: (caption, at, of) => `${caption}, ${at} of ${of}`,
+  presetLabel: "Colours",
+  presetName: (name) => (Object.hasOwn(PRESET_NAMES, name) ? PRESET_NAMES[name] : name),
 };
 
 /** `VIEW_NOTES` with an app's own texts over it: each one left out, or given as undefined, keeps its default. */

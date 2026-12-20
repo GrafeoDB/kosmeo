@@ -76,6 +76,18 @@ pub struct Sgd<const D: usize> {
     drawn: Option<Pairs>,
     /// The batches of the job handed out that are back, and all it has; `None` without one, or when the run went on here.
     landed: Option<[usize; 2]>,
+    /// A held run's map back to the caller's coordinates, and its fixed nodes; `None` for [`Sgd::new`].
+    frame: Option<Frame<D>>,
+}
+
+/// A held run's map back to the caller's coordinates (caller = centre + position * length), and its fixed nodes.
+#[derive(Debug, Clone)]
+struct Frame<const D: usize> {
+    centre: [f64; D],
+    length: f64,
+    /// The start, which a fixed node keeps to the bit.
+    start: Vec<[f64; D]>,
+    fixed: Vec<bool>,
 }
 
 /// How a round's pairs fall into batches.
@@ -493,13 +505,53 @@ impl<const D: usize> Sgd<D> {
         seed: u64,
         budget: Option<u64>,
     ) -> Self {
+        let start = in_hops(graph, start, f64::from(pairs.unit()));
+        Self::from_hops(graph, pairs, &start, None, seed, budget)
+    }
+
+    /// A run from `start` in the caller's coordinates, which it keeps: `length` (the caller's edge length) is one mean
+    /// edge, and the result is centred where the start is. Nodes marked in `fixed` (one per node) take no step and come
+    /// back as they went in; the free end of a pair whose other end is fixed takes the whole step. Stays on the CPU.
+    pub fn held(
+        graph: &Graph,
+        pairs: &Pairs,
+        start: &[[f64; D]],
+        fixed: Vec<bool>,
+        length: f64,
+        seed: u64,
+        budget: Option<u64>,
+    ) -> Self {
+        let n = start.len().max(1) as f64;
+        let centre: [f64; D] = std::array::from_fn(|k| start.iter().map(|p| p[k]).sum::<f64>() / n);
+        let by = length * f64::from(pairs.unit());
+        let inside: Vec<[f64; D]> = start
+            .iter()
+            .map(|p| std::array::from_fn(|k| (p[k] - centre[k]) / by))
+            .collect();
+        let frame = Frame {
+            centre,
+            length,
+            start: start.to_vec(),
+            fixed,
+        };
+        Self::from_hops(graph, pairs, &inside, Some(frame), seed, budget)
+    }
+
+    /// A run from `start` in hops, centred on the origin.
+    fn from_hops(
+        graph: &Graph,
+        pairs: &Pairs,
+        start: &[[f64; D]],
+        frame: Option<Frame<D>>,
+        seed: u64,
+        budget: Option<u64>,
+    ) -> Self {
         let (work, [least, most], mut per_round) = Work::new(graph, pairs);
         if let Work::Pivots { edges, pivots, .. } = &work {
             // The drawn pivots may reach more nodes than the fixed ones: no round takes more than this
             per_round = (edges.len() + (pivots + 1) * graph.node_count()) as u64;
         }
         let hop = f64::from(pairs.unit());
-        let start = in_hops(graph, start, hop);
         let far = 1.0 / least.sqrt();
         let extent = start
             .iter()
@@ -535,6 +587,7 @@ impl<const D: usize> Sgd<D> {
             graph: matches!(pairs, Pairs::Pivots { .. }).then(|| graph.clone()),
             drawn: None,
             landed: None,
+            frame,
         };
         run.begin();
         run
@@ -568,6 +621,7 @@ impl<const D: usize> Sgd<D> {
         }
         let mut count = 0;
         let (q, unit, round) = (&mut self.q, self.unit, self.round);
+        let fixed = self.frame.as_ref().map(|frame| &frame.fixed[..]);
         let pairs = self.drawn.as_ref().unwrap_or(pairs);
         self.work.each(
             self.lengths,
@@ -581,12 +635,25 @@ impl<const D: usize> Sgd<D> {
                     .wrapping_add(round);
                 #[allow(clippy::cast_possible_truncation, reason = "below REACH")]
                 let target = ((u64::from(far) * u64::from(unit)) >> 16) as u32;
-                let change = part(q[a], q[b], target, share, seed);
-                for k in 0..D {
-                    // Moves end between where the pair is and its target, so this never binds in practice
-                    q[a][k] = (q[a][k] + change[k]).clamp(-POS_MAX, POS_MAX);
-                    if both {
-                        q[b][k] = (q[b][k] - change[k]).clamp(-POS_MAX, POS_MAX);
+                // A fixed end takes no step; the free end of a pair moved at both ends then takes both halves (its
+                // share is at most half of 1 in Q16)
+                let [moves_a, moves_b] =
+                    fixed.map_or([true, both], |fixed| [!fixed[a], both && !fixed[b]]);
+                if fixed.is_none() || (moves_a && moves_b) {
+                    let change = part(q[a], q[b], target, share, seed);
+                    for k in 0..D {
+                        // Moves end between where the pair is and its target, so this never binds in practice
+                        q[a][k] = (q[a][k] + change[k]).clamp(-POS_MAX, POS_MAX);
+                        if both {
+                            q[b][k] = (q[b][k] - change[k]).clamp(-POS_MAX, POS_MAX);
+                        }
+                    }
+                } else if moves_a || moves_b {
+                    let (v, u) = if moves_a { (a, b) } else { (b, a) };
+                    let whole = if both { 2 * share } else { share };
+                    let change = part(q[v], q[u], target, whole, seed);
+                    for k in 0..D {
+                        q[v][k] = (q[v][k] + change[k]).clamp(-POS_MAX, POS_MAX);
                     }
                 }
                 count += 1;
@@ -627,8 +694,12 @@ impl<const D: usize> Sgd<D> {
 
     /// Hands out the next batches, at most `most`, to run elsewhere: they come back by [`Sgd::land`], and a
     /// [`Sgd::batch`] before that goes on here. `None` for a run over every pair, whose batches are small, or with lengths,
-    /// when none is left, or when the job is too large. A round with pivots of its own is a job of its own.
+    /// for a held run, when none is left, or when the job is too large. A round with pivots of its own is a job of its own.
     pub fn job(&mut self, pairs: &Pairs, most: usize) -> Option<DescentJob> {
+        // A job carries no fixed nodes: a held run stays here
+        if self.frame.is_some() {
+            return None;
+        }
         let drawn = self.drawn.take();
         let job = self.job_over(drawn.as_ref().unwrap_or(pairs), most);
         self.drawn = drawn;
@@ -776,13 +847,26 @@ impl<const D: usize> Sgd<D> {
         self.full
     }
 
-    /// The positions, in hops or mean edges.
+    /// The positions, in hops or mean edges; a held run's in the caller's coordinates, its fixed nodes as they came.
     pub fn positions(&self) -> Vec<[f64; D]> {
         let unit = f64::from(self.unit);
-        self.q
+        let inside = self
+            .q
             .iter()
-            .map(|p| p.map(|x| f64::from(x) / unit * self.hop))
-            .collect()
+            .map(|p| p.map(|x| f64::from(x) / unit * self.hop));
+        match &self.frame {
+            None => inside.collect(),
+            Some(frame) => inside
+                .enumerate()
+                .map(|(v, p)| {
+                    if frame.fixed[v] {
+                        frame.start[v]
+                    } else {
+                        std::array::from_fn(|k| frame.centre[k] + p[k] * frame.length)
+                    }
+                })
+                .collect(),
+        }
     }
 }
 
@@ -1298,6 +1382,69 @@ pub(crate) mod tests {
             let sgd = run::<2>(&graph, &Pairs::all(&graph), None);
             assert_eq!((sgd.spent(), sgd.positions().len()), (0, n as usize));
         }
+    }
+
+    #[test]
+    fn a_held_run_keeps_its_fixed_nodes_and_the_callers_frame() {
+        for (g, pivots) in [(path(40), false), (graph(1_000, gnm(1_000, 4_000)), true)] {
+            let pairs = if pivots {
+                Pairs::pivots(&g, 50)
+            } else {
+                Pairs::all(&g)
+            };
+            let n = g.node_count();
+            // Far from the origin, at 20 units an edge
+            let start: Vec<[f64; 2]> = scattered::<2>(n)
+                .iter()
+                .map(|q| [q[0] * 20.0 + 1e4, q[1] * 20.0 - 1e4])
+                .collect();
+            let fixed: Vec<bool> = (0..n).map(|v| v % 3 == 0).collect();
+            let mut sgd = Sgd::held(&g, &pairs, &start, fixed.clone(), 20.0, 42, None);
+            assert!(sgd.job(&pairs, 8).is_none(), "a held run stays on the CPU");
+            while !sgd.batch(&pairs) {}
+            let p = sgd.positions();
+            let centre: [f64; 2] =
+                std::array::from_fn(|k| start.iter().map(|q| q[k]).sum::<f64>() / n as f64);
+            let reach = start.iter().map(|q| apart(q, &centre)).fold(0.0, f64::max);
+            for v in 0..n {
+                if fixed[v] {
+                    assert_eq!(p[v], start[v], "fixed node {v}");
+                }
+                assert!(
+                    apart(&p[v], &centre) < 2.0 * reach,
+                    "node {v} left the caller's frame"
+                );
+            }
+            assert!(
+                (0..n).any(|v| !fixed[v] && p[v] != start[v]),
+                "free nodes move"
+            );
+        }
+    }
+
+    #[test]
+    fn the_free_end_of_a_pinned_pair_takes_the_whole_step() {
+        let g = path(2);
+        let pairs = Pairs::all(&g);
+        // An edge three lengths long, its first end fixed: the first batch moves at full share, so the other end lands
+        // at one length (half the share would leave it at two)
+        let mut sgd = Sgd::held(
+            &g,
+            &pairs,
+            &[[0.0, 0.0], [60.0, 0.0]],
+            vec![true, false],
+            20.0,
+            42,
+            None,
+        );
+        sgd.batch(&pairs);
+        let p = sgd.positions();
+        assert_eq!(p[0], [0.0, 0.0]);
+        assert!(
+            (apart(&p[0], &p[1]) - 20.0).abs() < 0.01,
+            "{}",
+            apart(&p[0], &p[1])
+        );
     }
 
     fn hash<const D: usize>() -> [u64; 2] {

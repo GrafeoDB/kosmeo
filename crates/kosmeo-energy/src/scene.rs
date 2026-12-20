@@ -53,6 +53,8 @@ pub struct Scene {
     pub groups: Option<GroupTerm>,
     /// Whether a move's crossings are counted even with their terms off, for a run that keeps no move adding one.
     pub held: bool,
+    /// For a run from `previous`: per node, whether it keeps its position. The run then neither grows nor centres.
+    pub pinned: Option<Vec<bool>>,
     /// The work done so far: the listings the grid queries looked at and the node pairs compared, one unit each.
     pub work: Cell<u64>,
     /// How far the grids and sums follow the positions.
@@ -122,6 +124,7 @@ impl Scene {
             rings: None,
             groups: None,
             held: false,
+            pinned: None,
             work: Cell::new(0),
             built: Built::Stale,
         };

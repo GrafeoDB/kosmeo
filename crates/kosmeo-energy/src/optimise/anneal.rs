@@ -276,7 +276,8 @@ impl Annealing {
         // Held crossings count even with no crossing term on: the sums must hold them
         scene.held = crossings == Crossings::Held;
         let estimate = min_area(&scene.prepared, scene.edge_length);
-        let sized = scene.p.len() > 1;
+        // A run from `previous` keeps the caller's frame: no scale step grows or centres it
+        let sized = scene.p.len() > 1 && scene.pinned.is_none();
         let start = scene.p.clone();
         let mut run = Self {
             scene,
@@ -485,7 +486,7 @@ impl Annealing {
         self.descended = self.ran;
         self.step += batches;
         let done = sgd.done();
-        if self.step == self.steps - self.steps / 4 {
+        if self.sized && self.step == self.steps - self.steps / 4 {
             self.place();
             let before = self.floor;
             self.learn_floor();
@@ -524,7 +525,7 @@ impl Annealing {
     fn settle(&mut self) {
         self.place();
         self.descent = None;
-        loop {
+        while self.sized {
             self.scene.scale(self.floor, 0.0, f64::INFINITY);
             if !self.grow_floor() {
                 break;
@@ -539,8 +540,10 @@ impl Annealing {
             self.begin();
         } else {
             self.phase = Phase::Main;
-            let target = self.target();
-            self.scene.scale(target, 0.0, f64::INFINITY);
+            if self.sized {
+                let target = self.target();
+                self.scene.scale(target, 0.0, f64::INFINITY);
+            }
             self.phase = Phase::Done;
         }
     }
@@ -829,7 +832,8 @@ impl Annealing {
     /// pulled in, as `result()` takes it. A floor phase that a main phase follows starts over, so its shape does not
     /// count; in the floor area the floor phase is the last.
     fn fix_turn(&mut self) {
-        let Some(frame) = self.frame else {
+        // A run from `previous` keeps the caller's frame: it doesn't turn
+        let Some(frame) = self.frame.filter(|_| self.scene.pinned.is_none()) else {
             return;
         };
         let last = if self.area == Area::Floor {
@@ -1069,7 +1073,19 @@ impl Annealing {
         // The projection may spend 60 % of the budget; the measures keep 40 % and whatever it leaves
         let mut budget = Budget::new(self.result_budget);
         let mut moving = budget.split(0.6);
+        // A run from `previous` keeps the caller's frame: only the free nodes move apart, around the pinned ones, and
+        // nothing grows, turns or fills the frame
+        let pinned = self.scene.pinned.as_ref();
+        let fixed = pinned.cloned().unwrap_or_else(|| vec![false; n]);
         match (self.project, self.frame) {
+            (project, Some(frame)) if pinned.is_some() => {
+                if let (true, Some(cap)) = (project, self.push_cap) {
+                    project_in_frame(&mut p, boxes, frame, &fixed, cap, &mut moving);
+                }
+            }
+            (true, None) if pinned.is_some() => {
+                project(&mut p, graph, boxes, None, &fixed, &mut moving);
+            }
             (project, Some(frame)) => {
                 pull_outliers(&mut p, &prepared.tuning);
                 if let Some(turned) = self.turned {
@@ -1097,13 +1113,16 @@ impl Annealing {
         }
         budget.reclaim(&moving);
         if self.clear == Switch::On && self.frame.is_none() {
-            clear_overlaps(
-                &mut p,
-                boxes,
-                &vec![false; n],
-                Room::Share(SHARE),
-                &mut budget,
-            );
+            let room = if pinned.is_some() {
+                Room::Held
+            } else {
+                Room::Share(SHARE)
+            };
+            clear_overlaps(&mut p, boxes, &fixed, room, &mut budget);
+        }
+        // The projection may work at the frame's scale and map back: pinned nodes end where they came, to the bit
+        for v in (0..n).filter(|&v| fixed[v]) {
+            p[v] = self.start[v];
         }
         let unit2 = math::powi(self.scene.edge_length, 2);
         let mut m = if self.measures {

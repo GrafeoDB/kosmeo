@@ -107,7 +107,7 @@ test("on a narrow stage under a drawer, a full legend, the tools, the note, the 
     await page.goto("/?part=graph&theme=dark&nodes=300&edges=600&legend=1&cover=250&tools=1&note=Click%20a%20node%20to%20connect%20to.");
     await settled(page);
     const floats = await page.evaluate(() =>
-      [".gu-legend", ".gu-graph-tools", ".gu-graph-note > .gu-float", ".gu-view-switch", ".gu-zoom", ".gu-box-toggle"]
+      [".gu-legend", ".gu-graph-tools", ".gu-graph-note > .gu-float", ".gu-view-switch", ".gu-zoom", ".gu-box-toggle", ".gu-lasso-toggle"]
         .map((s) => [s, document.querySelector(s)?.getBoundingClientRect().toJSON() as DOMRect | undefined] as const)
         .filter(([, b]) => b !== undefined && b.width > 0),
     );

@@ -84,8 +84,8 @@ test("under a tall drawer a legend of 8 labels stays below the view switch, and 
   expect(legend.top).toBeGreaterThanOrEqual(views.bottom);
   expect(legend.top).toBeGreaterThanOrEqual(stage.top);
   expect(legend.bottom).toBeLessThanOrEqual(stage.bottom - 560);
-  // The zoom column and Box select fit the uncovered stage too
-  for (const control of [".gu-zoom", ".gu-box-toggle"]) {
+  // The zoom column, Box and Lasso select fit the uncovered stage too
+  for (const control of [".gu-zoom", ".gu-box-toggle", ".gu-lasso-toggle"]) {
     const at = await box(control);
     expect(at.top, control).toBeGreaterThanOrEqual(views.bottom);
     expect(at.bottom, control).toBeLessThanOrEqual(stage.bottom - 560);
@@ -125,9 +125,11 @@ for (const width of [844, 240]) {
     const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     const zoom = await box(".gu-zoom");
     const toggle = await box(".gu-box-toggle");
+    const lasso = await box(".gu-lasso-toggle");
     for (const [name, at] of [
       ["zoom", zoom],
       ["Box select", toggle],
+      ["Lasso select", lasso],
     ] as const) {
       expect(at.top, name).toBeGreaterThanOrEqual(stage.top);
       expect(at.bottom, name).toBeLessThanOrEqual(stage.bottom - cover);
@@ -135,6 +137,8 @@ for (const width of [844, 240]) {
       expect(overlaps(at, legend), name).toBe(false);
     }
     expect(overlaps(zoom, toggle)).toBe(false);
+    expect(overlaps(zoom, lasso)).toBe(false);
+    expect(overlaps(toggle, lasso)).toBe(false);
   });
 }
 

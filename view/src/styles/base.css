@@ -38,10 +38,12 @@
    motion, so a press reads the same under reduced motion. 6% keeps muted text at 4.5:1 on a hovered muted fill */
 :is(
     .gu-button,
+    .gu-select-trigger,
     .gu-theme-switch,
     .gu-view-switch button,
     .gu-zoom button,
     .gu-box-toggle,
+    .gu-lasso-toggle,
     .gu-legend-hide,
     .gu-swatch-button,
     .gu-card-close,

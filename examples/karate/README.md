@@ -20,6 +20,12 @@ Each image below is drawn from the recipe beside it: the preset, the options (op
 
 Recipe: [`karate-circle-3d.json`](karate-circle-3d.json)
 
+### classic · 2D · Zachary's karate club
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="karate-classic-dark.svg"><img src="karate-classic-light.svg" alt="classic · 2D · Zachary's karate club" width="480" height="360"></picture>
+
+Recipe: [`karate-classic.json`](karate-classic.json)
+
 ### grouped · 2D · Zachary's karate club
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="karate-grouped-dark.svg"><img src="karate-grouped-light.svg" alt="grouped · 2D · Zachary's karate club" width="480" height="360"></picture>

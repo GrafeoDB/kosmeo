@@ -86,3 +86,9 @@ Recipe: [`current-springs.json`](current-springs.json)
 <picture><source media="(prefers-color-scheme: dark)" srcset="current-stress-dark.svg"><img src="current-stress-light.svg" alt="stress · 2D · Pied Piper sample (kosmeo today)" width="480" height="360"></picture>
 
 Recipe: [`current-stress.json`](current-stress.json)
+
+### kosmeo · 2D · Pied Piper sample
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="sample-kosmeo-dark.svg"><img src="sample-kosmeo-light.svg" alt="kosmeo · 2D · Pied Piper sample" width="480" height="360"></picture>
+
+Recipe: [`sample-kosmeo.json`](sample-kosmeo.json)

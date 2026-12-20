@@ -25,6 +25,12 @@ Recipe: [`sicilian-balloon.json`](sicilian-balloon.json)
 
 Recipe: [`sicilian-radial.json`](sicilian-radial.json)
 
+### tree · 2D · Sicilian Defence openings
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="sicilian-tree-dark.svg"><img src="sicilian-tree-light.svg" alt="tree · 2D · Sicilian Defence openings" width="480" height="360"></picture>
+
+Recipe: [`sicilian-tree.json`](sicilian-tree.json)
+
 ### tree · 2D · Sicilian Defence openings, coloured by hops
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="sicilian-tree-spectrum-dark.svg"><img src="sicilian-tree-spectrum-light.svg" alt="tree · 2D · Sicilian Defence openings, coloured by hops" width="480" height="360"></picture>

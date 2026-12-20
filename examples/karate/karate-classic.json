@@ -1,0 +1,8 @@
+{
+  "name": "karate-classic",
+  "about": "classic · 2D · Zachary's karate club",
+  "preset": "classic",
+  "options": {
+    "seed": 7
+  }
+}

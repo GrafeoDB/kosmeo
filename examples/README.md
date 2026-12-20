@@ -1,6 +1,6 @@
 # Examples
 
-Every layout tried on the gallery's candidate datasets, one folder per dataset: its README (what the data is, its source, licence and credit), its `graph.json`, and per image a recipe that draws it again. The images are drawn by kosmeo 0.3.0 with `node scripts/examples.ts` and kept as they are until 1.0.0. The final 24 are on the [gallery](https://kosmeo.dev/gallery/).
+Every layout tried on the gallery's candidate datasets, one folder per dataset: its README (what the data is, its source, licence and credit), its `graph.json`, and per image a recipe that draws it again. The images are drawn by kosmeo 0.3.0 with `node scripts/examples.ts` and kept as they are until 1.0.0, except the gallery's final 24, which follow the current release (`node scripts/examples.ts --gallery` draws them again). Those 24 open the main README and are on the [gallery](https://kosmeo.dev/gallery/).
 
 ## [Flights from Amsterdam](ams/)
 
@@ -20,6 +20,7 @@ Every layout tried on the gallery's candidate datasets, one folder per dataset: 
 ## [Les Misérables](lesmis/)
 
 <a href="lesmis/"><picture><source media="(prefers-color-scheme: dark)" srcset="lesmis/lesmis-circle-dark.svg"><img src="lesmis/lesmis-circle-light.svg" alt="circle · 2D · Les Misérables" width="240" height="180"></picture></a>
+<a href="lesmis/"><picture><source media="(prefers-color-scheme: dark)" srcset="lesmis/lesmis-circle-3d-dark.svg"><img src="lesmis/lesmis-circle-3d-light.svg" alt="circle (ball) · 3D · Les Misérables" width="240" height="180"></picture></a>
 <a href="lesmis/"><picture><source media="(prefers-color-scheme: dark)" srcset="lesmis/lesmis-circle-3d-spectrum-dark.svg"><img src="lesmis/lesmis-circle-3d-spectrum-light.svg" alt="circle (ball) · 3D · Les Misérables" width="240" height="180"></picture></a>
 <a href="lesmis/"><picture><source media="(prefers-color-scheme: dark)" srcset="lesmis/lesmis-classic-dark.svg"><img src="lesmis/lesmis-classic-light.svg" alt="classic · 2D · Les Misérables" width="240" height="180"></picture></a>
 <a href="lesmis/"><picture><source media="(prefers-color-scheme: dark)" srcset="lesmis/lesmis-focus-dark.svg"><img src="lesmis/lesmis-focus-light.svg" alt="focus · 2D · Les Misérables" width="240" height="180"></picture></a>
@@ -52,11 +53,13 @@ Every layout tried on the gallery's candidate datasets, one folder per dataset: 
 <a href="dolphins/"><picture><source media="(prefers-color-scheme: dark)" srcset="dolphins/dolphins-circle-3d-dark.svg"><img src="dolphins/dolphins-circle-3d-light.svg" alt="circle (ball) · 3D · Dolphins of Doubtful Sound" width="240" height="180"></picture></a>
 <a href="dolphins/"><picture><source media="(prefers-color-scheme: dark)" srcset="dolphins/dolphins-classic-dark.svg"><img src="dolphins/dolphins-classic-light.svg" alt="classic · 2D · Dolphins of Doubtful Sound" width="240" height="180"></picture></a>
 <a href="dolphins/"><picture><source media="(prefers-color-scheme: dark)" srcset="dolphins/dolphins-kosmeo-dark.svg"><img src="dolphins/dolphins-kosmeo-light.svg" alt="kosmeo · 2D · Dolphins of Doubtful Sound" width="240" height="180"></picture></a>
+<a href="dolphins/"><picture><source media="(prefers-color-scheme: dark)" srcset="dolphins/dolphins-kosmeo-3d-dark.svg"><img src="dolphins/dolphins-kosmeo-3d-light.svg" alt="kosmeo · 3D · Dolphins of Doubtful Sound" width="240" height="180"></picture></a>
 <a href="dolphins/"><picture><source media="(prefers-color-scheme: dark)" srcset="dolphins/dolphins-springs-dark.svg"><img src="dolphins/dolphins-springs-light.svg" alt="springs · 2D · Dolphins of Doubtful Sound" width="240" height="180"></picture></a>
 
 ## [Zachary's karate club](karate/)
 
 <a href="karate/"><picture><source media="(prefers-color-scheme: dark)" srcset="karate/karate-circle-3d-dark.svg"><img src="karate/karate-circle-3d-light.svg" alt="circle (ball) · 3D · Zachary's karate club" width="240" height="180"></picture></a>
+<a href="karate/"><picture><source media="(prefers-color-scheme: dark)" srcset="karate/karate-classic-dark.svg"><img src="karate/karate-classic-light.svg" alt="classic · 2D · Zachary's karate club" width="240" height="180"></picture></a>
 <a href="karate/"><picture><source media="(prefers-color-scheme: dark)" srcset="karate/karate-grouped-dark.svg"><img src="karate/karate-grouped-light.svg" alt="grouped · 2D · Zachary's karate club" width="240" height="180"></picture></a>
 <a href="karate/"><picture><source media="(prefers-color-scheme: dark)" srcset="karate/karate-kosmeo-dark.svg"><img src="karate/karate-kosmeo-light.svg" alt="kosmeo · 2D · Zachary's karate club" width="240" height="180"></picture></a>
 <a href="karate/"><picture><source media="(prefers-color-scheme: dark)" srcset="karate/karate-kosmeo-3d-dark.svg"><img src="karate/karate-kosmeo-3d-light.svg" alt="kosmeo · 3D · Zachary's karate club" width="240" height="180"></picture></a>
@@ -197,6 +200,7 @@ Every layout tried on the gallery's candidate datasets, one folder per dataset: 
 
 ## [Programming-language influence](languages/)
 
+<a href="languages/"><picture><source media="(prefers-color-scheme: dark)" srcset="languages/languages-layered-dark.svg"><img src="languages/languages-layered-light.svg" alt="layered · 2D · Programming-language influence" width="240" height="180"></picture></a>
 <a href="languages/"><picture><source media="(prefers-color-scheme: dark)" srcset="languages/languages-layered-3d-dark.svg"><img src="languages/languages-layered-3d-light.svg" alt="layered (stack) · 3D · Programming-language influence" width="240" height="180"></picture></a>
 
 ## [Queen Victoria's descendants](victoria/)
@@ -215,12 +219,14 @@ Every layout tried on the gallery's candidate datasets, one folder per dataset: 
 
 <a href="reactome/"><picture><source media="(prefers-color-scheme: dark)" srcset="reactome/reactome-balloon-dark.svg"><img src="reactome/reactome-balloon-light.svg" alt="balloon · 2D · Human pathways (Reactome)" width="240" height="180"></picture></a>
 <a href="reactome/"><picture><source media="(prefers-color-scheme: dark)" srcset="reactome/reactome-radial-dark.svg"><img src="reactome/reactome-radial-light.svg" alt="radial · 2D · Human pathways (Reactome)" width="240" height="180"></picture></a>
+<a href="reactome/"><picture><source media="(prefers-color-scheme: dark)" srcset="reactome/reactome-radial-3d-dark.svg"><img src="reactome/reactome-radial-3d-light.svg" alt="radial (onion) · 3D · Human pathways (Reactome)" width="240" height="180"></picture></a>
 <a href="reactome/"><picture><source media="(prefers-color-scheme: dark)" srcset="reactome/reactome-radial-spectrum-dark.svg"><img src="reactome/reactome-radial-spectrum-light.svg" alt="radial · 2D · Human pathways (Reactome)" width="240" height="180"></picture></a>
 
 ## [Sicilian Defence openings](sicilian/)
 
 <a href="sicilian/"><picture><source media="(prefers-color-scheme: dark)" srcset="sicilian/sicilian-balloon-dark.svg"><img src="sicilian/sicilian-balloon-light.svg" alt="balloon · 2D · Sicilian Defence openings" width="240" height="180"></picture></a>
 <a href="sicilian/"><picture><source media="(prefers-color-scheme: dark)" srcset="sicilian/sicilian-radial-dark.svg"><img src="sicilian/sicilian-radial-light.svg" alt="radial · 2D · Sicilian Defence openings" width="240" height="180"></picture></a>
+<a href="sicilian/"><picture><source media="(prefers-color-scheme: dark)" srcset="sicilian/sicilian-tree-dark.svg"><img src="sicilian/sicilian-tree-light.svg" alt="tree · 2D · Sicilian Defence openings" width="240" height="180"></picture></a>
 <a href="sicilian/"><picture><source media="(prefers-color-scheme: dark)" srcset="sicilian/sicilian-tree-spectrum-dark.svg"><img src="sicilian/sicilian-tree-spectrum-light.svg" alt="tree · 2D · Sicilian Defence openings" width="240" height="180"></picture></a>
 
 ## [Pied Piper sample (kosmeo today)](sample/)
@@ -238,6 +244,7 @@ Every layout tried on the gallery's candidate datasets, one folder per dataset: 
 <a href="sample/"><picture><source media="(prefers-color-scheme: dark)" srcset="sample/current-orbit-dark.svg"><img src="sample/current-orbit-light.svg" alt="focus (orbit) · 3D · Pied Piper sample (kosmeo today)" width="240" height="180"></picture></a>
 <a href="sample/"><picture><source media="(prefers-color-scheme: dark)" srcset="sample/current-springs-dark.svg"><img src="sample/current-springs-light.svg" alt="springs · 2D · Pied Piper sample (kosmeo today)" width="240" height="180"></picture></a>
 <a href="sample/"><picture><source media="(prefers-color-scheme: dark)" srcset="sample/current-stress-dark.svg"><img src="sample/current-stress-light.svg" alt="stress · 2D · Pied Piper sample (kosmeo today)" width="240" height="180"></picture></a>
+<a href="sample/"><picture><source media="(prefers-color-scheme: dark)" srcset="sample/sample-kosmeo-dark.svg"><img src="sample/sample-kosmeo-light.svg" alt="kosmeo · 2D · Pied Piper sample" width="240" height="180"></picture></a>
 
 ## [Folder tree (kosmeo today)](folders/)
 
@@ -249,6 +256,8 @@ Every layout tried on the gallery's candidate datasets, one folder per dataset: 
 <a href="folders/"><picture><source media="(prefers-color-scheme: dark)" srcset="folders/current-radial-dark.svg"><img src="folders/current-radial-light.svg" alt="radial · 2D · Folder tree (kosmeo today)" width="240" height="180"></picture></a>
 <a href="folders/"><picture><source media="(prefers-color-scheme: dark)" srcset="folders/current-stack-dark.svg"><img src="folders/current-stack-light.svg" alt="layered (stack) · 3D · Folder tree (kosmeo today)" width="240" height="180"></picture></a>
 <a href="folders/"><picture><source media="(prefers-color-scheme: dark)" srcset="folders/current-tree-dark.svg"><img src="folders/current-tree-light.svg" alt="tree · 2D · Folder tree (kosmeo today)" width="240" height="180"></picture></a>
+<a href="folders/"><picture><source media="(prefers-color-scheme: dark)" srcset="folders/folders-cone-dark.svg"><img src="folders/folders-cone-light.svg" alt="tree (cone) · 3D · Folder tree" width="240" height="180"></picture></a>
+<a href="folders/"><picture><source media="(prefers-color-scheme: dark)" srcset="folders/folders-stack-dark.svg"><img src="folders/folders-stack-light.svg" alt="layered (stack) · 3D · Folder tree" width="240" height="180"></picture></a>
 
 ## [Clustered 1,000 (kosmeo today)](clustered-1000/)
 

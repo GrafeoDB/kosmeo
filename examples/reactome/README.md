@@ -25,6 +25,12 @@ Recipe: [`reactome-balloon.json`](reactome-balloon.json)
 
 Recipe: [`reactome-radial.json`](reactome-radial.json)
 
+### radial (onion) · 3D · Human pathways (Reactome)
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="reactome-radial-3d-dark.svg"><img src="reactome-radial-3d-light.svg" alt="radial (onion) · 3D · Human pathways (Reactome)" width="480" height="360"></picture>
+
+Recipe: [`reactome-radial-3d.json`](reactome-radial-3d.json)
+
 ### radial · 2D · Human pathways (Reactome), coloured by hops
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="reactome-radial-spectrum-dark.svg"><img src="reactome-radial-spectrum-light.svg" alt="radial · 2D · Human pathways (Reactome), coloured by hops" width="480" height="360"></picture>

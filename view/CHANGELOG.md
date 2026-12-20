@@ -23,7 +23,7 @@ Place-by-location release: nodes with a point property can be drawn on a map or 
 - **`print` draws four shapes**: its 8 category slots are a circle, square, triangle and diamond in two shades each, in 2D, in the legend's swatches and on the details card; 3D keeps its spheres. A label style's `shape` still wins, and the style popover offers Triangle.
 - **`NodePopover` offers more actions**: `onFocusNode` ("Show neighbours only"), `onPin` ("Pin", on a node not pinned) and `onRemove` ("Remove from view"), each called with the node's id and shown only when given. Its buttons' texts are in the kit's texts (`notes.popoverExpand` and the rest), through its new `notes`.
 - **The 2D view fits on request and turns its captions off**: `GraphViewApi.fit()` frames the shown nodes as the Fit button does, and `showLabels` with `onShowLabelsChange` work as in 3D, a Labels switch in the tools and the captions on by default. With them off, only the hovered, selected and cursor node keep their caption.
-- **`kosmeo-view/parts` loads no graph library**: a new entry with the kit's parts for a page that shows no graph (data and names, themes and presets, label colours and styles, `PropertyList`, the page primitives), without graphology, Sigma or three.js. The root exports the same names; a page on the root still loads graphology (about 105 KB unminified).
+- **`kosmeo-view/parts` loads no graph library**: a new entry with the kit's parts for a page that shows no graph (data and names, point values, themes and presets, label colours and styles, `PropertyList`, the page primitives), without graphology, Sigma or three.js. The root exports the same names; a page on the root still loads graphology (about 105 KB unminified).
 
 ### Changed
 

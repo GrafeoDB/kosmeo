@@ -762,30 +762,31 @@ describe("GraphView given positions", () => {
     }
   });
 
-  it("with a viewBox the Box select toggle covers, the camera moves the whole box clear of it", async () => {
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
-    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
-    // The toggle above the zoom column, over the box's right edge
-    const toggle = { left: 690, top: 400, right: 726, bottom: 436 };
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const none = { left: 0, top: 0, right: 0, bottom: 0 };
-      const r = this.classList.contains("gu-box-toggle")
-        ? toggle
-        : this.classList.contains("gu-graph-stage")
-          ? { left: 0, top: 0, right: 800, bottom: 600 }
-          : none;
-      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+  for (const toggleClass of ["gu-box-toggle", "gu-lasso-toggle"])
+    it(`with a viewBox the ${toggleClass === "gu-box-toggle" ? "Box" : "Lasso"} select toggle covers, the camera moves the whole box clear of it`, async () => {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+      // The toggle above the zoom column, over the box's right edge
+      const toggle = { left: 690, top: 400, right: 726, bottom: 436 };
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const none = { left: 0, top: 0, right: 0, bottom: 0 };
+        const r = this.classList.contains(toggleClass)
+          ? toggle
+          : this.classList.contains("gu-graph-stage")
+            ? { left: 0, top: 0, right: 800, bottom: 600 }
+            : none;
+        return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+      });
+      try {
+        render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 }, onSelectMany: () => {} }));
+        await done();
+        await waitFor(() => expect(renderers).toHaveLength(1));
+        await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
+        expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
-    try {
-      render(ui({ ...placed, layout: "given", viewBox: { width: 620, height: 400 }, onSelectMany: () => {} }));
-      await done();
-      await waitFor(() => expect(renderers).toHaveLength(1));
-      await waitFor(() => expect(renderers[0].moves).toHaveLength(1));
-      expect(renderers[0].moves[0]).not.toEqual({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
 
   it("a viewBox fitted before Sigma's first frame for the graph is measured as it will draw, not by its old framing", async () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
@@ -1180,13 +1181,46 @@ describe("GraphView with positionOf", () => {
     expect(at.get("Oslo")!.y).toBeGreaterThan(at.get("Berlin")!.y);
   });
 
-  it("lays out only the nodes without a location, with classic, whatever the layout", async () => {
-    await shown({ ...people, ...onMap, layout: "tree" });
+  it("lays out the nodes without a location with classic, which holds the located ones, and says nothing", async () => {
+    await shown({ ...people, ...onMap, layout: "classic" });
 
     const { preset, warm } = engineRuns[0];
     expect(preset).toBe("classic");
     expect(warm).toMatchObject({ placeNew: true, anchor: null });
+    expect(warm!.holds).toBeUndefined();
     expect([...warm!.previous.keys()].sort()).toEqual(cities.nodes.map((n) => n.id).sort());
+    expect(screen.queryByText(/can't hold located nodes/)).toBeNull();
+  });
+
+  it("draws with classic under a layout that can't hold located nodes, and says so", async () => {
+    await shown({ ...people, ...onMap, layout: "tree" });
+
+    expect(engineRuns[0]).toMatchObject({ preset: "classic", warm: { placeNew: true } });
+    expect(screen.getByText(VIEW_NOTES.locatedLayout("tree"))).toBeInTheDocument();
+  });
+
+  it("says nothing of the layout when every node is located: none runs", async () => {
+    await shown({ ...cities, ...onMap, layout: "tree" });
+
+    expect(engineRuns).toHaveLength(0);
+    expect(screen.queryByText(VIEW_NOTES.locatedLayout("tree"))).toBeNull();
+  });
+
+  it("runs a layout listed as holding located nodes in 2D with them pinned, as stress and multilevel will be", async () => {
+    const { LOCATED_LAYOUTS } = await import("../../src/graph3d/names.js");
+    const before = LOCATED_LAYOUTS.multilevel;
+    LOCATED_LAYOUTS.multilevel = ["2d", "3d"];
+    try {
+      await shown({ ...people, ...onMap, layout: "multilevel" });
+    } finally {
+      LOCATED_LAYOUTS.multilevel = before;
+    }
+
+    const { preset, warm } = engineRuns[0];
+    expect(preset).toBe("multilevel");
+    expect(warm).toMatchObject({ holds: true, placeNew: false, anchor: null });
+    expect([...warm!.pinned].sort()).toEqual(cities.nodes.map((n) => n.id).sort());
+    expect(screen.queryByText(/can't hold located nodes/)).toBeNull();
   });
 
   it("keeps every located node at its place through that layout", async () => {

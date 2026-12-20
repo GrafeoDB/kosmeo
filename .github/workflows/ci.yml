@@ -256,7 +256,7 @@ jobs:
       - run: node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/${{ matrix.entry }}
 
   python:
-    name: Python package (${{ matrix.python }})
+    name: Python package (${{ matrix.python }}, ${{ matrix.adapters }} adapters)
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
@@ -264,6 +264,11 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.13", "3.14", "3.15"]
+        adapters: [newest]
+        # The adapters' oldest supported versions (pyproject's minimums), on the oldest Python
+        include:
+          - python: "3.13"
+            adapters: oldest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -275,8 +280,10 @@ jobs:
           args: --release --out dist
       - uses: astral-sh/setup-uv@v7
       # The networkx and igraph adapters against the built wheel
-      - run: |
-          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests
+      - env:
+          ADAPTERS: ${{ matrix.adapters == 'oldest' && '--with networkx~=3.4.0 --with igraph~=0.11.0' || '--with networkx --with igraph' }}
+        run: |
+          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)" $ADAPTERS --with numpy --with pytest pytest crates/bindings/python/tests
 
   python-lint:
     name: Python lint and types

@@ -1,14 +1,14 @@
 // Draws the README and site gallery: each layout on a graph that suits it, light and dark, as SVG files laid out by
 // the built package (run scripts/build-wasm first). Graphs come from docs/assets/graphs (lab/export_graphs.py),
 // colours from docs/assets/tokens.json (the design tokens' kosmeo build). Same package, same bytes.
-//   node scripts/gallery.ts         writes docs/assets/gallery/<tile>-{light,dark}.svg and gallery.json
+// TILES is the gallery's order and captions; each tile's recipe and images are in examples/<graph>/, drawn by
+//   node scripts/examples.ts --gallery
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const GRAPHS = join(ROOT, "docs", "assets", "graphs");
-const OUT = join(ROOT, "docs", "assets", "gallery");
 const SEED = 7;
 const W = 480, H = 360, PAD = 16, TOP = 40, CAPTION = 52;
 
@@ -283,7 +283,7 @@ function spectrum(tile: Tile, g: Graph, res: Drawn, pts: Point[]): Float64Array 
 }
 
 /** Draws the tiles into outDir. */
-export async function buildGallery({ outDir = OUT, tiles = TILES, graphsDir = GRAPHS }: { outDir?: string; tiles?: Tile[]; graphsDir?: string } = {}): Promise<{
+export async function buildGallery({ outDir, tiles = TILES, graphsDir = GRAPHS }: { outDir: string; tiles?: Tile[]; graphsDir?: string }): Promise<{
   written: string[];
   skipped: { tile: string; reason: string }[];
 }> {
@@ -309,10 +309,4 @@ export async function buildGallery({ outDir = OUT, tiles = TILES, graphsDir = GR
   }
   writeFileSync(join(outDir, "gallery.json"), JSON.stringify(rows, null, 2) + "\n");
   return { written, skipped };
-}
-
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const { written, skipped } = await buildGallery();
-  for (const s of skipped) console.log(`skipped ${s.tile}: ${s.reason}`);
-  console.log(`wrote ${written.length} files to ${OUT}`);
 }

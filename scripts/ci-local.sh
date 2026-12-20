@@ -98,7 +98,7 @@ if [[ $FULL -eq 1 ]]; then
             echo "wasm package built in $(( $(date +%s) - BUILD_START )) s"
         fi
     fi
-    if node_modern && fresh target/js-checks.ok crates/bindings/wasm/pkg scripts docs recipes; then
+    if node_modern && fresh target/js-checks.ok crates/bindings/wasm/pkg scripts docs recipes examples; then
         echo "package, check scripts and site unchanged since their last pass; JS checks skipped"
     elif node_modern && [[ -e $PKG ]]; then
         node scripts/check-wasm.ts
@@ -122,7 +122,7 @@ if [[ $FULL -eq 1 ]]; then
             node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/$engine/kosmeo.js
         done
         # The site's gallery and stage
-        node --test scripts/gallery.test.ts scripts/stage.test.ts scripts/orbit.test.ts scripts/look.test.ts
+        node --test scripts/gallery.test.ts scripts/examples.test.ts scripts/stage.test.ts scripts/orbit.test.ts scripts/look.test.ts
         # Without python the JSR check didn't run: no stamp, so the next run doesn't skip it
         if [[ -n $PY ]]; then touch target/js-checks.ok; fi
     else

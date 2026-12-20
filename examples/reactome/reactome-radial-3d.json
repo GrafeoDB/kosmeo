@@ -1,0 +1,10 @@
+{
+  "name": "reactome-radial-3d",
+  "about": "radial (onion) · 3D · Human pathways (Reactome)",
+  "preset": "radial",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 2889,
+    "seed": 7
+  }
+}

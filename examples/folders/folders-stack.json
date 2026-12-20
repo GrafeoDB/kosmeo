@@ -1,0 +1,10 @@
+{
+  "name": "folders-stack",
+  "about": "layered (stack) · 3D · Folder tree",
+  "preset": "layered",
+  "options": {
+    "dimensions": 3,
+    "mainNode": 379,
+    "seed": 7
+  }
+}

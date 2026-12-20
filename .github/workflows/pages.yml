@@ -46,6 +46,9 @@ jobs:
         run: |
           mkdir -p docs/assets/kosmeo
           cp -r crates/bindings/wasm/pkg/asset crates/bindings/wasm/pkg/gpu crates/bindings/wasm/pkg/js crates/bindings/wasm/pkg/runner.js docs/assets/kosmeo/
+      # The gallery's tiles live in examples/ (zensical serves only docs/): each image the pages name, at the same path
+      - name: Copy the gallery's tiles into the site
+        run: grep -oh 'examples/[^"]*\.svg' docs/*.md | sort -u | xargs cp --parents -t docs
       # zensical writes to the configured site dir (default: site/), which upload-pages-artifact expects
       - run: uvx zensical build
       - uses: actions/configure-pages@v6

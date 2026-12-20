@@ -1,0 +1,9 @@
+{
+  "name": "languages-layered",
+  "about": "layered · 2D · Programming-language influence",
+  "preset": "layered",
+  "options": {
+    "mainNode": 425,
+    "seed": 7
+  }
+}

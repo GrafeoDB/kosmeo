@@ -2,15 +2,18 @@
 // 2400x1254, so text stays sharp when it is scaled down) into docs/assets/og/kosmeo.png, as grafeo.dev does.
 // The card is scripts/og/card.html with the site's dark tokens and fonts, the kosmeo mark and a gallery tile's graph
 // without its frame and captions, so the preview follows the site. Commit the PNG.
-//   node scripts/og.ts            (after scripts/gallery.ts when the tile changed; OG_TILE=<tile> tries another)
+//   node scripts/og.ts            (after scripts/examples.ts --gallery when the tile changed; OG_TILE=<tile> tries another)
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { TILES } from "./gallery.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TILE = process.env.OG_TILE ?? "netscience-springs";
+const tile = TILES.find((t) => t.id === TILE);
+if (!tile) throw new Error(`${TILE} is not a gallery tile`);
 const OUT = join(ROOT, "docs", "assets", "og", "kosmeo.png");
 
 const dark: Record<string, string> = JSON.parse(readFileSync(join(ROOT, "docs/assets/tokens.json"), "utf8")).dark;
@@ -18,7 +21,7 @@ const tokens = `:root { ${Object.entries(dark).map(([name, value]) => `--${name}
 const card = readFileSync(join(ROOT, "scripts/og/card.html"), "utf8");
 const mark = readFileSync(join(ROOT, "scripts/og/kosmeo-mark-dark.svg"), "utf8");
 // The tile's drawing alone: its frame and texts go, and its title
-const graph = readFileSync(join(ROOT, `docs/assets/gallery/${TILE}-dark.svg`), "utf8")
+const graph = readFileSync(join(ROOT, `examples/${tile.graph}/${TILE}-dark.svg`), "utf8")
   .replace(/<title>.*?<\/title>/s, "")
   .replace(/<rect x="\.5" y="\.5"[^>]*\/>/, "")
   .replace(/<text[^>]*>.*?<\/text>/gs, "");

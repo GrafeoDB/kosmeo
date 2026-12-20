@@ -15,6 +15,12 @@ Each image below is drawn from the recipe beside it: the preset, the options (op
 
 Recipe: [`lesmis-circle.json`](lesmis-circle.json)
 
+### circle (ball) · 3D · Les Misérables
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="lesmis-circle-3d-dark.svg"><img src="lesmis-circle-3d-light.svg" alt="circle (ball) · 3D · Les Misérables" width="480" height="360"></picture>
+
+Recipe: [`lesmis-circle-3d.json`](lesmis-circle-3d.json)
+
 ### circle (ball) · 3D · Les Misérables, coloured by degree
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="lesmis-circle-3d-spectrum-dark.svg"><img src="lesmis-circle-3d-spectrum-light.svg" alt="circle (ball) · 3D · Les Misérables, coloured by degree" width="480" height="360"></picture>

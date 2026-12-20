@@ -4,7 +4,9 @@
   "preset": "kosmeo",
   "options": {
     "dimensions": 3,
-    "hide": "auto",
+    "hide": {
+      "node": "language"
+    },
     "seed": 7
   }
 }

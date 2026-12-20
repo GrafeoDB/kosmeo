@@ -840,8 +840,7 @@ pub struct LayoutOptions {
     /// `On`: a last pass clears the overlaps between node boxes the finish leaves, on every preset
     /// ([`crate::clear::clear_overlaps`]). The layout grows as far as that takes, past `floor_cap` and `compactness`
     /// too; with pinned nodes it doesn't grow. With a frame it is [`LayoutOptions::frame_push`] instead. `Auto` (the
-    /// default) leaves them, as `Off` does, except on `kosmeo`'s coarse path where the coarse graph is dense, which
-    /// clears them.
+    /// default) leaves them, as `Off` does, except on `kosmeo`'s coarse path, which clears them.
     pub clear_overlaps: Switch,
     /// How a force layout sets its steps; `None` is `fast`.
     pub motion: Option<Motion>,

@@ -231,7 +231,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// run that counts crossings, in 2D under `"auto"`, adds `chosen["crossing_work"]`, the work a move did on average.
 /// `clear_overlaps`: the node overlaps the finish leaves are cleared on every preset, the layout growing and boxes
 /// pushed apart; with a `frame` it is an uncapped push, unless `push_cap` is set. Unset, as `False`, except on
-/// `kosmeo`'s coarse path where the coarse graph is dense, which clears them.
+/// `kosmeo`'s coarse path, which clears them.
 /// A warm start (`classic` and `multilevel`): `previous`
 /// (each node's `(x, y)`, NaN for a new node), `pinned` (per node, `True` keeps its position), `anchor` (the node
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge

@@ -139,7 +139,7 @@ result.free();
 - **Structured layouts:** `layered`, `tree`, `radial`, `balloon` and `circle`; `focus` (rings around a focus node) and `grouped` (a region per group), annealed below 1,000 nodes (slow above a few hundred) and built from 1,000 up to 1,000,000.
 - **GPU:** with WebGPU, `runLayout` hands the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` to the GPU, with the same positions as on the CPU; `device` picks `"auto"` (the default), `"cpu"` or `"gpu"`.
 - **Edge lengths:** `edgeLengths` gives each edge a target length relative to the others, on `stress`, `kosmeo` and `springs`.
-- **Clearing overlaps:** `clearOverlaps: true` pushes apart the nodes that overlap, on every preset; off by default.
+- **Clearing overlaps:** `clearOverlaps: true` pushes apart the nodes that overlap, on every preset; off by default, except on `kosmeo`'s coarse path above 300 nodes.
 - **Runs without blocking:** `runLayout` steps a layout in slices on the main thread, in a Worker or in Node, with frames, abort and resume, and gives the same result bytes as a direct run.
 - **A work budget:** `budget` ("auto", or a number of work units: force evaluations on the force presets, annealing moves on the energy ones) bounds the work the same way on every machine; large force layouts stop at it, coarse levels first.
 - **Adding nodes:** `place: "new"` adds nodes to a drawn layout without moving the others; each new node lands within 2 edge lengths of its anchor.
@@ -152,7 +152,7 @@ result.free();
 <details>
 <summary>Sizes</summary>
 
-Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`: the energy engine lays out a coarse graph of about 300 nodes and `classic`'s forces refine it to every node (a dense graph draws as `classic`); `detail: "full"` keeps the exact energy engine, which from 50 nodes starts from `classic`'s result and removes crossings from it. `stress` stays on the energy engine at every size, up to 1,000,000 nodes (exact mode below 1,000, edge and pivot pairs from there). `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `stress` there too; it draws `kosmeo` as `classic` above 300 nodes. From about a thousand nodes an annealed run takes a minute or more, up to a cap on its work (`stress` doesn't anneal and stays quick): set a numeric `budget`, pass `stop` to `runLayout`, or use `detail: "fast"`.
+Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`: the energy engine lays out a coarse graph of about 300 nodes and `classic`'s forces refine it to every node (on a dense graph `classic`'s forces lay out the coarse graph too); `detail: "full"` keeps the exact energy engine, which from 50 nodes starts from `classic`'s result and removes crossings from it. `stress` stays on the energy engine at every size, up to 1,000,000 nodes (exact mode below 1,000, edge and pivot pairs from there). `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `stress` there too; it draws `kosmeo` as `classic` above 300 nodes. From about a thousand nodes an annealed run takes a minute or more, up to a cap on its work (`stress` doesn't anneal and stays quick): set a numeric `budget`, pass `stop` to `runLayout`, or use `detail: "fast"`.
 
 </details>
 

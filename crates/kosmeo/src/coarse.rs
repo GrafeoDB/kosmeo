@@ -1,13 +1,13 @@
 //! Multilevel `kosmeo` (`detail: "auto"` above `tuning.coarse_target` nodes): the graph is coarsened by
-//! [`kosmeo_multilevel::cluster::cluster`], the energy engine lays out the coarsest level, and `classic`'s forces
-//! refine it down level by level ([`kosmeo_multilevel::create_coarse`]).
+//! [`kosmeo_multilevel::cluster::cluster`], the energy engine lays out the coarsest level (`classic`'s forces where it is
+//! dense), and `classic`'s forces refine it down level by level ([`kosmeo_multilevel::create_coarse`]).
 
 use kosmeo_core::engine::{Job, LevelRun};
 use kosmeo_core::options::Detail;
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{
-    BudgetUse, Dimensions, Engine, Graph, GraphInput, LayoutOptions, LayoutResult, Preset,
-    Progress, Result, Step, WorkBudget,
+    BudgetUse, Engine, Graph, GraphInput, LayoutOptions, LayoutResult, Preset, Progress, Result,
+    Step, Switch, WorkBudget,
 };
 use kosmeo_multilevel::coarsen::Level;
 
@@ -18,12 +18,14 @@ const ENERGY_SHARE: f32 = 0.9;
 
 /// A coarse graph with more edges per node than this has no sparse structure to lay out: random graphs coarsen into
 /// nearly complete ones (20 to 25 nodes with 150 to 300 edges), real ones into sparse ones (Human pathways 347 nodes
-/// and 366 edges, US counties 300 and 819, commanche 237 and 623; measured 2026-12-10). Those go to `classic`
-/// (Steven, 2026-12-10: the density gate).
+/// and 366 edges, US counties 300 and 819, commanche 237 and 623; measured 2026-12-10). The energy engine takes seconds
+/// on one (polblogs 10 s on 46 nodes and 718 edges) and draws it no better than `classic`'s forces, which take
+/// milliseconds (measured 2026-12-20), so they lay it out.
 const DENSE_FROM: usize = 3;
 
-/// The coarse path for `kosmeo` on `input`, with why it is plain `classic` instead when it is: the graph would not
-/// coarsen to the target ([`crate::STALLED`]), or coarsened into a dense graph ([`crate::DENSE`]).
+/// The coarse path for `kosmeo` on `input`, with why it is drawn as it is: on a coarse graph by the energy engine
+/// ([`crate::COARSE`]) or by `classic`'s forces, where it is dense or stalled above the target, the input itself when
+/// it stalls at its first level ([`crate::DENSE_COARSE`]).
 ///
 /// # Errors
 ///
@@ -31,43 +33,40 @@ const DENSE_FROM: usize = 3;
 pub(crate) fn create(
     input: &GraphInput,
     options: &LayoutOptions,
-) -> Result<(Box<dyn Engine>, Option<&'static str>)> {
+) -> Result<(Box<dyn Engine>, &'static str)> {
     let graph = Graph::new(input);
     let target = options.exact_below.min(options.tuning.coarse_target) as usize;
     let mut rng = Rng::new(options.seed);
     let levels =
         kosmeo_multilevel::cluster::cluster(&graph, target, options.tuning.shrink, &mut rng);
     let top = levels.last().map_or(&graph, |level| &level.graph);
-    let classic = if levels.is_empty() || !kosmeo_multilevel::cluster::small_enough(top, target) {
-        Some(crate::STALLED)
-    } else if top.edge_count() > DENSE_FROM * top.node_count() {
-        Some(crate::DENSE)
+    // A graph that won't coarsen at all stays above the target too: the exact energy engine would take minutes on
+    // it, and refuse 20,000 nodes
+    let forces = top.edge_count() > DENSE_FROM * top.node_count()
+        || !kosmeo_multilevel::cluster::small_enough(top, target);
+    let reason = if forces {
+        crate::DENSE_COARSE
     } else {
-        None
+        crate::COARSE
     };
-    if let Some(reason) = classic {
-        let classic = LayoutOptions {
-            preset: Preset::Classic,
-            ..options.clone()
-        };
-        return Ok((kosmeo_multilevel::create(input, &classic)?, Some(reason)));
-    }
-    let run: Box<dyn Engine> = match options.dimensions {
-        Dimensions::Two => Box::new(Coarse::<2>::new(input, options, &graph, levels)?),
-        Dimensions::Three => Box::new(Coarse::<3>::new(input, options, &graph, levels)?),
-    };
-    Ok((run, None))
+    let run = Coarse::new(input, options, &graph, levels, forces)?;
+    Ok((Box::new(run), reason))
 }
 
 /// The two phases of a coarse run: the energy engine on the coarsest level, then `classic` down to every node.
-struct Coarse<const D: usize> {
+struct Coarse {
     input: GraphInput,
+    /// Coordinates per node: 2, or 3 in space. One type for both, so the WASM module holds one copy of the run.
+    axes: usize,
     /// The force phase's options (`classic`, its share of a numeric budget, the coarse path's gravity).
     force_options: LayoutOptions,
     /// The levels, until the force phase takes them.
     levels: Option<Vec<Level>>,
+    /// Whether the coarsest level is laid out by `classic`'s forces, as it is dense or stalled.
+    forces: bool,
     /// Per input node, its node on the coarsest level.
     up: Vec<u32>,
+    /// The coarsest level's run: the energy engine, or `classic`'s forces on a dense coarse graph.
     energy: Box<dyn Engine>,
     force: Option<Box<dyn Engine>>,
     /// During the energy phase: every input node at its coarse node's place.
@@ -78,12 +77,15 @@ struct Coarse<const D: usize> {
     stopped: Option<f32>,
 }
 
-impl<const D: usize> Coarse<D> {
+impl Coarse {
+    /// The coarse run on `levels` of `graph`: the coarsest level laid out by the energy engine, or by `classic`'s forces
+    /// if `forces`.
     fn new(
         input: &GraphInput,
         options: &LayoutOptions,
         graph: &Graph,
         levels: Vec<Level>,
+        forces: bool,
     ) -> Result<Self> {
         let n = graph.node_count();
         let mut up: Vec<u32> = (0..input.node_count).collect();
@@ -92,7 +94,7 @@ impl<const D: usize> Coarse<D> {
                 *v = level.parent[*v as usize];
             }
         }
-        let top = &levels.last().expect("the caller checked a level").graph;
+        let top = levels.last().map_or(graph, |level| &level.graph);
         let count = top.node_count();
         let target = options.exact_below.min(options.tuning.coarse_target).max(1);
         let coarse = coarse_input(input, top, &up, options.tuning.default_radius);
@@ -118,7 +120,15 @@ impl<const D: usize> Coarse<D> {
             hide: kosmeo_core::Hide::None,
             ..options.clone()
         };
-        let energy = kosmeo_energy::create(&coarse, &energy_options)?;
+        let energy = if forces {
+            let classic = LayoutOptions {
+                preset: Preset::Classic,
+                ..energy_options
+            };
+            kosmeo_multilevel::create(&coarse, &classic)?
+        } else {
+            kosmeo_energy::create(&coarse, &energy_options)?
+        };
         let force_options = LayoutOptions {
             preset: Preset::Classic,
             budget: force_budget,
@@ -127,16 +137,27 @@ impl<const D: usize> Coarse<D> {
                     .gravity
                     .unwrap_or(kosmeo_core::options::coarse_gravity(options.dimensions)),
             ),
+            // The weak pull leaves more overlaps than classic's on dense graphs (polblogs 667 against 549), on stars
+            // (12,055 against 7,723 at 2,000 leaves) and on grid2000 at seeds 1 to 3 (128 to 134 against none);
+            // clearing them moves the crossings by 0.1 % at most, and a layout without overlaps keeps its bytes
+            // (measured 2026-12-20)
+            clear_overlaps: match options.clear_overlaps {
+                Switch::Auto => Switch::On,
+                set => set,
+            },
             ..options.clone()
         };
+        let axes = options.dimensions.count();
         let mut run = Self {
             input: input.clone(),
+            axes,
             force_options,
             levels: Some(levels),
+            forces,
             up,
             energy,
             force: None,
-            frame: vec![0.0; D * n],
+            frame: vec![0.0; axes * n],
             share: ENERGY_SHARE * (count as f32 / target as f32).min(1.0),
             stopped: None,
         };
@@ -146,29 +167,34 @@ impl<const D: usize> Coarse<D> {
 
     /// Every input node at its coarse node's place.
     fn draw_coarse(&mut self) {
-        let coarse = self.energy.positions();
-        for (q, &u) in self.frame.as_chunks_mut::<D>().0.iter_mut().zip(&self.up) {
-            let at = u as usize * D;
-            q.copy_from_slice(&coarse[at..at + D]);
+        let (coarse, d) = (self.energy.positions(), self.axes);
+        for (q, &u) in self.frame.chunks_mut(d).zip(&self.up) {
+            let at = u as usize * d;
+            q.copy_from_slice(&coarse[at..at + d]);
         }
     }
 
     /// Hands the energy phase's layout to `classic`'s refinement.
     fn start_force(&mut self) {
-        let p: Vec<[f64; D]> = self
-            .energy
-            .positions()
-            .as_chunks::<D>()
-            .0
-            .iter()
-            .map(|q| std::array::from_fn(|axis| f64::from(q[axis])))
-            .collect();
         let levels = self.levels.take().expect("the force phase starts once");
-        let force =
-            kosmeo_multilevel::create_coarse::<D>(&self.input, &self.force_options, levels, p)
-                .expect("classic takes every option the coarse path routes (coarse_fits)");
-        self.force = Some(force);
+        let (input, options, p) = (&self.input, &self.force_options, self.energy.positions());
+        let force = if self.axes == 2 {
+            kosmeo_multilevel::create_coarse::<2>(input, options, levels, points(p), self.forces)
+        } else {
+            kosmeo_multilevel::create_coarse::<3>(input, options, levels, points(p), self.forces)
+        };
+        self.force =
+            Some(force.expect("classic takes every option the coarse path routes (coarse_fits)"));
     }
+}
+
+/// Flat positions as points of `D` coordinates.
+fn points<const D: usize>(flat: &[f32]) -> Vec<[f64; D]> {
+    flat.as_chunks::<D>()
+        .0
+        .iter()
+        .map(|q| std::array::from_fn(|axis| f64::from(q[axis])))
+        .collect()
 }
 
 /// The coarsest level as an input: each node as large as its members together (their circles' area), with a
@@ -202,7 +228,7 @@ fn coarse_input(input: &GraphInput, top: &Graph, up: &[u32], radius: f64) -> Gra
     }
 }
 
-impl<const D: usize> Engine for Coarse<D> {
+impl Engine for Coarse {
     fn step(&mut self, n: u32) -> Step {
         if let Some(force) = &mut self.force {
             let step = force.step(n);
@@ -312,10 +338,11 @@ impl<const D: usize> Engine for Coarse<D> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{COARSE, DENSE, KEPT_EXACT, STALLED, create_layout, engine_of, layout};
-    use kosmeo_core::options::{AUTO_GRAVITY, COARSE_GRAVITY, COARSE_GRAVITY_3D, Detail, Tuning};
+    use crate::{COARSE, DENSE_COARSE, KEPT_EXACT, create_layout, engine_of, layout};
+    use kosmeo_core::options::{COARSE_GRAVITY, COARSE_GRAVITY_3D, Detail, Tuning};
     use kosmeo_core::{
-        Dimensions, GraphInput, GravityUse, Hide, LayoutOptions, Preset, Start, WorkBudget,
+        Dimensions, GraphInput, GravityUse, Hide, LayoutError, LayoutOptions, Preset, Start,
+        WorkBudget,
     };
     use kosmeo_test_graphs::gnm;
 
@@ -345,26 +372,89 @@ mod tests {
     }
 
     #[test]
-    fn a_dense_graph_draws_as_classic() {
-        // A random graph coarsens into a nearly complete one: no structure for the energy engine to lay out
+    fn a_dense_graph_is_laid_out_by_classic_s_forces() {
+        // A random graph coarsens into a nearly complete one: classic's forces lay it out, then refine it
         let result =
             layout(&GraphInput::new(2_000, gnm(2_000, 8_000)), &small_target()).expect("lays out");
-        assert_eq!(result.drawn_as, "classic");
-        assert_eq!(result.drawn_reason, DENSE);
+        assert_eq!(result.drawn_as, "kosmeo");
+        assert_eq!(result.drawn_reason, DENSE_COARSE);
+        assert_eq!(result.chosen.engine, "force");
+        assert!(result.positions.iter().all(|x| x.is_finite()));
     }
 
     #[test]
-    fn a_fallback_to_classic_drags() {
-        // Plain classic in 2D drags, as classic does
+    fn a_dense_graph_s_overlaps_are_cleared_under_auto() {
+        let input = GraphInput::new(2_000, gnm(2_000, 8_000));
+        let measured = LayoutOptions {
+            measures: Some(true),
+            ..small_target()
+        };
+        let auto = layout(&input, &measured).expect("lays out");
+        assert_eq!(auto.measures.node_overlaps, 0);
+        // A caller's `off` is honoured
+        let off = LayoutOptions {
+            clear_overlaps: kosmeo_core::Switch::Off,
+            ..measured
+        };
+        let kept = layout(&input, &off)
+            .expect("lays out")
+            .measures
+            .node_overlaps;
+        assert!(kept > 0, "{kept} overlaps");
+    }
+
+    #[test]
+    fn a_sparse_coarse_graph_s_overlaps_are_cleared_under_auto() {
+        // A star folds into its hub, a coarse graph of one node; its leaves end on each other, more than under classic
+        let star = GraphInput::new(1_001, (1..1_001).map(|v| [0, v]).collect());
+        let measured = LayoutOptions {
+            measures: Some(true),
+            ..small_target()
+        };
+        let auto = layout(&star, &measured).expect("lays out");
+        assert_eq!(auto.drawn_reason, COARSE);
+        assert_eq!(auto.measures.node_overlaps, 0);
+        let off = LayoutOptions {
+            clear_overlaps: kosmeo_core::Switch::Off,
+            ..measured
+        };
+        let kept = layout(&star, &off)
+            .expect("lays out")
+            .measures
+            .node_overlaps;
+        assert!(kept > 0, "{kept} overlaps");
+    }
+
+    #[test]
+    fn a_later_stall_is_laid_out_by_classic_s_forces() {
+        // The grid's first level keeps 549 of 2,000 nodes, its second 180 of them: at 0.3 the second stalls, above
+        // the target
+        let options = LayoutOptions {
+            tuning: Tuning {
+                shrink: 0.3,
+                ..small_target().tuning
+            },
+            ..small_target()
+        };
+        let result = layout(&grid(2_000), &options).expect("lays out");
+        assert_eq!(result.drawn_reason, DENSE_COARSE);
+        assert!(result.positions.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn a_dense_graph_does_not_drag() {
+        // As no coarse run does
         let input = GraphInput::new(2_000, gnm(2_000, 8_000));
         let mut run = crate::create_layout(&input, &small_target()).expect("creates");
-        assert!(run.drag(0, 10.0, 10.0).is_ok(), "the fallback drags");
-        assert!(run.result().chosen.drag, "and says so");
+        assert!(matches!(
+            run.drag(0, 10.0, 10.0),
+            Err(LayoutError::Unsupported { option: "drag", .. })
+        ));
+        assert!(!run.result().chosen.drag);
     }
 
     #[test]
-    fn a_fallback_to_classic_under_hide_drags() {
-        // The visible part falls back to plain classic, which drags in 2D, so the 2.5D run does too
+    fn hide_on_a_dense_graph_draws_as_kosmeo() {
         let mut input = GraphInput::new(2_000, gnm(2_000, 8_000));
         input.node_type = Some((0..2_000).map(|v| u32::from(v % 10 == 0)).collect());
         let options = LayoutOptions {
@@ -375,8 +465,78 @@ mod tests {
             ..small_target()
         };
         let mut run = crate::create_layout(&input, &options).expect("creates");
-        assert!(run.drag(1, 10.0, 10.0).is_ok(), "the fallback drags");
-        assert!(run.result().chosen.drag, "and says so");
+        while !run.step(1_000).done {}
+        let result = run.result();
+        assert_eq!(result.drawn_as, "kosmeo");
+        assert!(!result.chosen.drag);
+        assert!(run.drag(1, 10.0, 10.0).is_err());
+    }
+
+    #[test]
+    fn a_budget_holds_on_a_dense_graph() {
+        let budget = 5_000_000;
+        let options = LayoutOptions {
+            budget: WorkBudget::Units(budget),
+            ..small_target()
+        };
+        let mut run =
+            create_layout(&GraphInput::new(2_000, gnm(2_000, 8_000)), &options).expect("creates");
+        let (mut spent, mut largest) = (0, 0);
+        while !run.step(0).done {
+            let now = run.budget().expect("a budget").units;
+            largest = largest.max(now - spent);
+            spent = now;
+        }
+        // Both phases are classic's forces: each may pass its share by the iteration that crossed it
+        let used = run.result().chosen.budget.expect("a budget");
+        assert!(used.cut && used.units <= budget + 2 * largest, "{used:?}");
+    }
+
+    #[test]
+    fn the_coarse_path_pulls_weakly() {
+        let result = layout(&grid(2_000), &small_target()).expect("lays out");
+        assert_eq!(
+            result.chosen.gravity,
+            Some(GravityUse {
+                value: COARSE_GRAVITY,
+                auto: true
+            })
+        );
+        let space = LayoutOptions {
+            dimensions: Dimensions::Three,
+            ..small_target()
+        };
+        let result = layout(&grid(2_000), &space).expect("lays out");
+        assert_eq!(
+            result.chosen.gravity,
+            Some(GravityUse {
+                value: COARSE_GRAVITY_3D,
+                auto: true
+            })
+        );
+    }
+
+    #[test]
+    fn a_set_gravity_is_the_refinement_s() {
+        // A caller's gravity is honoured: the same layout as the auto pull set to that value
+        let set = LayoutOptions {
+            gravity: Some(0.05),
+            ..small_target()
+        };
+        let result = layout(&grid(2_000), &set).expect("lays out");
+        assert_eq!(
+            result.chosen.gravity,
+            Some(GravityUse {
+                value: 0.05,
+                auto: false
+            })
+        );
+        assert_ne!(
+            result.positions,
+            layout(&grid(2_000), &small_target())
+                .expect("lays out")
+                .positions
+        );
     }
 
     #[test]
@@ -488,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stall_falls_back_to_classic() {
+    fn a_first_stall_is_laid_out_by_classic_s_forces() {
         // A first round that keeps more than a tenth of the nodes stalls
         let options = LayoutOptions {
             tuning: Tuning {
@@ -498,8 +658,17 @@ mod tests {
             ..small_target()
         };
         let result = layout(&grid(2_000), &options).expect("lays out");
-        assert_eq!(result.drawn_as, "classic");
-        assert_eq!(result.drawn_reason, STALLED);
+        assert_eq!(result.drawn_as, "kosmeo");
+        assert_eq!(result.drawn_reason, DENSE_COARSE);
+        assert_eq!(result.chosen.engine, "force");
+        assert_eq!(
+            result.chosen.gravity,
+            Some(GravityUse {
+                value: COARSE_GRAVITY,
+                auto: true
+            })
+        );
+        assert!(result.positions.iter().all(|x| x.is_finite()));
     }
 
     #[test]
@@ -582,7 +751,11 @@ mod tests {
     fn a_star_keeps_its_hub_among_its_leaves() {
         let n = 20_001_u32;
         let star = GraphInput::new(n, (1..n).map(|v| [0, v]).collect());
-        let options = small_target();
+        // With the overlaps left: clearing them takes the room 20,000 leaves need
+        let options = LayoutOptions {
+            clear_overlaps: kosmeo_core::Switch::Off,
+            ..small_target()
+        };
         let coarse = layout(&star, &options).expect("lays out");
         let classic = layout(
             &star,
@@ -635,7 +808,7 @@ mod tests {
 
     #[test]
     fn components_end_packed() {
-        // A main body (a grid: a random one coarsens dense and draws as classic), 300 triangles and 500 isolated nodes
+        // A main body (a grid), 300 triangles and 500 isolated nodes
         let main = 2_000_u32;
         let mut edges = grid(main).edges;
         for t in 0..300 {
@@ -698,7 +871,7 @@ mod tests {
     }
 
     #[test]
-    fn hide_on_a_dense_graph_reports_classic() {
+    fn hide_on_a_dense_graph_reports_the_coarse_path() {
         let n = 3_000_u32;
         let input = GraphInput {
             node_type: Some((0..n).map(|v| u32::from(v % 10 == 0)).collect()),
@@ -712,65 +885,12 @@ mod tests {
             ..small_target()
         };
         let result = layout(&input, &options).expect("lays out");
-        assert_eq!(result.drawn_as, "classic");
+        assert_eq!(result.drawn_as, "kosmeo");
         assert_eq!(result.chosen.engine, "force");
-        assert!(result.chosen.gravity.is_some());
-    }
-
-    #[test]
-    fn the_coarse_path_pulls_weakly() {
-        let result = layout(&grid(2_000), &small_target()).expect("lays out");
         assert_eq!(
             result.chosen.gravity,
             Some(GravityUse {
                 value: COARSE_GRAVITY,
-                auto: true
-            })
-        );
-        let space = LayoutOptions {
-            dimensions: Dimensions::Three,
-            ..small_target()
-        };
-        let result = layout(&grid(2_000), &space).expect("lays out");
-        assert_eq!(
-            result.chosen.gravity,
-            Some(GravityUse {
-                value: COARSE_GRAVITY_3D,
-                auto: true
-            })
-        );
-    }
-
-    #[test]
-    fn a_set_gravity_is_honoured() {
-        let set = LayoutOptions {
-            gravity: Some(0.05),
-            ..small_target()
-        };
-        let result = layout(&grid(2_000), &set).expect("lays out");
-        assert_eq!(
-            result.chosen.gravity,
-            Some(GravityUse {
-                value: 0.05,
-                auto: false
-            })
-        );
-        assert_ne!(
-            result.positions,
-            layout(&grid(2_000), &small_target())
-                .expect("lays out")
-                .positions
-        );
-    }
-
-    #[test]
-    fn the_fallback_to_classic_keeps_classic_s_pull() {
-        let result =
-            layout(&GraphInput::new(2_000, gnm(2_000, 8_000)), &small_target()).expect("lays out");
-        assert_eq!(
-            result.chosen.gravity,
-            Some(GravityUse {
-                value: AUTO_GRAVITY,
                 auto: true
             })
         );

@@ -102,7 +102,7 @@ Natively, on two more real graphs:
 | US counties, 3,109 / 9,231 | 1.5 s | 208 | 55 | 222 | 58 |
 | commanche, 7,920 / 11,880 | 2.1 s | 3,801 | 395 | 4,076 | 391 |
 
-A graph whose coarse graph keeps more than 3 edges per node is drawn as `classic`: random and dense graphs coarsen into near-complete graphs, where the energy engine has no structure to work with and ends with more crossings than `classic`.
+A graph whose coarse graph keeps more than 3 edges per node (0.4.0 drew it as `classic`) has the coarse graph laid out by `classic`'s forces from 0.4.1: random and dense graphs coarsen into near-complete graphs, where the energy engine has no structure to work with and takes seconds.
 
 ## On the GPU
 

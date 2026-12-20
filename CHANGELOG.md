@@ -4,7 +4,7 @@ All notable changes to kosmeo, graph layout for node-link views.
 
 ## [0.4.1] - Unreleased
 
-Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes where they were, as `classic` does.
+Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes where they were, as `classic` does. `kosmeo` draws new layouts above 300 nodes in 2D and 3D, dense graphs included, which no longer draw as `classic` and carry a new `drawnReason`. An unset `clearOverlaps` in JS and Python is now auto, which clears the overlaps on `kosmeo`'s coarse path and leaves them elsewhere.
 
 ### Added
 
@@ -13,7 +13,10 @@ Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes whe
 
 ### Changed
 
-- **`kosmeo` keeps its own look on large graphs**: above 300 nodes the coarse path's refinement pulls to the centre at 0.01 in 2D and 0.04 in 3D when `gravity` is auto, a fifth of `classic`'s, so the layout keeps the energy engine's types and branches instead of `classic`'s round disc, and in 2D a node whose edges cross others then moves towards its neighbours, where they cross fewer. On a 2,890-node graph that gives 50 crossings and no overlaps (144 and none before) in 2 % more time, and each of the 13 example graphs from 300 nodes that take the coarse path crosses no more than under `classic`; `gravity: 0.05` (0.2 in 3D) draws the 0.4.0 layout.
+- **`kosmeo` keeps its own look on large graphs**: above 300 nodes the coarse path's refinement pulls to the centre at 0.01 in 2D and 0.04 in 3D when `gravity` is auto, a fifth of `classic`'s, so the layout keeps the energy engine's types and branches instead of `classic`'s round disc, and in 2D a node whose edges cross others then moves towards its neighbours, where they cross fewer. On a 2,890-node graph that gives 50 crossings and no overlaps (144 and none before) in 2 % more time, and each of the 13 sparse example graphs from 300 nodes crosses no more than under `classic`; `gravity: 0.05` (0.2 in 3D) with `clearOverlaps: false` draws the 0.4.0 layout.
+- **Dense graphs keep `kosmeo`'s look**: above 300 nodes a graph whose coarse graph keeps more than 3 edges per node, or that stalls above `tuning.coarseTarget` nodes, is no longer drawn as `classic`: `classic`'s forces lay out its coarse graph, the refinement keeps `kosmeo`'s pull, in 2D the layout is untangled after the room growth on 6 times `resultBudget`, and `drawnReason` says "laid out on a coarse graph by classic's forces". Each of the 9 dense example graphs crosses fewer edges than under `classic` (1 to 20 % fewer on average over seeds 1 to 12) and leaves no overlaps (up to 569 under `classic`), in 0.12 to 0.42 s natively in 2D against `classic`'s 0.03 to 0.16 s.
+- **`kosmeo`'s coarse path clears its overlaps**: above 300 nodes with `clearOverlaps` unset, `kosmeo` clears the node overlaps it leaves, as `clearOverlaps: true` does; `clearOverlaps: false` keeps them. A layout without overlaps keeps its bytes, so the 13 sparse example graphs from 300 nodes keep theirs at seeds 1 to 12, and grid2000 at seeds 1 to 3 goes from 128 to 134 overlaps to none.
+- **An unset `clearOverlaps` is auto in JS and Python**: the WASM and Python bindings pass an unset `clearOverlaps` (`clear_overlaps=None`) as `Switch::Auto`, not `Off`, so it clears overlaps on `kosmeo`'s coarse path only; `false` is still `Off`.
 
 ## [0.4.0] - 2026-12-14
 

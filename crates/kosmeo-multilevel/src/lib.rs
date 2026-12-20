@@ -150,7 +150,7 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 
 /// `classic`'s run from a given hierarchy (`levels`, finest first, as [`cluster::cluster`] builds it) and positions of
 /// its coarsest level's nodes (`p`, any unit): refined down level by level without coarsening, for multilevel
-/// `kosmeo`.
+/// `kosmeo`. `crowded`: the coarsest level is dense, so the plane's untangling runs after the room growth.
 ///
 /// # Errors
 ///
@@ -160,6 +160,7 @@ pub fn create_coarse<const D: usize>(
     options: &LayoutOptions,
     levels: Vec<coarsen::Level>,
     p: Vec<[f64; D]>,
+    crowded: bool,
 ) -> Result<Box<dyn Engine>> {
     let options = LayoutOptions {
         preset: Preset::Classic,
@@ -171,7 +172,7 @@ pub fn create_coarse<const D: usize>(
             layout: options.preset.name(),
         });
     }
-    start::<D>(input, &options, Begin::Coarse { levels, p })
+    start::<D>(input, &options, Begin::Coarse { levels, p, crowded })
 }
 
 /// The option [`create_coarse`] refuses in `options`: what `classic` refuses, and the starts it would ignore (the

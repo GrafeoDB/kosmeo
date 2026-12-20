@@ -45,6 +45,19 @@ async function tabToGraph(page: Page) {
   await expect(canvas).toBeFocused();
 }
 
+/** A query field in the page's header, beside the graph, as an app's editor: focused, empty. */
+async function queryField(page: Page) {
+  await page.evaluate(() => {
+    const field = Object.assign(document.createElement("textarea"), { rows: 1 });
+    field.setAttribute("aria-label", "Query");
+    field.style.height = "24px";
+    document.querySelector(".demo-top")!.append(field);
+  });
+  const query = page.getByRole("textbox", { name: "Query" });
+  await query.focus();
+  return query;
+}
+
 /**
  * A rectangle around three nearby nodes and no other, starting and ending on the bare stage, in page pixels, and a
  * node outside it, clear of the floating controls, to click.
@@ -660,6 +673,38 @@ for (const theme of ["dark", "light"] as const) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await page.evaluate(() => (window as any).__gu.focusTarget().focus());
       await expect(page.getByRole("group", { name: "Graph canvas" })).toBeFocused();
+    });
+
+    test("a press and drag on the graph takes focus out of a text field, without the ring, so a key types nothing there", async ({ page }) => {
+      await page.goto(graphPage(theme));
+      await settled(page);
+      // A keyboard cursor from before, which a pointer's focus doesn't show
+      await tabToGraph(page);
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => cursorNode(page)).not.toBeNull();
+      const query = await queryField(page);
+      await query.pressSequentially("MATCH (n)");
+      expect(await cursorNode(page)).toBeNull();
+      const plan = (await boxPlan(page))!;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const cameraX = () => page.evaluate(() => (window as any).__gu.sigma.getCamera().getState().x as number);
+      const before = await cameraX();
+      await page.mouse.move(plan.x0, plan.y0);
+      await page.mouse.down();
+      await page.mouse.move(plan.x0 + 40, plan.y0 + 30, { steps: 6 });
+      await page.mouse.up();
+      const canvas = page.getByRole("group", { name: "Graph canvas" });
+      await expect(canvas).toBeFocused();
+      // The drag still pans
+      expect(await cameraX()).not.toBe(before);
+      await page.keyboard.press("s");
+      await expect(query).toHaveValue("MATCH (n)");
+      // A pointer's focus: no ring and no keyboard cursor, until a key the canvas takes
+      expect(await canvas.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+      expect(await cursorNode(page)).toBeNull();
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => cursorNode(page)).not.toBeNull();
+      expect(await canvas.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
     });
 
     test("connectFrom draws a hairline to the pointer, and a click on another node reports the pair", async ({ page }) => {

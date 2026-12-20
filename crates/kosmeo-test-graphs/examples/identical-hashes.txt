@@ -62,3 +62,7 @@ stress-lengths-1200.txt 07b4460f55dc5f98
 stress-3d-lengths-200.txt 6b2fc6b601ab70f5
 kosmeo-lengths-200.txt cba6d7eed5870af1
 springs-3d-lengths-200.txt f285bc9820c52e39
+multilevel-pinned-320.txt 2b1dc797c12a152b
+stress-pinned-320.txt c852a7a54a8435a1
+stress-3d-pinned-320.txt 531413516fb1b268
+stress-pinned-1200.txt 9a76c2bce32a368f

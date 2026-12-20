@@ -90,7 +90,13 @@ export interface Scene3D {
   faint(layers: Faint | null): void;
   /** New colours, captions and background in place: no position or camera changes. */
   paint(nodes: SceneNode[], palette: Palette): void;
-  select(id: string | null): void;
+  /** Ring the selected nodes, each in a halo: one, several, or (null) none. */
+  select(id: string | readonly string[] | null): void;
+  /**
+   * Light a match, such as the path between the selected nodes: its nodes and relationships (places in `edges`) drawn
+   * whole, its relationships in the highlight colour, the rest dimmed; null for none, where the selection lights its own.
+   */
+  light(match: { nodes: readonly string[]; edges: readonly number[] } | null): void;
   /** Ring the keyboard cursor's node and say its name, or (null) neither. */
   cursor(id: string | null): void;
   /** Where each node in front of the camera is, in canvas pixels; one past the stage's edge is past the canvas's. */
@@ -149,16 +155,20 @@ export function createScene3D(
     globe,
     clearance,
     floats,
+    badges,
   }: {
     reducedMotion: boolean;
-    onPick(id: string | null): void;
+    /** A tap on a node (null: on the empty space), with the pointer event, whose keys may add the node to the selection. */
+    onPick(id: string | null, event?: PointerEvent): void;
     given?: Map<string, Point3>;
     /** The globe the located nodes are on: drawn, and between the camera and what is on its far side. */
     globe?: Globe | null;
     /** What lies over the stage (the tools, the note, the view switch, the buttons, the meter), which the fit keeps clear. */
     clearance?: () => Clearance;
-    /** Their boxes in stage pixels, which `reveal` keeps a node clear of. */
+    /** Their boxes in stage pixels, which `reveal` keeps a node clear of, and a badge goes below its node to stay clear of. */
     floats?: () => Rect[];
+    /** The layer of the path's badges (each a child with `data-node`), placed over their nodes on each frame. */
+    badges?: () => HTMLElement | null;
   },
 ): Scene3D {
   // Throws without WebGL; nothing is added to the page before it
@@ -265,11 +275,22 @@ export function createScene3D(
     incident[b].push(k);
   });
 
+  // A halo per selected node, from one pool that grows as the selection does
   const haloMaterial = new MeshBasicMaterial({ side: BackSide });
-  const halo = new Mesh(sphere, haloMaterial);
-  halo.visible = false;
-  scene.add(halo);
-  let selected: number | null = null;
+  const halos: Mesh[] = [];
+  const haloAt = (k: number) => {
+    while (halos.length <= k) {
+      const halo = new Mesh(sphere, haloMaterial);
+      scene.add(halo);
+      halos.push(halo);
+    }
+    return halos[k];
+  };
+  haloAt(0).visible = false;
+  let selected: number[] = [];
+  // A match lit (the path): its nodes, and its relationships as places among the drawn ones
+  let match: { nodes: Set<number>; edges: Set<number> } | null = null;
+  const drawnAt = new Map(kept.map((j, k) => [j, k]));
   // The lower layer of a hide: each node's and edge's opacity, 1 on the upper layer
   let lower: Faint | null = null;
 
@@ -364,9 +385,10 @@ export function createScene3D(
     derivedGeometry.setAttribute("position", new BufferAttribute(linesBetween(derivedIds), 3));
   }
 
-  /** The selection's edges, whole and in the highlight colour, over the faded ones. */
+  /** The match's relationships, else the selection's, whole and in the highlight colour, over the faded ones. */
   function placeLit(): void {
-    const at = linesBetween(selected === null ? [] : incident[selected].map((k) => edgeIds[k]));
+    const ks = match ? [...match.edges] : [...new Set(selected.flatMap((i) => incident[i]))];
+    const at = linesBetween(ks.map((k) => edgeIds[k]));
     litGeometry.setAttribute("position", new BufferAttribute(at, 3));
     litMaterial.color.set(colours.highlight);
   }
@@ -387,7 +409,9 @@ export function createScene3D(
    * selection and its neighbours everything dims to DIM over the background, as in 2D.
    */
   function colour(): void {
-    const lit = selected === null ? null : new Set([selected, ...neighbours[selected]]);
+    // A match lights its own nodes and the selected ones; else the selection lights its neighbours too
+    const lit = match ? new Set([...match.nodes, ...selected]) : selected.length > 0 ? new Set(selected.flatMap((i) => [i, ...neighbours[i]])) : null;
+    const whole = (a: number, b: number, k: number) => (match ? match.edges.has(k) : selected.includes(a) || selected.includes(b));
     const tinted = tints();
     // The selection and its neighbours draw whole, a lower layer's too; the rest dims, a lower layer at least to its opacity
     const shade = (colour: string, whole: boolean, opacity = 1) => {
@@ -400,12 +424,12 @@ export function createScene3D(
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     edgeIds.forEach(([a, b], k) => {
       const base = tinted && nodes[a].color === nodes[b].color ? mix(nodes[a].color, colours.edge, EDGE_TINT) : colours.edge;
-      tmp.set(shade(base, a === selected || b === selected, lower?.edges[kept[k]]));
+      tmp.set(shade(base, whole(a, b, k), lower?.edges[kept[k]]));
       paintLine(edgeColors.array as Float32Array, k, tmp);
     });
     edgeColors.needsUpdate = true;
     const derived = new Float32Array(derivedIds.length * vertices);
-    derivedIds.forEach(([a, b], k) => paintLine(derived, k, tmp.set(shade(colours.edge, a === selected || b === selected))));
+    derivedIds.forEach(([a, b], k) => paintLine(derived, k, tmp.set(shade(colours.edge, !match && (selected.includes(a) || selected.includes(b))))));
     derivedGeometry.setAttribute("color", new BufferAttribute(derived, 3));
     placeLit();
     drawn = { ...drawn, edgeTint: tinted };
@@ -466,11 +490,14 @@ export function createScene3D(
   }
 
   function placeHalo(): void {
-    halo.visible = selected !== null;
-    if (selected === null) return;
-    const r = radiusOf(selected) * HALO;
-    halo.position.set(pos[selected * 3], pos[selected * 3 + 1], pos[selected * 3 + 2]);
-    halo.scale.set(r, r, r);
+    for (let k = selected.length; k < halos.length; k++) halos[k].visible = false;
+    selected.forEach((i, k) => {
+      const halo = haloAt(k);
+      const r = radiusOf(i) * HALO;
+      halo.visible = true;
+      halo.position.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+      halo.scale.set(r, r, r);
+    });
   }
 
   const v = new Vector3();
@@ -509,7 +536,7 @@ export function createScene3D(
     hoverBox = null;
     // Each forced caption's node and the element that says it, the first to place first; the selected node's is its own
     const forced = new Map<number, HTMLElement>();
-    if (captioned && selected !== null) forced.set(selected, labels[selected]);
+    if (captioned) for (const i of selected) forced.set(i, labels[i]);
     if (hovered !== null) forced.set(hovered, hoverName);
     if (cursor !== null) forced.set(cursor, cursorName);
     if (!captioned && forced.size === 0) return;
@@ -517,7 +544,7 @@ export function createScene3D(
     const inView = projected()
       .map((p, i) => {
         // With the halo or the ring drawn round it, which would cover a name's first letter
-        const r = Math.max(pixelRadius(i) * (i === selected ? HALO : 1), i === cursor ? pixelRadius(i) + RING_GAP + 1 : 0);
+        const r = Math.max(pixelRadius(i) * (selected.includes(i) ? HALO : 1), i === cursor ? pixelRadius(i) + RING_GAP + 1 : 0);
         // A forced caption may wrap, so it is measured as drawn (its line box plus the 3px a one-line caption keeps)
         const name = forced.get(i);
         if (name) return { ...p, i, r, width: name.offsetWidth, height: name.offsetHeight + 3 };
@@ -528,7 +555,7 @@ export function createScene3D(
       .filter((p) => p.depth > -1 && p.depth < 1);
     // Nearest first decides which captions show; a forced one alone needs no order
     if (captioned) inView.sort((a, b) => a.depth - b.depth);
-    const order = [cursor, hovered, selected].filter((i, k, all) => i !== null && forced.has(i) && all.indexOf(i) === k) as number[];
+    const order = [cursor, hovered, ...selected].filter((i, k, all) => i !== null && forced.has(i) && all.indexOf(i) === k) as number[];
     for (const c of captionPlaces(inView, canvas.clientWidth, canvas.clientHeight, order)) {
       const span = forced.get(c.i) ?? labels[c.i];
       if (span === hoverName) {
@@ -548,6 +575,30 @@ export function createScene3D(
     const size = 2 * (pixelRadius(cursor!) + RING_GAP);
     ring.style.width = ring.style.height = `${size.toFixed(1)}px`;
     ring.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -50%)`;
+  }
+
+  /** Each path badge over its node's halo, or below it where a float would cover it; hidden for a node out of view. */
+  function placeBadges(): void {
+    const layer = badges?.();
+    if (!layer) return;
+    const at = projected();
+    const over = floats?.() ?? [];
+    for (const badge of Array.from(layer.children) as HTMLElement[]) {
+      const i = index.get(badge.dataset.node ?? "");
+      const p = i === undefined ? undefined : at[i];
+      badge.hidden = !p || Math.abs(p.depth) >= 1;
+      if (!p || badge.hidden) continue;
+      const r = pixelRadius(i!) * HALO;
+      badge.style.left = `${p.x.toFixed(1)}px`;
+      badge.style.top = `${(p.y - r).toFixed(1)}px`;
+      badge.removeAttribute("data-below");
+      const [b, box] = [badge.getBoundingClientRect(), stage.getBoundingClientRect()];
+      const [left, top, right, bottom] = [b.left - box.left, b.top - box.top, b.right - box.left, b.bottom - box.top];
+      if (over.some((f) => left < f.right && right > f.left && top < f.bottom && bottom > f.top)) {
+        badge.style.top = `${(p.y + r).toFixed(1)}px`;
+        badge.setAttribute("data-below", "");
+      }
+    }
   }
 
   let easing: { from: Vector3; fromTarget: Vector3; to: Vector3; toTarget: Vector3; start: number } | null = null;
@@ -590,6 +641,7 @@ export function createScene3D(
     renderer.render(scene, camera);
     placeLabels();
     placeRing();
+    placeBadges();
     // What is under a resting pointer may have moved
     hoverDue = true;
   };
@@ -700,7 +752,7 @@ export function createScene3D(
     down = null;
     if (!from || lookPress || !isTap(from, { x: e.clientX, y: e.clientY })) return;
     const box = canvas.getBoundingClientRect();
-    onPick(pick(e.clientX - box.left, e.clientY - box.top, e.pointerType === "mouse" ? PICK_RADIUS.mouse : PICK_RADIUS.touch));
+    onPick(pick(e.clientX - box.left, e.clientY - box.top, e.pointerType === "mouse" ? PICK_RADIUS.mouse : PICK_RADIUS.touch), e);
   };
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
@@ -780,9 +832,16 @@ export function createScene3D(
       place();
     },
     select(id) {
-      selected = id === null ? null : (index.get(id) ?? null);
-      labels.forEach((span, i) => span.toggleAttribute("data-selected", i === selected));
+      selected = (id === null ? [] : typeof id === "string" ? [id] : id).flatMap((one) => index.get(one) ?? []);
+      labels.forEach((span, i) => span.toggleAttribute("data-selected", selected.includes(i)));
       placeHalo();
+      colour();
+    },
+    light(lit) {
+      match = lit && {
+        nodes: new Set(lit.nodes.flatMap((id) => index.get(id) ?? [])),
+        edges: new Set(lit.edges.flatMap((j) => drawnAt.get(j) ?? [])),
+      };
       colour();
     },
     cursor(id) {
@@ -1049,7 +1108,8 @@ export function startLayout3d(
     (failure) => {
       if (preset === DEFAULT_3D_LAYOUT) return onFailed?.(failure);
       onRefused?.(failure);
-      run = startLayout3d(nodes, edges, { progress, capMs, hide, onFailed }, onPositions);
+      // The located nodes stay held under classic too
+      run = startLayout3d(nodes, edges, { progress, capMs, hide, places, onFailed }, onPositions);
     },
   );
   return { stop: () => run.stop() };

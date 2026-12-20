@@ -13,6 +13,7 @@ import {
   MenuPopup,
   NodeDetailsCard,
   pca3,
+  PresetPicker,
   PRESETS,
   RelationshipCard,
   ThemeProvider,
@@ -30,6 +31,7 @@ import {
   type LayoutName,
   type MainView,
   type Point3,
+  type CustomPreset,
 } from "../src/index.ts";
 import { useAssignFrom } from "../src/colour/CategoryProvider.tsx";
 import { engineStart, lastEngineTiming, type EngineTiming } from "../src/graph/layout.ts";
@@ -51,6 +53,8 @@ import { TimelinePart } from "./timeline.tsx";
 //   ?part=path             the path between nodes selected one by one (path.tsx)
 //   ?part=cities           nodes at their location, on the map and the globe (cities.tsx)
 //   ?part=timeline         the timeline under the stage, over the dated research graph (timeline.tsx)
+//   ?part=presets          the default graph with a PresetPicker in the header driving the ThemeProvider, its list
+//                          the kit's five presets and an app's own (Reversed: kosmeo's category colours the other way)
 //   &theme=dark|light      the theme when none is stored
 //   &preset=<name>         one of the kit's presets on the ThemeProvider (default kosmeo)
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
@@ -158,7 +162,7 @@ function useInteraction(): Partial<GraphViewProps> {
   const [connectFrom, setConnectFrom] = useState(params.get("connect"));
   if (!params.has("interact")) return {};
   return {
-    onSelectMany: (ids) => report({ type: "selectMany", ids }),
+    onSelectMany: (ids, by, edges) => report({ type: "selectMany", ids, by, edges }),
     onPin: (id) => report({ type: "pin", id }),
     onContextMenu: (target, point) => report({ type: "contextMenu", target, point }),
     onDoubleClick: (target) => report({ type: "doubleClick", target }),
@@ -399,13 +403,23 @@ function Plain() {
   );
 }
 
-function Demo() {
+/** ?part=presets: an app's own preset, listed after the kit's five. */
+const APP_PRESETS: Record<string, CustomPreset> = {
+  Reversed: {
+    name: "Reversed",
+    dark: { data: [...PRESETS.kosmeo.dark.data].reverse() as typeof PRESETS.kosmeo.dark.data },
+    light: { data: [...PRESETS.kosmeo.light.data].reverse() as typeof PRESETS.kosmeo.dark.data },
+  },
+};
+
+function Demo({ picker }: { picker?: ReactNode }) {
   return (
     <div className="gu-root demo">
       <header className="demo-top">
         <span className="demo-name">kosmeo-view</span>
         <span className="demo-part">{part}</span>
         <span className="demo-spacer" />
+        {picker}
         <ThemeSwitch />
       </header>
       {part === "details" ? (
@@ -435,12 +449,19 @@ function Covered({ children }: { children: ReactNode }) {
   return <ViewCoverContext.Provider value={covered}>{children}</ViewCoverContext.Provider>;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <ThemeProvider defaultTheme={theme} preset={preset}>
-    <CategoryProvider>
-      <Covered>
-        <Demo />
-      </Covered>
-    </CategoryProvider>
-  </ThemeProvider>,
-);
+/** The page's ThemeProvider, its preset held here: the URL's, or (?part=presets) the one the picker chose. */
+function Root() {
+  const [chosen, setChosen] = useState<string>(preset);
+  const picker = part === "presets" ? <PresetPicker value={chosen} onChange={setChosen} presets={APP_PRESETS} size="sm" /> : null;
+  return (
+    <ThemeProvider defaultTheme={theme} preset={APP_PRESETS[chosen] ?? (chosen as keyof typeof PRESETS)}>
+      <CategoryProvider>
+        <Covered>
+          <Demo picker={picker} />
+        </Covered>
+      </CategoryProvider>
+    </ThemeProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<Root />);

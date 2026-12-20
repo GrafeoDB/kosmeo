@@ -63,6 +63,18 @@ export interface ViewNotes {
   presetLabel: string;
   /** `PresetPicker`'s name for a preset, by its key in `PRESETS` or in the app's `presets`. */
   presetName(name: string): string;
+  /** `NodePopover`'s actions, each shown with its handler: `onExpand`. */
+  popoverExpand: string;
+  /** `onFocusNode`: the node and its neighbours only. */
+  popoverFocusNode: string;
+  /** `onPin`, on a node not pinned. */
+  popoverPin: string;
+  /** `onUnpin`, on a pinned node. */
+  popoverUnpin: string;
+  /** `onOpenProperties`. */
+  popoverProperties: string;
+  /** `onRemove`: out of the view, not the database (GraphMenu's Delete is that). */
+  popoverRemove: string;
 }
 
 /** The kit's presets by their names on screen; an app's own keep their keys. */
@@ -122,6 +134,12 @@ export const VIEW_NOTES: ViewNotes = {
   highlightMatch: (caption, at, of) => `${caption}, ${at} of ${of}`,
   presetLabel: "Colours",
   presetName: (name) => (Object.hasOwn(PRESET_NAMES, name) ? PRESET_NAMES[name] : name),
+  popoverExpand: "Expand neighbours",
+  popoverFocusNode: "Show neighbours only",
+  popoverPin: "Pin",
+  popoverUnpin: "Unpin",
+  popoverProperties: "Properties",
+  popoverRemove: "Remove from view",
 };
 
 /** `VIEW_NOTES` with an app's own texts over it: each one left out, or given as undefined, keeps its default. */

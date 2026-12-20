@@ -51,6 +51,19 @@ import { ThemeProvider, ThemeSwitch } from "kosmeo-view";
 - **Categories in an app's own parts**: under a `CategoryProvider`, the views and an app's tables or chips share one set of category colours. `useOptionalCategories()` reads it where a provider may be missing (null without one), and `useAssignFrom(data)` feeds a result's categories in before the part paints, so its chips have their colours with no view mounted.
 - **`print`'s shapes**: under `print` the 8 category slots draw as a circle, square, triangle and diamond, each in two shades, so no two categories look alike in greyscale. A label style's `shape` wins over the preset's; the legend's swatches and the details card show the shape, and 3D keeps its spheres.
 - **A preset picker**: `PresetPicker` is a labelled list of the kit's five presets and an app's own, each with its category colours (in `print`'s shapes). It is controlled and never shown by the kit on its own: `<PresetPicker value={preset} onChange={setPreset} presets={{ grafeo: grafeoPreset }} />`, with the same preset given to `ThemeProvider`. Its label and the presets' names are in the kit's texts (`notes.presetLabel`, `notes.presetName`), for an app that translates them.
+- **The select under it**: `Select`, which `PresetPicker` is built on, is exported for an app's own forms: `options` (each a `value`, a `label` and an optional `detail`, a muted line under its name in the list), `value`, `onChange`, `placeholder`, `size` and `disabled`. Inside a UI SDK `Field` it needs no `label`: the field's label names it and its description describes it; elsewhere give `label` or `aria-label`.
+
+```tsx
+import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { Select } from "kosmeo-view";
+
+const roles = [{ value: "reader", label: "Reader", detail: "Reads the databases it is given" }];
+
+<Field>
+  <FieldLabel>Role</FieldLabel>
+  <Select options={roles} value={role} onChange={setRole} placeholder="Pick a role" />
+</Field>;
+```
 
 ## Paths between selected nodes
 
@@ -99,6 +112,27 @@ const [relationships, setRelationships] = useState<(string | [string, string])[]
 - **What it reports**: the selected ids; `by`, which is "click" for nodes picked one by one, "box" or "lasso"; and the relationships drawn between them (both ends selected, neither hidden), each as its `id`, or `[source, target]` for an edge given without one.
 - **The mode**: `selectionMode` (`"click"`, `"box"` or `"lasso"`) with `onSelectionModeChange` puts the toggles under the app's control; left undefined, the view keeps its own.
 - **An app's own lasso**: `nodesInPolygon(positions, polygon)` gives the ids inside a path of points, by the same rule.
+
+## A card for a node
+
+`NodePopover` is a small card for a clicked node, at the point `onContextMenu` gives (or, with `sheet`, along the bottom, as on a phone): its labels, up to 6 properties and the actions an app gives, each shown only when its handler is given.
+
+```tsx
+<NodePopover
+  node={node}
+  anchor={point}
+  pinned={pinned.has(node.id)}
+  onFocusNode={(id) => showNeighbours(id)}
+  onPin={(id) => pin(id)}
+  onUnpin={() => unpin(node.id)}
+  onRemove={(id) => removeFromView(id)}
+  returnFocus={() => api.focusTarget()}
+  onClose={() => setNode(null)}
+/>
+```
+
+- **The actions**: `onExpand` ("Expand neighbours"), `onFocusNode` ("Show neighbours only"), `onOpenProperties` ("Properties"), `onPin` ("Pin", while not `pinned`), `onUnpin` ("Unpin", while `pinned`) and `onRemove` ("Remove from view", from the view and not the database). `onFocusNode`, `onPin` and `onRemove` are called with the node's id.
+- **Its texts**: the buttons read the kit's texts (`notes.popoverExpand` and the rest), which its `notes` sets for an app that translates them.
 
 ## Search
 
@@ -160,9 +194,23 @@ import { GraphStage, locationOf } from "kosmeo-view";
 
 `onHideResult` says which types were hidden. The legend marks each one, and with `onHideChange` it can bring one back on its own.
 
+## Captions and the fit
+
+`showLabels` with `onShowLabelsChange` puts a Labels switch in the view's tools, in 2D and in 3D, with the captions on by default; in 2D, with them off, only the hovered, selected and cursor node keep their caption. In 3D, `showEdges` with `onShowEdgesChange` adds an Edges switch. The API `onReady` hands out has `fit()`, in both, which frames every node shown as the Fit button does: eased, or at once under reduced motion.
+
+```tsx
+const [labels, setLabels] = useState(true);
+const api = useRef<GraphViewApi | null>(null);
+
+<GraphView nodes={nodes} edges={edges} showLabels={labels} onShowLabelsChange={setLabels} onReady={(view) => (api.current = view)} />;
+// A "Fit" shortcut: api.current?.fit()
+```
+
 ## Keyboard
 
 The canvas is one Tab stop, in 2D and in 3D, with the same keys. Each step rings the node, shows its name and says it to a screen reader.
+
+A press on the graph out of a text field or an editor (anything `isEditableTarget` counts, CodeMirror's editor among them) takes focus to the canvas, so an app's one-key shortcuts stop typing there. Focus from a press shows no ring and no cursor until a key the canvas takes; out of anything else the view moves no focus itself. For an app's own shortcuts, `isEditableTarget(event.target)` says whether the key belongs to a field, a menu or a dialog.
 
 | Key                 | Does                                                                         |
 | ------------------- | ---------------------------------------------------------------------------- |

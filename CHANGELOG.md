@@ -9,7 +9,7 @@ Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes whe
 ### Added
 
 - **Pins hold on `stress` and 2D `multilevel`**: `previous` with `pinned` keeps each pinned node at its previous position to the bit and lays out the other nodes around them, on `stress` in 2D and 3D and on `multilevel` in 2D. `previous` without `pinned` is still refused there with `Unsupported`, and `stress` takes pins only with its own term weights.
-- **Node loads every `asset` export**: `kosmeo/asset` and the `energy`, `force` and `layered` ones carry a `node` condition to their WASM entry, which reads `kosmeo_bg.wasm` from disk, so tests under Node (jsdom included) lay out with the engine where the asset build fetched its `.wasm` by URL and failed.
+- **Node loads every `asset` export**: `kosmeo/asset` and the `energy`, `force` and `layered` ones carry a `node` condition to their WASM entry, which has the module inlined, so tests under Node (jsdom included) lay out with the engine where the asset build fetched its `.wasm` by URL and failed.
 
 ### Changed
 

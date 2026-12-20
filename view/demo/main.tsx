@@ -35,6 +35,8 @@ import {
 } from "../src/index.ts";
 import { useAssignFrom } from "../src/colour/CategoryProvider.tsx";
 import { engineStart, lastEngineTiming, type EngineTiming } from "../src/graph/layout.ts";
+// The plain-JS build for a page that refuses WebAssembly, as an app opts into it: the CSP spec lays out on it
+import "../src/js-engine.ts";
 import { researchGraph } from "../tests/fixtures/research.ts";
 import { boxGraph, communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
 import "./demo.css";

@@ -2,7 +2,9 @@ import { expect, it } from "vitest";
 import { counted, importsOf, sceneChunk, threeD, verdict, withoutCss } from "../../scripts/check-size.ts";
 
 it("counts what a browser loads: the views' chunks and style.css, not the engine's files or the declarations", () => {
-  expect(["kosmeo_bg.wasm", "engine-wasm.worker-Cs-d91kF.js", "engine-js.worker-BEtrHAIM.js"].filter(counted)).toEqual([]);
+  expect(["engine-wasm.worker-Cs-d91kF.js", "engine-js.worker-BEtrHAIM.js"].filter(counted)).toEqual([]);
+  // A WASM module in the kit's dist is counted: the app's bundler takes kosmeo_bg.wasm from kosmeo itself
+  expect(counted("kosmeo_bg.wasm")).toBe(true);
   expect(["types/index.d.ts", "types\\graph\\GraphView.d.ts"].filter(counted)).toEqual([]);
   const views = ["index.js", "headless.js", "renderer-WIvClUND.js", "styles.js", "style.css"];
   expect(views.filter(counted)).toEqual(views);

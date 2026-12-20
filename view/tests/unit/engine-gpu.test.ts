@@ -76,7 +76,7 @@ class Layout {
     fake.freed++;
   }
 }
-vi.mock("kosmeo", () => ({ default: async () => {}, backend: () => "wasm", Options, Layout }));
+vi.mock("kosmeo/asset", () => ({ default: async () => {}, backend: () => "wasm", Options, Layout }));
 vi.mock("kosmeo/gpu", () => ({
   gpuLevels: async (layout: Layout, ...asked: unknown[]) => {
     fake.asked = asked;

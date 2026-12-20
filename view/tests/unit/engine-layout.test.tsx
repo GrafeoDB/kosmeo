@@ -75,7 +75,7 @@ const here = vi.hoisted(() => ({
   cost: ((): number => 0) as (call: number) => number,
   engine: "force" as "force" | "energy" | "layered",
 }));
-vi.mock("kosmeo", () => {
+vi.mock("kosmeo/asset", () => {
   class Options {
     free() {}
   }

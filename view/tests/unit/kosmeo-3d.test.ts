@@ -7,7 +7,7 @@ import type { Globe } from "../../src/location/places.js";
 // kosmeo with a 3D name: "ball" lays node i at (i, 2i, 3i); "orbit" isn't built, as a KosmeoError says; with hide,
 // the nodes of type 1 go behind
 const seen = vi.hoisted(() => ({ options: [] as Record<string, unknown>[], refuse: "" }));
-vi.mock("kosmeo", () => {
+vi.mock("kosmeo/asset", () => {
   class Options {
     free() {}
   }

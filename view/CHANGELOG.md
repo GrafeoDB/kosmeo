@@ -4,7 +4,7 @@ All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
 ## [0.4.1] - Unreleased
 
-Place-by-location release: nodes with a point property can be drawn on a map or a globe, and a 2D multi-selection takes a lasso and reports its relationships. Before upgrading: `highlight` now moves the camera to its matches, and `onSelectMany`'s `by` can be "lasso".
+Place-by-location release: nodes with a point property can be drawn on a map or a globe, and a 2D multi-selection takes a lasso and reports its relationships. Before upgrading: `highlight` now moves the camera to its matches, `onSelectMany`'s `by` can be "lasso", and a page that refuses WebAssembly lays out only with `import "kosmeo-view/js-engine"`.
 
 ### Added
 
@@ -27,6 +27,7 @@ Place-by-location release: nodes with a point property can be drawn on a map or 
 
 ### Changed
 
+- **kosmeo's plain-JS build is opt-in**: an app whose pages may refuse WebAssembly adds `import "kosmeo-view/js-engine";` once; without it such a page shows a note that names the import instead of a layout. An app's build without it is about 5 MB smaller (Grafeo's Studio: 10.2 MB to 3.9 MB, with the fix for the second `kosmeo_bg.wasm`).
 - **`highlight` moves the camera to its matches**: the view frames them each time they change, zooming in up to 4 times past the fit, at once under reduced motion. The camera stayed where it was before; a pan or zoom after the frame is kept until the matches change.
 - **`onSelectMany`'s `by` can be "lasso"**: as can `selectionMode` and `onSelectionModeChange`'s mode. Code that handles only "box" and "click" needs a case for it.
 - **A press on the graph takes focus out of a text field**: in 2D and 3D, a press on the stage while a text field, `select` or editor has focus (anything `isEditableTarget` counts, CodeMirror among them) moves focus to the graph, so an app's one-key shortcuts stop typing there. That focus shows no ring and no keyboard cursor until a key the graph takes; out of anything else a press moves focus as before.
@@ -37,6 +38,7 @@ Place-by-location release: nodes with a point property can be drawn on a map or 
 
 ### Fixed
 
+- **An app's build holds one `kosmeo_bg.wasm`**: the views' worker imports the app's installed `kosmeo`, which the app's bundler builds into it, so it runs the main thread's version. The kit carried a copy of its own before, 1.2 MB more and possibly another version.
 - **A diamond at the density's floor is as large as a circle there**: a graph shrunk to the 3 px floor drew diamonds smaller than its circles; diamonds and `print`'s triangles now take the circle's size.
 - **Menus keep the active preset's colours**: `MenuPopup` opens in the body, away from the kit's root, and drew with `kosmeo`'s colours under another preset; it now carries the preset's tokens, and an app's own `style` still wins.
 - **The tools' switches are styled by the kit**: the 3D Edges and Labels switches and the 2D Labels switch (`.gu-choice-item`) drew as native buttons without grafeo-ui; they now draw as segmented items in the kit's tokens, filled while pressed. A stylesheet loaded after the kit's, such as grafeo-ui's, still wins on the same selectors.

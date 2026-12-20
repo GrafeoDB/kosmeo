@@ -41,6 +41,10 @@
       "types": "./dist/types/styles.d.ts",
       "import": "./dist/styles.js"
     },
+    "./js-engine": {
+      "types": "./dist/types/js-engine.d.ts",
+      "import": "./dist/js-engine.js"
+    },
     "./style.css": "./dist/style.css"
   },
   "files": [
@@ -50,7 +54,8 @@
     "CHANGELOG.md"
   ],
   "sideEffects": [
-    "**/*.css"
+    "**/*.css",
+    "./dist/js-engine.js"
   ],
   "sizeBudget": {
     "core": 88000,

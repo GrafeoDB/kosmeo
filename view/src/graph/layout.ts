@@ -152,7 +152,8 @@ const clock = () => performance.timeOrigin + performance.now();
 export const ENGINE_IDLE_MS = 10_000;
 
 // kosmeo's code is in the workers' own files, fetched by the worker when it starts: a page that never lays out with it
-// loads none of it, and the plain-JS build only where the page refuses WebAssembly
+// loads none of it, and the plain-JS build only where the page refuses WebAssembly and the app imported
+// kosmeo-view/js-engine (without it, EngineJs throws and the run goes to this thread, which says why it can't lay out)
 const workerOf = (build: "wasm" | "js") => (build === "wasm" ? EngineWasm : EngineJs);
 // Set once a worker reports the page refused WebAssembly: later workers start on the JS build at once
 let wasmRefused = false;

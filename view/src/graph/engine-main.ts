@@ -1,8 +1,10 @@
 // kosmeo on the main thread, for a page without the engine's worker (a CSP that refuses it, or no Worker at all): a
 // stand-in that answers as the worker does, stepping kosmeo's Layout in slices of a few ms and yielding between them.
-// kosmeo's entry loads its WASM build, or the plain-JS one where the page refuses WebAssembly, and only when a run
-// needs it. Any slicing gives the same bytes, so the layout is the worker's.
+// It loads kosmeo's WASM build (kosmeo/asset, the worker's), or where the page refuses WebAssembly the plain-JS one an
+// app opted into (kosmeo-view/js-engine), and only when a run needs it. Any slicing gives the same bytes, so the layout
+// is the worker's.
 import type { Layout as KosmeoLayout } from "kosmeo/wasm";
+import { loadJsBuild, type KosmeoBuild } from "./engine-js.js";
 import {
   applyControl,
   doneOf,
@@ -29,6 +31,17 @@ export const MAIN_SLICE_MS = 6;
 const ENERGY_MOVES = 16;
 
 const clock = () => performance.timeOrigin + performance.now();
+
+// The smallest module, as kosmeo's own entry probes: only a page that refuses WebAssembly (or has none) fails it.
+// Compiled at once, as a CSP refuses that too: 8 bytes are far under the size a browser compiles on this thread
+function wasmAllowed(): boolean {
+  try {
+    new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export class MainThreadEngine {
   onmessage: ((event: { data: EngineUpdate | EngineFailure | EngineReady | EngineStarted | EngineFinishing }) => void) | null = null;
@@ -89,15 +102,16 @@ export class MainThreadEngine {
 
   private async run(request: EngineRequest): Promise<void> {
     const received = clock();
-    let kosmeo: typeof import("kosmeo");
+    let kosmeo: KosmeoBuild;
+    let backend: "wasm" | "js";
     try {
-      kosmeo = await import("kosmeo");
+      backend = wasmAllowed() ? "wasm" : "js";
+      kosmeo = backend === "wasm" ? await import("kosmeo/asset") : await loadJsBuild();
       await kosmeo.default();
     } catch (error) {
       return this.say(failureOf(error));
     }
     if (this.ended) return;
-    const backend = kosmeo.backend() ?? "wasm";
     // As the worker says it once its build is loaded: the view's guard counts from here
     this.say({ ready: backend, at: clock() });
     const setupAt = performance.now();

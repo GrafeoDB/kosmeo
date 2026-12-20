@@ -131,6 +131,20 @@ fn captions_of(nodes: u32) -> Vec<[f32; 2]> {
 }
 
 /// `options` in 3D at edge length 20, as the pins cases in space run.
+/// The coarse cases' graph: a 40 by 25 grid.
+fn coarse_grid() -> Vec<[u32; 2]> {
+    let mut edges = Vec::new();
+    for v in 0..1_000 {
+        if v % 40 != 39 {
+            edges.push([v, v + 1]);
+        }
+        if v + 40 < 1_000 {
+            edges.push([v, v + 40]);
+        }
+    }
+    edges
+}
+
 fn in_space(options: LayoutOptions) -> LayoutOptions {
     LayoutOptions {
         dimensions: kosmeo::Dimensions::Three,
@@ -385,15 +399,7 @@ fn main() {
     jobs.push(Box::new(move || {
         let mut index = String::new();
         let nodes = 1_000_u32;
-        let mut edges = Vec::new();
-        for v in 0..nodes {
-            if v % 40 != 39 {
-                edges.push([v, v + 1]);
-            }
-            if v + 40 < nodes {
-                edges.push([v, v + 40]);
-            }
-        }
+        let edges = coarse_grid();
         let captions = captions_of(nodes);
         for (name, space) in [
             ("kosmeo-coarse-grid-1000.txt", false),
@@ -1176,6 +1182,39 @@ fn main() {
             pins,
             false,
         )
+    }));
+    // A caller's gravity on `kosmeo`'s coarse path: at `classic`'s auto values, the coarse cases' bytes before 0.4.1
+    jobs.push(Box::new(move || {
+        let (nodes, edges) = (1_000_u32, coarse_grid());
+        let captions = captions_of(nodes);
+        let mut index = String::new();
+        for (name, space, gravity) in [
+            ("kosmeo-coarse-grid-1000-gravity.txt", false, 0.05),
+            ("kosmeo-3d-coarse-grid-1000-gravity.txt", true, 0.2),
+        ] {
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let base = LayoutOptions {
+                gravity: Some(gravity),
+                ..LayoutOptions::named("kosmeo").expect("a known preset")
+            };
+            let options = if space { in_space(base) } else { base };
+            let input = GraphInput {
+                caption: Some(captions.clone()),
+                ..GraphInput::new(nodes, edges.clone())
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            let extra = if space {
+                " dimensions=3 edgeLength=20"
+            } else {
+                ""
+            };
+            _ = writeln!(
+                index,
+                "{name} kosmeo {nodes} {:016x}{extra} gravity={gravity}",
+                hash(&result.positions)
+            );
+        }
+        index
     }));
     let index: String = std::thread::scope(|scope| {
         let running: Vec<_> = jobs.into_iter().map(|job| scope.spawn(job)).collect();

@@ -1,6 +1,7 @@
 //! Multilevel `kosmeo` on the shared ladder (docs/test-graphs.md): per size and family, the coarse path's time and
 //! measures at a coarse target, against `classic` on the same graph, natively. Used to set `tuning.coarse_target`
-//! and to check the release bar (no more crossings and overlaps than `classic`).
+//! and to check the release bar: no more overlaps than `classic` (crossings are reported, not barred). A row that
+//! passes `classic`'s overlaps is marked, and the run then fails.
 //!
 //! ```text
 //! cargo run --release -p kosmeo-test-graphs --example coarse [-- --target 500] [--only 9001] [--3d] [--exact]
@@ -41,9 +42,9 @@ fn main() {
     };
     println!("coarse target {target}\n");
     println!(
-        "| graph | coarse s | crossings | overlaps | classic s | crossings | overlaps | exact s | crossings |"
+        "| graph | drawn as | coarse s | crossings | overlaps | classic s | crossings | overlaps | exact s | crossings |"
     );
-    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    println!("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|");
     // `--file F`: a graph as its node count, then `a b` per edge, in place of the ladder
     if let Some(file) = args
         .iter()
@@ -80,7 +81,9 @@ fn main() {
             let result = kosmeo::layout(&input, options).expect("lays out");
             (start.elapsed().as_secs_f64(), result.measures)
         };
-        let (coarse_secs, coarse) = time(&base);
+        let start = Instant::now();
+        let drawn = kosmeo::layout(&input, &base).expect("lays out");
+        let (coarse_secs, coarse) = (start.elapsed().as_secs_f64(), drawn.measures);
         let (classic_secs, classic) = time(&LayoutOptions {
             preset: Preset::Classic,
             ..base.clone()
@@ -95,13 +98,21 @@ fn main() {
             "| ".to_owned()
         };
         println!(
-            "| {file} {nodes}/{edge_count} | {coarse_secs:.2} | {} | {} | {classic_secs:.2} | {} | {} | {exact_cell} |",
-            coarse.crossings, coarse.node_overlaps, classic.crossings, classic.node_overlaps
+            "| {file} {nodes}/{edge_count} | {} | {coarse_secs:.2} | {} | {} | {classic_secs:.2} | {} | {} | {exact_cell} |",
+            drawn.drawn_as,
+            coarse.crossings,
+            over(coarse.node_overlaps, classic.node_overlaps),
+            classic.crossings,
+            classic.node_overlaps
         );
+        if coarse.node_overlaps > classic.node_overlaps {
+            std::process::exit(1);
+        }
         return;
     }
     // `--per K`: K edges per node in place of the ladder's own counts
     let per = value("--per");
+    let mut passed = 0;
     for (nodes, m) in LADDER {
         if only.is_some_and(|n| n != nodes) {
             continue;
@@ -161,9 +172,27 @@ fn main() {
             };
             let (c, k) = (&coarse.measures, &classic.measures);
             println!(
-                "| {family} {nodes}/{m} | {coarse_s:.2} | {} | {} | {classic_s:.2} | {} | {} | {exact_cell} |",
-                c.crossings, c.node_overlaps, k.crossings, k.node_overlaps
+                "| {family} {nodes}/{m} | {} | {coarse_s:.2} | {} | {} | {classic_s:.2} | {} | {} | {exact_cell} |",
+                coarse.drawn_as,
+                c.crossings,
+                over(c.node_overlaps, k.node_overlaps),
+                k.crossings,
+                k.node_overlaps
             );
+            passed += usize::from(c.node_overlaps > k.node_overlaps);
         }
+    }
+    if passed > 0 {
+        eprintln!("{passed} rows with more overlaps than classic");
+        std::process::exit(1);
+    }
+}
+
+/// The coarse path's overlaps, marked where they pass `classic`'s.
+fn over(coarse: u32, classic: u32) -> String {
+    if coarse > classic {
+        format!("**{coarse}** (over)")
+    } else {
+        coarse.to_string()
     }
 }

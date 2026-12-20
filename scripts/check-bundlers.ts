@@ -87,8 +87,9 @@ const BUILDS: Record<string, (out: string) => Promise<void>> = {
       outdir: out,
       logLevel: "silent",
     });
-    // What the quickstart tells esbuild users: the module beside the bundle, where `new URL(..., import.meta.url)` looks
-    const asset = join(dirname(createRequire(import.meta.url).resolve("kosmeo/asset")), "kosmeo_bg.wasm");
+    // What the quickstart tells esbuild users: node_modules/kosmeo/asset/kosmeo_bg.wasm beside the bundle, where
+    // `new URL(..., import.meta.url)` looks (resolving `kosmeo/asset` here takes its `node` condition, not the asset form)
+    const asset = join(dirname(createRequire(import.meta.url).resolve("kosmeo/wasm")), "asset", "kosmeo_bg.wasm");
     copyFileSync(asset, join(out, "kosmeo_bg.wasm"));
     writeFileSync(join(out, "index.html"), '<!doctype html><meta charset="utf-8"><script type="module" src="./page.js"></script>');
   },

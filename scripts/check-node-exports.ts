@@ -1,5 +1,5 @@
-// Checks that Node loads every `asset` export by name: each carries a `node` condition to its WASM entry, which reads
-// kosmeo_bg.wasm from disk, so an app's tests under Node (jsdom included) lay out with the engine instead of failing
+// Checks that Node loads every `asset` export by name: each carries a `node` condition to its WASM entry, which has
+// the module inlined, so an app's tests under Node (jsdom included) lay out with the engine instead of failing
 // to fetch the .wasm beside the asset glue. Run: node scripts/check-node-exports.ts [PKG], PKG the built package
 // (`crates/bindings/wasm/pkg` unless given).
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

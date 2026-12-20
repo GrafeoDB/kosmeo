@@ -216,7 +216,8 @@ pub struct Options {
     #[wasm_bindgen(js_name = pushCap)]
     pub push_cap: Option<f32>,
     /// Clear the node overlaps the finish leaves, on every preset: the layout grows and boxes are pushed apart; `false`
-    /// (the default) reports them in `missed`. With a frame it is an uncapped push, unless `pushCap` is set.
+    /// reports them in `missed`. Unset, as `false`, except on `kosmeo`'s coarse path where the coarse graph is dense,
+    /// which clears them. With a frame it is an uncapped push, unless `pushCap` is set.
     #[wasm_bindgen(js_name = clearOverlaps)]
     pub clear_overlaps: Option<bool>,
     /// Whether `result()` takes the full measures (`crossings`, `clash`, `angularResolution`, `spread`, `missed`): unset,
@@ -962,7 +963,8 @@ impl Layout {
             push_cap: given.push_cap,
             clear_overlaps: match given.clear_overlaps {
                 Some(true) => Switch::On,
-                _ => Switch::Off,
+                Some(false) => Switch::Off,
+                None => Switch::Auto,
             },
             measures: given.measures,
             hubs: given

@@ -7,7 +7,7 @@ use kosmeo_core::options::Detail;
 use kosmeo_core::rng::Rng;
 use kosmeo_core::{
     BudgetUse, Dimensions, Engine, Graph, GraphInput, LayoutOptions, LayoutResult, Preset,
-    Progress, Result, Step, WorkBudget,
+    Progress, Result, Step, Switch, WorkBudget,
 };
 use kosmeo_multilevel::coarsen::Level;
 
@@ -139,6 +139,12 @@ impl<const D: usize> Coarse<D> {
                     .gravity
                     .unwrap_or(kosmeo_core::options::coarse_gravity(options.dimensions)),
             ),
+            // A dense graph's weak pull leaves more overlaps than classic's (polblogs 667 against 549); clearing them
+            // moves its crossings by 0.1 % at most (measured 2026-12-20)
+            clear_overlaps: match options.clear_overlaps {
+                Switch::Auto if forces => Switch::On,
+                set => set,
+            },
             ..options.clone()
         };
         let mut run = Self {
@@ -366,6 +372,27 @@ mod tests {
         assert_eq!(result.drawn_reason, DENSE_COARSE);
         assert_eq!(result.chosen.engine, "force");
         assert!(result.positions.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn a_dense_graph_s_overlaps_are_cleared_under_auto() {
+        let input = GraphInput::new(2_000, gnm(2_000, 8_000));
+        let measured = LayoutOptions {
+            measures: Some(true),
+            ..small_target()
+        };
+        let auto = layout(&input, &measured).expect("lays out");
+        assert_eq!(auto.measures.node_overlaps, 0);
+        // A caller's `off` is honoured
+        let off = LayoutOptions {
+            clear_overlaps: kosmeo_core::Switch::Off,
+            ..measured
+        };
+        let kept = layout(&input, &off)
+            .expect("lays out")
+            .measures
+            .node_overlaps;
+        assert!(kept > 0, "{kept} overlaps");
     }
 
     #[test]

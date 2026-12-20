@@ -2,6 +2,14 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.4.1] - Unreleased
+
+Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes where they were, as `classic` does.
+
+### Added
+
+- **Pins hold on `stress` and 2D `multilevel`**: `previous` with `pinned` keeps each pinned node at its previous position to the bit and lays out the other nodes around them, on `stress` in 2D and 3D and on `multilevel` in 2D. `previous` without `pinned` is still refused there with `Unsupported`, and `stress` takes pins only with its own term weights.
+
 ## [0.4.0] - 2026-12-14
 
 GPU release: where the browser has WebGPU, the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` run on it, with the same positions as on the CPU. Every `classic`, `multilevel` and `stress` layout with edges changes position once, in 2D and 3D, and so do `kosmeo` from 50 nodes except on forests, 2D `focus`, every `bubble` and every layout with `hide`; above 300 nodes `kosmeo` takes a coarse path, and `detail: "full"` keeps its exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.

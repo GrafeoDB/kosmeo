@@ -33,6 +33,7 @@ Place-by-location release: nodes with a point property can be drawn on a map or 
 ### Fixed
 
 - **A diamond at the density's floor is as large as a circle there**: a graph shrunk to the 3 px floor drew diamonds smaller than its circles; diamonds and `print`'s triangles now take the circle's size.
+- **Menus keep the active preset's colours**: `MenuPopup` opens in the body, away from the kit's root, and drew with `kosmeo`'s colours under another preset; it now carries the preset's tokens, and an app's own `style` still wins.
 
 ## [0.4.0] - 2026-12-14
 

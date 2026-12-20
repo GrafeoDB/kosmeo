@@ -3,7 +3,7 @@
 import { layerBorder } from "@sigma/node-border";
 import type { MultiDirectedGraph } from "graphology";
 import Sigma from "sigma";
-import { extremityArrow, layerPlain, pathCurved, pathLine, pathLoop, sdfCircle, sdfDiamond, sdfSquare } from "sigma/rendering";
+import { extremityArrow, layerPlain, pathCurved, pathLine, pathLoop, sdfCircle, sdfDiamond, sdfSquare, sdfTriangle } from "sigma/rendering";
 import type { Palette } from "../theme/types.js";
 import { EDGE_PICKING_PADDING } from "./gestures.js";
 import { neighbourhood } from "./interaction.js";
@@ -27,7 +27,7 @@ import {
 import { prefersReducedMotion, ZOOM_DURATION } from "./motion.js";
 import { autoAlpha, autoScale, chosen, hideOnMove, inkOf, median, RADIUS_MIN_PX, spacingOf, type DensityLook, type Drawing } from "./density.js";
 import { FADED } from "./model.js";
-import { FRAMED_GAP, FRAMED_LIT_RING, FRAMED_RING } from "./shapes.js";
+import { drawnSize, FRAMED_GAP, FRAMED_LIT_RING, FRAMED_RING, type NodeShape } from "./shapes.js";
 
 /** What GraphView hands the renderer by reference and updates, so the renderer never has to be rebuilt. */
 export interface Live {
@@ -298,8 +298,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
             // are rounded a quarter of its size, 2px at 8, as the home page draws them.
             // shortcut: Sigma 4.0.6's diamond adds its corner radius to the distance, which shrinks the diamond and keeps
             // its tips sharp, so the tips stay sharp here where the home page rounds them by 2; a shape of our own that
-            // rounds them would close it
-            shapes: [sdfCircle(), sdfSquare({ cornerRadius: 0.25 }), sdfDiamond()],
+            // rounds them would close it. Its triangle does the same, so it is sharp too
+            shapes: [sdfCircle(), sdfSquare({ cornerRadius: 0.25 }), sdfTriangle(), sdfDiamond()],
             // The ring and fill colours are node variables, read from the node attributes paintGraph writes
             variables: {
               borderColor: { type: "color", default: palette0.other },
@@ -979,13 +979,15 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     const nodeScale = box !== null ? 1 : chosen(look.nodeScale, () => autoScale(spacing, radius));
     const hide = hideOnMove(look.edgesOnMove, graph.size);
     inked = { edgeAlpha, edgeTint: false, nodeScale, edgesOnMove: hide ? "hidden" : "shown", coverage, medianEdge, spacing };
-    const inkSize = (size: number | undefined) => (nodeScale === 1 ? undefined : Math.max(RADIUS_MIN_PX, (size ?? 5) * nodeScale));
-    if (graph.someNode((_id, a) => a.inkSize !== inkSize(a.size))) {
+    // The floor is a circle's radius: a triangle or diamond at it is drawn as large as that circle (drawnSize), as above it
+    const inkSize = (size: number | undefined, shape: NodeShape = "circle") =>
+      nodeScale === 1 ? undefined : Math.max(drawnSize(shape, RADIUS_MIN_PX), (size ?? 5) * nodeScale);
+    if (graph.someNode((_id, a) => a.inkSize !== inkSize(a.size, a.shape))) {
       graph.updateEachNodeAttributes(
         (_id, a) => {
           const rest = { ...a };
           delete rest.inkSize;
-          const size = inkSize(a.size);
+          const size = inkSize(a.size, a.shape);
           return size === undefined ? rest : { ...rest, inkSize: size };
         },
         { attributes: ["inkSize"] },

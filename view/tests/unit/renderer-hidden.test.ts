@@ -14,6 +14,7 @@ vi.mock("sigma/rendering", () => ({
   sdfCircle: () => ({}),
   sdfSquare: () => ({}),
   sdfDiamond: () => ({}),
+  sdfTriangle: () => ({}),
 }));
 vi.mock("sigma", () => ({
   default: class {

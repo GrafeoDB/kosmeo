@@ -196,6 +196,15 @@ const next: GraphData = {
   edges: [],
 };
 
+/** A stage with a size, so the fit after the layout really runs. */
+const sized = () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return DOMRect.fromRect(this.classList.contains("gu-graph-stage") ? { x: 0, y: 0, width: 800, height: 600 } : { width: 0, height: 0 });
+  });
+};
+
 function ui(props: GraphViewProps) {
   return (
     <ThemeProvider>
@@ -681,14 +690,6 @@ describe("GraphView with its renderer", () => {
       expect(got.api!.layoutState()).toBe("held");
     });
 
-    /** A stage with a size, so the fit after the layout really runs. */
-    const sized = () => {
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
-      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-        return DOMRect.fromRect(this.classList.contains("gu-graph-stage") ? { x: 0, y: 0, width: 800, height: 600 } : { width: 0, height: 0 });
-      });
-    };
     const pending = async (promise: Promise<unknown>, ms = 60) => {
       let done = false;
       void promise.then(
@@ -894,5 +895,77 @@ describe("GraphView with its renderer", () => {
       act(() => watching.forEach((o) => o.fire()));
       expect(fake.live?.current.obstacles).toEqual([[12, 500, 202, 588]]);
     });
+  });
+});
+
+describe("a search", () => {
+  const display = new Map([
+    ["richard", { x: 0.1, y: 0.1, size: 4 }],
+    ["gavin", { x: 0.5, y: 0.5, size: 4 }],
+    ["pied-piper", { x: 0.2, y: 0.7, size: 4 }],
+  ]);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    fake.display = null;
+    fake.holdEases = false;
+  });
+  async function shown(props: Partial<GraphViewProps> = {}) {
+    sized();
+    fake.display = display;
+    const view = render(ui({ ...pipers, layout: "circular", ...props }));
+    await waitFor(() => expect(document.querySelector(".gu-graph")).toHaveAttribute("data-layout", "done"));
+    await waitFor(() => expect(fake.moves).toBeGreaterThan(0));
+    await act(async () => fake.ease?.());
+    return { view, moves: fake.moves, show: (p: Partial<GraphViewProps>) => view.rerender(ui({ ...pipers, layout: "circular", ...p })) };
+  }
+
+  it("eases the camera to frame what a new highlight matches", async () => {
+    fake.holdEases = true;
+    const { moves, show } = await shown();
+    show({ highlight: "r" });
+    await waitFor(() => expect(fake.moves).toBe(moves + 1));
+    expect(fake.ease).not.toBeNull();
+  });
+
+  it("under reduced motion the frame is one move at once", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+    const { moves, show } = await shown();
+    show({ highlight: "r" });
+    await waitFor(() => expect(fake.moves).toBe(moves + 1));
+    expect(fake.ease).toBeNull();
+  });
+
+  // The camera frames a set of matches once
+  it("the same matches under another text, or after a pan, leave the camera", async () => {
+    const { show } = await shown();
+    show({ highlight: "r" });
+    await waitFor(() => expect(fake.moves).toBeGreaterThan(0));
+    const framed = fake.moves;
+    show({ highlight: "R" });
+    fake.camera!.state = { ...fake.camera!.state, x: 0.2 };
+    show({ highlight: "r" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.moves).toBe(framed);
+    expect(fake.camera!.state.x).toBe(0.2);
+  });
+
+  it("highlightIndex centres that match in the middle of the stage; the same match again leaves it", async () => {
+    const { show } = await shown({ highlight: "r" });
+    show({ highlight: "r", highlightIndex: 1 });
+    // The fake maps one to one: centred on (400, 300), a node at d sits under a camera at 2d minus the middle
+    await waitFor(() => expect(fake.camera!.state).toMatchObject({ x: 2 * 0.2 - 400, y: 2 * 0.7 - 300 }));
+    const moves = fake.moves;
+    show({ highlight: "r", highlightIndex: 3 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.moves).toBe(moves);
+  });
+
+  // Hidden matches are not framed
+  it("a search whose matches are all hidden leaves the camera", async () => {
+    const { moves, show } = await shown({ hiddenCategories: ["Person", "Company"] });
+    show({ hiddenCategories: ["Person", "Company"], highlight: "r" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.moves).toBe(moves);
   });
 });

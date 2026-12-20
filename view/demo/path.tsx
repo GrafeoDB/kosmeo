@@ -6,8 +6,9 @@
 //   &answer=none    onFindPath's answer: not connected at all; &answer=fail rejects; else each leg is found
 //   &directed=1     follow relationships from source to target only
 //   &nodes=N&edges=M a generated clustered graph instead of the fixture, the path from &from=<id> (default n0)
+//   &dimension=3d   the same in GraphView3D; window.__gu.three is its api
 import { useState } from "react";
-import { GraphView, type FindPathAnswer, type FindPathRequest } from "../src/index.ts";
+import { GraphView, GraphView3D, type FindPathAnswer, type FindPathRequest } from "../src/index.ts";
 import { researchGraph } from "../tests/fixtures/research.ts";
 import { largeGraph } from "./graphs.ts";
 
@@ -34,6 +35,22 @@ function findPath(request: FindPathRequest): Promise<FindPathAnswer> {
 
 export function PathPart() {
   const [selected, setSelected] = useState(FIRST);
+  const shared = {
+    nodes: graph.nodes,
+    edges: graph.edges,
+    selectedIds: selected,
+    onSelect: (id: string | null) => setSelected(id === null ? [] : [id]),
+    onSelectMany: setSelected,
+    directed: params.get("directed") === "1",
+    onFindPath: findPath,
+  };
+  if (params.get("dimension") === "3d") {
+    return (
+      <div className="demo-canvas">
+        <GraphView3D {...shared} onReady={(api) => void (window.__gu = { ...window.__gu, three: api })} />
+      </div>
+    );
+  }
   return (
     <div className="demo-canvas">
       <GraphView

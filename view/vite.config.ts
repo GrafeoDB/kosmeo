@@ -61,7 +61,7 @@ export default defineConfig({
     assetsDir: ".",
     // The workers stay files (a page's CSP may allow `worker-src 'self'` only)
     assetsInlineLimit: 0,
-    lib: { entry: { index: "src/index.ts", headless: "src/headless.ts", parts: "src/parts.ts", styles: "src/styles.ts" }, formats: ["es"], fileName: (_format, name) => `${name}.js`, cssFileName: "style" },
+    lib: { entry: { index: "src/index.ts", headless: "src/headless.ts", parts: "src/parts.ts", styles: "src/styles.ts", "js-engine": "src/js-engine.ts" }, formats: ["es"], fileName: (_format, name) => `${name}.js`, cssFileName: "style" },
     rollupOptions: { external },
   },
   test: {
@@ -69,6 +69,9 @@ export default defineConfig({
     setupFiles: ["./tests/setup.ts"],
     // The stylesheet as kosmeo-view/styles carries it, for its test; the views' own CSS imports stay empty in jsdom
     css: { include: [/kosmeo-view\.css\?inline/] },
+    // Node fetches no kosmeo_bg.wasm beside kosmeo/asset's glue: the main thread's engine runs on the same build with
+    // its module inlined
+    alias: [{ find: /^kosmeo\/asset$/, replacement: "kosmeo/wasm" }],
     include: ["tests/unit/**/*.test.{ts,tsx}"],
   },
 });

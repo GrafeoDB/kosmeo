@@ -62,7 +62,7 @@ class Layout {
   }
   free() {}
 }
-vi.mock("kosmeo", () => ({ default: async () => {}, backend: () => "wasm", Options, Layout }));
+vi.mock("kosmeo/asset", () => ({ default: async () => {}, backend: () => "wasm", Options, Layout }));
 
 const request = (progressMs = 0): EngineRequest => ({
   nodeCount: 3,

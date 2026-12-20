@@ -8,6 +8,6 @@
     "rootDir": "src",
     "types": ["vite/client"]
   },
-  "files": ["src/index.ts", "src/headless.ts", "src/parts.ts", "src/styles.ts"],
+  "files": ["src/index.ts", "src/headless.ts", "src/parts.ts", "src/styles.ts", "src/js-engine.ts"],
   "include": []
 }

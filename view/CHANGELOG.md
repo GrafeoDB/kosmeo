@@ -39,6 +39,7 @@ Place-by-location release: nodes with a point property can be drawn on a map or 
 ### Fixed
 
 - **An app's build holds one `kosmeo_bg.wasm`**: the views' worker imports the app's installed `kosmeo`, which the app's bundler builds into it, so it runs the main thread's version. The kit carried a copy of its own before, 1.2 MB more and possibly another version.
+- **A dense graph is framed the same on every load**: the fit after a layout read the nodes' sizes shrunk by the density on some loads and whole on others, so the camera landed up to a pixel apart; it now always frames their whole sizes.
 - **A diamond at the density's floor is as large as a circle there**: a graph shrunk to the 3 px floor drew diamonds smaller than its circles; diamonds and `print`'s triangles now take the circle's size.
 - **Menus keep the active preset's colours**: `MenuPopup` opens in the body, away from the kit's root, and drew with `kosmeo`'s colours under another preset; it now carries the preset's tokens, and an app's own `style` still wins.
 - **The tools' switches are styled by the kit**: the 3D Edges and Labels switches and the 2D Labels switch (`.gu-choice-item`) drew as native buttons without grafeo-ui; they now draw as segmented items in the kit's tokens, filled while pressed. A stylesheet loaded after the kit's, such as grafeo-ui's, still wins on the same selectors.

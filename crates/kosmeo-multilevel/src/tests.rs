@@ -1922,7 +1922,7 @@ fn coarse_case() -> (GraphInput, Vec<crate::coarsen::Level>, Vec<[f64; 2]>) {
 #[test]
 fn a_coarse_start_refines_down_to_every_node() {
     let (input, levels, p) = coarse_case();
-    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p, false)
         .expect("a coarse start");
     while !engine.step(1_000).done {}
     let result = engine.result();
@@ -1942,6 +1942,35 @@ fn a_coarse_start_refines_down_to_every_node() {
         overlaps as f64 <= 1.1 * cold as f64,
         "{overlaps} overlaps against {cold}"
     );
+}
+
+#[test]
+fn a_crowded_coarse_start_untangles_after_the_room_growth() {
+    // A random graph clusters into a dense coarse graph: before the growth its boxes leave no room to move into
+    let input = GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 4_000));
+    let graph = Graph::new(&input);
+    let levels = crate::cluster::cluster(&graph, 300, 0.75, &mut kosmeo_core::rng::Rng::new(7));
+    let count = levels.last().expect("it coarsens").graph.node_count();
+    let p: Vec<[f64; 2]> = (0..count)
+        .map(|v| {
+            let a = std::f64::consts::TAU * v as f64 / count as f64;
+            [50.0 * math::cos(a), 50.0 * math::sin(a)]
+        })
+        .collect();
+    let options = LayoutOptions {
+        gravity: Some(kosmeo_core::options::COARSE_GRAVITY),
+        measures: Some(true),
+        ..LayoutOptions::default()
+    };
+    let crossings = |crowded: bool| {
+        let mut engine =
+            crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone(), crowded)
+                .expect("a coarse start");
+        while !engine.step(1_000).done {}
+        engine.result().measures.crossings
+    };
+    let (late, early) = (crossings(true), crossings(false));
+    assert!(late < early, "{late} crossings against {early}");
 }
 
 #[test]
@@ -1972,7 +2001,7 @@ fn a_coarse_start_refuses_what_it_would_ignore() {
     ];
     for (option, options) in ignored {
         assert_eq!(crate::coarse_refusal(&options), Some(option));
-        let refused = crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone());
+        let refused = crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone(), false);
         assert!(
             matches!(refused, Err(LayoutError::Unsupported { option: o, .. }) if o == option),
             "{option}"
@@ -1995,7 +2024,7 @@ fn a_coarse_start_keeps_its_shape() {
             *v = level.parent[*v as usize];
         }
     }
-    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p, false)
         .expect("a coarse start");
     while !engine.step(1_000).done {}
     let x = engine.result().positions;

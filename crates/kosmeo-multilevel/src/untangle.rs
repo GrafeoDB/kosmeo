@@ -17,6 +17,11 @@ pub const SHARES: [f64; 2] = [1.0, 0.5];
 pub const RING: f64 = 0.75;
 /// Passes over the nodes at most; a pass that moves none ends it sooner.
 pub const PASSES: u32 = 2;
+/// The untangling of a crowded layout (a dense coarse graph) spends this many times the result's budget: its long
+/// edges list many grid cells, and its crossings fall with the budget (usair over seeds 1 to 12: 1.9 % below
+/// `classic`'s at 2 times, 3.1 % at 6, 3.8 % at 8). 6 times keeps each of the 9 dense example graphs at or below
+/// `classic`'s crossings at seed 7, at about 4 times `classic`'s time on usair (0.31 s against 0.08 s natively, measured 2026-12-20).
+pub const CROWDED_BUDGET: u64 = 6;
 
 const DIAGONAL: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// The spot itself, then the ring's directions.

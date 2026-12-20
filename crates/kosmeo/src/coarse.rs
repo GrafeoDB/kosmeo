@@ -68,6 +68,8 @@ struct Coarse<const D: usize> {
     force_options: LayoutOptions,
     /// The levels, until the force phase takes them.
     levels: Option<Vec<Level>>,
+    /// Whether the coarsest level is laid out by `classic`'s forces, as it is dense or stalled.
+    forces: bool,
     /// Per input node, its node on the coarsest level.
     up: Vec<u32>,
     /// The coarsest level's run: the energy engine, or `classic`'s forces on a dense coarse graph.
@@ -151,6 +153,7 @@ impl<const D: usize> Coarse<D> {
             input: input.clone(),
             force_options,
             levels: Some(levels),
+            forces,
             up,
             energy,
             force: None,
@@ -182,9 +185,9 @@ impl<const D: usize> Coarse<D> {
             .map(|q| std::array::from_fn(|axis| f64::from(q[axis])))
             .collect();
         let levels = self.levels.take().expect("the force phase starts once");
-        let force =
-            kosmeo_multilevel::create_coarse::<D>(&self.input, &self.force_options, levels, p)
-                .expect("classic takes every option the coarse path routes (coarse_fits)");
+        let (input, options) = (&self.input, &self.force_options);
+        let force = kosmeo_multilevel::create_coarse::<D>(input, options, levels, p, self.forces)
+            .expect("classic takes every option the coarse path routes (coarse_fits)");
         self.force = Some(force);
     }
 }

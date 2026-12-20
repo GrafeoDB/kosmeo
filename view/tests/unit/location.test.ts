@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { graphData } from "../../src/graph/data.js";
@@ -126,6 +128,40 @@ describe("reading a point", () => {
     expect([...located.points.keys()]).toEqual(["pole", "east", "west"]);
     expect(onMap.size).toBe(3);
     expect(inSpace.at.size).toBe(3);
+    for (const spot of [...onMap.values()].flatMap(({ x, y }) => [x, y]).concat([...inSpace.at.values()].flat())) expect(Number.isFinite(spot)).toBe(true);
+  });
+
+  // A grafeo-server response captured from grafeo 0.6.4's final candidate (a900887df, server a46ce6f): POST /query
+  // with `MATCH (p:Place) RETURN p.name AS name, p.loc AS loc, p ORDER BY name`
+  it("reads and places a real grafeo 0.6.4 result: four systems, both poles, the 180th meridian and a node without one", () => {
+    const captured = JSON.parse(readFileSync(path.join(import.meta.dirname, "../fixtures/grafeo-0.6.4-points.json"), "utf8")) as {
+      rows: [string, unknown, { _id: number; _labels: string[]; [key: string]: unknown }][];
+    };
+    const crs = Object.fromEntries(captured.rows.map(([name, loc]) => [name, pointOf(loc)?.crs ?? null]));
+    expect(crs).toEqual({
+      Amsterdam: "wgs-84",
+      "Antimeridian East": "wgs-84",
+      "Antimeridian West": "wgs-84",
+      Cube: "cartesian-3d",
+      Grid: "cartesian",
+      "Mont Blanc": "wgs-84-3d",
+      "North Pole": "wgs-84",
+      Nowhere: null,
+      "South Pole": "wgs-84",
+    });
+    expect(pointOf(captured.rows.find(([name]) => name === "Mont Blanc")![1])).toEqual({ crs: "wgs-84-3d", longitude: 6.8652, latitude: 45.8326, height: 4805.59 });
+
+    const nodes = captured.rows.map(([, , { _id, _labels, ...properties }]) => ({ id: String(_id), labels: _labels, properties }));
+    const data = graphData(nodes, []);
+    const located = locate(data, locationOf)!;
+    const onMap = mapPositions(located.points, frameOf(located.points.values(), located.ground, nodes.length));
+    const inSpace = placeInSpace(data, locationOf, nodes.length, 10)!;
+
+    expect(located.ground).toBe("earth");
+    expect(located.points.size).toBe(6);
+    expect(located.elsewhere).toBe(2);
+    expect(onMap.size).toBe(6);
+    expect(inSpace.at.size).toBe(6);
     for (const spot of [...onMap.values()].flatMap(({ x, y }) => [x, y]).concat([...inSpace.at.values()].flat())) expect(Number.isFinite(spot)).toBe(true);
   });
 

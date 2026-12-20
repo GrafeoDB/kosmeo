@@ -322,9 +322,12 @@
   outline-offset: var(--gu-focus-offset);
 }
 
+/* Disabled as a Button is: the quiet border, muted and faded */
 .gu-select-trigger[data-disabled] {
+  border-color: var(--gu-border);
   color: var(--gu-muted-foreground);
-  cursor: default;
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .gu-select-value {
@@ -399,6 +402,21 @@
 
 .gu-select-item[data-disabled] {
   color: var(--gu-muted-foreground);
+}
+
+/* An option's detail: a muted line under its name, as a menu item's description, in the item's colour while highlighted */
+.gu-select-item-name,
+.gu-select-item-detail {
+  display: block;
+}
+
+.gu-select-item-detail {
+  color: var(--gu-muted-foreground);
+  font-size: 12px;
+}
+
+.gu-select-item[data-highlighted] .gu-select-item-detail {
+  color: inherit;
 }
 
 .gu-select-check {

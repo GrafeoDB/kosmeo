@@ -101,6 +101,8 @@ export { Button } from "./page/Button.js";
 export type { ButtonProps, ButtonVariant } from "./page/Button.js";
 export { Tooltip } from "./page/Tooltip.js";
 export type { TooltipProps } from "./page/Tooltip.js";
+export { Select } from "./page/Select.js";
+export type { SelectOption, SelectProps } from "./page/Select.js";
 export { AnchoredCard } from "./page/AnchoredCard.js";
 export type { AnchoredCardProps, CardPlacement } from "./page/AnchoredCard.js";
 export { isEditableTarget } from "./page/editable.js";

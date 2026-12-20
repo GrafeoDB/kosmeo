@@ -12,7 +12,7 @@ Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes whe
 
 ### Changed
 
-- **`kosmeo` keeps its own look on large graphs**: above 300 nodes the coarse path's refinement pulls to the centre at 0.01 in 2D and 0.04 in 3D when `gravity` is auto, a fifth of `classic`'s, so the layout keeps the energy engine's types and branches instead of `classic`'s round disc. On a 2,890-node graph that gives 134 crossings and no overlaps (144 and none before) in the same time; `gravity: 0.05` (0.2 in 3D) draws the 0.4.0 layout.
+- **`kosmeo` keeps its own look on large graphs**: above 300 nodes the coarse path's refinement pulls to the centre at 0.01 in 2D and 0.04 in 3D when `gravity` is auto, a fifth of `classic`'s, so the layout keeps the energy engine's types and branches instead of `classic`'s round disc, and in 2D a node whose edges cross others then moves towards its neighbours, where they cross fewer. On a 2,890-node graph that gives 50 crossings and no overlaps (144 and none before) in 2 % more time, and each of the 13 example graphs from 300 nodes that take the coarse path crosses no more than under `classic`; `gravity: 0.05` (0.2 in 3D) draws the 0.4.0 layout.
 
 ## [0.4.0] - 2026-12-14
 

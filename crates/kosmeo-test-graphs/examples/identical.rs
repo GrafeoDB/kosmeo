@@ -145,6 +145,17 @@ fn coarse_grid() -> Vec<[u32; 2]> {
     edges
 }
 
+/// [`coarse_grid`] with 24 long chords across it, which the refinement leaves crossing the grid: the coarse path's
+/// untangling moves their ends.
+fn coarse_chords() -> Vec<[u32; 2]> {
+    let mut edges = coarse_grid();
+    for i in 0..24 {
+        let a = i * 41 % 1_000;
+        edges.push([a, (a + 500 + i * 7) % 1_000]);
+    }
+    edges
+}
+
 fn in_space(options: LayoutOptions) -> LayoutOptions {
     LayoutOptions {
         dimensions: kosmeo::Dimensions::Three,
@@ -438,6 +449,24 @@ fn main() {
             );
         }
         index
+    }));
+    // `kosmeo`'s coarse path in 2D on a graph whose refined layout has crossings, so the untangling moves nodes
+    jobs.push(Box::new(move || {
+        let (name, nodes, edges) = ("kosmeo-coarse-chords-1000.txt", 1_000_u32, coarse_chords());
+        let captions = captions_of(nodes);
+        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(nodes, edges)
+        };
+        let options = LayoutOptions::named("kosmeo").expect("a known preset");
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        assert!(
+            result.drawn_reason.contains("on a coarse graph"),
+            "{}",
+            result.drawn_reason
+        );
+        format!("{name} kosmeo {nodes} {:016x}\n", hash(&result.positions))
     }));
     // Leaf stacking: `tree` and `radial` on a folder-like tree (a root, 6 folders of 5 to 40 files, one subfolder)
     jobs.push(Box::new(move || {

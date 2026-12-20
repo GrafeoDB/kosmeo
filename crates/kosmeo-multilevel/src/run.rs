@@ -2059,6 +2059,18 @@ impl<const D: usize> Run<D> {
         }
         let n = self.graph.node_count();
         let mut p: Vec<Point> = self.output().iter().map(cast).collect();
+        // The coarse path's finished layout is untangled before the room growth, on a budget of its own as large,
+        // when its pull is weaker than `classic`'s: at that pull its islands drift apart on long edges, and at
+        // `classic`'s it keeps 0.4.0's layout
+        if matches!(self.plan.begin, Begin::Coarse { .. })
+            && matches!(self.plan.model, Model::Classic(s) if s.gravity < kosmeo_core::options::AUTO_GRAVITY)
+            && self.done
+            && self.stopped.is_none()
+            && self.reopen.is_none()
+        {
+            let mut untangling = Budget::new(self.result_budget);
+            crate::untangle::untangle(&mut p, &self.graph, &self.boxes, &mut untangling);
+        }
         // The room check and the projection may spend 60 % of the budget; the measures keep 40 % and what they leave
         let mut measuring = Budget::new(self.result_budget);
         let mut budget = measuring.split(0.6);

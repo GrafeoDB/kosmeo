@@ -23,6 +23,7 @@ pub mod course;
 pub mod forces;
 pub mod run;
 pub mod space;
+mod untangle;
 
 use kosmeo_core::project::PACK_GAP;
 use kosmeo_core::warm::Warm;

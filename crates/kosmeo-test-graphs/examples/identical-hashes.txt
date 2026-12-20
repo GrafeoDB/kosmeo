@@ -21,6 +21,7 @@ bubble-300.txt 6da937fe37214e60
 circle-lift-tree-300.txt af510418ae65a36b
 kosmeo-coarse-grid-1000.txt 0d47cde1242cf04a
 kosmeo-3d-coarse-grid-1000.txt 4efacfd14abdbd8b
+kosmeo-coarse-chords-1000.txt 8785e08e6f5de175
 tree-stacked-146.txt 455ff5190c212964
 radial-stacked-146.txt 86a57bda5aca3c87
 classic-hide-auto-300.txt 0def3d37258e1030

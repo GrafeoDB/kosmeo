@@ -48,8 +48,12 @@
   touch-action: none;
 }
 
-/* Inset, as the canvas fills the view to its clipped edges */
-.gu-graph3d-stage:focus-visible {
+.gu-graph3d-stage:focus {
+  outline: none;
+}
+
+/* Inset, as the canvas fills the view to its clipped edges; none for a press's focus (data-pointer) until a key */
+.gu-graph3d-stage:focus-visible:not([data-pointer]) {
   outline: var(--gu-focus-width) solid var(--gu-ring);
   outline-offset: calc(-1 * var(--gu-focus-width));
 }

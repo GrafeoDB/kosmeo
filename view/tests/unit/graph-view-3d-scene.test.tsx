@@ -311,6 +311,36 @@ describe("GraphView3D's keyboard cursor", () => {
     expect(region).toHaveAccessibleDescription(/Arrow keys move between nodes.*Shift with an arrow key turns the view/);
   });
 
+  it("a press on the stage takes focus out of a text field, with no ring or cursor until a key the stage takes; out of a button it leaves focus", async () => {
+    const { press, says, region } = await focused();
+    press("Home");
+    expect(says()).toBe("Richard, Person, 1 of 3");
+    const field = document.body.appendChild(document.createElement("textarea"));
+    const button = document.body.appendChild(document.createElement("button"));
+    try {
+      act(() => field.focus());
+      expect(says()).toBe("");
+      fireEvent.pointerDown(region);
+      expect(region).toHaveFocus();
+      expect(region).toHaveAttribute("data-pointer");
+      expect(says()).toBe("");
+      expect(scene.current!.cursor).toHaveBeenLastCalledWith(null);
+      // A key the stage leaves (an app's own) shows nothing; one it takes brings the ring and the cursor back
+      press("s");
+      expect(region).toHaveAttribute("data-pointer");
+      press("ArrowRight");
+      expect(region).not.toHaveAttribute("data-pointer");
+      expect(says()).toBe("Pied Piper, Company, 2 of 3");
+      // Out of a button the press leaves focus alone
+      act(() => button.focus());
+      fireEvent.pointerDown(region);
+      expect(button).toHaveFocus();
+    } finally {
+      field.remove();
+      button.remove();
+    }
+  });
+
   it("is drawn and said only while the stage has focus, and an arrow brings back one turned out of view", async () => {
     const { press, says, region } = await focused();
     press("Home");

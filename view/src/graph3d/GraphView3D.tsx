@@ -18,6 +18,7 @@ import { autoLinkDistance, type Clearance, type Point3 } from "./space.js";
 import { placeInSpace, type PositionOf } from "../location/places.js";
 import type { Faint, Layout3DRun, Scene3D, SceneNode } from "./scene3d.js";
 import { hideResult, LOWER_OPACITY, type HiddenType, type HideChoice, type LayerData } from "../graph/layers.js";
+import { isEditableTarget } from "../page/editable.js";
 import { isSlotContent } from "../page/slot.js";
 import { Tooltip } from "../page/Tooltip.js";
 import type { FlyKeys } from "./fly.js";
@@ -322,11 +323,12 @@ function Canvas3D({
   const edgeAt = useMemo(() => new Map(graph.edges().map((id, j) => [id, j])), [graph]);
   const lit = useMemo(() => match && { nodes: match.nodes, edges: match.edges.flatMap((id) => edgeAt.get(id) ?? []) }, [match, edgeAt]);
   const badgesKey = JSON.stringify(badges);
-  // The keyboard cursor belongs to one graph and is drawn and said only while the stage has focus, as in 2D
+  // The keyboard cursor belongs to one graph and is drawn and said only while the stage has focus, as in 2D: after a
+  // press that took focus out of a text field, from the first key the stage takes
   const [cursorOf, setCursorOf] = useState<{ graph: typeof graph; id: string } | null>(null);
-  const [focused, setFocused] = useState(false);
+  const [focused, setFocused] = useState<false | "key" | "press">(false);
   const cursor = cursorOf?.graph === graph ? cursorOf.id : null;
-  const drawnCursor = focused ? cursor : null;
+  const drawnCursor = focused === "key" ? cursor : null;
   const ids = useMemo(() => graph.nodes(), [graph]);
   const cursorNode = useMemo(() => (drawnCursor === null ? undefined : result.nodes.find((n) => n.id === drawnCursor)), [result, drawnCursor]);
   const announcement = cursorNode ? `${caption(cursorNode)}, ${categoryOf(cursorNode) ?? "no label"}, ${ids.indexOf(cursorNode.id) + 1} of ${ids.length}` : "";
@@ -680,8 +682,20 @@ function Canvas3D({
         aria-roledescription="graph"
         aria-describedby={keysId}
         tabIndex={0}
-        onKeyDown={onKeyDown}
-        onFocus={() => setFocused(true)}
+        // A press out of a text field or editor takes focus here, as in 2D, with no ring (graph3d.css) until a key the
+        // stage takes; elsewhere a press focuses the stage as the browser does
+        data-pointer={focused === "press" || undefined}
+        onPointerDownCapture={() => {
+          if (!isEditableTarget(document.activeElement)) return;
+          stageRef.current?.focus({ preventScroll: true });
+          setFocused("press");
+        }}
+        onKeyDown={(event) => {
+          const taken = event.defaultPrevented;
+          onKeyDown(event);
+          if (!taken && event.defaultPrevented) setFocused("key");
+        }}
+        onFocus={() => setFocused("key")}
         onKeyUp={(event) => {
           const key = FLY_KEYS[event.key];
           sceneRef.current?.flyKey("fast", event.shiftKey);

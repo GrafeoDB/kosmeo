@@ -69,9 +69,6 @@ export default defineConfig({
     setupFiles: ["./tests/setup.ts"],
     // The stylesheet as kosmeo-view/styles carries it, for its test; the views' own CSS imports stay empty in jsdom
     css: { include: [/kosmeo-view\.css\?inline/] },
-    // Node fetches no kosmeo_bg.wasm beside kosmeo/asset's glue: the main thread's engine runs on the same build with
-    // its module inlined
-    alias: [{ find: /^kosmeo\/asset$/, replacement: "kosmeo/wasm" }],
     include: ["tests/unit/**/*.test.{ts,tsx}"],
   },
 });

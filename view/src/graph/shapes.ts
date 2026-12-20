@@ -9,6 +9,11 @@ export const NODE_SHAPES: readonly NodeShape[] = ["circle", "square", "triangle"
 /** The preset's outline for a colour slot (`ViewPreset.shapes`): none for Other, or where the preset sets none. */
 export const slotShape = (shapes: readonly NodeShape[] | undefined, slot: number | null): NodeShape | undefined => (slot === null ? undefined : shapes?.[slot]);
 
+/** Node radius from its degree: grows with the square root, capped at 14. */
+export function nodeSize(degree: number): number {
+  return Math.min(14, 5 + 1.5 * Math.sqrt(degree));
+}
+
 /** A triangle's drawn size (its corners' radius) over its style's: about a circle's area, as its middle is narrow. */
 const TRIANGLE = 1.5;
 

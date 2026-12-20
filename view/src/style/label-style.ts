@@ -3,8 +3,7 @@ import { toJson } from "../graph/json.js";
 import type { SlotChoice } from "../colour/slots.js";
 import { categoryOf, displayName, type CaptionOf, type CategoryOf } from "../graph/display.js";
 import type { GraphData, GraphNode } from "../graph/data.js";
-import { nodeSize } from "../graph/model.js";
-import { drawnSize, FRAMED_LIT_RING, FRAMED_RING, framedSize, type NodeShape } from "../graph/shapes.js";
+import { drawnSize, FRAMED_LIT_RING, FRAMED_RING, framedSize, nodeSize, type NodeShape } from "../graph/shapes.js";
 
 export type NodeSize = "auto" | "small" | "medium" | "large";
 

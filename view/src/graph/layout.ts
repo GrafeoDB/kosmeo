@@ -274,6 +274,8 @@ export interface EngineWarm {
   anchor: string | null;
   /** An expansion: every node in `previous` stays exactly where it is, and kosmeo places only the new ones. */
   placeNew?: boolean;
+  /** Located nodes, pinned, under the view's own preset, which holds them (`LOCATED_LAYOUTS`): it runs, not ENGINE_WARM_PRESET. */
+  holds?: boolean;
 }
 
 /**
@@ -294,7 +296,10 @@ export function layoutPositions<T extends GraphInput>(
   });
 }
 
-/** The preset for a warm start: the only one that takes previous positions, pins and an anchor. */
+/**
+ * The preset for a warm start (an expansion, an edit, drag pins): it takes previous positions, pins, an anchor and place
+ * "new". Located nodes are held by the view's own preset where it takes pins (`EngineWarm.holds`).
+ */
 export const ENGINE_WARM_PRESET: EnginePreset = "classic";
 
 /**
@@ -314,7 +319,7 @@ export function startEngineLayout(
   captionWidth?: (label: string) => number,
   /** The box the view fits the graph into, [width, height] in px; null when the stage has no size. */
   frame: [number, number] | null = null,
-  /** Start from where the nodes are, with ENGINE_WARM_PRESET whatever `preset` says; null lays out from scratch. */
+  /** Start from where the nodes are, with ENGINE_WARM_PRESET unless `holds` (or `hideMove`) keeps `preset`; null lays out from scratch. */
   warm: EngineWarm | null = null,
   /** The 2.5D layers: the types to hide (by node label or relationship type), and where kosmeo's layers go once done. */
   layers: { hide: HideChoice; onLayers(data: LayerData): void } | null = null,
@@ -385,7 +390,7 @@ export function startEngineLayout(
 
     // The app gives a length per edge of its own list: those of the edges the view left out go. Any other count stays as
     // it is, for kosmeo to refuse. A warm start the view itself runs as classic, which takes none, goes without
-    const runs = plain || (warm && !warm.hideMove) ? ENGINE_WARM_PRESET : preset;
+    const runs = plain || (warm && !warm.hideMove && !warm.holds) ? ENGINE_WARM_PRESET : preset;
     const left = graph.getAttribute("left") as Set<number> | undefined;
     const { edgeLengths: lengths, ...app } = options ?? {};
     const edgeLengths = runs !== preset ? null : left?.size && lengths?.length === own.length + left.size ? lengths.filter((_, i) => !left.has(i)) : lengths;

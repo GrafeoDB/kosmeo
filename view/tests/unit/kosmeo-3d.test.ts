@@ -158,6 +158,24 @@ describe("located nodes in 3D", () => {
     expect([placed.get("a"), placed.get("b")]).toEqual([at.get("a"), at.get("b")]);
   });
 
+  it("with multilevel, holds them there; refused, classic holds them in its place", async () => {
+    const run = (preset: string) =>
+      new Promise<void>((resolve) => startLayout3d(nodes, edges, { progress: false, preset, places: { at, globe: null } }, (_p, done) => done && resolve()));
+    seen.options.length = 0;
+    await run("multilevel");
+    expect(seen.options.map((o) => o.preset)).toEqual(["multilevel"]);
+    expect([...(seen.options[0].pinned as Uint8Array)]).toEqual([1, 1, 0]);
+    seen.refuse = "multilevel";
+    try {
+      seen.options.length = 0;
+      await run("multilevel");
+    } finally {
+      seen.refuse = "";
+    }
+    expect(seen.options.map((o) => o.preset)).toEqual(["multilevel", "classic"]);
+    expect([...(seen.options[1].pinned as Uint8Array)]).toEqual([1, 1, 0]);
+  });
+
   it("puts the others above the ground, where kosmeo has them inside the globe", async () => {
     const radius = 100;
 

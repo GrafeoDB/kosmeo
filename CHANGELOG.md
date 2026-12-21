@@ -23,6 +23,7 @@ Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes whe
 - **Bad node and caption sizes are refused**: a `size`, or a caption width or height, that is NaN, infinite or negative is refused with `OptionOutOfRange` (option `size` or `caption`) when the layout is created. A NaN size crashed the engine (`PanicException` in Python, `RuntimeError: unreachable` in WASM), and an infinite one gave NaN positions.
 - **Python takes 3D `previous` and `start`**: both take one point per node of `dimensions` values, as lists, tuples or numpy rows, so 3D pins on `stress` and 3D warm starts work from Python and a result's `positions` pass back as `previous` as they are. A point of the wrong width raises `ValueError` with code `InvalidOption`, and `frame` takes a list too.
 - **The crates and the npm package carry the README**: the six crates on crates.io and `kosmeo` on npm show the project README, where 0.4.0 showed none.
+- **`Layering` is exported from `kosmeo`**: `use kosmeo::Layering` compiles, as `LayoutOptions::layering` documents; it failed with E0432 before.
 
 ## [0.4.0] - 2026-12-14
 

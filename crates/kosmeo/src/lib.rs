@@ -53,9 +53,9 @@ pub use kosmeo_core::options::{
 pub use kosmeo_core::{
     BudgetUse, Chosen, CircleStart, Detail, Device, DialUse, Dimensions, Engine, EngineKind, Field,
     FocusRings, Goal, GoalUse, Goals, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs,
-    LayoutError, LayoutOptions, LayoutResult, Measures, MissedGoal, Motion, MoveCap, MoveKind,
-    Place, Preset, Progress, Result, Shape, Start, Step, Switch, Term, TreeDirection, TreeStyle,
-    WorkBudget,
+    Layering, LayoutError, LayoutOptions, LayoutResult, Measures, MissedGoal, Motion, MoveCap,
+    MoveKind, Place, Preset, Progress, Result, Shape, Start, Step, Switch, Term, TreeDirection,
+    TreeStyle, WorkBudget,
 };
 
 /// Starts a layout: checks the input and options, then hands the graph to the preset's engine.

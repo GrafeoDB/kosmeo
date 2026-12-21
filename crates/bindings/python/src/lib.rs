@@ -137,48 +137,54 @@ fn tuning_of(by_name: Option<BTreeMap<String, Bound<'_, PyAny>>>) -> PyResult<Tu
     Ok(tuning)
 }
 
-/// `None` (the preset's), `"preset"`, `"auto"`, `"spectral"`, `"planar"`, `"pivot"`, or a list of `(x, y)`.
-fn start(given: Option<&Bound<'_, PyAny>>) -> PyResult<Start> {
+/// `None` (the preset's), `"preset"`, `"auto"`, `"spectral"`, `"planar"`, `"pivot"`, or a list of points of `width`
+/// values.
+fn start(given: Option<&Bound<'_, PyAny>>, width: usize) -> PyResult<Start> {
     let Some(given) = given else {
         return Ok(Start::Preset);
     };
     if let Ok(name) = given.extract::<String>() {
         return name.parse().map_err(to_py);
     }
-    Ok(Start::Given(pairs::<f32>(given, "start")?.concat()))
+    Ok(Start::Given(rows::<f32>(given, "start", width)?))
 }
 
-/// Pairs from any iterable of two-item iterables: tuples, lists (as JSON loads them) or numpy rows.
+/// [`rows`] of two values, as pairs.
 fn pairs<T>(given: &Bound<'_, PyAny>, option: &str) -> PyResult<Vec<[T; 2]>>
+where
+    T: Copy + for<'a, 'py> FromPyObject<'a, 'py, Error = PyErr>,
+{
+    Ok(rows(given, option, 2)?.as_chunks::<2>().0.to_vec())
+}
+
+/// The values of any iterable of `width`-item iterables, flattened: tuples, lists (as JSON loads them and as a
+/// result's `positions` come back) or numpy rows.
+fn rows<T>(given: &Bound<'_, PyAny>, option: &str, width: usize) -> PyResult<Vec<T>>
 where
     T: for<'a, 'py> FromPyObject<'a, 'py, Error = PyErr>,
 {
-    given
-        .try_iter()?
-        .map(|item| {
-            let not_a_pair = || {
+    let mut flat = Vec::new();
+    for item in given.try_iter()? {
+        let wrong = || {
+            invalid(
+                option,
+                format!("each item of {option} must hold {width} values"),
+            )
+        };
+        let before = flat.len();
+        for one in item?.try_iter().map_err(|_| wrong())?.take(width + 1) {
+            flat.push(one?.extract().map_err(|error: PyErr| {
                 invalid(
                     option,
-                    format!("each item of {option} must be a pair of two values"),
+                    format!("an item of {option} holds a value it can't take: {error}"),
                 )
-            };
-            let mut two = item?.try_iter().map_err(|_| not_a_pair())?;
-            match (two.next(), two.next(), two.next()) {
-                (Some(a), Some(b), None) => {
-                    let value = |one: PyResult<Bound<'_, PyAny>>| {
-                        one?.extract().map_err(|error: PyErr| {
-                            invalid(
-                                option,
-                                format!("an item of {option} holds a value it can't take: {error}"),
-                            )
-                        })
-                    };
-                    Ok([value(a)?, value(b)?])
-                }
-                _ => Err(not_a_pair()),
-            }
-        })
-        .collect()
+            })?);
+        }
+        if flat.len() - before != width {
+            return Err(wrong());
+        }
+    }
+    Ok(flat)
 }
 
 fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDict>> {
@@ -218,7 +224,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// `layered`); a preset with an `engine` must be that engine's. `classic` is the classic force-directed look, and a 3D name
 /// (`ball`) is an alias in 3D. Options set here win over the
 /// preset's: `dials` and `term_weights` by term name, `compactness`, and `start` (`"preset"`, `"auto"`, `"spectral"`, `"planar"`, `"pivot"` or a
-/// list of `(x, y)`; `chosen["start"]` is `{"name", "area", "reason"}` on the energy presets, `reason` `None` unless
+/// list of points, `(x, y)` or in 3D `(x, y, z)`; `chosen["start"]` is `{"name", "area", "reason"}` on the energy presets, `reason` `None` unless
 /// `"auto"`). Returns a dict: `positions`
 /// (a list of `(x, y)`), `measures`, `target` and `floor` (L² per node) and `missed` (a list of `(goal, count)`).
 /// Also: `size` (each node's radius), `edge_length`, `motion` (`"fast"` or `"smooth"`), `max_iterations` and
@@ -233,7 +239,7 @@ fn measures_dict<'py>(py: Python<'py>, m: &Measures) -> PyResult<Bound<'py, PyDi
 /// pushed apart; with a `frame` it is an uncapped push, unless `push_cap` is set. Unset, as `False`, except on
 /// `kosmeo`'s coarse path, which clears them.
 /// A warm start (`classic` and `multilevel`): `previous`
-/// (each node's `(x, y)`, NaN for a new node), `pinned` (per node, `True` keeps its position), `anchor` (the node
+/// (each node's `(x, y)`, or `(x, y, z)` in 3D, NaN for a new node; a result's `positions` pass back as they are), `pinned` (per node, `True` keeps its position), `anchor` (the node
 /// being expanded; new nodes start in rings around it) and `move_kind` (`"change"`, a mean move of at most 0.5 edge
 /// lengths, or `"hide"`, 1.5); `multilevel` takes `previous` only with `pinned`. `stress` takes `previous` with
 /// `pinned` too, with its own term weights, no anchor and no move cap. `place` (`classic` in 2D): `"all"` (the default) or `"new"`, which keeps every node with
@@ -300,11 +306,11 @@ fn layout_graph<'py>(
     max_iterations: Option<u32>,
     budget: Option<&Bound<'py, PyAny>>,
     result_budget: Option<u64>,
-    frame: Option<(f32, f32)>,
+    frame: Option<[f32; 2]>,
     push_cap: Option<f32>,
     clear_overlaps: Option<bool>,
     measures: Option<bool>,
-    previous: Option<Vec<(f32, f32)>>,
+    previous: Option<&Bound<'py, PyAny>>,
     pinned: Option<Vec<bool>>,
     anchor: Option<u32>,
     move_kind: Option<&str>,
@@ -389,6 +395,19 @@ fn layout_graph<'py>(
         ..GraphInput::new(node_count, pairs::<u32>(edges, "edges")?)
     };
     let defaults = named(preset, engine)?;
+    let dimensions = match dimensions {
+        None => defaults.dimensions,
+        // A 3D name is a 3D layout: `dimensions=2` contradicts it
+        Some(2) if defaults.dimensions == Dimensions::Three => {
+            return Err(to_py(LayoutError::Unsupported {
+                option: "dimensions",
+                layout: defaults.preset.name_in(Dimensions::Three),
+            }));
+        }
+        Some(2) => Dimensions::Two,
+        Some(3) => Dimensions::Three,
+        Some(_) => return Err(invalid("dimensions", "dimensions is 2 or 3".to_owned())),
+    };
     let options = LayoutOptions {
         edge_length: edge_length.unwrap_or(defaults.edge_length),
         motion: motion
@@ -399,7 +418,7 @@ fn layout_graph<'py>(
         max_iterations,
         budget: budget_of(budget)?,
         result_budget: result_budget.unwrap_or(defaults.result_budget),
-        frame: frame.map(|(width, height)| [width, height]),
+        frame,
         push_cap,
         clear_overlaps: match clear_overlaps {
             Some(true) => Switch::On,
@@ -425,7 +444,9 @@ fn layout_graph<'py>(
             .transpose()
             .map_err(to_py)?
             .unwrap_or(defaults.device),
-        previous: previous.map(|p| p.into_iter().flat_map(|(x, y)| [x, y]).collect()),
+        previous: previous
+            .map(|p| rows(p, "previous", dimensions.count()))
+            .transpose()?,
         pinned,
         anchor,
         move_kind: move_kind
@@ -448,19 +469,7 @@ fn layout_graph<'py>(
             .transpose()
             .map_err(to_py)?
             .unwrap_or(defaults.layering),
-        dimensions: match dimensions {
-            None => defaults.dimensions,
-            // A 3D name is a 3D layout: `dimensions=2` contradicts it
-            Some(2) if defaults.dimensions == Dimensions::Three => {
-                return Err(to_py(LayoutError::Unsupported {
-                    option: "dimensions",
-                    layout: defaults.preset.name_in(Dimensions::Three),
-                }));
-            }
-            Some(2) => Dimensions::Two,
-            Some(3) => Dimensions::Three,
-            Some(_) => return Err(invalid("dimensions", "dimensions is 2 or 3".to_owned())),
-        },
+        dimensions,
         hide,
         leaf_stacking: switch_of(leaf_stacking, "leaf_stacking")?,
         block_width: block_width.or(defaults.block_width),
@@ -503,7 +512,7 @@ fn layout_graph<'py>(
             .map_err(to_py)?
             .unwrap_or(defaults.focus_rings),
         seed,
-        start: self::start(start)?,
+        start: self::start(start, dimensions.count())?,
         dials: terms(dials)?,
         term_weights: terms(term_weights)?,
         compactness,

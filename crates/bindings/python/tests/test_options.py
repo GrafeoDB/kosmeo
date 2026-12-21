@@ -498,6 +498,57 @@ def test_edges_captions_and_start_take_any_pairs():
     assert rows["positions"] == tuples["positions"]
 
 
+def test_previous_start_and_frame_take_any_sequences_of_the_layouts_dimensions():
+    ring = [(v, (v + 1) % 30) for v in range(30)]
+    pinned = [v % 3 == 0 for v in range(30)]
+    # 3D pins on stress: lists of triples, kept to the bit (doubled, so exact in f32)
+    cold = kosmeo.layout(30, ring, "stress", dimensions=3)["positions"]
+    previous = [[2.0 * x for x in q] for q in cold]
+    positions = kosmeo.layout(30, ring, "stress", dimensions=3, previous=previous, pinned=pinned)[
+        "positions"
+    ]
+    assert all(list(positions[v]) == previous[v] for v in range(30) if pinned[v])
+    assert any(list(positions[v]) != previous[v] for v in range(30) if not pinned[v])
+    # A result's positions pass back as previous as they come, in 2D and 3D
+    np = pytest.importorskip("numpy")
+    for dimensions in (2, 3):
+        first = kosmeo.layout(30, ring, "stress", dimensions=dimensions)["positions"]
+        for given in (first, np.array(first)):
+            again = kosmeo.layout(
+                30, ring, "stress", dimensions=dimensions, previous=given, pinned=[True] * 30
+            )
+            assert again["positions"] == first, dimensions
+    corners = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 1]]
+    started = kosmeo.layout(4, EDGES, "multilevel", dimensions=3, start=corners)
+    assert [len(p) for p in started["positions"]] == [3] * 4
+    framed = kosmeo.layout(4, EDGES, "kosmeo", frame=(800, 600))
+    assert kosmeo.layout(4, EDGES, "kosmeo", frame=[800, 600])["positions"] == framed["positions"]
+    # Points of the wrong width, or the wrong number of them, are refused with a code
+    with pytest.raises(ValueError) as pairs_in_3d:
+        kosmeo.layout(30, ring, "stress", dimensions=3, previous=[(0.0, 0.0)] * 30, pinned=pinned)
+    assert coded(pairs_in_3d) == ("InvalidOption", {"option": "previous"})
+    with pytest.raises(ValueError) as triples_in_2d:
+        kosmeo.layout(4, EDGES, "stress", start=[(0.0, 0.0, 0.0)] * 4)
+    assert coded(triples_in_2d) == ("InvalidOption", {"option": "start"})
+    with pytest.raises(ValueError) as too_few:
+        kosmeo.layout(30, ring, "stress", dimensions=3, previous=first[:29], pinned=pinned)
+    code, detail = coded(too_few)
+    assert (code, detail["what"]) == ("LengthMismatch", "previous")
+
+
+def test_sizes_and_captions_that_are_negative_or_not_finite_are_refused():
+    # A NaN size panicked the engine before 0.4.1
+    for bad in (float("nan"), float("inf"), -1.0):
+        with pytest.raises(ValueError) as sized:
+            kosmeo.layout(3, [(0, 1)], size=[bad, 1, 1])
+        code, detail = coded(sized)
+        assert (code, detail["option"]) == ("OptionOutOfRange", "size"), bad
+        with pytest.raises(ValueError) as captioned:
+            kosmeo.layout(3, [(0, 1)], "stress", captions=[(0, 0), (4, bad), (0, 0)])
+        code, detail = coded(captioned)
+        assert (code, detail["option"]) == ("OptionOutOfRange", "caption"), bad
+
+
 def test_an_edge_of_three_values_is_refused():
     with pytest.raises(ValueError) as raised:
         kosmeo.layout(3, [[0, 1, 2]], "classic")

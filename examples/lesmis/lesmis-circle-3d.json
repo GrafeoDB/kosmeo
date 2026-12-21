@@ -1,0 +1,9 @@
+{
+  "name": "lesmis-circle-3d",
+  "about": "circle (ball) · 3D · Les Misérables",
+  "preset": "circle",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

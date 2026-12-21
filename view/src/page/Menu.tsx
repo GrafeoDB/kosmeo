@@ -6,16 +6,24 @@ import {
   MenuSeparator as SdkMenuSeparator,
   MenuTrigger,
 } from "@ui-sdk/react/menu";
-import { useId, type ComponentProps, type ReactNode } from "react";
+import { useId, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { useOptionalTheme } from "../theme/ThemeProvider.js";
 import type { ButtonProps } from "./Button.js";
 import { isSlotContent } from "./slot.js";
 
 type ClassName<S> = string | ((state: S) => string | undefined) | undefined;
+type Style<S> = CSSProperties | ((state: S) => CSSProperties | undefined) | undefined;
 
 /** The part's own class first, then the app's (UI SDK also takes a function of the part's state). */
 function withClass<S>(own: string, extra: ClassName<S>) {
   const join = (more: string | undefined) => (more ? `${own} ${more}` : own);
   return typeof extra === "function" ? (state: S) => join(extra(state)) : join(extra);
+}
+
+/** The preset's tokens first, then the app's own style, which wins (also as a function of the part's state). */
+function withTokens<S>(tokens: CSSProperties | undefined, extra: Style<S>) {
+  if (!tokens) return extra;
+  return typeof extra === "function" ? (state: S) => ({ ...tokens, ...extra(state) }) : { ...tokens, ...extra };
 }
 
 export type MenuPopupProps = Omit<ComponentProps<typeof MenuContent>, "finalFocus"> & {
@@ -49,7 +57,9 @@ export function MenuButton({ variant = "secondary", size = "md", className, ...p
  * It goes inside UI SDK's `Menu`, next to its `MenuTrigger` or a controller; each prop can be overridden. A menu a
  * controller opens takes `finalFocus` here as well (the controller's `open()` has no such option).
  */
-export function MenuPopup({ className, finalFocus, ...props }: MenuPopupProps) {
+export function MenuPopup({ className, finalFocus, style, ...props }: MenuPopupProps) {
+  // In the body, away from the kit's root: the menu carries the preset's tokens itself, as Select's list does
+  const tokens = useOptionalTheme()?.tokens;
   return (
     <MenuContent
       side="bottom"
@@ -59,6 +69,7 @@ export function MenuPopup({ className, finalFocus, ...props }: MenuPopupProps) {
       {...props}
       finalFocus={finalFocus === false ? "none" : finalFocus}
       className={withClass("gu-root gu-menu", className)}
+      style={withTokens(tokens, style)}
     />
   );
 }

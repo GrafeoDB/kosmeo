@@ -140,6 +140,33 @@ async function started(props: Partial<GraphViewProps>) {
   return view;
 }
 
+/** An app that holds both selections as the callbacks set them, as the Playground does. */
+function Selecting({ log, props }: { log: { one: (string | null)[]; many: string[][] }; props?: Partial<GraphViewProps> }) {
+  const [one, setOne] = useState<string | null>("richard");
+  const [many, setMany] = useState<string[]>([]);
+  return ui({
+    selectedId: one,
+    selectedIds: many,
+    onSelect: (id) => {
+      log.one.push(id);
+      setOne(id);
+    },
+    onSelectMany: (ids) => {
+      log.many.push(ids);
+      setMany(ids);
+    },
+    ...props,
+  });
+}
+
+/** A mouse event at (x, y) with these modifier keys. */
+const keyed = (x: number, y: number, keys: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => ({
+  x,
+  y,
+  original: { button: 0, shiftKey: false, ctrlKey: false, metaKey: false, ...keys, preventDefault: vi.fn() },
+  preventSigmaDefault: vi.fn(),
+});
+
 describe("GraphView tools and note", () => {
   it("the tools are a float, and their box goes to the captions' obstacles with the legend's", async () => {
     const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -216,6 +243,45 @@ describe("GraphView keyboard", () => {
     await user.keyboard("{Escape}");
     expect(status).toHaveTextContent("");
     expect(fake.cursors.at(-1)).toBeNull();
+  });
+
+  it("a press on the stage takes focus out of a text field, with no ring or cursor until a key the canvas takes; out of a button it leaves focus", async () => {
+    await started({});
+    const user = userEvent.setup();
+    const canvas = screen.getByRole("group", { name: "Graph canvas" });
+    const stage = document.querySelector<HTMLElement>(".gu-graph-stage")!;
+    const status = screen.getByRole("status", { name: "Graph cursor" });
+    const field = document.body.appendChild(document.createElement("textarea"));
+    const button = document.body.appendChild(document.createElement("button"));
+    try {
+      // A cursor from before, then typing in a field beside the graph
+      await user.tab();
+      await user.keyboard("{ArrowRight}");
+      expect(fake.cursors.at(-1)).toBe("richard");
+      await user.type(field, "MATCH");
+      expect(fake.cursors.at(-1)).toBeNull();
+      // Pressed and released as a browser does: the press's mousedown keeps focus on the canvas
+      await user.pointer({ keys: "[MouseLeft]", target: stage });
+      expect(canvas).toHaveFocus();
+      expect(canvas).toHaveAttribute("data-pointer");
+      expect(fake.cursors.at(-1)).toBeNull();
+      expect(status).toHaveTextContent("");
+      // A key the canvas leaves (an app's own) types nothing and shows nothing; one it takes brings the ring and cursor
+      await user.keyboard("s");
+      expect(field).toHaveValue("MATCH");
+      expect(canvas).toHaveAttribute("data-pointer");
+      await user.keyboard("{ArrowRight}");
+      expect(canvas).not.toHaveAttribute("data-pointer");
+      expect(fake.cursors.at(-1)).not.toBeNull();
+      // Out of a button the press leaves focus alone, and the browser's own mousedown handling with it
+      act(() => button.focus());
+      fireEvent.pointerDown(stage);
+      expect(button).toHaveFocus();
+      expect(fireEvent.mouseDown(stage)).toBe(true);
+    } finally {
+      field.remove();
+      button.remove();
+    }
   });
 
   it("starts on the selected node, and Enter, the menu key and Shift+F10 act on the cursor node", async () => {
@@ -333,24 +399,6 @@ describe("GraphView relationships", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  /** An app that holds both selections as the callbacks set them, as the Playground does. */
-  function Selecting({ log }: { log: { one: (string | null)[]; many: string[][] } }) {
-    const [one, setOne] = useState<string | null>("richard");
-    const [many, setMany] = useState<string[]>([]);
-    return ui({
-      selectedId: one,
-      selectedIds: many,
-      onSelect: (id) => {
-        log.one.push(id);
-        setOne(id);
-      },
-      onSelectMany: (ids) => {
-        log.many.push(ids);
-        setMany(ids);
-      },
-    });
-  }
-
   it("Shift+click adds a node to the selection or takes it out; the single selected node joins it and can leave again", async () => {
     const log = { one: [] as (string | null)[], many: [] as string[][] };
     render(<Selecting log={log} />);
@@ -384,7 +432,7 @@ describe("GraphView relationships", () => {
     const user = userEvent.setup();
     await user.tab();
     await user.keyboard("{Home}{Shift>}{Enter}{/Shift}");
-    expect(onSelectMany).toHaveBeenLastCalledWith(["richard"], "click");
+    expect(onSelectMany).toHaveBeenLastCalledWith(["richard"], "click", []);
     expect(screen.getByRole("group", { name: "Graph canvas" })).toHaveAccessibleDescription(
       expect.stringContaining("Shift+Enter adds the node to the selection or takes it out."),
     );
@@ -464,10 +512,99 @@ describe("GraphView relationships", () => {
   });
 });
 
+describe("GraphView Ctrl and Cmd+click", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const ready = () => waitFor(() => expect(document.querySelector(".gu-graph")).toHaveAttribute("data-layout", "done"));
+
+  it("on Windows and Linux, Ctrl+click adds a node to the selection and Meta+click selects one node", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const log = { one: [] as (string | null)[], many: [] as string[][] };
+    render(<Selecting log={log} />);
+    await ready();
+    fire("clickNode", { node: "gavin", event: keyed(5, 5, { ctrlKey: true }) });
+    expect(log.many.at(-1)).toEqual(["richard", "gavin"]);
+    fire("clickNode", { node: "pied-piper", event: keyed(5, 5, { metaKey: true }) });
+    expect(log.one.at(-1)).toBe("pied-piper");
+  });
+
+  it("on macOS, Cmd+click adds; Ctrl+click adds nothing and still opens the context menu", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const onContextMenu = vi.fn();
+    const log = { one: [] as (string | null)[], many: [] as string[][] };
+    render(<Selecting log={log} props={{ onContextMenu }} />);
+    await ready();
+    fire("clickNode", { node: "gavin", event: keyed(5, 5, { metaKey: true }) });
+    expect(log.many.at(-1)).toEqual(["richard", "gavin"]);
+    const many = log.many.length;
+    fire("rightClickNode", { node: "pied-piper", event: keyed(5, 5, { ctrlKey: true }) });
+    expect(onContextMenu).toHaveBeenLastCalledWith({ kind: "node", id: "pied-piper" }, expect.anything());
+    fire("clickNode", { node: "pied-piper", event: keyed(5, 5, { ctrlKey: true }) });
+    expect(log.many).toHaveLength(many);
+    expect(log.one.at(-1)).toBe("pied-piper");
+  });
+
+  it("Ctrl+click on a relationship (not macOS) does nothing, so the selection stays", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onSelect = vi.fn();
+    await started({ onSelect, onSelectMany: () => {}, selectedIds: ["gavin"] });
+    fire("clickEdge", { edge: "e1", event: keyed(5, 5, { ctrlKey: true }) });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe("GraphView multi-selection relationships", () => {
+  const boxAll = () => {
+    fire("downStage", { event: at(-1000, -1000) });
+    fire("moveBody", { event: at(1000, 1000) });
+    fire("upStage", { event: at(1000, 1000) });
+  };
+
+  it("a box reports the relationships among its nodes, by id", async () => {
+    const onSelectMany = vi.fn();
+    await started({ onSelectMany, selectionMode: "box" });
+    boxAll();
+    expect(onSelectMany.mock.lastCall![2]).toEqual(["e1", "e2"]);
+  });
+
+  it("a hidden relationship is left out; a faded one is in", async () => {
+    const onSelectMany = vi.fn();
+    const view = await started({ onSelectMany, selectionMode: "box", shown: { edges: new Set(["e1"]), outside: "hide" } });
+    boxAll();
+    expect(onSelectMany.mock.lastCall![2]).toEqual(["e1"]);
+    view.rerender(ui({ onSelectMany, selectionMode: "box", shown: { edges: new Set(["e1"]), outside: "fade" } }));
+    boxAll();
+    expect(onSelectMany.mock.lastCall![2]).toEqual(["e1", "e2"]);
+    view.rerender(ui({ onSelectMany, selectionMode: "box", hiddenCategories: ["Company"] }));
+    boxAll();
+    expect(onSelectMany.mock.lastCall![2]).toEqual(["e2"]);
+  });
+
+  it("nodes picked one by one report the relationships between them; one with an end out is left out", async () => {
+    const onSelectMany = vi.fn();
+    await started({ onSelectMany, selectedId: "richard", selectedIds: [] });
+    fire("clickNode", { node: "gavin", event: at(5, 5, false, 0, true) });
+    expect(onSelectMany).toHaveBeenLastCalledWith(["richard", "gavin"], "click", ["e2"]);
+  });
+
+  // The app's edges, not the view's generated keys
+  it("an app's relationships without an id are reported by their ends, a parallel pair once per edge", async () => {
+    const onSelectMany = vi.fn();
+    const edges = [
+      { source: "gavin", target: "richard" },
+      { source: "gavin", target: "richard" },
+      { id: "e1", source: "richard", target: "pied-piper" },
+    ];
+    await started({ onSelectMany, selectionMode: "box", edges });
+    boxAll();
+    expect(onSelectMany.mock.lastCall![2]).toEqual([["gavin", "richard"], ["gavin", "richard"], "e1"]);
+  });
+});
+
 describe("GraphView box select toggle", () => {
   it("shows only for a view that takes a box selection", async () => {
     await started({});
     expect(screen.queryByRole("button", { name: "Box select" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Lasso select" })).toBeNull();
   });
 
   it("is a toggle named Box select that switches the mode, by click, Enter and Space", async () => {
@@ -492,6 +629,167 @@ describe("GraphView box select toggle", () => {
     expect(screen.getByRole("button", { name: "Box select" })).toHaveAttribute("aria-pressed", "true");
     view.rerender(ui({ onSelectMany: () => {}, selectionMode: "click" }));
     expect(screen.getByRole("button", { name: "Box select" })).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("GraphView lasso select", () => {
+  const polygon = () => document.querySelector<SVGPolygonElement>(".gu-graph-lasso polygon")!;
+  const square = () => {
+    fire("downStage", { event: at(-1000, -1000) });
+    for (const [x, y] of [
+      [1000, -1000],
+      [1000, 1000],
+      [-1000, 1000],
+    ])
+      fire("moveBody", { event: at(x, y) });
+  };
+
+  it("is a toggle named Lasso select after Box select in the Tab order; one pressed releases the other", async () => {
+    const user = userEvent.setup();
+    const onSelectionModeChange = vi.fn();
+    await started({ onSelectMany: () => {}, onSelectionModeChange });
+    const box = screen.getByRole("button", { name: "Box select" });
+    const lasso = screen.getByRole("button", { name: "Lasso select" });
+    expect(lasso).toHaveAttribute("aria-pressed", "false");
+    box.focus();
+    await user.tab();
+    expect(lasso).toHaveFocus();
+    await user.keyboard(" ");
+    expect(onSelectionModeChange).toHaveBeenLastCalledWith("lasso");
+    expect(lasso).toHaveAttribute("aria-pressed", "true");
+    expect(box).toHaveAttribute("aria-pressed", "false");
+    await user.click(box);
+    expect(onSelectionModeChange).toHaveBeenLastCalledWith("box");
+    expect(lasso).toHaveAttribute("aria-pressed", "false");
+    await user.click(box);
+    expect(onSelectionModeChange).toHaveBeenLastCalledWith("click");
+  });
+
+  it("reflects a controlled selectionMode of lasso", async () => {
+    await started({ onSelectMany: () => {}, selectionMode: "lasso" });
+    expect(screen.getByRole("button", { name: "Lasso select" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("a drag draws the path and selects the nodes inside it, by lasso, with their relationships", async () => {
+    const onSelectMany = vi.fn();
+    await started({ onSelectMany, selectionMode: "lasso" });
+    square();
+    expect(polygon()).toHaveAttribute("data-on");
+    expect(polygon().getAttribute("points")).toBe("-1000,-1000 1000,-1000 1000,1000 -1000,1000");
+    fire("upStage", { event: at(-1000, 1000) });
+    expect(polygon()).not.toHaveAttribute("data-on");
+    expect(onSelectMany).toHaveBeenCalledTimes(1);
+    expect(onSelectMany.mock.calls[0][0].sort()).toEqual(["gavin", "pied-piper", "richard"]);
+    expect(onSelectMany.mock.calls[0].slice(1)).toEqual(["lasso", ["e1", "e2"]]);
+  });
+
+  it("Escape cancels a lasso under way: no path, no selection, no pan, and the lift keeps the selection", async () => {
+    const onSelectMany = vi.fn();
+    const onSelect = vi.fn();
+    await started({ onSelectMany, onSelect, selectionMode: "lasso" });
+    square();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(polygon()).not.toHaveAttribute("data-on");
+    const move = at(-900, 900);
+    fire("moveBody", { event: move });
+    expect(move.preventSigmaDefault).toHaveBeenCalled();
+    fire("upStage", { event: at(-900, 900) });
+    fire("clickStage", { event: at(-900, 900) });
+    expect(onSelectMany).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("Escape without a lasso under way is left to the canvas and the app", async () => {
+    await started({ onSelectMany: () => {}, selectionMode: "lasso" });
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  // The lift of a short lasso is not a clear
+  it("the stage click that ends a short lasso drag keeps the lasso selection", async () => {
+    const onSelect = vi.fn();
+    await started({ onSelectMany: () => {}, onSelect, selectionMode: "lasso" });
+    square();
+    fire("upStage", { event: at(-1000, 1000) });
+    fire("clickStage", { event: at(-1000, 1000) });
+    expect([...(fake.selects.at(-1)?.emphasis?.many ?? [])].sort()).toEqual(["gavin", "pied-piper", "richard"]);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("a lasso cut off by the renderer's end leaves no path drawn", async () => {
+    await started({ onSelectMany: () => {}, selectionMode: "lasso" });
+    square();
+    fire("kill", {});
+    expect(polygon()).not.toHaveAttribute("data-on");
+  });
+
+  it("records a point every 4 px: a slow 100 px drag keeps 26", async () => {
+    await started({ onSelectMany: () => {}, selectionMode: "lasso" });
+    fire("downStage", { event: at(0, 0) });
+    for (let x = 1; x <= 100; x++) fire("moveBody", { event: at(x, 0) });
+    expect(polygon().getAttribute("points")!.split(" ")).toHaveLength(26);
+  });
+
+  it("in lasso mode a click still selects one node and Shift+click adds it (the single-pointer way)", async () => {
+    const log = { one: [] as (string | null)[], many: [] as string[][] };
+    render(<Selecting log={log} props={{ selectionMode: "lasso" }} />);
+    await waitFor(() => expect(document.querySelector(".gu-graph")).toHaveAttribute("data-layout", "done"));
+    fire("clickNode", { node: "gavin", event: at(5, 5) });
+    expect(log.one.at(-1)).toBe("gavin");
+    fire("clickNode", { node: "pied-piper", event: at(5, 5, false, 0, true) });
+    expect(log.many.at(-1)).toEqual(["gavin", "pied-piper"]);
+  });
+
+  it("Shift+click added to a lasso selection keeps reporting lasso", async () => {
+    const onSelectMany = vi.fn();
+    await started({ onSelectMany, selectionMode: "lasso", edges: [pipers.edges[0]] });
+    square();
+    fire("upStage", { event: at(-1000, 1000) });
+    fire("clickNode", { node: "gavin", event: at(5, 5, false, 0, true) });
+    expect(onSelectMany.mock.lastCall![1]).toBe("lasso");
+  });
+});
+
+describe("GraphView search", () => {
+  // "d" matches Richard and Pied Piper, not Gavin
+  it("onHighlightMatches gets the matches in the order of nodes, once each, without hidden ones, when they change", async () => {
+    const onHighlightMatches = vi.fn();
+    const view = await started({ highlight: "d", onHighlightMatches });
+    expect(onHighlightMatches).toHaveBeenLastCalledWith(["richard", "pied-piper"]);
+    const calls = onHighlightMatches.mock.calls.length;
+    view.rerender(ui({ highlight: "D", onHighlightMatches }));
+    expect(onHighlightMatches).toHaveBeenCalledTimes(calls);
+    view.rerender(ui({ nodes: [...pipers.nodes].reverse(), highlight: "d", onHighlightMatches }));
+    await waitFor(() => expect(onHighlightMatches).toHaveBeenLastCalledWith(["pied-piper", "richard"]));
+    view.rerender(ui({ nodes: [...pipers.nodes, pipers.nodes[0]], highlight: "d", onHighlightMatches }));
+    await waitFor(() => expect(onHighlightMatches).toHaveBeenLastCalledWith(["richard", "pied-piper"]));
+    view.rerender(ui({ highlight: "d", hiddenCategories: ["Company"], onHighlightMatches }));
+    await waitFor(() => expect(onHighlightMatches).toHaveBeenLastCalledWith(["richard"]));
+    // Every match hidden
+    view.rerender(ui({ highlight: "gav", hiddenCategories: ["Person"], onHighlightMatches }));
+    await waitFor(() => expect(onHighlightMatches).toHaveBeenLastCalledWith([]));
+    view.rerender(ui({ highlight: "", onHighlightMatches }));
+    expect(onHighlightMatches).toHaveBeenLastCalledWith([]);
+  });
+
+  it("says the centred match in the polite status, wrapping an index past either end", async () => {
+    const view = await started({ highlight: "d", highlightIndex: 1 });
+    const note = document.querySelector(".gu-graph-note")!;
+    expect(note).toHaveTextContent("Pied Piper, 2 of 2");
+    view.rerender(ui({ highlight: "d", highlightIndex: 2 }));
+    expect(note).toHaveTextContent("Richard, 1 of 2");
+    view.rerender(ui({ highlight: "d", highlightIndex: -1 }));
+    expect(note).toHaveTextContent("Pied Piper, 2 of 2");
+    for (const props of [{ highlight: "d" }, { highlight: "zzz", highlightIndex: 0 }, { highlight: "d", highlightIndex: Number.NaN }]) {
+      view.rerender(ui(props));
+      expect(note).toBeEmptyDOMElement();
+    }
+  });
+
+  it("notes.highlightMatch words the announcement", async () => {
+    await started({ highlight: "d", highlightIndex: 0, notes: { highlightMatch: (name, at, of) => `${name} (${at}/${of})` } });
+    expect(document.querySelector(".gu-graph-note")).toHaveTextContent("Richard (1/2)");
   });
 });
 

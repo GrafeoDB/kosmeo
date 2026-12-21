@@ -19,8 +19,9 @@ stack-dag-300.txt 2f7367eb32c9f839
 onion-300.txt fd22dc7499dcf303
 bubble-300.txt 6da937fe37214e60
 circle-lift-tree-300.txt af510418ae65a36b
-kosmeo-coarse-grid-1000.txt 62c48196ab7f3a2f
-kosmeo-3d-coarse-grid-1000.txt 42746268ac387fde
+kosmeo-coarse-grid-1000.txt 0d47cde1242cf04a
+kosmeo-3d-coarse-grid-1000.txt 4efacfd14abdbd8b
+kosmeo-coarse-chords-1000.txt 8785e08e6f5de175
 tree-stacked-146.txt 455ff5190c212964
 radial-stacked-146.txt 86a57bda5aca3c87
 classic-hide-auto-300.txt 0def3d37258e1030
@@ -38,9 +39,10 @@ classic-clear-clustered-1000.txt fc3e314a2eb92d91
 classic-3d-clear-clustered-1000.txt db2e5594d92a6a43
 kosmeo-3d-gnm-40.txt 2195ed64c8fda9ae
 kosmeo-3d-gnm-200.txt ad592ae018f6c1c9
-kosmeo-3d-gnm-1000.txt 485a2a867381a030
+kosmeo-3d-gnm-1000.txt 331a5cf131cc2934
 stress-3d-gnm-100.txt d4a3daa743b6c9ca
 springs-3d-gnm-100.txt f415b2736c7c6bce
+kosmeo-dense-gnm-1000.txt 8b6bb76e72b2bfa7
 tree-right-240.txt 49dcb23c4e881502
 focus-200.txt c5d1debf5b3288ec
 grouped-200.txt 5e05da0f5fb8f487
@@ -50,7 +52,7 @@ focus-1200.txt e7d8c9e02ab60d74
 grouped-1200.txt 5ba3babd7ff1c1a1
 multilevel-budget-auto-1000.txt 7dda38395ff97b1b
 classic-budget-cut-1000.txt 35db8ebaf243e68a
-kosmeo-3d-budget-cut-1000.txt 2722cb166cbc8ea6
+kosmeo-3d-budget-cut-1000.txt ac01de6b49534b62
 grouped-budget-cut-1000.txt 9725113daf1cf02f
 classic-place-new-320.txt e0a9d6197a70d35b
 classic-place-new-hide-320.txt 1e35c49f30e38a75
@@ -62,3 +64,9 @@ stress-lengths-1200.txt 07b4460f55dc5f98
 stress-3d-lengths-200.txt 6b2fc6b601ab70f5
 kosmeo-lengths-200.txt cba6d7eed5870af1
 springs-3d-lengths-200.txt f285bc9820c52e39
+multilevel-pinned-320.txt 2b1dc797c12a152b
+stress-pinned-320.txt c852a7a54a8435a1
+stress-3d-pinned-320.txt 531413516fb1b268
+stress-pinned-1200.txt 9a76c2bce32a368f
+kosmeo-coarse-grid-1000-gravity.txt 62c48196ab7f3a2f
+kosmeo-3d-coarse-grid-1000-gravity.txt 42746268ac387fde

@@ -436,6 +436,45 @@ test("the keyboard steps through the nodes: each ringed, named and said, on the 
   await expect.poll(async () => (await named(page)).ring).toBeNull();
 });
 
+test("a press and drag on the stage takes focus out of a text field, without the ring or the cursor, so a key types nothing there", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(url("theme=dark"));
+  await settled(page);
+  const region = page.getByRole("region", { name: "3D graph" });
+  // A keyboard cursor from before, which a pointer's focus doesn't show
+  await region.focus();
+  await page.keyboard.press("Home");
+  await expect.poll(async () => (await named(page)).ring).not.toBeNull();
+  // A query field in the page's header, beside the graph, as an app's editor
+  await page.evaluate(() => {
+    const field = Object.assign(document.createElement("textarea"), { rows: 1 });
+    field.setAttribute("aria-label", "Query");
+    field.style.height = "24px";
+    document.querySelector(".demo-top")!.append(field);
+  });
+  const query = page.getByRole("textbox", { name: "Query" });
+  await query.focus();
+  await query.pressSequentially("MATCH (n)");
+  await expect.poll(async () => (await named(page)).ring).toBeNull();
+  const box = (await region.boundingBox())!;
+  const before = await camera(page);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 20, { steps: 6 });
+  await page.mouse.up();
+  await expect(region).toBeFocused();
+  // The drag still turns the view
+  expect((await camera(page)).position).not.toEqual(before.position);
+  await page.keyboard.press("s");
+  await expect(query).toHaveValue("MATCH (n)");
+  expect(await region.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+  expect((await named(page)).ring).toBeNull();
+  // A key the stage takes brings both back
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await named(page)).ring).not.toBeNull();
+  expect(await region.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
+});
+
 test("a name starts past the keyboard cursor's ring, and past the selected node's halo", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(url("theme=dark"));

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { buildPresetTs, buildTokensCss, PRESET_NAMES, type Tokens } from "../../scripts/sync-presets.ts";
 import { contrast } from "../../src/theme/contrast.ts";
 import { PRESETS } from "../../src/presets/index.ts";
+import { slotShape } from "../../src/graph/shapes.ts";
 
 const view = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (file: string) => readFileSync(path.join(view, file), "utf8");
@@ -54,6 +55,21 @@ describe("colour presets", () => {
     for (const name of ["kosmeo", "neutral", "high-contrast", "colour-blind"] as const) {
       expect(PRESETS[name].shapes).toBeUndefined();
     }
+  });
+
+  it.each(["dark", "light"] as const)("maps print's 8 slots to four shapes in two shades each, no two alike in greyscale (%s)", (mode) => {
+    const { shapes } = PRESETS.print;
+    const { data } = PRESETS.print[mode];
+    const drawn = data.map((colour, slot) => ({ shape: slotShape(shapes, slot), colour }));
+    expect(new Set(drawn.map((d) => d.shape)).size).toBe(4);
+    for (let slot = 0; slot < 4; slot++) {
+      // The slot 4 on shares its shape with the slot 4 before, in a shade at least 2:1 apart from it (the stated tolerance)
+      expect(drawn[slot + 4].shape).toBe(drawn[slot].shape);
+      expect(contrast(drawn[slot].colour, drawn[slot + 4].colour)).toBeGreaterThanOrEqual(2);
+    }
+    // Other, and a preset without shapes, draw circles: no shape of their own
+    expect(slotShape(shapes, null)).toBeUndefined();
+    expect(slotShape(PRESETS.kosmeo.shapes, 0)).toBeUndefined();
   });
 
   it("refuses a palette colour not written as #rrggbb", async () => {

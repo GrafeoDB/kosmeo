@@ -1,21 +1,29 @@
 import { useOptionalCategories } from "../colour/CategoryProvider.js";
 import { LabelChip } from "../style/LabelChip.js";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { AnchoredCard } from "../page/AnchoredCard.js";
 import { Button } from "../page/Button.js";
 import { categoryOf as firstLabel, displayName } from "./display.js";
 import type { GraphNode } from "./data.js";
-import { OTHER_LABEL } from "./texts.js";
+import { OTHER_LABEL, viewNotes, type ViewNotes } from "./texts.js";
 import { PropertyList, shownProperties } from "./PropertyList.js";
 
 interface NodePopoverBase {
   node: GraphNode;
-  /** True shows Unpin. */
+  /** True shows Unpin, false Pin. */
   pinned: boolean;
   /** A button shows only when its handler is given. */
   onExpand?(): void;
   onUnpin?(): void;
   onOpenProperties?(): void;
+  /** Show only this node and its neighbours ("Show neighbours only"), as an app's working set does: with the node's id. */
+  onFocusNode?(id: string): void;
+  /** Pin the node where it is ("Pin", while not `pinned`): with the node's id. */
+  onPin?(id: string): void;
+  /** Take the node out of the view, not the database ("Remove from view"): with the node's id. */
+  onRemove?(id: string): void;
+  /** The kit's texts its buttons read (`popoverExpand` and the rest); each one left out keeps the default (`VIEW_NOTES`). */
+  notes?: Partial<ViewNotes>;
   /** Called once it has closed (Escape, a click outside, focus leaving). */
   onClose(): void;
   /**
@@ -75,7 +83,10 @@ export function NodeLabels({ labels, node }: { labels: string[]; node?: GraphNod
   );
 }
 
-/** A small card for a clicked node, on AnchoredCard: its labels, up to 6 properties and the actions expand, unpin and properties. */
+/**
+ * A small card for a clicked node, on AnchoredCard: its labels, up to 6 properties and the actions an app gives: expand,
+ * show neighbours only, pin or unpin, properties and remove from view.
+ */
 export function NodePopover({
   node,
   anchor,
@@ -83,12 +94,17 @@ export function NodePopover({
   onExpand,
   onUnpin,
   onOpenProperties,
+  onFocusNode,
+  onPin,
+  onRemove,
+  notes,
   onClose,
   returnFocus,
   sheet = false,
   hideUnderscored = false,
   formatCell,
 }: NodePopoverProps) {
+  const texts = useMemo(() => viewNotes(notes), [notes]);
   // The app's propertyOrder first, so the 6 shown are the ones it put first; its hideProperties never, nor counted
   const categories = useOptionalCategories();
   const entries = shownProperties(node.properties, hideUnderscored, categories?.propertyOrder, categories?.hideProperties);
@@ -108,17 +124,32 @@ export function NodePopover({
       <div className="gu-node-popover-actions">
         {onExpand && (
           <Button size="sm" onClick={onExpand}>
-            Expand neighbours
+            {texts.popoverExpand}
+          </Button>
+        )}
+        {onFocusNode && (
+          <Button size="sm" variant="ghost" onClick={() => onFocusNode(node.id)}>
+            {texts.popoverFocusNode}
           </Button>
         )}
         {onOpenProperties && (
           <Button size="sm" variant="ghost" onClick={onOpenProperties}>
-            Properties
+            {texts.popoverProperties}
+          </Button>
+        )}
+        {!pinned && onPin && (
+          <Button size="sm" variant="ghost" onClick={() => onPin(node.id)}>
+            {texts.popoverPin}
           </Button>
         )}
         {pinned && onUnpin && (
           <Button size="sm" variant="ghost" onClick={onUnpin}>
-            Unpin
+            {texts.popoverUnpin}
+          </Button>
+        )}
+        {onRemove && (
+          <Button size="sm" variant="ghost" onClick={() => onRemove(node.id)}>
+            {texts.popoverRemove}
           </Button>
         )}
       </div>

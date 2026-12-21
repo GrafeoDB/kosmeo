@@ -4,9 +4,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { useCategories } from "../colour/CategoryProvider.js";
 import { buildGraph, categorise, paintGraph } from "../graph/model.js";
 import type { Rect } from "../graph/fit.js";
-import { nearestInDirection, type Direction } from "../graph/interaction.js";
+import { addsToSelection, edgesAmong, nearestInDirection, type Direction } from "../graph/interaction.js";
 import { prefersReducedMotion } from "../graph/motion.js";
-import { styleSize } from "../graph/shapes.js";
+import { slotShape, styleSize } from "../graph/shapes.js";
 import { graphData, type EdgeInput, type GraphData, type NodeInput } from "../graph/data.js";
 import { viewNotes, type ViewNotes } from "../graph/texts.js";
 import { ViewNote } from "../page/ViewNote.js";
@@ -18,13 +18,16 @@ import { autoLinkDistance, type Clearance, type Point3 } from "./space.js";
 import { placeInSpace, type PositionOf } from "../location/places.js";
 import type { Faint, Layout3DRun, Scene3D, SceneNode } from "./scene3d.js";
 import { hideResult, LOWER_OPACITY, type HiddenType, type HideChoice, type LayerData } from "../graph/layers.js";
+import { isEditableTarget } from "../page/editable.js";
 import { isSlotContent } from "../page/slot.js";
 import { Tooltip } from "../page/Tooltip.js";
 import type { FlyKeys } from "./fly.js";
 import type { DensityLook, Drawing } from "../graph/density.js";
 import type { LayoutRan, LayoutStopped } from "../graph/engine-run.js";
 import { Meter } from "../graph/Meter.js";
-import { hideFor, threeDName } from "./names.js";
+import { hideFor, locatedLayout, threeDName } from "./names.js";
+import type { FindPathAnswer, FindPathRequest } from "../path/index.js";
+import { usePath } from "../path/use-path.js";
 
 /** What `onReady` hands out once the nodes are placed: for tooling and end-to-end tests. */
 export interface GraphView3DApi {
@@ -52,13 +55,30 @@ export interface GraphView3DProps {
   /**
    * As GraphView's: where each node is (`locationOf`, or a function of the app's own). Longitudes and latitudes are drawn
    * on a globe, with heights to scale and relationships over the ground; the nodes without a location are laid out
-   * above it with "classic", and `layout` and `hide` are not read. Not read with `positions`.
+   * above it with `layout` where it holds located nodes still ("classic", "multilevel" and "stress"; `LOCATED_LAYOUTS`), else
+   * with "classic" and a note (`notes.locatedLayout`), and `hide` is not read. Not read with `positions`.
    */
   positionOf?: PositionOf;
   /** The selected node. Leave it undefined to let the view keep its own selection. */
   selectedId?: string | null;
   /** A tap on a node selects it; a tap on the empty space clears the selection (null). */
   onSelect?(id: string | null): void;
+  /** As GraphView's: the nodes selected beside `selectedId`. Leave it undefined to let the view keep its own. */
+  selectedIds?: string[];
+  /**
+   * As GraphView's: Shift+click (Ctrl+click, or Cmd+click on macOS) or Shift+Enter on a node adds it to the selected
+   * nodes or takes it out; `by` is always "click" (box and lasso select are the 2D view's), and `edges` the relationships
+   * between the selected nodes. A click still selects one node through `onSelect`; clear `selectedIds` there.
+   */
+  onSelectMany?(ids: string[], by: "click", edges: (string | [string, string])[]): void;
+  /**
+   * As GraphView's: the path between nodes selected one by one, the shortest through them in selection order, is lit
+   * and the rest fades, with a badge on each selected node and the hops in the note; P and Shift+P walk it. `directed`
+   * follows relationships from source to target only; default false.
+   */
+  directed?: boolean;
+  /** As GraphView's: with it, the path's note offers "Find in the database". */
+  onFindPath?(request: FindPathRequest): Promise<FindPathAnswer>;
   /** Draw the relationships (default true). */
   showEdges?: boolean;
   /** With it, an Edges switch in the tools turns the edges on and off (`showEdges` stays the app's). */
@@ -203,8 +223,13 @@ function Canvas3D({
   result,
   positions,
   positionOf,
+  edges: edgesIn,
   selectedId,
   onSelect,
+  selectedIds,
+  onSelectMany,
+  directed = false,
+  onFindPath,
   showEdges = true,
   showLabels = true,
   onReady,
@@ -226,7 +251,7 @@ function Canvas3D({
   flyHelpKey = "kosmeo-view-fly-help",
   meter = false,
 }: GraphView3DProps & { result: GraphData; texts: ViewNotes }) {
-  const { palette } = useTheme();
+  const { palette, shapes } = useTheme();
   const { registry, version, assignFrom, styles, categoryOf, caption } = useCategories();
   const graph = useMemo(() => buildGraph(result, categoryOf, caption), [result]); // eslint-disable-line react-hooks/exhaustive-deps -- a new categoryOf categorises this graph again (below), it is not a new graph
   useMemo(() => categorise(graph, result, categoryOf), [graph, result, categoryOf]);
@@ -236,7 +261,9 @@ function Canvas3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read with a new graph, as in 2D, so an inline function does not lay it out each render
     [graph, mapped],
   );
-  const preset = places ? undefined : layout;
+  // Located nodes: the others laid out around them with the layout where it holds them still, else classic and a note
+  const preset = places ? locatedLayout(layout ?? "classic", "3d") : layout;
+  const aroundNote = places && places.at.size < graph.order && layout !== undefined && preset !== layout ? texts.locatedLayout(threeDName(layout)) : null;
   const stageRef = useRef<HTMLDivElement>(null);
   const labelsRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene3D | null>(null);
@@ -279,13 +306,29 @@ function Canvas3D({
   const state = layoutOf.graph === graph ? layoutOf.state : "idle";
   // How the run on show went, set as its final positions are drawn and cleared when another starts
   const [ran, setRan] = useState<LayoutRan | null>(null);
-  const [own, setOwn] = useState<{ graph: typeof graph | null; id: string | null }>({ graph: null, id: null });
+  const [own, setOwn] = useState<{ graph: typeof graph | null; id: string | null; many: readonly string[] }>({ graph: null, id: null, many: [] });
   const selected = selectedId !== undefined ? selectedId : own.graph === graph ? own.id : null;
-  // The keyboard cursor belongs to one graph and is drawn and said only while the stage has focus, as in 2D
+  const many = selectedIds ?? (own.graph === graph ? own.many : []);
+  // The path between nodes selected one by one, in selection order (the single selected node last), as in 2D
+  const picked = [...new Set([...many, ...(selected !== null && graph.hasNode(selected) ? [selected] : [])])];
+  const resultNode = useMemo(() => new Map(result.nodes.map((n) => [n.id, n])), [result]);
+  const nameOf = (id: string) => {
+    const node = resultNode.get(id);
+    return node ? caption(node) : id;
+  };
+  const present = picked.every((id) => graph.hasNode(id));
+  const { match, walk, badges, note: pathNote, askButton } = usePath({ searched: result, picked, directed, present, onFindPath, nameOf, texts });
+  const badgesRef = useRef<HTMLDivElement>(null);
+  // The match's relationships as places among the scene's (graph order)
+  const edgeAt = useMemo(() => new Map(graph.edges().map((id, j) => [id, j])), [graph]);
+  const lit = useMemo(() => match && { nodes: match.nodes, edges: match.edges.flatMap((id) => edgeAt.get(id) ?? []) }, [match, edgeAt]);
+  const badgesKey = JSON.stringify(badges);
+  // The keyboard cursor belongs to one graph and is drawn and said only while the stage has focus, as in 2D: after a
+  // press that took focus out of a text field, from the first key the stage takes
   const [cursorOf, setCursorOf] = useState<{ graph: typeof graph; id: string } | null>(null);
-  const [focused, setFocused] = useState(false);
+  const [focused, setFocused] = useState<false | "key" | "press">(false);
   const cursor = cursorOf?.graph === graph ? cursorOf.id : null;
-  const drawnCursor = focused ? cursor : null;
+  const drawnCursor = focused === "key" ? cursor : null;
   const ids = useMemo(() => graph.nodes(), [graph]);
   const cursorNode = useMemo(() => (drawnCursor === null ? undefined : result.nodes.find((n) => n.id === drawnCursor)), [result, drawnCursor]);
   const announcement = cursorNode ? `${caption(cursorNode)}, ${categoryOf(cursorNode) ?? "no label"}, ${ids.indexOf(cursorNode.id) + 1} of ${ids.length}` : "";
@@ -294,7 +337,7 @@ function Canvas3D({
   // kosmeo refused the layout and classic drew the graph: never silent, the note says so on the stage
   const [fellBack, setFellBack] = useState<{ graph: typeof graph; note: string } | null>(null);
   const fallbackNote = fellBack?.graph === graph ? fellBack.note : null;
-  const viewNote = fallbackNote ?? (places?.elsewhere ? texts.elsewhere(places.elsewhere) : null);
+  const viewNote = [fallbackNote, aroundNote, places?.elsewhere ? texts.elsewhere(places.elsewhere) : null].filter(Boolean).join(" ") || null;
   // kosmeo refused classic too: the view says why in place of the canvas, for this graph and layout only
   const [refused, setRefused] = useState<{ graph: typeof graph; layout: string; note: string } | null>(null);
 
@@ -307,8 +350,24 @@ function Canvas3D({
   // A new choice lays out again; the same one from a new object does not. A preset that refuses hide lays out without it
   const hide = hideFor(preset ?? "classic", places ? null : hideAsked);
   const hideKey = hide === null ? null : JSON.stringify(hide);
+  // Shift+click, Ctrl+click (Cmd+click on macOS) and Shift+Enter: a node into the selection or out of it, as in 2D
+  const toggle = (id: string) => {
+    const next = picked.includes(id) ? picked.filter((n) => n !== id) : [...picked, id];
+    const left = graph.getAttribute("left") as Set<number>;
+    setOwn({ graph, id: null, many: next });
+    onSelectMany?.(
+      next,
+      "click",
+      edgesAmong(edgesIn ?? [], next, (i) => !left.has(i)),
+    );
+    if (selected !== null && graph.hasNode(selected)) onSelect?.(null);
+  };
   const latest = {
     onSelect,
+    onSelectMany,
+    toggle,
+    picked,
+    lit,
     onReady,
     onLayoutFallback,
     onHideResult,
@@ -333,14 +392,19 @@ function Canvas3D({
 
   // Theme, category or style change: colours, captions and sizes in place; positions and the camera stay
   useLayoutEffect(() => {
-    applyStyles(graph, result, styles, caption);
+    // Spheres in every preset: a preset's shape sizes them as the 2D view sizes its node, as a label style's does
+    applyStyles(graph, result, styles, caption, (category) => slotShape(shapes, registry.slot(category)));
     paintGraph(graph, registry, palette);
     live.current = { nodes: sceneNodes(graph), palette };
     sceneRef.current?.paint(live.current.nodes, palette);
     // version marks a new assignment in the registry
-  }, [graph, result, styles, registry, palette, version, categoryOf, caption]);
+  }, [graph, result, styles, registry, palette, version, categoryOf, caption, shapes]);
 
-  useEffect(() => sceneRef.current?.select(selected), [selected]);
+  const pickedKey = JSON.stringify(picked);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pickedKey is picked's content
+  useEffect(() => sceneRef.current?.select(picked), [pickedKey]);
+  // Drawn again when the badges change too, so a new one is placed
+  useEffect(() => sceneRef.current?.light(lit), [lit, badgesKey]);
   useEffect(() => sceneRef.current?.cursor(drawnCursor), [drawnCursor]);
   useEffect(() => sceneRef.current?.show({ edges: showEdges, labels: showLabels }), [showEdges, showLabels]);
   useEffect(() => sceneRef.current?.fly(flying), [flying]);
@@ -375,8 +439,11 @@ function Canvas3D({
             globe: places?.globe,
             clearance: () => clearanceOf(stage),
             floats: () => floatsOver(stage).map(({ box }) => box),
-            onPick: (id) => {
-              setOwn({ graph, id });
+            badges: () => badgesRef.current,
+            onPick: (id, event) => {
+              const { onSelectMany: selectMany, toggle: add } = props.current;
+              if (id !== null && selectMany && event && event.pointerType !== "touch" && addsToSelection(event)) return add(id);
+              setOwn({ graph, id, many: [] });
               props.current.onSelect?.(id);
             },
           });
@@ -387,7 +454,8 @@ function Canvas3D({
         const shown = scene;
         sceneRef.current = shown;
         shown.paint(live.current.nodes, live.current.palette);
-        shown.select(props.current.selected);
+        shown.select(props.current.picked);
+        shown.light(props.current.lit);
         shown.cursor(props.current.cursor);
         shown.show(props.current.show);
         shown.fly(props.current.flying);
@@ -524,9 +592,20 @@ function Canvas3D({
         return moveTo(ids[ids.length - 1]);
       case "Enter":
         if (cursor === null) return;
-        setOwn({ graph, id: cursor });
+        if (event.shiftKey && onSelectMany) {
+          toggle(cursor);
+          break;
+        }
+        setOwn({ graph, id: cursor, many: [] });
         onSelect?.(cursor);
         break;
+      // P and Shift+P walk the path between the selected nodes, node by node
+      case "p":
+      case "P": {
+        if (walk.length === 0) return;
+        const now = cursor === null ? -1 : walk.indexOf(cursor);
+        return moveTo(walk[event.shiftKey ? (now <= 0 ? walk.length - 1 : now - 1) : (now + 1) % walk.length]);
+      }
       case "Escape":
         if (cursor === null) return;
         setCursorOf(null);
@@ -591,7 +670,9 @@ function Canvas3D({
               {isSlotContent(note) ? note : null}
             </p>
           ) : null}
+          {pathNote}
         </div>
+        {askButton}
       </div>
       <div
         ref={stageRef}
@@ -601,8 +682,20 @@ function Canvas3D({
         aria-roledescription="graph"
         aria-describedby={keysId}
         tabIndex={0}
-        onKeyDown={onKeyDown}
-        onFocus={() => setFocused(true)}
+        // A press out of a text field or editor takes focus here, as in 2D, with no ring (graph3d.css) until a key the
+        // stage takes; elsewhere a press focuses the stage as the browser does
+        data-pointer={focused === "press" || undefined}
+        onPointerDownCapture={() => {
+          if (!isEditableTarget(document.activeElement)) return;
+          stageRef.current?.focus({ preventScroll: true });
+          setFocused("press");
+        }}
+        onKeyDown={(event) => {
+          const taken = event.defaultPrevented;
+          onKeyDown(event);
+          if (!taken && event.defaultPrevented) setFocused("key");
+        }}
+        onFocus={() => setFocused("key")}
         onKeyUp={(event) => {
           const key = FLY_KEYS[event.key];
           sceneRef.current?.flyKey("fast", event.shiftKey);
@@ -623,9 +716,11 @@ function Canvas3D({
             <li>Arrow keys move between nodes.</li>
             <li>Home and End go to the first and last node.</li>
             <li>Enter selects the node.</li>
+            {onSelectMany ? <li>Shift+Enter adds the node to the selection or takes it out.</li> : null}
             <li>Shift with an arrow key turns the view.</li>
             <li>Plus and minus zoom, 0 fits the graph.</li>
             <li>Escape clears the cursor.</li>
+            {walk.length > 0 ? <li>P and Shift+P step along the path between the selected nodes.</li> : null}
           </>
         )}
       </ul>
@@ -633,6 +728,16 @@ function Canvas3D({
         {announcement}
       </div>
       <div ref={labelsRef} className="gu-graph3d-labels" aria-hidden="true" />
+      {/* The path's badges, each over its selected node, placed by the scene on each frame; under the floats */}
+      {badges.length > 0 ? (
+        <div className="gu-graph-badges" ref={badgesRef} aria-hidden="true">
+          {badges.map((badge) => (
+            <span key={badge.id} className="gu-graph-badge" data-node={badge.id} hidden>
+              {badge.text}
+            </span>
+          ))}
+        </div>
+      ) : null}
       {meter && !positions ? <Meter run={ran} text={texts.meter} /> : null}
       <div className="gu-graph3d-controls">
         <FlyToggle
@@ -669,7 +774,7 @@ function floatsOver(stage: HTMLElement): { box: Rect; foot: boolean }[] {
   const root = stage.parentElement;
   const at = stage.getBoundingClientRect();
   return [
-    ...(root?.querySelectorAll<HTMLElement>(".gu-graph-tools, .gu-graph-note > .gu-float, .gu-graph3d-controls, .gu-graph-meter") ?? []),
+    ...(root?.querySelectorAll<HTMLElement>(".gu-graph-tools, .gu-graph-note > .gu-float, .gu-graph-path-ask, .gu-graph3d-controls, .gu-graph-meter") ?? []),
     ...(root?.parentElement?.querySelectorAll<HTMLElement>(".gu-view-switch") ?? []),
   ].flatMap((float) => {
     const b = float.getBoundingClientRect();
@@ -683,8 +788,10 @@ function floatsOver(stage: HTMLElement): { box: Rect; foot: boolean }[] {
  * The result graph in 3D (three.js, WebGL): spheres in the 2D view's colours and ink look, laid out by kosmeo in its
  * worker (classic unless `layout` says otherwise), or placed where `positions` says. It loads three.js and starts WebGL and the layout once its box has
  * a size, so a view in a hidden tab costs nothing until the tab shows. Drag orbits, the wheel zooms, Fit frames the graph, and the node
- * under the mouse says its name. On the focused canvas the keys are the 2D view's: the arrows step to the nearest node that way, Home and
- * End to the first and last, Enter selects and Escape clears the cursor; Shift with an arrow turns the view, + and - zoom and 0 fits. Fly switches to first-person: the arrow keys move
+ * under the mouse says its name. Shift+click adds a node to the selection, and the path between nodes selected one by one is lit, as in
+ * 2D. On the focused canvas the keys are the 2D view's: the arrows step to the nearest node that way, Home and End to the first and last,
+ * Enter selects (Shift+Enter adds), P and Shift+P walk the path and Escape clears the cursor; Shift with an arrow turns the view, + and -
+ * zoom and 0 fits. Fly switches to first-person: the arrow keys move
  * (Shift faster), the wheel moves forward and back, the mouse looks, Esc leaves. Without a graph it shows a note instead: the app's
  * `placeholder`, or its own (empty, no nodes, no WebGL, failed to load). Without a ThemeProvider or CategoryProvider
  * above, it uses the defaults: the dark theme and a registry of its own.

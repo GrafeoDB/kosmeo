@@ -633,6 +633,25 @@ pub fn auto_gravity(dimensions: Dimensions) -> f64 {
     }
 }
 
+/// `kosmeo`'s coarse path refines with `classic`'s forces at this gravity in 2D when `gravity` is `None`: their
+/// pull at [`AUTO_GRAVITY`] draws `classic`'s round disc of blobs, this weaker one keeps the energy engine's coarse
+/// layout of types and branches (Steven, 2026-12-19, from a spike at 0, 0.01 and 0.03).
+pub const COARSE_GRAVITY: f64 = 0.01;
+
+/// The coarse path's gravity with `gravity: None` in 3D: a fifth of [`AUTO_GRAVITY_3D`], as 2D's is of
+/// [`AUTO_GRAVITY`]. On the 13 sparse example graphs above 300 nodes it leaves no overlaps, as 0.2 and `classic` do,
+/// and keeps each graph's smallest principal spread at 0.61 or more of its largest (0.02 lets two fall to 0.51;
+/// measured 2026-12-20).
+pub const COARSE_GRAVITY_3D: f64 = 0.04;
+
+/// The coarse path's gravity with `gravity: None` in `dimensions`.
+pub fn coarse_gravity(dimensions: Dimensions) -> f64 {
+    match dimensions {
+        Dimensions::Two => COARSE_GRAVITY,
+        Dimensions::Three => COARSE_GRAVITY_3D,
+    }
+}
+
 /// How much work an iterative layout may do (design section 2.4): a count of work units, the same on every machine,
 /// never a time. A force run counts its force evaluations, each iteration: the Barnes-Hut node-body pairs, plus one
 /// per node and one per edge of the level it iterates on; an annealing run counts one unit per move.
@@ -821,7 +840,7 @@ pub struct LayoutOptions {
     /// `On`: a last pass clears the overlaps between node boxes the finish leaves, on every preset
     /// ([`crate::clear::clear_overlaps`]). The layout grows as far as that takes, past `floor_cap` and `compactness`
     /// too; with pinned nodes it doesn't grow. With a frame it is [`LayoutOptions::frame_push`] instead. `Auto` (the
-    /// default) leaves them, as `Off` does.
+    /// default) leaves them, as `Off` does, except on `kosmeo`'s coarse path, which clears them.
     pub clear_overlaps: Switch,
     /// How a force layout sets its steps; `None` is `fast`.
     pub motion: Option<Motion>,
@@ -830,7 +849,7 @@ pub struct LayoutOptions {
     /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards logarithmic attraction, `ln(1 + d)` (1).
     pub cluster_separation: f64,
     /// `classic`: the pull towards the centre, at least 0; `None` ("auto") is [`AUTO_GRAVITY`] in 2D and
-    /// [`AUTO_GRAVITY_3D`] in 3D.
+    /// [`AUTO_GRAVITY_3D`] in 3D, and [`coarse_gravity`] on `kosmeo`'s coarse path.
     pub gravity: Option<f64>,
     /// `classic`: gravity growing with distance rather than constant; on by default.
     pub gravity_grows: bool,

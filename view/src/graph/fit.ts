@@ -8,6 +8,7 @@ import {
   labelBox,
   placeLabels,
   radialSides,
+  STAGE_PADDING,
   type LabelItem,
   type LabelSide,
 } from "./labels.js";
@@ -87,6 +88,9 @@ export const DEFAULT_CAMERA: CameraState = { x: 0.5, y: 0.5, ratio: 1, angle: 0 
 
 /** The room kept between a node and a float. */
 const GAP = 8;
+
+/** How far `frameCamera` zooms in past Sigma's own fit: a lone match shows at 4 times its size there. */
+export const FRAME_MAX_ZOOM = 4;
 
 const overlaps = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
@@ -220,10 +224,7 @@ export function fitCamera(view: FitView, floats: Float[]): CameraState {
   // What shows: the stage above a drawer
   const visible = Math.max(0, view.height - (view.cover ?? 0));
   const clears = floats.map((f) => ({ ...f, left: f.left - GAP, top: f.top - GAP, right: f.right + GAP, bottom: f.bottom + GAP }));
-  const bare: Placed[] = view.nodes.map((n) => {
-    const p = view.framedToViewport({ x: n.x, y: n.y }, DEFAULT_CAMERA);
-    return { x: p.x, y: p.y, r: n.size, w: 0, h: 0, side: "right" as const };
-  });
+  const bare = atSigmaFit(view);
   // A graph with no width or no height (one node, every node at one point, one row or one column): above a drawer it
   // is centred in what shows, as 0.3.1 drew it in the middle, with caption room only for a caption that fits neither
   // side there (below)
@@ -322,6 +323,31 @@ export function fitCamera(view: FitView, floats: Float[]): CameraState {
   const { s, target } = fit;
   if (s <= 0) return DEFAULT_CAMERA;
   return cameraOn(view, s, target, extent(shown, s));
+}
+
+/** The nodes at Sigma's own fit, in stage pixels, without caption room. */
+function atSigmaFit(view: FitView): Placed[] {
+  return view.nodes.map((n) => {
+    const p = view.framedToViewport({ x: n.x, y: n.y }, DEFAULT_CAMERA);
+    return { x: p.x, y: p.y, r: n.size, w: 0, h: 0, side: "right" as const };
+  });
+}
+
+/**
+ * The camera that frames these nodes (a search's matches, say), zooming in as well as out, up to `FRAME_MAX_ZOOM` past
+ * Sigma's fit, in the largest room the floats leave above a drawer (on a tie, the first), inside `STAGE_PADDING`.
+ * Captions are not counted: without them the extent grows linearly with the scale, so the scale is a ratio of sizes.
+ */
+export function frameCamera(view: FitView, floats: Float[]): CameraState {
+  if (view.nodes.length === 0 || view.width <= 0 || view.height <= 0) return DEFAULT_CAMERA;
+  const visible = Math.max(0, view.height - (view.cover ?? 0));
+  const clears = floats.map((f) => ({ ...f, left: f.left - GAP, top: f.top - GAP, right: f.right + GAP, bottom: f.bottom + GAP }));
+  const bare = atSigmaFit(view);
+  const e = extent(bare, 1);
+  const { s, target } = fitTargets(view.width, visible, STAGE_PADDING, clears)
+    .map((t) => ({ target: t, s: Math.min(FRAME_MAX_ZOOM, (t.right - t.left) / (e.right - e.left), (t.bottom - t.top) / (e.bottom - e.top)) }))
+    .reduce((best, next) => (next.s > best.s ? next : best));
+  return s > 0 ? cameraOn(view, s, target, extent(bare, s)) : DEFAULT_CAMERA;
 }
 
 /** A node's caption in a viewBox: the node's centre and radius in box units, and the text's width in pixels at 11px. */

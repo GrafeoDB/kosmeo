@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyStyles, buildGraph, CategoryRegistry, countBy, mixOver, paintGraph, type GraphData } from "../../src/index.js";
+import { applyStyles, buildGraph, CategoryRegistry, countBy, mixOver, nodeSize, paintGraph, PRESETS, type GraphData } from "../../src/index.js";
 import { DIM } from "../../src/graph/model.js";
-import { NODE_SHAPES } from "../../src/graph/shapes.js";
+import { drawnSize, NODE_SHAPES, slotShape } from "../../src/graph/shapes.js";
 import { DARK, LIGHT } from "../../src/theme/palette.js";
 
 // sigma/types reads WebGL constants as it loads; jsdom has none, so any constant reads as 0
@@ -22,6 +22,7 @@ vi.mock("sigma/rendering", () => ({
   pathLoop: () => ({}),
   sdfCircle: () => ({ name: "circle" }),
   sdfSquare: () => ({ name: "square" }),
+  sdfTriangle: () => ({ name: "triangle" }),
   sdfDiamond: () => ({ name: "diamond" }),
 }));
 vi.mock("sigma", () => ({
@@ -151,6 +152,13 @@ describe("renderer styles", () => {
     expect(node({ labelSide: "none" })).toMatchObject({ labelVisibility: "hidden" });
     expect(node({ labelSide: "left" })).toMatchObject({ labelVisibility: "visible", labelPosition: "left" });
     expect(node({ isHidden: true })).toMatchObject({ visibility: "hidden" });
+    // Captions off: hidden, framed or not, but the hovered, selected and cursor node keep theirs
+    expect(node({ labelSide: "off" })).toMatchObject({ labelVisibility: "hidden" });
+    expect(node({ labelSide: "off", isFramed: true })).toMatchObject({ labelVisibility: "hidden" });
+    for (const state of ["isHovered", "isSelected", "isCursor"])
+      expect(node({ labelSide: "off", [state]: true })).toMatchObject({ labelVisibility: "visible" });
+    // With them on, a framed box shows every caption, one placement hid too
+    expect(node({ labelSide: "none", isFramed: true })).toMatchObject({ labelVisibility: "visible" });
   });
 
   it("draws each node in its label's shape, a circle by default, with Sigma's own shape programs", async () => {
@@ -162,7 +170,19 @@ describe("renderer styles", () => {
     expect(made[made.length - 1].primitives.nodes.shapes.map((s) => s.name)).toEqual([...NODE_SHAPES]);
     // The names Sigma registers its shapes under are the style's values
     const real = await vi.importActual<typeof import("sigma/rendering")>("sigma/rendering");
-    expect([real.sdfCircle(), real.sdfSquare(), real.sdfDiamond()].map((s) => s.name)).toEqual([...NODE_SHAPES]);
+    expect([real.sdfCircle(), real.sdfSquare(), real.sdfTriangle(), real.sdfDiamond()].map((s) => s.name)).toEqual([...NODE_SHAPES]);
+  });
+
+  it("draws print's categories in four shapes, two shades each, where a label style's shape still wins", async () => {
+    const { graph, styles } = await setup();
+    const shape = () => evaluateNodeStyle(styles.nodes as never, graph.getNodeAttributes("a"), nodeState() as never, {} as never, graph).shape;
+    const shapes = PRESETS.print.shapes;
+    // a is a Person, given the third slot here: print's triangle
+    applyStyles(graph, sample, {}, undefined, (category) => slotShape(shapes, category === "Person" ? 2 : null));
+    expect(shape()).toBe("triangle");
+    expect(graph.getNodeAttribute("a", "size")).toBeCloseTo(drawnSize("triangle", nodeSize(graph.degree("a"))), 9);
+    applyStyles(graph, sample, { Person: { shape: "square" } }, undefined, (category) => slotShape(shapes, category === "Person" ? 2 : null));
+    expect(shape()).toBe("square");
   });
 
   it("draws the cursor node larger than it is otherwise, also when it is selected", async () => {

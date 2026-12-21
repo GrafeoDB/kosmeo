@@ -1,7 +1,7 @@
 import type { MultiDirectedGraph } from "graphology";
 import { displayName, type CaptionOf } from "./display.js";
 import { toJson } from "./json.js";
-import type { GraphNode } from "./data.js";
+import type { EdgeInput, GraphNode } from "./data.js";
 
 /** What a right-click, a long press or a double click landed on; on the stage, with the point in graph coordinates. */
 export type GraphTarget = { kind: "node"; id: string } | { kind: "edge"; id: string } | { kind: "stage"; graph: { x: number; y: number } };
@@ -15,12 +15,56 @@ export function matchesHighlight(node: GraphNode, text: string, caption: Caption
   return Object.values(node.properties).some((v) => v !== null && v !== undefined && hit(typeof v === "object" ? toJson(v) : String(v)));
 }
 
+/** Whether `navigator.platform` names an Apple one: macOS, or iPadOS and iOS (an iPad in desktop mode says "MacIntel"). */
+const applePlatform = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+
+/**
+ * Whether a click with these keys adds a node to the selection (or takes it out): Shift anywhere, Cmd on macOS and iOS,
+ * Ctrl elsewhere. Ctrl+click on a Mac is the context menu. `apple` left out is read from the platform at each call.
+ */
+export function addsToSelection(keys: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, apple = applePlatform()): boolean {
+  return keys.shiftKey || (apple ? keys.metaKey : keys.ctrlKey);
+}
+
 /** The ids whose position lies in the box, its edges included; the corners may come in either order. */
 export function nodesInBox(positions: Map<string, { x: number; y: number }>, box: { x0: number; y0: number; x1: number; y1: number }): string[] {
   const [left, right] = box.x0 <= box.x1 ? [box.x0, box.x1] : [box.x1, box.x0];
   const [top, bottom] = box.y0 <= box.y1 ? [box.y0, box.y1] : [box.y1, box.y0];
   const ids: string[] = [];
   for (const [id, p] of positions) if (p.x >= left && p.x <= right && p.y >= top && p.y <= bottom) ids.push(id);
+  return ids;
+}
+
+/**
+ * The edges among a selection, in the order of `edges`: each with both ends among `ids` and `drawn(index)`, as its `id`,
+ * or `[source, target]` for one given without an `id`. A parallel edge is one entry per edge, a self-loop counts.
+ */
+export function edgesAmong(edges: readonly EdgeInput[], ids: readonly string[], drawn: (index: number) => boolean): (string | [string, string])[] {
+  const among = new Set(ids);
+  const found: (string | [string, string])[] = [];
+  if (among.size === 0) return found;
+  edges.forEach((edge, i) => {
+    if (among.has(edge.source) && among.has(edge.target) && drawn(i)) found.push(edge.id ?? [edge.source, edge.target]);
+  });
+  return found;
+}
+
+/**
+ * The ids whose position lies inside the polygon, by the even-odd rule, so the middle of a path that crosses itself is
+ * out; the path closes from its last point to its first. Fewer than three points enclose nothing.
+ */
+export function nodesInPolygon(positions: Map<string, { x: number; y: number }>, polygon: readonly { x: number; y: number }[]): string[] {
+  const ids: string[] = [];
+  if (polygon.length < 3) return ids;
+  for (const [id, { x, y }] of positions) {
+    let inside = false;
+    // A ray to the right: each side it crosses flips inside and out
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const [a, b] = [polygon[i], polygon[j]];
+      if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    if (inside) ids.push(id);
+  }
   return ids;
 }
 

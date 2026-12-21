@@ -25,3 +25,10 @@
   outline: var(--gu-focus-width) solid var(--gu-ring);
   outline-offset: var(--gu-focus-offset);
 }
+
+/* PresetPicker: a preset's 8 category colours, as the legend draws them (in print's shapes) */
+.gu-preset-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}

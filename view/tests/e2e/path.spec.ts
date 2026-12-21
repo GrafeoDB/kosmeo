@@ -134,3 +134,52 @@ test("a box selection draws no path", async ({ page }) => {
   await expect(page.locator(".gu-graph-badge")).toHaveCount(0);
   await expect(page.locator(".gu-graph-path-note")).toHaveCount(0);
 });
+
+/** ?part=path in 3D, laid out, the camera still and the drawing measured: the same frame on every run under reduced motion. */
+async function open3d(page: Page, query = "") {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`/?part=path&dimension=3d${query}`);
+  await page.waitForFunction(() => !!(window as any).__gu?.three && document.querySelector(".gu-graph3d")?.getAttribute("data-layout") === "done");
+  await page.evaluate(() => document.fonts.ready);
+  const read = () => page.evaluate(() => JSON.stringify([(window as any).__gu.three.camera(), (window as any).__gu.three.drawing()]));
+  await expect
+    .poll(
+      async () => {
+        const before = await read();
+        await page.waitForTimeout(500);
+        return before === (await read());
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+}
+
+test("in 3D: the path lit, start and the hops on the selected nodes, the path said, and P and Shift+P walk it", async ({ page }) => {
+  await open3d(page);
+  await expect(note(page)).toHaveText(
+    "4 hops from Ines Moreau to Iris Kaplan Path: Ines Moreau, Stress layouts for large graphs, Graph layout, Incremental layout for streaming graphs, Iris Kaplan.",
+  );
+  await expect(badge(page, "p01")).toHaveText("start");
+  await expect(badge(page, "p17")).toHaveText("4 hops");
+  await expect(badge(page, "p01")).toBeVisible();
+  await expect(badge(page, "p17")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Find in the database" })).toBeVisible();
+  const stage = page.getByRole("region", { name: "3D graph" });
+  await stage.focus();
+  const status = page.getByRole("status", { name: "Graph cursor" });
+  await page.keyboard.press("p");
+  await expect(status).toContainText("Ines Moreau");
+  await page.keyboard.press("p");
+  await expect(status).toContainText("Stress layouts for large graphs");
+  await page.keyboard.press("Shift+P");
+  await page.keyboard.press("Shift+P");
+  await expect(status).toContainText("Iris Kaplan");
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`the path in 3D ${theme} screenshot`, async ({ page }, info) => {
+    await open3d(page, `&theme=${theme}`);
+    await page.mouse.move(0, 0);
+    await expect(page).toHaveScreenshot(`path-3d-${theme}-${info.project.name}.png`);
+  });
+}

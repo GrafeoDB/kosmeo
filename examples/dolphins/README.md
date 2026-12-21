@@ -32,6 +32,12 @@ Recipe: [`dolphins-classic.json`](dolphins-classic.json)
 
 Recipe: [`dolphins-kosmeo.json`](dolphins-kosmeo.json)
 
+### kosmeo · 3D · Dolphins of Doubtful Sound
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="dolphins-kosmeo-3d-dark.svg"><img src="dolphins-kosmeo-3d-light.svg" alt="kosmeo · 3D · Dolphins of Doubtful Sound" width="480" height="360"></picture>
+
+Recipe: [`dolphins-kosmeo-3d.json`](dolphins-kosmeo-3d.json)
+
 ### springs · 2D · Dolphins of Doubtful Sound
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="dolphins-springs-dark.svg"><img src="dolphins-springs-light.svg" alt="springs · 2D · Dolphins of Doubtful Sound" width="480" height="360"></picture>

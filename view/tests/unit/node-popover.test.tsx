@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NodePopover, type GraphNode } from "../../src/index.js";
 
@@ -116,6 +117,68 @@ describe("NodePopover", () => {
     setup({ node: { ...NODE, properties } });
     await screen.findByRole("dialog");
     expect(screen.queryByText(/more$/)).toBeNull();
+  });
+
+  it("shows Show neighbours only, Pin and Remove from view only when given, each called with the node's id", async () => {
+    const onFocusNode = vi.fn();
+    const onPin = vi.fn();
+    const onRemove = vi.fn();
+    const { rerender } = render(<NodePopover node={NODE} anchor={anchor} pinned={false} onClose={() => {}} onExpand={() => {}} />);
+    await screen.findByRole("dialog");
+    for (const name of ["Show neighbours only", "Pin", "Remove from view"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    rerender(<NodePopover node={NODE} anchor={anchor} pinned={false} onClose={() => {}} onFocusNode={onFocusNode} onPin={onPin} onRemove={onRemove} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show neighbours only" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from view" }));
+    expect([onFocusNode, onPin, onRemove].map((f) => f.mock.calls)).toEqual([[["a"]], [["a"]], [["a"]]]);
+  });
+
+  it("a pinned node shows Unpin, not Pin", async () => {
+    setup({ pinned: true, onPin: () => {}, onUnpin: () => {} });
+    expect(await screen.findByRole("button", { name: "Unpin" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pin" })).toBeNull();
+  });
+
+  it("reaches each action by Tab and runs it with Enter and Space", async () => {
+    const onFocusNode = vi.fn();
+    const onPin = vi.fn();
+    const onRemove = vi.fn();
+    setup({ onExpand: () => {}, onFocusNode, onPin, onRemove });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Expand neighbours" })).toHaveFocus());
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Show neighbours only" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Pin" })).toHaveFocus();
+    await userEvent.keyboard(" ");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Remove from view" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect([onFocusNode, onPin, onRemove].map((f) => f.mock.calls)).toEqual([[["a"]], [["a"]], [["a"]]]);
+  });
+
+  it("takes its actions' texts from the kit's texts, for an app that translates them", async () => {
+    setup({
+      pinned: true,
+      onExpand: () => {},
+      onFocusNode: () => {},
+      onUnpin: () => {},
+      onOpenProperties: () => {},
+      onRemove: () => {},
+      notes: {
+        popoverExpand: "Nachbarn",
+        popoverFocusNode: "Nur Nachbarn",
+        popoverUnpin: "Lösen",
+        popoverProperties: "Eigenschaften",
+        popoverRemove: "Ausblenden",
+      },
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Nachbarn", "Nur Nachbarn", "Eigenschaften", "Lösen", "Ausblenden"]);
   });
 
   it("shows Other for a node without labels", async () => {

@@ -1,6 +1,6 @@
 {
   "name": "@kosmeo/kosmeo",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "license": "Apache-2.0",
   "exports": {
     ".": "./wasm.js",
@@ -64,7 +64,8 @@
       "reactflow.d.ts",
       "boxes.js",
       "LICENSE",
-      "NOTICE"
+      "NOTICE",
+      "README.md"
     ],
     "exclude": [
       "!kosmeo.js",

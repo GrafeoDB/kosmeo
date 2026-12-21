@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ViewCoverContext } from "../../src/page/host.js";
@@ -24,7 +24,7 @@ const fake = vi.hoisted(() => ({
   ease: null as null | (() => void),
   clamp: null as null | ((s: { x: number; y: number; ratio: number; angle: number }) => { x: number; y: number; ratio: number; angle: number }),
   // What the renderer reads its label placement from, and how often it was told to place labels again
-  live: null as null | { current: { obstacles?: [number, number, number, number][] } },
+  live: null as null | { current: { obstacles?: [number, number, number, number][]; captions?: boolean } },
   relabels: 0,
   refreshes: 0,
   // The density pass is still due (the renderer's inkPending)
@@ -194,6 +194,15 @@ const next: GraphData = {
   ...pipers,
   nodes: [pipers.nodes[0], { id: "gavin", labels: ["Person"], properties: { name: "Gavin" } }],
   edges: [],
+};
+
+/** A stage with a size, so the fit after the layout really runs. */
+const sized = () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return DOMRect.fromRect(this.classList.contains("gu-graph-stage") ? { x: 0, y: 0, width: 800, height: 600 } : { width: 0, height: 0 });
+  });
 };
 
 function ui(props: GraphViewProps) {
@@ -681,14 +690,6 @@ describe("GraphView with its renderer", () => {
       expect(got.api!.layoutState()).toBe("held");
     });
 
-    /** A stage with a size, so the fit after the layout really runs. */
-    const sized = () => {
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
-      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-        return DOMRect.fromRect(this.classList.contains("gu-graph-stage") ? { x: 0, y: 0, width: 800, height: 600 } : { width: 0, height: 0 });
-      });
-    };
     const pending = async (promise: Promise<unknown>, ms = 60) => {
       let done = false;
       void promise.then(
@@ -894,5 +895,134 @@ describe("GraphView with its renderer", () => {
       act(() => watching.forEach((o) => o.fire()));
       expect(fake.live?.current.obstacles).toEqual([[12, 500, 202, 588]]);
     });
+  });
+});
+
+describe("a search", () => {
+  const display = new Map([
+    ["richard", { x: 0.1, y: 0.1, size: 4 }],
+    ["gavin", { x: 0.5, y: 0.5, size: 4 }],
+    ["pied-piper", { x: 0.2, y: 0.7, size: 4 }],
+  ]);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    fake.display = null;
+    fake.holdEases = false;
+  });
+  async function shown(props: Partial<GraphViewProps> = {}) {
+    sized();
+    fake.display = display;
+    const view = render(ui({ ...pipers, layout: "circular", ...props }));
+    await waitFor(() => expect(document.querySelector(".gu-graph")).toHaveAttribute("data-layout", "done"));
+    await waitFor(() => expect(fake.moves).toBeGreaterThan(0));
+    await act(async () => fake.ease?.());
+    return { view, moves: fake.moves, show: (p: Partial<GraphViewProps>) => view.rerender(ui({ ...pipers, layout: "circular", ...p })) };
+  }
+
+  it("eases the camera to frame what a new highlight matches", async () => {
+    fake.holdEases = true;
+    const { moves, show } = await shown();
+    show({ highlight: "r" });
+    await waitFor(() => expect(fake.moves).toBe(moves + 1));
+    expect(fake.ease).not.toBeNull();
+  });
+
+  it("under reduced motion the frame is one move at once", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+    const { moves, show } = await shown();
+    show({ highlight: "r" });
+    await waitFor(() => expect(fake.moves).toBe(moves + 1));
+    expect(fake.ease).toBeNull();
+  });
+
+  // The camera frames a set of matches once
+  it("the same matches under another text, or after a pan, leave the camera", async () => {
+    const { show } = await shown();
+    show({ highlight: "r" });
+    await waitFor(() => expect(fake.moves).toBeGreaterThan(0));
+    const framed = fake.moves;
+    show({ highlight: "R" });
+    fake.camera!.state = { ...fake.camera!.state, x: 0.2 };
+    show({ highlight: "r" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.moves).toBe(framed);
+    expect(fake.camera!.state.x).toBe(0.2);
+  });
+
+  it("highlightIndex centres that match in the middle of the stage; the same match again leaves it", async () => {
+    const { show } = await shown({ highlight: "r" });
+    show({ highlight: "r", highlightIndex: 1 });
+    // The fake maps one to one: centred on (400, 300), a node at d sits under a camera at 2d minus the middle
+    await waitFor(() => expect(fake.camera!.state).toMatchObject({ x: 2 * 0.2 - 400, y: 2 * 0.7 - 300 }));
+    const moves = fake.moves;
+    show({ highlight: "r", highlightIndex: 3 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.moves).toBe(moves);
+  });
+
+  // Hidden matches are not framed
+  it("a search whose matches are all hidden leaves the camera", async () => {
+    const { moves, show } = await shown({ hiddenCategories: ["Person", "Company"] });
+    show({ hiddenCategories: ["Person", "Company"], highlight: "r" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.moves).toBe(moves);
+  });
+});
+
+describe("fit() and the captions", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    fake.holdEases = false;
+    fake.ease = null;
+  });
+
+  /** A sized view with its layout done, and its API. */
+  async function ready(props: Partial<GraphViewProps> = {}) {
+    sized();
+    let api: GraphViewApi | null = null;
+    const view = render(ui({ ...pipers, layout: "circular", onReady: (a) => void (api = a), ...props }));
+    await waitFor(() => expect(document.querySelector(".gu-graph")).toHaveAttribute("data-layout", "done"));
+    return { api: () => api!, view };
+  }
+
+  it("fit() frames every node as Fit to view does: eased, or at once under reduced motion", async () => {
+    const { api } = await ready();
+    const away = { x: 3, y: 3, ratio: 9, angle: 0 };
+    fake.camera!.state = { ...away };
+    await act(async () => screen.getByRole("button", { name: "Fit to view" }).click());
+    const framed = { ...fake.camera!.state };
+    expect(framed).not.toEqual(away);
+    fake.camera!.state = { ...away };
+    await act(async () => api().fit());
+    expect(fake.camera!.state).toEqual(framed);
+    fake.holdEases = true;
+    act(() => api().fit());
+    expect(fake.ease).not.toBeNull();
+    act(() => fake.ease!());
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+    fake.camera!.state = { ...away };
+    const moves = fake.moves;
+    act(() => api().fit());
+    expect(fake.moves).toBe(moves + 1);
+    expect(fake.ease).toBeNull();
+    expect(fake.camera!.state).toEqual(framed);
+  });
+
+  it("showLabels (default true) reaches the renderer; with onShowLabelsChange a Labels switch in the tools says it and calls back", async () => {
+    const onShowLabelsChange = vi.fn();
+    const { view } = await ready();
+    expect(fake.live!.current.captions).toBe(true);
+    expect(screen.queryByRole("button", { name: "Labels" })).toBeNull();
+    const relabels = fake.relabels;
+    view.rerender(ui({ ...pipers, layout: "circular", showLabels: false, onShowLabelsChange, tools: <button type="button">Find</button> }));
+    expect(fake.live!.current.captions).toBe(false);
+    expect(fake.relabels).toBeGreaterThan(relabels);
+    const labels = screen.getByRole("button", { name: "Labels" });
+    expect(labels).toHaveAttribute("aria-pressed", "false");
+    expect(labels.closest(".gu-graph-tools")).toBe(screen.getByRole("button", { name: "Find" }).closest(".gu-graph-tools"));
+    fireEvent.click(labels);
+    expect(onShowLabelsChange.mock.calls[0][0]).toBe(true);
   });
 });

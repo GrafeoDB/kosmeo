@@ -47,13 +47,15 @@ mod hide;
 
 pub use kosmeo_core::engine::{DescentJob, Job, LevelJob, LevelRun, LevelState};
 pub use kosmeo_core::options::AUTO_UNITS;
-pub use kosmeo_core::options::{AUTO_GRAVITY, AUTO_GRAVITY_3D, TUNING, Tuning};
+pub use kosmeo_core::options::{
+    AUTO_GRAVITY, AUTO_GRAVITY_3D, COARSE_GRAVITY, COARSE_GRAVITY_3D, TUNING, Tuning,
+};
 pub use kosmeo_core::{
     BudgetUse, Chosen, CircleStart, Detail, Device, DialUse, Dimensions, Engine, EngineKind, Field,
     FocusRings, Goal, GoalUse, Goals, Graph, GraphInput, GravityUse, HiddenType, Hide, Hubs,
-    LayoutError, LayoutOptions, LayoutResult, Measures, MissedGoal, Motion, MoveCap, MoveKind,
-    Place, Preset, Progress, Result, Shape, Start, Step, Switch, Term, TreeDirection, TreeStyle,
-    WorkBudget,
+    Layering, LayoutError, LayoutOptions, LayoutResult, Measures, MissedGoal, Motion, MoveCap,
+    MoveKind, Place, Preset, Progress, Result, Shape, Start, Step, Switch, Term, TreeDirection,
+    TreeStyle, WorkBudget,
 };
 
 /// Starts a layout: checks the input and options, then hands the graph to the preset's engine.
@@ -162,7 +164,7 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         });
     }
     let coarse = (drawn, kind) == (Preset::Kosmeo, EngineKind::Multilevel);
-    let (mut drawn, mut reason) = if drawn == options.preset {
+    let (drawn, mut reason) = if drawn == options.preset {
         // The coarse path's size reached with an option it has no place for keeps the exact engine, and says so
         let kept = coarse_size(options, n) && !coarse;
         (drawn, if kept { KEPT_EXACT } else { "" })
@@ -190,30 +192,31 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
         }
         run
     } else if coarse {
-        let (run, classic) = coarse_engine(input, options)?;
-        (drawn, reason) = classic.map_or((drawn, COARSE), |why| (Preset::Classic, why));
+        let (run, why) = coarse_engine(input, options)?;
+        reason = why;
         run
     } else {
         engine(input, options)?
     };
-    // What draws the coarse path's result is `classic`'s forces: its gravity and its goals are classic's
+    // What draws the coarse path's result is `classic`'s forces: its goals are classic's, its gravity the coarse path's
     let forces = if coarse { Preset::Classic } else { drawn };
+    let auto_gravity = if coarse {
+        kosmeo_core::options::coarse_gravity(options.dimensions)
+    } else {
+        kosmeo_core::options::auto_gravity(options.dimensions)
+    };
     let mut run = Drawn {
         inner,
         name: drawn.name_in(options.dimensions),
         engine: engine_for(input, options),
         place: options.place.name(),
         gravity: (forces == Preset::Classic).then(|| GravityUse {
-            value: options
-                .gravity
-                .unwrap_or(kosmeo_core::options::auto_gravity(options.dimensions)),
+            value: options.gravity.unwrap_or(auto_gravity),
             auto: options.gravity.is_none(),
         }),
         reason,
         goals: goals_of(options, forces, input),
-        // The coarse path's fallback is plain classic, which drags in 2D
-        drag: drags(options, input.node_count)
-            || (coarse && drawn == Preset::Classic && options.dimensions == Dimensions::Two),
+        drag: drags(options, input.node_count),
     };
     // With `hide`, what drew the visible part (the coarse path, or `classic` past its gates) is what drew the layout
     if let Some(shown) = visible {
@@ -265,14 +268,11 @@ pub fn gives_levels(options: &LayoutOptions, n: u32) -> bool {
 const HIDE_STAGES: usize = 4;
 
 /// `kosmeo` laid out on a coarse graph and refined by `classic`'s forces.
+#[cfg(all(feature = "energy", feature = "multilevel"))]
 pub(crate) const COARSE: &str = "laid out on a coarse graph by the energy engine, then refined by classic's forces (detail: auto, above tuning.coarseTarget nodes)";
-/// The coarse path's graph would not coarsen to its target.
+/// `kosmeo` laid out on a coarse graph by `classic`'s forces, as it is dense or stalled above the target (or at once).
 #[cfg(all(feature = "energy", feature = "multilevel"))]
-pub(crate) const STALLED: &str =
-    "drawn as classic: the graph would not coarsen to tuning.coarseTarget nodes";
-/// The coarse path's graph coarsened into a dense one (a random graph), with no structure to lay out.
-#[cfg(all(feature = "energy", feature = "multilevel"))]
-pub(crate) const DENSE: &str = "drawn as classic: coarsened, the graph is dense (more than 3 edges per node), with no structure for the energy engine";
+pub(crate) const DENSE_COARSE: &str = "laid out on a coarse graph by classic's forces, as it is dense or stalled, then refined by them (detail: auto, above tuning.coarseTarget nodes)";
 /// The coarse path's size, with an option it has no place for.
 pub(crate) const KEPT_EXACT: &str = "the exact energy engine: a given start, previous positions, pins, restarts, a frame or edge lengths have no place in the coarse path";
 
@@ -311,15 +311,12 @@ fn classic_takes(_: &LayoutOptions) -> bool {
 fn coarse_engine(
     input: &GraphInput,
     options: &LayoutOptions,
-) -> Result<(Box<dyn Engine>, Option<&'static str>)> {
+) -> Result<(Box<dyn Engine>, &'static str)> {
     coarse::create(input, options)
 }
 
 #[cfg(not(all(feature = "energy", feature = "multilevel")))]
-fn coarse_engine(
-    _: &GraphInput,
-    _: &LayoutOptions,
-) -> Result<(Box<dyn Engine>, Option<&'static str>)> {
+fn coarse_engine(_: &GraphInput, _: &LayoutOptions) -> Result<(Box<dyn Engine>, &'static str)> {
     unreachable!("the coarse path needs the energy and multilevel engines")
 }
 

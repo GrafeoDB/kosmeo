@@ -1,6 +1,6 @@
 // A kosmeo 3D layout (a 3D name such as ball, or a 2D preset with a 3D form such as classic) laid out by kosmeo: one
-// run on its own engine worker (the WASM build, the JS one where the page refuses WebAssembly), or on this thread
-// where the page has no workers or refuses them, as the 2D view's engine does.
+// run on its own engine worker (the WASM build, or the JS one where the page refuses WebAssembly and the app imported
+// kosmeo-view/js-engine), or on this thread where the page has no workers or refuses them, as the 2D engine does.
 import EngineJs from "../graph/engine-js.js";
 import EngineWasm from "../graph/engine-wasm.js";
 import { MainThreadEngine } from "../graph/engine-main.js";

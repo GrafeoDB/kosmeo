@@ -45,6 +45,19 @@ async function tabToGraph(page: Page) {
   await expect(canvas).toBeFocused();
 }
 
+/** A query field in the page's header, beside the graph, as an app's editor: focused, empty. */
+async function queryField(page: Page) {
+  await page.evaluate(() => {
+    const field = Object.assign(document.createElement("textarea"), { rows: 1 });
+    field.setAttribute("aria-label", "Query");
+    field.style.height = "24px";
+    document.querySelector(".demo-top")!.append(field);
+  });
+  const query = page.getByRole("textbox", { name: "Query" });
+  await query.focus();
+  return query;
+}
+
 /**
  * A rectangle around three nearby nodes and no other, starting and ending on the bare stage, in page pixels, and a
  * node outside it, clear of the floating controls, to click.
@@ -87,12 +100,13 @@ function boxPlan(page: Page) {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-/** The floating controls over the graph, in page pixels: the legend, zoom, Box select and the view switch. */
+/** The floating controls over the graph, in page pixels: the legend, zoom, Box and Lasso select and the view switch. */
 async function overlays(page: Page): Promise<Box[]> {
   const controls = [
     page.getByRole("list", { name: "Legend" }),
     page.getByRole("group", { name: "Zoom" }),
     page.getByRole("button", { name: "Box select" }),
+    page.getByRole("button", { name: "Lasso select" }),
     page.getByRole("radiogroup", { name: "View" }),
   ];
   const boxes = await Promise.all(controls.map(async (c) => ((await c.count()) > 0 ? c.first().boundingBox() : null)));
@@ -195,6 +209,34 @@ for (const theme of ["dark", "light"] as const) {
     // Off the toggle, so the shot shows it pressed, not hovered
     await page.mouse.move(0, 0);
     await expect(page).toHaveScreenshot(`graph-box-select-${theme}-${info.project.name}.png`);
+  });
+
+  test(`graph lasso ${theme} screenshot`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop", "the path goes round three nodes boxPlan finds on the desktop stage");
+    await page.goto(graphPage(theme));
+    await settled(page);
+    const plan = (await boxPlan(page))!;
+    await page.getByRole("button", { name: "Lasso select" }).click();
+    await page.mouse.move(plan.x0, plan.y0);
+    await page.mouse.down();
+    for (const [x, y] of [
+      [plan.x1, plan.y0],
+      [plan.x1 + 24, (plan.y0 + plan.y1) / 2],
+      [plan.x1, plan.y1],
+      [plan.x0, plan.y1],
+    ])
+      await page.mouse.move(x, y, { steps: 6 });
+    await expect(page.locator(".gu-graph-lasso polygon")).toBeVisible();
+    await expect(page).toHaveScreenshot(`graph-lasso-${theme}-${info.project.name}.png`);
+    await page.mouse.up();
+  });
+
+  test(`graph search frame ${theme} screenshot`, async ({ page }, info) => {
+    // One match: the camera zooms in on it, as far as a frame goes
+    await page.goto(graphPage(theme, "&highlight=Moreau"));
+    await settled(page);
+    await page.mouse.move(0, 0);
+    await expect(page).toHaveScreenshot(`graph-search-frame-${theme}-${info.project.name}.png`);
   });
 
   test.describe(`graph interaction ${theme}`, () => {
@@ -310,6 +352,49 @@ for (const theme of ["dark", "light"] as const) {
       await expect.poll(() => page.evaluate(() => (window as any).__gu.selected)).toBe(plan!.away.id);
     });
 
+    test("lasso select reports the nodes inside its path by lasso with their relationships, and Escape cancels one under way", async ({ page }) => {
+      await page.goto(graphPage(theme));
+      await settled(page);
+      const plan = await boxPlan(page);
+      expect(plan, "three nodes with a bare stage around them").not.toBeNull();
+      const { x0, y0, x1, y1, ids } = plan!;
+      await page.getByRole("button", { name: "Lasso select" }).click();
+      const polygon = page.locator(".gu-graph-lasso polygon");
+
+      await page.mouse.move(x0, y0);
+      await page.mouse.down();
+      await page.mouse.move(x1, y0, { steps: 6 });
+      // A straight path so far: drawn, though a box of no height counts as hidden to Playwright
+      await expect(polygon).toHaveAttribute("data-on", "");
+      await page.keyboard.press("Escape");
+      await expect(polygon).not.toHaveAttribute("data-on");
+      await page.mouse.move(x1, y1, { steps: 4 });
+      await page.mouse.up();
+      expect(await ofType(page, "selectMany")).toEqual([]);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect(await page.evaluate(() => (window as any).__gu.selected)).toBeUndefined();
+
+      await page.mouse.move(x0, y0);
+      await page.mouse.down();
+      for (const [x, y] of [
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+      ])
+        await page.mouse.move(x, y, { steps: 6 });
+      await page.mouse.up();
+      await expect.poll(() => ofType(page, "selectMany")).toHaveLength(1);
+      const [event] = await ofType(page, "selectMany");
+      expect((event.ids as string[]).sort()).toEqual(ids);
+      expect(event.by).toBe("lasso");
+      const among = await page.evaluate((ids) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const { graph } = (window as any).__gu;
+        return (graph.edges() as string[]).filter((e) => ids.includes(graph.source(e)) && ids.includes(graph.target(e)));
+      }, ids);
+      expect(event.edges).toEqual(among);
+    });
+
     test("box select reports the three nodes inside the rectangle, and Shift+drag does it in click mode", async ({ page }) => {
       await page.goto(graphPage(theme));
       await settled(page);
@@ -354,6 +439,20 @@ for (const theme of ["dark", "light"] as const) {
           return graph.nodes().filter((n: string) => sigma.getNodeDisplayData(n).borderColor === graph.getNodeAttribute(n, "borderColor"));
         });
       await expect.poll(lit).toEqual(["p01"]);
+    });
+
+    test("a search moves the camera to its match: framed as far as a frame zooms, and in view", async ({ page }) => {
+      await page.goto(graphPage(theme, "&highlight=Moreau"));
+      await settled(page);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ratio = await page.evaluate(() => (window as any).__gu.sigma.getCamera().getState().ratio);
+      expect(ratio).toBeCloseTo(0.25, 3);
+      const at = await nodeAt(page, "p01");
+      const box = (await page.locator(".gu-graph").boundingBox())!;
+      expect(at.x).toBeGreaterThan(box.x);
+      expect(at.x).toBeLessThan(box.x + box.width);
+      expect(at.y).toBeGreaterThan(box.y);
+      expect(at.y).toBeLessThan(box.y + box.height);
     });
 
     test("hiddenCategories hides those nodes and their edges, without moving any node", async ({ page }) => {
@@ -430,6 +529,9 @@ for (const theme of ["dark", "light"] as const) {
 
     test("with a highlight and a selection, the highlight decides lit and dim and the selection keeps its ring", async ({ page }) => {
       await page.goto(graphPage(theme, "&highlight=Moreau"));
+      await settled(page);
+      // The search framed the hub: the whole graph again, so the node away from it is on the stage
+      await page.getByRole("button", { name: "Fit to view" }).click();
       await settled(page);
       // A node away from the hub: its own neighbourhood would light it and dim the hub without the rule
       const far = await page.evaluate(() => {
@@ -571,6 +673,38 @@ for (const theme of ["dark", "light"] as const) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await page.evaluate(() => (window as any).__gu.focusTarget().focus());
       await expect(page.getByRole("group", { name: "Graph canvas" })).toBeFocused();
+    });
+
+    test("a press and drag on the graph takes focus out of a text field, without the ring, so a key types nothing there", async ({ page }) => {
+      await page.goto(graphPage(theme));
+      await settled(page);
+      // A keyboard cursor from before, which a pointer's focus doesn't show
+      await tabToGraph(page);
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => cursorNode(page)).not.toBeNull();
+      const query = await queryField(page);
+      await query.pressSequentially("MATCH (n)");
+      expect(await cursorNode(page)).toBeNull();
+      const plan = (await boxPlan(page))!;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const cameraX = () => page.evaluate(() => (window as any).__gu.sigma.getCamera().getState().x as number);
+      const before = await cameraX();
+      await page.mouse.move(plan.x0, plan.y0);
+      await page.mouse.down();
+      await page.mouse.move(plan.x0 + 40, plan.y0 + 30, { steps: 6 });
+      await page.mouse.up();
+      const canvas = page.getByRole("group", { name: "Graph canvas" });
+      await expect(canvas).toBeFocused();
+      // The drag still pans
+      expect(await cameraX()).not.toBe(before);
+      await page.keyboard.press("s");
+      await expect(query).toHaveValue("MATCH (n)");
+      // A pointer's focus: no ring and no keyboard cursor, until a key the canvas takes
+      expect(await canvas.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+      expect(await cursorNode(page)).toBeNull();
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => cursorNode(page)).not.toBeNull();
+      expect(await canvas.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
     });
 
     test("connectFrom draws a hairline to the pointer, and a click on another node reports the pair", async ({ page }) => {

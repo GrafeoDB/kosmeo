@@ -1,7 +1,7 @@
 {
   "name": "kosmeo",
   "type": "module",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D, compiled to WebAssembly, with a plain-JavaScript build for pages that refuse it",
   "keywords": ["graph", "layout", "graph-drawing", "wasm", "webassembly"],
   "author": "S.T. Grond",
@@ -33,6 +33,7 @@
     },
     "./asset": {
       "types": "./asset/index.d.ts",
+      "node": "./wasm.js",
       "default": "./asset/index.js"
     },
     "./energy": {
@@ -50,6 +51,7 @@
     },
     "./energy/asset": {
       "types": "./energy/asset/index.d.ts",
+      "node": "./energy/wasm.js",
       "default": "./energy/asset/index.js"
     },
     "./force": {
@@ -67,6 +69,7 @@
     },
     "./force/asset": {
       "types": "./force/asset/index.d.ts",
+      "node": "./force/wasm.js",
       "default": "./force/asset/index.js"
     },
     "./layered": {
@@ -84,6 +87,7 @@
     },
     "./layered/asset": {
       "types": "./layered/asset/index.d.ts",
+      "node": "./layered/wasm.js",
       "default": "./layered/asset/index.js"
     },
     "./gpu": {
@@ -132,7 +136,8 @@
     "reactflow.d.ts",
     "boxes.js",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "README.md"
   ],
   "sideEffects": [
     "./js/kosmeo.js",

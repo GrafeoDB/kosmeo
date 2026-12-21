@@ -130,7 +130,8 @@ pub struct Chosen {
     /// `grouped`: the number of groups.
     pub groups: Option<u32>,
     /// The energy presets in 2D: the start the run began from, `"planar"`, `"classic"`, `"spectral"`, `"pivot"`,
-    /// `"rings"`, `"groups"`, `"spiral"` (no edges), `"given"` or `"origin"` (one node).
+    /// `"rings"`, `"groups"`, `"spiral"` (no edges), `"given"`, `"previous"` (`stress` from previous positions) or
+    /// `"origin"` (one node).
     pub start: Option<&'static str>,
     /// The energy presets in 2D: how the run reached its area, `"schedule"` (a floor phase, then the main phase;
     /// the main phase alone at compactness 1),

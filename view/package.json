@@ -1,6 +1,6 @@
 {
   "name": "kosmeo-view",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "React views for kosmeo's graph layouts: the 2D and 3D graph views, legend and controls, drawn from what the kosmeo engine returns.",
   "keywords": [
     "graph",
@@ -33,9 +33,17 @@
       "types": "./dist/types/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./parts": {
+      "types": "./dist/types/parts.d.ts",
+      "import": "./dist/parts.js"
+    },
     "./styles": {
       "types": "./dist/types/styles.d.ts",
       "import": "./dist/styles.js"
+    },
+    "./js-engine": {
+      "types": "./dist/types/js-engine.d.ts",
+      "import": "./dist/js-engine.js"
     },
     "./style.css": "./dist/style.css"
   },
@@ -46,9 +54,13 @@
     "CHANGELOG.md"
   ],
   "sideEffects": [
-    "**/*.css"
+    "**/*.css",
+    "./dist/js-engine.js"
   ],
-  "sizeBudget": 88000,
+  "sizeBudget": {
+    "core": 88000,
+    "3d": 12000
+  },
   "scripts": {
     "build": "vite build && tsc -p tsconfig.build.json && node scripts/check-headless.ts",
     "test": "vitest run",
@@ -67,7 +79,7 @@
     "@ui-sdk/react": "0.1.0-beta.17",
     "graphology": "^0.26.0",
     "graphology-layout": "^0.6.1",
-    "kosmeo": "~0.4.0",
+    "kosmeo": "~0.4.1",
     "sigma": "4.0.6",
     "three": "^0.187.0"
   },

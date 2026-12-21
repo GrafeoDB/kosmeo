@@ -128,7 +128,7 @@ for entry in "${ENTRIES[@]}"; do
     IFS="|" read -r dir features limit <<< "$entry"
     build_entry "${OUT_DIR}${dir:+/$dir}" "$features" "$limit" "kosmeo${dir:+/$dir}"
 done
-cp "$CRATE_DIR/package.json" "$CRATE_DIR/jsr.json" "$CRATE_DIR/entries.d.ts" "$CRATE_DIR/graphology.d.ts" "$CRATE_DIR/cytoscape.d.ts" "$CRATE_DIR/reactflow.d.ts" LICENSE NOTICE "$OUT_DIR/"
+cp "$CRATE_DIR/package.json" "$CRATE_DIR/jsr.json" "$CRATE_DIR/entries.d.ts" "$CRATE_DIR/graphology.d.ts" "$CRATE_DIR/cytoscape.d.ts" "$CRATE_DIR/reactflow.d.ts" LICENSE NOTICE README.md "$OUT_DIR/"
 "$PY" scripts/build_js.py --strip "$CRATE_DIR/entries.ts" "$OUT_DIR/entries.js"
 for adapter in graphology cytoscape reactflow boxes; do
     "$PY" scripts/build_js.py --strip "$CRATE_DIR/$adapter.ts" "$OUT_DIR/$adapter.js"

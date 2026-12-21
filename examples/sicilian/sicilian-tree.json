@@ -1,0 +1,10 @@
+{
+  "name": "sicilian-tree",
+  "about": "tree · 2D · Sicilian Defence openings",
+  "preset": "tree",
+  "options": {
+    "subtreeRows": "auto",
+    "mainNode": 0,
+    "seed": 7
+  }
+}

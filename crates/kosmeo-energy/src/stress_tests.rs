@@ -354,3 +354,240 @@ fn a_descent_over_every_pair_stays_here() {
     let mut run = start(&input(), &options(Dimensions::Two));
     assert_eq!(run.take_level(0), None);
 }
+
+fn bits(p: &[f32]) -> Vec<u32> {
+    p.iter().map(|x| x.to_bits()).collect()
+}
+
+/// `first` moved by `shift`, every fifth node new (NaN) and every fourth of the others pinned.
+fn located(first: &[f32], dims: usize, shift: &[f32]) -> (Vec<f32>, Vec<bool>) {
+    let previous = first
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| {
+            if (i / dims) % 5 == 4 {
+                f32::NAN
+            } else {
+                x + shift[i % dims]
+            }
+        })
+        .collect();
+    let pinned = (0..first.len() / dims)
+        .map(|v| v % 4 == 0 && v % 5 != 4)
+        .collect();
+    (previous, pinned)
+}
+
+fn assert_held(after: &[f32], previous: &[f32], pinned: &[bool], dims: usize, what: &str) {
+    assert!(after.iter().all(|x| x.is_finite()), "{what}: finite");
+    for v in (0..pinned.len()).filter(|&v| pinned[v]) {
+        let at = dims * v..dims * (v + 1);
+        assert_eq!(
+            bits(&after[at.clone()]),
+            bits(&previous[at]),
+            "{what}: pinned node {v}"
+        );
+    }
+}
+
+/// The mean of the finite coordinates on axis `k` of `dims`.
+fn mean(p: &[f32], dims: usize, k: usize) -> f64 {
+    let xs: Vec<f64> = p
+        .iter()
+        .skip(k)
+        .step_by(dims)
+        .filter(|x| !x.is_nan())
+        .map(|&x| f64::from(x))
+        .collect();
+    xs.iter().sum::<f64>() / xs.len() as f64
+}
+
+#[test]
+fn pins_hold_and_free_nodes_move_in_the_plane() {
+    let (input, options) = (input(), options(Dimensions::Two));
+    let first = run(&input, &options).positions;
+    let (previous, pinned) = located(&first, 2, &[500.0, -300.0]);
+    let held = LayoutOptions {
+        previous: Some(previous.clone()),
+        pinned: Some(pinned.clone()),
+        ..options.clone()
+    };
+    let after = run(&input, &held);
+    assert_eq!(
+        after.positions,
+        run(&input, &held).positions,
+        "deterministic"
+    );
+    assert_held(&after.positions, &previous, &pinned, 2, "plane");
+    assert!(
+        (0..300).any(|v| !pinned[v]
+            && v % 5 != 4
+            && after.positions[2 * v..2 * v + 2] != previous[2 * v..2 * v + 2]),
+        "free nodes move"
+    );
+    assert_eq!(after.chosen.start, Some("previous"));
+    // Nothing pinned is a start in the caller's coordinates: the mean within two edge lengths of the placed nodes'
+    let alone = run(
+        &input,
+        &LayoutOptions {
+            previous: Some(previous.clone()),
+            pinned: Some(vec![false; 300]),
+            ..options.clone()
+        },
+    )
+    .positions;
+    for k in 0..2 {
+        let off = (mean(&alone, 2, k) - mean(&previous, 2, k)).abs();
+        assert!(
+            off < 2.0 * f64::from(options.edge_length),
+            "axis {k}: {off}"
+        );
+    }
+}
+
+#[test]
+fn pins_hold_cut_short_far_off_framed_and_without_edges() {
+    let (input, plain) = (input(), options(Dimensions::Two));
+    let first = run(&input, &plain).positions;
+    let (near, pinned) = located(&first, 2, &[500.0, -300.0]);
+    let (far, _) = located(&first, 2, &[5e6, -5e6]);
+    for (what, previous, options) in [
+        (
+            "cut short",
+            near.clone(),
+            LayoutOptions {
+                budget: WorkBudget::Units(5_000),
+                ..plain.clone()
+            },
+        ),
+        ("far off", far, plain.clone()),
+        (
+            "framed",
+            near.clone(),
+            LayoutOptions {
+                frame: Some([1_280.0, 800.0]),
+                ..plain.clone()
+            },
+        ),
+    ] {
+        let held = LayoutOptions {
+            previous: Some(previous.clone()),
+            pinned: Some(pinned.clone()),
+            ..options
+        };
+        let after = run(&input, &held).positions;
+        assert_eq!(after, run(&input, &held).positions, "{what}: deterministic");
+        assert_held(&after, &previous, &pinned, 2, what);
+    }
+    // A run stopped half way settles as a whole one does
+    let held = LayoutOptions {
+        previous: Some(near.clone()),
+        pinned: Some(pinned.clone()),
+        ..plain.clone()
+    };
+    let mut stopped = start(&input, &held);
+    stopped.step(5);
+    stopped.finish();
+    assert_held(&stopped.result().positions, &near, &pinned, 2, "stopped");
+    // No edges, and one node: no descent, and nothing grows
+    for n in [19_u16, 1] {
+        let previous: Vec<f32> = (0..2 * n).map(|i| f32::from(i * 19 % 88) + 0.5).collect();
+        let pinned: Vec<bool> = (0..n).map(|v| v % 3 == 0).collect();
+        let held = LayoutOptions {
+            previous: Some(previous.clone()),
+            pinned: Some(pinned.clone()),
+            ..plain.clone()
+        };
+        let after = run(&GraphInput::new(u32::from(n), Vec::new()), &held).positions;
+        assert_held(&after, &previous, &pinned, 2, "no edges");
+    }
+}
+
+#[test]
+fn pins_hold_over_pivots() {
+    let input = GraphInput::new(1_200, clustered(1_200, 3_000).edges);
+    let options = options(Dimensions::Two);
+    let first = run(&input, &options).positions;
+    let (previous, pinned) = located(&first, 2, &[500.0, -300.0]);
+    let held = LayoutOptions {
+        previous: Some(previous.clone()),
+        pinned: Some(pinned.clone()),
+        ..options
+    };
+    assert_held(
+        &run(&input, &held).positions,
+        &previous,
+        &pinned,
+        2,
+        "pivots",
+    );
+}
+
+#[test]
+fn pins_hold_and_free_nodes_move_in_space() {
+    let (input, options) = (input(), options(Dimensions::Three));
+    let first = run(&input, &options).positions;
+    let (previous, pinned) = located(&first, 3, &[500.0, -300.0, 200.0]);
+    let held = LayoutOptions {
+        previous: Some(previous.clone()),
+        pinned: Some(pinned.clone()),
+        ..options.clone()
+    };
+    let after = run(&input, &held);
+    assert_eq!(
+        after.positions,
+        run(&input, &held).positions,
+        "deterministic"
+    );
+    assert_held(&after.positions, &previous, &pinned, 3, "space");
+    assert!(
+        (0..300).any(|v| !pinned[v]
+            && v % 5 != 4
+            && after.positions[3 * v..3 * v + 3] != previous[3 * v..3 * v + 3]),
+        "free nodes move"
+    );
+    assert_eq!(after.chosen.start, Some("previous"));
+    for k in 0..3 {
+        let off = (mean(&after.positions, 3, k) - mean(&previous, 3, k)).abs();
+        assert!(
+            off < 2.0 * f64::from(options.edge_length),
+            "axis {k}: {off}"
+        );
+    }
+    let (far, _) = located(&first, 3, &[5e6, -5e6, 5e6]);
+    let far_held = LayoutOptions {
+        previous: Some(far.clone()),
+        pinned: Some(pinned.clone()),
+        ..options.clone()
+    };
+    assert_held(
+        &run(&input, &far_held).positions,
+        &far,
+        &pinned,
+        3,
+        "far off",
+    );
+    // Two nodes pinned and nothing else placed: the others start in the ball around them
+    let mut lone = vec![f32::NAN; 900];
+    lone[..3].copy_from_slice(&[-100.0, 0.0, 0.0]);
+    lone[60..63].copy_from_slice(&[100.0, 0.0, 0.0]);
+    let two: Vec<bool> = (0..300).map(|v| v == 0 || v == 20).collect();
+    let alone = LayoutOptions {
+        previous: Some(lone.clone()),
+        pinned: Some(two.clone()),
+        ..options.clone()
+    };
+    assert_held(&run(&input, &alone).positions, &lone, &two, 3, "two pins");
+    // Another term weight: the annealing runs, so previous is refused
+    let weighted = LayoutOptions {
+        term_weights: vec![(Term::Node, 50.0)],
+        ..held
+    };
+    assert!(matches!(
+        create(&input, &weighted).err(),
+        Some(kosmeo_core::LayoutError::Unsupported {
+            option: "previous",
+            ..
+        })
+    ));
+}

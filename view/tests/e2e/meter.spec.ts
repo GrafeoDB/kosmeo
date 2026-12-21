@@ -17,7 +17,7 @@ test("the meter says how the layout ran, under the legend and clear of every oth
     await expect(page.locator(".gu-graph[data-layout=done]")).toBeVisible({ timeout: 30_000 });
     await expect(await shown(page)).toContainText("stopped early");
     const floats = await page.evaluate(() =>
-      [".gu-graph-meter", ".gu-legend", ".gu-zoom", ".gu-box-toggle", ".gu-view-switch"].map(
+      [".gu-graph-meter", ".gu-legend", ".gu-zoom", ".gu-box-toggle", ".gu-lasso-toggle", ".gu-view-switch"].map(
         (s) => [s, document.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect] as const,
       ),
     );

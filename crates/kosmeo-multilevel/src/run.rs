@@ -73,6 +73,8 @@ pub enum Begin<const D: usize> {
         levels: Vec<Level>,
         /// Per node of the last level, its position.
         p: Vec<[f64; D]>,
+        /// Whether that level was dense, so the refined layout is crowded: its untangling waits for the room growth.
+        crowded: bool,
     },
 }
 
@@ -482,7 +484,7 @@ impl<const D: usize> Run<D> {
                 let unit = mean_edge(&self.graph, p).unwrap_or(self.edge_length);
                 centred(p, self.plan.unit / unit)
             }
-            Begin::Coarse { levels, p } => {
+            Begin::Coarse { levels, p, .. } => {
                 // Centred, and read up to scale: the coarsest level's mean edge length becomes the plan's unit
                 // Moved out on the last start (the coarse path has one); a restart needs them again
                 self.levels = if self.course.left == 0 {
@@ -632,11 +634,13 @@ impl<const D: usize> Run<D> {
         }
     }
 
-    /// Whether the run starts from a layout that has settled: given positions, a warm start, or previous positions
-    /// for every node in space.
+    /// Whether the run starts from a layout that has settled: given positions, or previous positions for every node
+    /// (a warm start in the plane, held nodes in space). With new nodes a spring run starts at its adaptive step, as
+    /// cooling would cap every node's travel.
     fn settled(&self) -> bool {
         match &self.plan.begin {
-            Begin::Given(_) | Begin::Warm(_) | Begin::Coarse { .. } => true,
+            Begin::Given(_) | Begin::Coarse { .. } => true,
+            Begin::Warm(warm) => (0..warm.previous.len()).all(|v| warm.placed(v)),
             Begin::Held(held) => (0..held.previous.len()).all(|v| held.placed(v)),
             _ => false,
         }
@@ -2057,6 +2061,22 @@ impl<const D: usize> Run<D> {
         }
         let n = self.graph.node_count();
         let mut p: Vec<Point> = self.output().iter().map(cast).collect();
+        // The coarse path's finished layout is untangled before the room growth, on a budget of its own as large,
+        // when its pull is weaker than `classic`'s: at that pull its islands drift apart on long edges, and at
+        // `classic`'s it keeps 0.4.0's layout. A crowded one has no room for the moves before the growth, so it is
+        // untangled after it, on a larger budget (`CROWDED_BUDGET`)
+        let untangles = matches!(self.plan.model, Model::Classic(s) if s.gravity < kosmeo_core::options::AUTO_GRAVITY)
+            && self.done
+            && self.stopped.is_none()
+            && self.reopen.is_none();
+        let crowded = match self.plan.begin {
+            Begin::Coarse { crowded, .. } if untangles => Some(crowded),
+            _ => None,
+        };
+        if crowded == Some(false) {
+            let mut untangling = Budget::new(self.result_budget);
+            crate::untangle::untangle(&mut p, &self.graph, &self.boxes, &mut untangling);
+        }
         // The room check and the projection may spend 60 % of the budget; the measures keep 40 % and what they leave
         let mut measuring = Budget::new(self.result_budget);
         let mut budget = measuring.split(0.6);
@@ -2157,6 +2177,11 @@ impl<const D: usize> Run<D> {
             }
         }
         measuring.reclaim(&budget);
+        if crowded == Some(true) {
+            let times = crate::untangle::CROWDED_BUDGET;
+            let mut untangling = Budget::new(self.result_budget.saturating_mul(times));
+            crate::untangle::untangle(&mut p, &self.graph, &self.boxes, &mut untangling);
+        }
         for (q, target) in p.iter_mut().zip(&self.targets) {
             if let Some(target) = target {
                 *q = cast(target);

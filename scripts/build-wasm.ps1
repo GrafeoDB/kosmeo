@@ -123,7 +123,7 @@ foreach ($Entry in $Entries) {
     $Name = if ($Entry.Dir) { "kosmeo/$($Entry.Dir)" } else { "kosmeo" }
     Build-Entry $Dest $Entry.Features $Entry.MaxGzip $Name
 }
-Copy-Item "crates\bindings\wasm\package.json", "crates\bindings\wasm\jsr.json", "crates\bindings\wasm\entries.d.ts", "crates\bindings\wasm\graphology.d.ts", "crates\bindings\wasm\cytoscape.d.ts", "crates\bindings\wasm\reactflow.d.ts", "LICENSE", "NOTICE" $OutDir
+Copy-Item "crates\bindings\wasm\package.json", "crates\bindings\wasm\jsr.json", "crates\bindings\wasm\entries.d.ts", "crates\bindings\wasm\graphology.d.ts", "crates\bindings\wasm\cytoscape.d.ts", "crates\bindings\wasm\reactflow.d.ts", "LICENSE", "NOTICE", "README.md" $OutDir
 python scripts/build_js.py --strip "crates\bindings\wasm\entries.ts" (Join-Path $OutDir "entries.js")
 foreach ($Adapter in "graphology", "cytoscape", "reactflow", "boxes") {
     python scripts/build_js.py --strip "crates\bindings\wasm\$Adapter.ts" (Join-Path $OutDir "$Adapter.js")

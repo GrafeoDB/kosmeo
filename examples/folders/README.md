@@ -56,3 +56,15 @@ Recipe: [`current-stack.json`](current-stack.json)
 <picture><source media="(prefers-color-scheme: dark)" srcset="current-tree-dark.svg"><img src="current-tree-light.svg" alt="tree · 2D · Folder tree (kosmeo today)" width="480" height="360"></picture>
 
 Recipe: [`current-tree.json`](current-tree.json)
+
+### tree (cone) · 3D · Folder tree
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="folders-cone-dark.svg"><img src="folders-cone-light.svg" alt="tree (cone) · 3D · Folder tree" width="480" height="360"></picture>
+
+Recipe: [`folders-cone.json`](folders-cone.json)
+
+### layered (stack) · 3D · Folder tree
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="folders-stack-dark.svg"><img src="folders-stack-light.svg" alt="layered (stack) · 3D · Folder tree" width="480" height="360"></picture>
+
+Recipe: [`folders-stack.json`](folders-stack.json)

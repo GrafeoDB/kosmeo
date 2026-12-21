@@ -1,0 +1,9 @@
+{
+  "name": "dolphins-kosmeo-3d",
+  "about": "kosmeo · 3D · Dolphins of Doubtful Sound",
+  "preset": "kosmeo",
+  "options": {
+    "dimensions": 3,
+    "seed": 7
+  }
+}

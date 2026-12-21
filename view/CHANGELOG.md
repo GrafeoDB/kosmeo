@@ -2,12 +2,47 @@
 
 All notable changes to kosmeo-view, React views for kosmeo's graph layouts.
 
-## [0.4.1] - Unreleased
+## [0.4.1] - 2026-12-21
+
+Place-by-location release: nodes with a point property can be drawn on a map or a globe, and a 2D multi-selection takes a lasso and reports its relationships. Before upgrading: `highlight` now moves the camera to its matches, `onSelectMany`'s `by` can be "lasso", and a page that refuses WebAssembly lays out only with `import "kosmeo-view/js-engine"`. The kit asks for kosmeo `~0.4.1`, whose `kosmeo` layouts of graphs from 300 nodes are new.
 
 ### Added
 
-- **Nodes can be drawn at their location**: `positionOf` on `GraphStage`, `GraphView` and `GraphView3D` puts them on an Equal Earth map in 2D and on a globe in 3D, with the other nodes laid out around them. `locationOf` and `pointOf` read Grafeo's point values.
+- **Nodes can be drawn at their location**: `positionOf` on `GraphStage`, `GraphView` and `GraphView3D` puts them on an Equal Earth map in 2D and on a globe in 3D, with the other nodes laid out around them. `locationOf` and `pointOf` read Grafeo's point values, the `$point` tag that Grafeo 0.6.4 marks experimental, so its names may change in a later 0.6.x.
 - **Points read as coordinates**: `PropertyList` and the details cards show a `$point` value as `52.3676, 4.9041` instead of JSON.
+- **`DimensionSwitch` takes `dimensions`**: the settings it offers, all three by default. `GraphStage` offers 2D and 3D, and no hide menu, while located nodes are drawn.
+- **Lasso select in 2D**: with `onSelectMany`, a Lasso select toggle beside Box select makes a drag draw a free path and selects the nodes inside it; `selectionMode="lasso"` sets it from the app. Escape cancels a path under way, and `nodesInPolygon` gives an app's own lasso the same rule.
+- **A multi-selection reports its relationships**: `onSelectMany` gets a third argument, the relationships drawn between the selected nodes, each as its `id` or `[source, target]`, for a box, a lasso and nodes picked one by one.
+- **Ctrl+click and Cmd+click add to a selection**: in 2D, as Shift+click does; Cmd+click on macOS, Ctrl+click elsewhere.
+- **A search steps through its matches**: `highlightIndex` centres one match of `highlight` and says its name and place to a screen reader (`notes.highlightMatch`), and `onHighlightMatches` gives the matches' ids each time they change.
+- **The layout around located nodes is the view's own**: `classic`, `multilevel` and `stress`, in 2D and 3D, lay out the other nodes with the located ones held still (`stress` and 2D `multilevel` through kosmeo 0.4.1's pins). Any other layout draws them with `classic`, and a note says so (`notes.locatedLayout`).
+- **`pointText` is exported**: from the package root, beside `pointOf` and `locationOf`, so an app's own parts write a point as the details cards do (`52.3676, 4.9041`).
+- **The path draws in 3D**: `GraphView3D` takes `selectedIds`, `onSelectMany`, `directed` and `onFindPath` as `GraphView` does, and Shift+click, Ctrl+click (Cmd+click on macOS) and Shift+Enter add a node. The path between nodes picked one by one is lit there with its badges, its note and P and Shift+P, and `GraphStage` draws it in place of its note.
+- **`PresetPicker`**: a labelled list of the kit's five presets and an app's own (`presets`), each with its 8 category colours, built on UI SDK's select. It is controlled (`value`, `onChange`), and its label and the presets' names are `notes.presetLabel` and `notes.presetName`.
+- **`Select` is exported**: the kit's styled select, which `PresetPicker` is built on, comes from the package root with `SelectProps` and `SelectOption`. Without `label` it takes its name from a UI SDK `Field` or `aria-label`, and it takes `disabled`, `id`, `aria-invalid`, `aria-describedby`, `autoFocus` and an option's `detail`, a muted line under its name in the list.
+- **`print` draws four shapes**: its 8 category slots are a circle, square, triangle and diamond in two shades each, in 2D, in the legend's swatches and on the details card; 3D keeps its spheres. A label style's `shape` still wins, and the style popover offers Triangle.
+- **`NodePopover` offers more actions**: `onFocusNode` ("Show neighbours only"), `onPin` ("Pin", on a node not pinned) and `onRemove` ("Remove from view"), each called with the node's id and shown only when given. Its buttons' texts are in the kit's texts (`notes.popoverExpand` and the rest), through its new `notes`.
+- **The 2D view fits on request and turns its captions off**: `GraphViewApi.fit()` frames the shown nodes as the Fit button does, and `showLabels` with `onShowLabelsChange` work as in 3D, a Labels switch in the tools and the captions on by default. With them off, only the hovered, selected and cursor node keep their caption.
+- **`kosmeo-view/parts` loads no graph library**: a new entry with the kit's parts for a page that shows no graph (data and names, point values, themes and presets, label colours and styles, `PropertyList`, the page primitives), without graphology, Sigma or three.js. The root exports the same names; a page on the root still loads graphology (about 105 KB unminified).
+
+### Changed
+
+- **kosmeo's plain-JS build is opt-in**: an app whose pages may refuse WebAssembly adds `import "kosmeo-view/js-engine";` once; without it such a page shows a note that names the import instead of a layout. An app's build without it is about 5 MB smaller (Grafeo's Studio: 10.2 MB to 3.9 MB, with the fix for the second `kosmeo_bg.wasm`).
+- **`highlight` moves the camera to its matches**: the view frames them each time they change, zooming in up to 4 times past the fit, at once under reduced motion. The camera stayed where it was before; a pan or zoom after the frame is kept until the matches change.
+- **`onSelectMany`'s `by` can be "lasso"**: as can `selectionMode` and `onSelectionModeChange`'s mode. Code that handles only "box" and "click" needs a case for it.
+- **A press on the graph takes focus out of a text field**: in 2D and 3D, a press on the stage while a text field, `select` or editor has focus (anything `isEditableTarget` counts, CodeMirror among them) moves focus to the graph, so an app's one-key shortcuts stop typing there. That focus shows no ring and no keyboard cursor until a key the graph takes; out of anything else a press moves focus as before.
+
+### Deprecated
+
+- **`notes.pathIn3d`**: unused now that the path draws in 3D. It stays in `ViewNotes` so an app's notes still type-check, and goes in 0.5.0.
+
+### Fixed
+
+- **An app's build holds one `kosmeo_bg.wasm`**: the views' worker imports the app's installed `kosmeo`, which the app's bundler builds into it, so it runs the main thread's version. The kit carried a copy of its own before, 1.2 MB more and possibly another version.
+- **A dense graph is framed the same on every load**: the fit after a layout read the nodes' sizes shrunk by the density on some loads and whole on others, so the camera landed up to a pixel apart; it now always frames their whole sizes.
+- **A diamond at the density's floor is as large as a circle there**: a graph shrunk to the 3 px floor drew diamonds smaller than its circles; diamonds and `print`'s triangles now take the circle's size.
+- **Menus keep the active preset's colours**: `MenuPopup` opens in the body, away from the kit's root, and drew with `kosmeo`'s colours under another preset; it now carries the preset's tokens, and an app's own `style` still wins.
+- **The tools' switches are styled by the kit**: the 3D Edges and Labels switches and the 2D Labels switch (`.gu-choice-item`) drew as native buttons without grafeo-ui; they now draw as segmented items in the kit's tokens, filled while pressed. A stylesheet loaded after the kit's, such as grafeo-ui's, still wins on the same selectors.
 
 ## [0.4.0] - 2026-12-14
 

@@ -13,6 +13,7 @@ import {
   MenuPopup,
   NodeDetailsCard,
   pca3,
+  PresetPicker,
   PRESETS,
   RelationshipCard,
   ThemeProvider,
@@ -30,14 +31,18 @@ import {
   type LayoutName,
   type MainView,
   type Point3,
+  type CustomPreset,
 } from "../src/index.ts";
 import { useAssignFrom } from "../src/colour/CategoryProvider.tsx";
 import { engineStart, lastEngineTiming, type EngineTiming } from "../src/graph/layout.ts";
+// The plain-JS build for a page that refuses WebAssembly, as an app opts into it: the CSP spec lays out on it
+import "../src/js-engine.ts";
 import { researchGraph } from "../tests/fixtures/research.ts";
 import { boxGraph, communitiesGraph, largeGraph, oneGraph, starGraph } from "./graphs.ts";
 import "./demo.css";
 import { CitiesPart } from "./cities.tsx";
 import { PathPart } from "./path.tsx";
+import { SelectPart } from "./select.tsx";
 import { TimelinePart } from "./timeline.tsx";
 
 // The kit's test page. It routes by query string, so the end-to-end tests open one case at a time:
@@ -45,12 +50,15 @@ import { TimelinePart } from "./timeline.tsx";
 //                          (Graph, Table); &dimension=2d|2.5d|3d puts it on GraphStage, writing a switch back to the URL
 //   ?part=graph3d          the same, opening on 3D, under StrictMode; window.__gu.workers counts the web workers started
 //                          and still running, window.__gu.remount() mounts the 3D view afresh; &given=1 places the nodes
-//                          at a PCA of made-up vectors; &toggles=1 adds the Edges and Labels switches
+//                          at a PCA of made-up vectors; &toggles=1 adds the Edges and Labels switches (in 2D: Labels)
 //   ?part=details          the first relationship's card, or with &node=1 the hub's full properties; &sheet=1 as a sheet
 //   ?part=plain            GraphView on a plain graph: 12 nodes by id alone, 14 edges by their ends alone (one pair twice)
 //   ?part=path             the path between nodes selected one by one (path.tsx)
 //   ?part=cities           nodes at their location, on the map and the globe (cities.tsx)
 //   ?part=timeline         the timeline under the stage, over the dated research graph (timeline.tsx)
+//   ?part=presets          the default graph with a PresetPicker in the header driving the ThemeProvider, its list
+//                          the kit's five presets and an app's own (Reversed: kosmeo's category colours the other way)
+//   ?part=select           the kit's Select inside a UI SDK Field without its own label, disabled, and by aria-label (select.tsx)
 //   &theme=dark|light      the theme when none is stored
 //   &preset=<name>         one of the kit's presets on the ThemeProvider (default kosmeo)
 //   &nodes=N&edges=M       a generated clustered graph (&gen=communities: a planted partition) instead of the fixture
@@ -158,7 +166,7 @@ function useInteraction(): Partial<GraphViewProps> {
   const [connectFrom, setConnectFrom] = useState(params.get("connect"));
   if (!params.has("interact")) return {};
   return {
-    onSelectMany: (ids) => report({ type: "selectMany", ids }),
+    onSelectMany: (ids, by, edges) => report({ type: "selectMany", ids, by, edges }),
     onPin: (id) => report({ type: "pin", id }),
     onContextMenu: (target, point) => report({ type: "contextMenu", target, point }),
     onDoubleClick: (target) => report({ type: "doubleClick", target }),
@@ -213,7 +221,7 @@ function Main() {
   // ?legend=1: the legend's hide toggles and fold, held here as an app would
   const [hiddenNow, setHiddenNow] = useState(hidden ?? []);
   const [folded, setFolded] = useState(params.has("folded"));
-  // ?toggles=1: the 3D view's Edges and Labels switches, held here as an app would
+  // ?toggles=1: the 3D view's Edges and Labels switches and the 2D view's Labels switch, held here as an app would
   const [showEdges, setShowEdges] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
   const [dimension, setDimension] = useState(() => DIMENSIONS.find((d) => d === params.get("dimension")) ?? null);
@@ -257,6 +265,7 @@ function Main() {
     ...floats,
     ...(params.has("home") ? { stage: "surface" as const, labelFont: "sans" as const, arrows: false } : {}),
     ...(boxed ? { viewBox: { width: 620, height: 400 } } : {}),
+    ...(params.has("toggles") ? { showLabels, onShowLabelsChange: setShowLabels } : {}),
     onReady: (api) => {
       window.__gu = {
         ...window.__gu,
@@ -268,6 +277,7 @@ function Main() {
         screenOf: api?.screenOf,
         drawing: api?.drawing,
         unpin: api?.unpin,
+        fit: api?.fit,
       };
     },
     onSelect: select,
@@ -399,13 +409,23 @@ function Plain() {
   );
 }
 
-function Demo() {
+/** ?part=presets: an app's own preset, listed after the kit's five. */
+const APP_PRESETS: Record<string, CustomPreset> = {
+  Reversed: {
+    name: "Reversed",
+    dark: { data: [...PRESETS.kosmeo.dark.data].reverse() as typeof PRESETS.kosmeo.dark.data },
+    light: { data: [...PRESETS.kosmeo.light.data].reverse() as typeof PRESETS.kosmeo.dark.data },
+  },
+};
+
+function Demo({ picker }: { picker?: ReactNode }) {
   return (
     <div className="gu-root demo">
       <header className="demo-top">
         <span className="demo-name">kosmeo-view</span>
         <span className="demo-part">{part}</span>
         <span className="demo-spacer" />
+        {picker}
         <ThemeSwitch />
       </header>
       {part === "details" ? (
@@ -418,6 +438,8 @@ function Demo() {
         <CitiesPart />
       ) : part === "timeline" ? (
         <TimelinePart />
+      ) : part === "select" ? (
+        <SelectPart />
       ) : part === "graph3d" ? (
         <StrictMode>
           <Main />
@@ -435,12 +457,19 @@ function Covered({ children }: { children: ReactNode }) {
   return <ViewCoverContext.Provider value={covered}>{children}</ViewCoverContext.Provider>;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <ThemeProvider defaultTheme={theme} preset={preset}>
-    <CategoryProvider>
-      <Covered>
-        <Demo />
-      </Covered>
-    </CategoryProvider>
-  </ThemeProvider>,
-);
+/** The page's ThemeProvider, its preset held here: the URL's, or (?part=presets) the one the picker chose. */
+function Root() {
+  const [chosen, setChosen] = useState<string>(preset);
+  const picker = part === "presets" ? <PresetPicker value={chosen} onChange={setChosen} presets={APP_PRESETS} size="sm" /> : null;
+  return (
+    <ThemeProvider defaultTheme={theme} preset={APP_PRESETS[chosen] ?? (chosen as keyof typeof PRESETS)}>
+      <CategoryProvider>
+        <Covered>
+          <Demo picker={picker} />
+        </Covered>
+      </CategoryProvider>
+    </ThemeProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<Root />);

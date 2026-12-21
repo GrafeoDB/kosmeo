@@ -323,32 +323,33 @@ fn options_this_engine_ignores_are_refused() {
             layout: "multilevel"
         })
     );
-    // The spring forces of `multilevel` take no warm start yet
-    let spring = || LayoutOptions::preset(Preset::Multilevel);
-    for (options, option) in [
-        (
-            LayoutOptions {
-                previous: Some(vec![0.0; 4]),
-                ..spring()
-            },
-            "previous",
-        ),
-        (
-            LayoutOptions {
-                pinned: Some(vec![false; 2]),
-                ..spring()
-            },
-            "pinned",
-        ),
-    ] {
-        assert_eq!(
-            create(&input, &options).err(),
-            Some(LayoutError::Unsupported {
-                option,
-                layout: "multilevel"
-            })
-        );
-    }
+}
+
+#[test]
+fn multilevel_takes_previous_in_the_plane_only_with_pinned() {
+    let input = GraphInput::new(2, vec![[0, 1]]);
+    let alone = LayoutOptions {
+        previous: Some(vec![0.0; 4]),
+        ..LayoutOptions::preset(Preset::Multilevel)
+    };
+    assert_eq!(
+        create(&input, &alone).err(),
+        Some(LayoutError::Unsupported {
+            option: "previous",
+            layout: "multilevel"
+        })
+    );
+    let held = LayoutOptions {
+        pinned: Some(vec![false; 2]),
+        ..alone.clone()
+    };
+    assert!(create(&input, &held).is_ok());
+    let space = LayoutOptions {
+        dimensions: Dimensions::Three,
+        previous: Some(vec![0.0; 6]),
+        ..alone
+    };
+    assert!(create(&input, &space).is_ok(), "space takes previous alone");
 }
 
 #[test]
@@ -542,6 +543,55 @@ fn pinned_nodes_do_not_move_and_new_nodes_end_near_their_anchor() {
             d < 4.0 * length,
             "new node {v} is {d} from its anchor (length {length})"
         );
+    }
+}
+
+#[test]
+fn pins_hold_in_the_plane_on_multilevel_and_the_rest_stays_in_the_callers_coordinates() {
+    let input = ringed(120);
+    // A classic layout with 30 new nodes off node 7, moved far off so the run must follow the caller's coordinates
+    let (first, grown, mut previous) = expansion(&input, 7, 30);
+    for (i, x) in previous.iter_mut().enumerate() {
+        *x += [500.0_f32, -300.0][i % 2];
+    }
+    let pinned: Vec<bool> = (0..150).map(|v| v < 120 && v % 4 == 0).collect();
+    let options = LayoutOptions {
+        previous: Some(previous.clone()),
+        pinned: Some(pinned.clone()),
+        ..LayoutOptions::preset(Preset::Multilevel)
+    };
+    let after = run(&grown, &options).positions;
+    assert_eq!(after, run(&grown, &options).positions, "deterministic");
+    assert!(after.iter().all(|x| x.is_finite()));
+    for v in (0..150).filter(|&v| pinned[v]) {
+        assert_eq!(
+            bits(&after[2 * v..2 * v + 2]),
+            bits(&previous[2 * v..2 * v + 2]),
+            "pinned node {v}"
+        );
+    }
+    assert!(
+        (0..120).any(|v| !pinned[v] && after[2 * v..2 * v + 2] != previous[2 * v..2 * v + 2]),
+        "free nodes move"
+    );
+    // Every node within twice the first layout's reach of its shifted centre
+    let mean = |k: usize| {
+        first
+            .iter()
+            .skip(k)
+            .step_by(2)
+            .map(|&x| f64::from(x))
+            .sum::<f64>()
+            / 120.0
+    };
+    let centre = [mean(0) + 500.0, mean(1) - 300.0];
+    let reach = first
+        .chunks(2)
+        .map(|q| math::hypot(f64::from(q[0]) - mean(0), f64::from(q[1]) - mean(1)))
+        .fold(0.0, f64::max);
+    for (v, q) in after.chunks(2).enumerate() {
+        let d = math::hypot(f64::from(q[0]) - centre[0], f64::from(q[1]) - centre[1]);
+        assert!(d < 2.0 * reach, "node {v} at {d}, reach {reach}");
     }
 }
 
@@ -1872,7 +1922,7 @@ fn coarse_case() -> (GraphInput, Vec<crate::coarsen::Level>, Vec<[f64; 2]>) {
 #[test]
 fn a_coarse_start_refines_down_to_every_node() {
     let (input, levels, p) = coarse_case();
-    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p, false)
         .expect("a coarse start");
     while !engine.step(1_000).done {}
     let result = engine.result();
@@ -1892,6 +1942,35 @@ fn a_coarse_start_refines_down_to_every_node() {
         overlaps as f64 <= 1.1 * cold as f64,
         "{overlaps} overlaps against {cold}"
     );
+}
+
+#[test]
+fn a_crowded_coarse_start_untangles_after_the_room_growth() {
+    // A random graph clusters into a dense coarse graph: before the growth its boxes leave no room to move into
+    let input = GraphInput::new(1_000, kosmeo_test_graphs::gnm(1_000, 4_000));
+    let graph = Graph::new(&input);
+    let levels = crate::cluster::cluster(&graph, 300, 0.75, &mut kosmeo_core::rng::Rng::new(7));
+    let count = levels.last().expect("it coarsens").graph.node_count();
+    let p: Vec<[f64; 2]> = (0..count)
+        .map(|v| {
+            let a = std::f64::consts::TAU * v as f64 / count as f64;
+            [50.0 * math::cos(a), 50.0 * math::sin(a)]
+        })
+        .collect();
+    let options = LayoutOptions {
+        gravity: Some(kosmeo_core::options::COARSE_GRAVITY),
+        measures: Some(true),
+        ..LayoutOptions::default()
+    };
+    let crossings = |crowded: bool| {
+        let mut engine =
+            crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone(), crowded)
+                .expect("a coarse start");
+        while !engine.step(1_000).done {}
+        engine.result().measures.crossings
+    };
+    let (late, early) = (crossings(true), crossings(false));
+    assert!(late < early, "{late} crossings against {early}");
 }
 
 #[test]
@@ -1922,7 +2001,7 @@ fn a_coarse_start_refuses_what_it_would_ignore() {
     ];
     for (option, options) in ignored {
         assert_eq!(crate::coarse_refusal(&options), Some(option));
-        let refused = crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone());
+        let refused = crate::create_coarse::<2>(&input, &options, levels.clone(), p.clone(), false);
         assert!(
             matches!(refused, Err(LayoutError::Unsupported { option: o, .. }) if o == option),
             "{option}"
@@ -1945,7 +2024,7 @@ fn a_coarse_start_keeps_its_shape() {
             *v = level.parent[*v as usize];
         }
     }
-    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p)
+    let mut engine = crate::create_coarse::<2>(&input, &LayoutOptions::default(), levels, p, false)
         .expect("a coarse start");
     while !engine.step(1_000).done {}
     let x = engine.result().positions;

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { PRESETS } from "../presets/index.js";
 import { cssVariables, resolvePreset } from "../presets/resolve.js";
-import type { CustomPreset, ViewPreset } from "../presets/types.js";
+import type { CustomPreset, NodeShape, ViewPreset } from "../presets/types.js";
 import { DARK, paletteOf } from "./palette.js";
 import { DEFAULT_STORAGE_KEY, readStoredTheme, storeTheme } from "./theme-store.js";
 import type { Palette, Theme } from "./types.js";
@@ -13,6 +13,8 @@ export interface ThemeContextValue {
   palette: Palette;
   /** The preset's colour tokens for this theme, as custom properties: set on the kit's root, and on a part rendered away from it (a sheet). */
   tokens: CSSProperties;
+  /** The preset's shape per category slot, below a label style's (`print` sets them); none draws circles. */
+  shapes?: readonly NodeShape[];
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -59,7 +61,7 @@ export function ThemeProvider({ defaultTheme = "dark", storageKey = DEFAULT_STOR
 
   const value = useMemo<ThemeContextValue>(() => {
     const side = theme === "dark" ? resolved.dark : resolved.light;
-    return { theme, setTheme, toggle, palette: paletteOf(side), tokens: cssVariables(side, "gu") as CSSProperties };
+    return { theme, setTheme, toggle, palette: paletteOf(side), tokens: cssVariables(side, "gu") as CSSProperties, shapes: resolved.shapes };
   }, [theme, setTheme, toggle, resolved]);
   // The kit's root: the preset's tokens for the kit's DOM, a box of its own only for them (display: contents)
   return (

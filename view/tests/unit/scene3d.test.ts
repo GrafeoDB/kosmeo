@@ -1,4 +1,4 @@
-import { BackSide, InstancedMesh, LineSegments, Matrix4, Mesh, Scene, type BufferGeometry, type Material, type Object3D } from "three";
+import { BackSide, Color, InstancedMesh, LineSegments, Matrix4, Mesh, Scene, type BufferGeometry, type Material, type Object3D } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -23,6 +23,7 @@ vi.mock("three", async (original) => {
 });
 
 import type { Globe } from "../../src/location/places.js";
+import { DARK } from "../../src/theme/palette.js";
 
 const { createScene3D } = await import("../../src/graph3d/scene3d.js");
 
@@ -65,7 +66,7 @@ function setup(options: { floats?: () => { left: number; top: number; right: num
     });
   }
   const node = added.find((o): o is Mesh => o instanceof Mesh && o !== halo)!;
-  return { scene, halo, lines, litLines, labels, stage, geometries, materials, node };
+  return { scene, halo, lines, litLines, labels, stage, geometries, materials, node, added };
 }
 
 describe("the 3D scene", () => {
@@ -83,6 +84,38 @@ describe("the 3D scene", () => {
     expect(halo.scale.x).toBeGreaterThan(sphere.getMaxScaleOnAxis());
     scene.select(null);
     expect(halo.visible).toBe(false);
+    scene.dispose();
+  });
+
+  it("rings each selected node, and a match (the path) lights its own nodes and relationships in place of the selection's", () => {
+    const { scene, added, litLines, node } = setup();
+    scene.paint(
+      ["a", "b", "c"].map((id) => ({ id, label: id.toUpperCase(), size: 8, color: "#718bd3" })),
+      DARK,
+    );
+    const halos = () => added.filter((o): o is Mesh => o instanceof Mesh && (o.material as Material).side === BackSide && o.visible);
+    scene.select(["a", "c"]);
+    expect(halos().map((h) => h.position.toArray())).toEqual([
+      [0, 0, 0],
+      [0, 10, 5],
+    ]);
+    scene.select("a");
+    expect(halos().map((h) => h.position.toArray())).toEqual([[0, 0, 0]]);
+    // a's relationship to b is lit, and b, its neighbour, drawn whole
+    const litCount = () => litLines.geometry.getAttribute("position").count / 2;
+    const colourOf = (i: number) => (node as InstancedMesh).getColorAt(i, new Color()).getHexString();
+    expect(litCount()).toBe(1);
+    const whole = colourOf(1);
+    // A match of a alone: no relationship lit, and b dims as the rest
+    scene.light({ nodes: ["a"], edges: [] });
+    expect(litCount()).toBe(0);
+    expect(colourOf(1)).not.toBe(whole);
+    scene.light({ nodes: ["a", "b"], edges: [0] });
+    expect(litCount()).toBe(1);
+    expect(colourOf(1)).toBe(whole);
+    scene.light(null);
+    scene.select(null);
+    expect(halos()).toEqual([]);
     scene.dispose();
   });
 

@@ -27,6 +27,7 @@ use kosmeo_core::{
     Switch, Term, WorkBudget, math,
 };
 use kosmeo_multilevel::run::{Space as Spheres, separate_spheres};
+use kosmeo_multilevel::space::in_ball;
 
 use crate::optimise::anneal::{FLOOR_CHECKS, OUTSIDE, Pace, ROOM_SHARE, TAIL_SHARE, fitting};
 use crate::optimise::sgd::Sgd;
@@ -160,6 +161,8 @@ struct Scene3 {
     renewed: bool,
     /// As the plane's: the cubes and listings the grid queries looked at and the node pairs compared.
     work: Cell<u64>,
+    /// As the plane's: for a run from `previous`, per node, whether it keeps its position.
+    pinned: Option<Vec<bool>>,
 }
 
 impl Scene3 {
@@ -185,6 +188,7 @@ impl Scene3 {
             lines: Grid3::new(1.0, 0),
             renewed: false,
             work: Cell::new(0),
+            pinned: None,
         }
     }
 
@@ -507,6 +511,15 @@ struct Annealing3 {
     stopped: Option<f32>,
 }
 
+/// Whether every term but `stress` has the preset's own weight in space, as the plane's [`crate::plain`], with the
+/// ball's weight, which has an option of its own: the descent then leaves the annealing nothing to do.
+pub(crate) fn plain(settings: &Settings, options: &LayoutOptions) -> bool {
+    let w = weights_in_space(&crate::weights(settings, options), options);
+    let preset = LayoutOptions::preset(options.preset);
+    let own = weights_in_space(&crate::weights(settings, &preset), &preset);
+    (0..w.len()).all(|term| term == STRESS || w[term] == own[term])
+}
+
 /// Starts `kosmeo`, `stress` or `springs` in 3D on `input` with `settings`.
 pub(crate) fn create(
     input: &GraphInput,
@@ -516,14 +529,13 @@ pub(crate) fn create(
     let exact_below = options.exact_below.min(options.tuning.exact_cap) as usize;
     let weights = crate::weights(settings, options);
     let w = weights_in_space(&weights, options);
-    // As the plane's, with the ball's weight, which has an option of its own
-    let preset = LayoutOptions::preset(options.preset);
-    let own = weights_in_space(&crate::weights(settings, &preset), &preset);
-    let plain = (0..w.len()).all(|term| term == STRESS || w[term] == own[term]);
+    let plain = plain(settings, options);
     let alone = settings.descent && plain && weights.get(Term::Stress) > 0.0;
     let tuning = crate::tuning(options, input.node_count, alone);
     let prepared = Prepared::exact_below(input, exact_below, &tuning);
     let n = prepared.n();
+    // `previous` and `pinned`, read as `classic` reads them in space; refused before here unless the descent draws alone
+    let held = kosmeo_multilevel::held(options, n)?;
     let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
     let length = f64::from(options.edge_length);
     let edgeless = input.edges.is_empty();
@@ -532,11 +544,13 @@ pub(crate) fn create(
         (Start::Auto, _) | (Start::Preset, PresetStart::Auto)
     );
     // No crossings to hold in space, so forests take the band like any graph
-    let pick = (auto && n >= 2 && !edgeless).then_some(if n < options.tuning.auto_band as usize {
-        Area::One
-    } else {
-        Area::Floor
-    });
+    let pick = (auto && n >= 2 && !edgeless && held.is_none()).then_some(
+        if n < options.tuning.auto_band as usize {
+            Area::One
+        } else {
+            Area::Floor
+        },
+    );
     // A computed start, grown to the target volume so the run starts at its size
     let target = min_volume(&prepared, length)
         * cubed(math::powf(options.tuning.area_range, 1.0 - compactness));
@@ -552,7 +566,28 @@ pub(crate) fn create(
     };
     // The classic start's use of a numeric budget
     let mut bootstrap = None;
-    let (start, started) = if n < 2 {
+    let (start, started) = if let Some(held) = &held {
+        // From `previous` in the caller's coordinates, the others in the ball around the placed nodes, as `classic`
+        // starts them in space
+        let placed: Vec<usize> = (0..n).filter(|&v| held.placed(v)).collect();
+        let count = placed.len() as f64;
+        let centre: Point3 = std::array::from_fn(|axis| {
+            placed.iter().map(|&v| held.previous[v][axis]).sum::<f64>() / count
+        });
+        let radius = length * math::powf(n as f64, 1.0 / 3.0);
+        let mut rng = Rng::new(options.seed);
+        let p = (0..n)
+            .map(|v| {
+                if held.placed(v) {
+                    held.previous[v]
+                } else {
+                    let q: Point3 = in_ball(&mut rng, radius);
+                    std::array::from_fn(|axis| centre[axis] + q[axis])
+                }
+            })
+            .collect();
+        (p, "previous")
+    } else if n < 2 {
         (vec![[0.0; 3]; n], "origin")
     } else if pick == Some(Area::Floor) {
         // From the band's edge up, classic's 3D result, which the floor phase refines
@@ -583,21 +618,32 @@ pub(crate) fn create(
         (scaled(pivot_mds3(&prepared.graph)), "pivot")
     };
     let descent = (settings.descent && n >= 2 && !edgeless && weights.get(Term::Stress) > 0.0)
-        .then(|| {
-            Sgd::new(
+        .then(|| match &held {
+            // As the plane's: pinned nodes take no step, and the result stays in the caller's coordinates
+            Some(held) => Sgd::held(
+                &prepared.graph,
+                &prepared.pairs,
+                &start,
+                held.pinned.clone(),
+                length,
+                options.seed,
+                crate::numeric(options.budget),
+            ),
+            None => Sgd::new(
                 &prepared.graph,
                 &prepared.pairs,
                 &start,
                 options.seed,
                 crate::numeric(options.budget),
-            )
+            ),
         });
     let moves = if edgeless || descent.is_some() && plain {
         0
     } else {
         options.steps_per_node
     };
-    let scene = Scene3::new(prepared, start, w, length);
+    let mut scene = Scene3::new(prepared, start, w, length);
+    scene.pinned = held.map(|held| held.pinned);
     let area = pick.unwrap_or(if descent.is_some() {
         Area::Floor
     } else {
@@ -643,7 +689,8 @@ impl Annealing3 {
         work_cap: Option<u64>,
     ) -> Self {
         let estimate = min_volume(&scene.prepared, scene.edge_length);
-        let sized = scene.p.len() > 1;
+        // As the plane's: a run from `previous` keeps the caller's frame, so no scale step grows or centres it
+        let sized = scene.p.len() > 1 && scene.pinned.is_none();
         let start = scene.p.clone();
         let mut run = Self {
             scene,
@@ -836,7 +883,7 @@ impl Annealing3 {
         self.ran = sgd.spent();
         self.step += batches;
         let done = sgd.done();
-        if self.step == self.steps - self.steps / 4 {
+        if self.sized && self.step == self.steps - self.steps / 4 {
             self.place();
             let before = self.floor;
             self.learn_floor();
@@ -872,7 +919,7 @@ impl Annealing3 {
     fn settle(&mut self) {
         self.place();
         self.descent = None;
-        loop {
+        while self.sized {
             self.scene.scale(self.floor, 0.0, f64::INFINITY);
             if !self.grow_floor() {
                 break;
@@ -883,8 +930,10 @@ impl Annealing3 {
             self.begin();
         } else {
             self.phase = Phase::Main;
-            let target = self.target();
-            self.scene.scale(target, 0.0, f64::INFINITY);
+            if self.sized {
+                let target = self.target();
+                self.scene.scale(target, 0.0, f64::INFINITY);
+            }
             self.phase = Phase::Done;
         }
     }
@@ -1076,28 +1125,29 @@ impl Annealing3 {
             prepared.tuning.delta_node_edge * self.scene.edge_length,
             prepared.tuning.delta_edge_edge * self.scene.edge_length,
         ];
-        let grow = room_for_edges(p.as_flattened(), 3, &prepared.graph, &prepared.boxes);
-        p.as_flattened_mut().iter_mut().for_each(|x| *x *= grow);
-        let mut tail = moving.split(TAIL_SHARE);
-        pull_tail(&mut p, prepared, gaps, &mut tail);
-        moving.reclaim(&tail);
-        separate_spheres(
-            &mut p,
-            radius,
-            &vec![false; n],
-            Spheres::default(),
-            &mut moving,
-        );
+        // As the plane's: a run from `previous` keeps the caller's frame, so nothing grows it or pulls its tail in, and
+        // only the free nodes move apart, around the pinned ones
+        let pinned = self.scene.pinned.as_ref();
+        let fixed = pinned.cloned().unwrap_or_else(|| vec![false; n]);
+        if pinned.is_none() {
+            let grow = room_for_edges(p.as_flattened(), 3, &prepared.graph, &prepared.boxes);
+            p.as_flattened_mut().iter_mut().for_each(|x| *x *= grow);
+            let mut tail = moving.split(TAIL_SHARE);
+            pull_tail(&mut p, prepared, gaps, &mut tail);
+            moving.reclaim(&tail);
+        }
+        separate_spheres(&mut p, radius, &fixed, Spheres::default(), &mut moving);
         budget.reclaim(&moving);
         if self.clear == Switch::On {
-            let fixed = vec![false; n];
-            clear_overlaps(
-                &mut p,
-                &prepared.boxes,
-                &fixed,
-                Room::Share(SHARE),
-                &mut budget,
-            );
+            let room = if pinned.is_some() {
+                Room::Held
+            } else {
+                Room::Share(SHARE)
+            };
+            clear_overlaps(&mut p, &prepared.boxes, &fixed, room, &mut budget);
+        }
+        for v in (0..n).filter(|&v| fixed[v]) {
+            p[v] = self.start[v];
         }
         let length = self.scene.edge_length;
         let mut m = if self.measures {

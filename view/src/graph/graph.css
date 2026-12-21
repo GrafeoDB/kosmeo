@@ -48,7 +48,8 @@
   outline: none;
 }
 
-.gu-graph-focus:focus-visible {
+/* None for a press's focus (data-pointer) until a key the canvas takes */
+.gu-graph-focus:focus-visible:not([data-pointer]) {
   outline: var(--gu-focus-width) solid var(--gu-ring);
   outline-offset: calc(-1 * var(--gu-focus-width));
 }
@@ -230,6 +231,24 @@
   transform: rotate(45deg) scale(0.85);
 }
 
+/* A triangle has no border to draw: the ring is its colour clipped to the outline, the fill a smaller triangle inside,
+   2px in from each side (the inner corners from the 10px box's incircle) */
+.gu-swatch[data-shape="triangle"] {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background: var(--gu-swatch);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.gu-swatch[data-shape="triangle"]::after {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--gu-swatch) 38%, var(--gu-background));
+  clip-path: polygon(50% 44.7%, 67.6% 80%, 32.4% 80%);
+  content: "";
+}
+
 .gu-legend-name {
   min-width: 0;
   overflow: hidden;
@@ -382,21 +401,23 @@
   stroke-linecap: round;
 }
 
-/* Box select: a toggle above the zoom column, pressed while a drag on the stage draws a selection. Where the stage
-   left above a cover is too short for both (a landscape phone with the inspector drawer open), it sits beside the
-   column instead, level with its bottom, and the legend leaves room for it too: --gu-box-short is 0 or less with
-   room and large without, so --gu-box-shift is 0 or the toggle's width and gap. The lengths resolve in the children,
-   against this container's height (cqh) */
+/* Box select, and Lasso select above it: toggles above the zoom column, pressed while a drag on the stage draws a
+   selection. Where the stage left above a cover is too short for all three (a landscape phone with the inspector drawer
+   open), they sit beside the column instead, the lower level with its bottom, and the legend leaves room for them too:
+   --gu-box-short is 0 or less with room and large without, so --gu-box-shift is 0 or a toggle's width and gap. The
+   lengths resolve in the children, against this container's height (cqh) */
 .gu-graph:has(> .gu-box-toggle) {
   /* The zoom column, then a gap */
   --gu-box-up: calc(var(--gu-zoom-height) + 8px);
-  /* The room both need: the margins (the top one under the app's tools and note), the column and its gap, and the toggle */
-  --gu-box-room: calc(12px + var(--gu-box-up) + var(--gu-density-compact-control) + 2px + max(12px, var(--gu-graph-top-clear, 0px)));
+  /* The room they need: the margins (the top one under the app's tools and note), the column and its gap, and the two
+     toggles with the gap between them */
+  --gu-box-room: calc(12px + var(--gu-box-up) + 2 * (var(--gu-density-compact-control) + 2px) + 8px + max(12px, var(--gu-graph-top-clear, 0px)));
   --gu-box-short: calc((var(--gu-box-room) - (100cqh - var(--gu-graph-cover, 0px))) * 1000);
   --gu-box-shift: clamp(0px, var(--gu-box-short), var(--gu-density-compact-control) + 2px + 8px);
 }
 
-.gu-box-toggle {
+.gu-box-toggle,
+.gu-lasso-toggle {
   right: calc(12px + var(--gu-box-shift));
   bottom: calc(12px + var(--gu-graph-cover, 0px) + var(--gu-box-up) - clamp(0px, var(--gu-box-short), var(--gu-box-up)));
   display: grid;
@@ -408,22 +429,33 @@
   cursor: pointer;
 }
 
-.gu-box-toggle:focus-visible {
+/* One toggle and a gap above Box select */
+.gu-lasso-toggle {
+  bottom: calc(
+    12px + var(--gu-graph-cover, 0px) + var(--gu-box-up) - clamp(0px, var(--gu-box-short), var(--gu-box-up)) + var(--gu-density-compact-control) + 2px + 8px
+  );
+}
+
+.gu-box-toggle:focus-visible,
+.gu-lasso-toggle:focus-visible {
   outline: var(--gu-focus-width) solid var(--gu-ring);
   outline-offset: var(--gu-focus-offset);
 }
 
-.gu-box-toggle:hover {
+.gu-box-toggle:hover,
+.gu-lasso-toggle:hover {
   color: var(--gu-foreground);
   background: var(--gu-accent);
 }
 
-.gu-box-toggle[data-pressed] {
+.gu-box-toggle[data-pressed],
+.gu-lasso-toggle[data-pressed] {
   color: var(--gu-foreground);
   background: var(--gu-selected);
 }
 
-.gu-box-toggle svg {
+.gu-box-toggle svg,
+.gu-lasso-toggle svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
@@ -440,6 +472,29 @@
 
 .gu-graph-box[data-on] {
   display: block;
+}
+
+/* The path a lasso draws, as the box is: a hairline in the focus colour over a faint wash; even-odd, so the wash shows
+   what the hit test takes where the path crosses itself */
+.gu-graph-lasso {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.gu-graph-lasso polygon {
+  display: none;
+  fill: color-mix(in srgb, var(--gu-ring) 10%, transparent);
+  fill-rule: evenodd;
+  stroke: var(--gu-ring);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.gu-graph-lasso polygon[data-on] {
+  display: inline;
 }
 
 /* The hairline from the node a connect starts at to the pointer */
@@ -563,6 +618,46 @@
   padding: 4px;
   border-radius: var(--gu-radius-control);
   pointer-events: auto;
+}
+
+/* The switches in the tools (2D's Labels, 3D's Edges and Labels): a segmented choice's item, pressed while on. The
+   selectors and their weight are grafeo-ui's, so its own stylesheet, loaded after the kit's, wins where it sets them */
+.gu-choice-item {
+  height: var(--gu-density-compact-control);
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--gu-radius-control) - 2px);
+  background: none;
+  color: var(--gu-muted-foreground);
+  font: 400 12px/1 var(--gu-font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gu-choice-item:hover:not(:disabled, [aria-disabled="true"]) {
+  color: var(--gu-foreground);
+}
+
+/* As a disabled button; aria-disabled keeps focus */
+.gu-choice-item:disabled,
+.gu-choice-item[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.gu-choice-item[data-pressed] {
+  background: var(--gu-selected);
+  color: var(--gu-foreground);
+}
+
+.gu-choice-item:focus-visible {
+  outline: var(--gu-focus-width) solid var(--gu-ring);
+  outline-offset: var(--gu-focus-offset);
+}
+
+/* The Labels switch in the tools, as 3D's */
+.gu-graph-switch {
+  flex: none;
 }
 
 @container (max-width: 600px) {

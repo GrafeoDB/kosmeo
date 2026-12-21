@@ -75,7 +75,7 @@ const here = vi.hoisted(() => ({
   cost: ((): number => 0) as (call: number) => number,
   engine: "force" as "force" | "energy" | "layered",
 }));
-vi.mock("kosmeo", () => {
+vi.mock("kosmeo/asset", () => {
   class Options {
     free() {}
   }
@@ -489,6 +489,20 @@ describe("the request kosmeo gets", () => {
     const request = finish(workers[0], 3);
     expect(request).toMatchObject({ preset: "classic", place: "new", anchor: 1 });
     expect([...request.pinned!]).toEqual([1, 0, 0]);
+  });
+
+  it("located nodes under a preset that holds them: that preset, with them pinned and no place new", async () => {
+    const graph = chain(3);
+    const previous = new Map([
+      ["n0", { x: 1, y: 2 }],
+      ["n1", { x: 3, y: 4 }],
+    ]);
+    startEngineLayout(graph, "multilevel", () => {}, undefined, {}, undefined, null, { previous, pinned: new Set(previous.keys()), anchor: null, holds: true });
+    await settle();
+    const request = finish(workers[0], 3);
+    expect(request.preset).toBe("multilevel");
+    expect(request.place).toBeUndefined();
+    expect([...request.pinned!]).toEqual([1, 1, 0]);
   });
 
   it("the frame the view is drawn in, so kosmeo spaces the nodes for it", async () => {

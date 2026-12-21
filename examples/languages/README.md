@@ -9,6 +9,12 @@
 
 Each image below is drawn from the recipe beside it: the preset, the options (option names are the JavaScript ones, as in [recipes/](../../recipes/README.md)) and, where the colours show a value instead of the types, the `spectrum`.
 
+### layered · 2D · Programming-language influence
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="languages-layered-dark.svg"><img src="languages-layered-light.svg" alt="layered · 2D · Programming-language influence" width="480" height="360"></picture>
+
+Recipe: [`languages-layered.json`](languages-layered.json)
+
 ### layered (stack) · 3D · Programming-language influence
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="languages-layered-3d-dark.svg"><img src="languages-layered-3d-light.svg" alt="layered (stack) · 3D · Programming-language influence" width="480" height="360"></picture>

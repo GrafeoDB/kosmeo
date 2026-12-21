@@ -240,6 +240,14 @@ fn accepted() -> Vec<(&'static str, LayoutOptions)> {
             },
         ),
         (
+            "warm start, pinned, no anchor",
+            LayoutOptions {
+                previous: Some((0..38).map(|i| (i * 19 % 88) as f32).collect()),
+                pinned: Some((0..19).map(|v| v % 3 == 0).collect()),
+                ..base()
+            },
+        ),
+        (
             "leaf stacking and bands",
             LayoutOptions {
                 leaf_stacking: Switch::On,

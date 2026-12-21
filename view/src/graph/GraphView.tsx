@@ -23,19 +23,20 @@ import type { CaptionOf } from "./display.js";
 import { graphData, type EdgeInput, type GraphData, type GraphEdge, type NodeInput } from "./data.js";
 import { leftOut, type GraphShown } from "./shown.js";
 import { ViewNote } from "../page/ViewNote.js";
-import { Button } from "../page/Button.js";
-import { findPath, pathEdges, withAnswer, type FindPathAnswer, type FindPathRequest } from "../path/index.js";
+import type { FindPathAnswer, FindPathRequest } from "../path/index.js";
+import { usePath } from "../path/use-path.js";
 import { ViewDefaults } from "./bare.js";
 import { viewNotes, type ViewNotes } from "./texts.js";
 import { applyStyles, type LabelStyles } from "../style/label-style.js";
+import { slotShape, type NodeShape } from "./shapes.js";
 import { useTheme } from "../theme/ThemeProvider.js";
 import { DARK } from "../theme/palette.js";
 import type { Palette } from "../theme/types.js";
 import { useViewCover } from "../page/host.js";
-import { DEFAULT_CAMERA, fitBox, fitCamera, fitFrame, panTo, revealTarget, type BoxCaption, type FitView, type Float, type Rect } from "./fit.js";
+import { DEFAULT_CAMERA, fitBox, fitCamera, fitFrame, frameCamera, panTo, revealTarget, type BoxCaption, type FitView, type Float, type Rect } from "./fit.js";
 import { PLACED_LABELS_MAX, STAGE_PADDING, textMeasure } from "./labels.js";
 import { picksEdges, wireGestures, type GestureView } from "./gestures.js";
-import { matchesHighlight, nearestInDirection, type Direction, type GraphTarget } from "./interaction.js";
+import { edgesAmong, matchesHighlight, nearestInDirection, type Direction, type GraphTarget } from "./interaction.js";
 import { Legend } from "./Legend.js";
 import { Meter } from "./Meter.js";
 import type { LayoutRan } from "./engine-run.js";
@@ -62,7 +63,7 @@ import { isEditableTarget } from "../page/editable.js";
 import { watchPresses } from "../page/press.js";
 import type { Emphasis, Live, Renderer } from "./renderer.js";
 import { ZoomControls } from "./ZoomControls.js";
-import { hideFor } from "../graph3d/names.js";
+import { hideFor, locatedLayout } from "../graph3d/names.js";
 import { gridPath } from "../location/grid.js";
 import { placeLocated, type Places, type PositionOf } from "../location/places.js";
 import { applyLayers, choiceOf, clearLayers, hiddenTypesOf, hideResult, typesOf, type HiddenType, type HideChoice, type LayerData } from "./layers.js";
@@ -117,12 +118,13 @@ export interface GraphViewApi {
   sigma: Sigma;
   /**
    * The graph canvas (a group named "Graph canvas", in the Tab order), for a popover's or menu's `returnFocus`. A
-   * click on the graph never focuses it, so focus stays where the user left it. With focus, the arrow keys move a
-   * keyboard cursor between nodes (Home and End: the first and last in the result order), R and Shift+R step it
-   * through the cursor node's relationships (in the result order) and back, Enter selects the cursor node or
-   * relationship, Shift+F10 or the menu key opens `onContextMenu` for it, and Escape goes back from a relationship to
-   * its node, then clears the cursor. A cursor node off screen or under a floating control pans into view at the same
-   * zoom.
+   * press on the graph focuses it only out of a text field or editor (`isEditableTarget`), so an app's keys stop typing
+   * there, with no ring or cursor until a key it takes; elsewhere focus stays where the user left it. With focus, the
+   * arrow keys move a keyboard cursor between nodes (Home and End: the first and last in the result order), R and
+   * Shift+R step it through the cursor node's relationships (in the result order) and back, Enter selects the cursor
+   * node or relationship, Shift+F10 or the menu key opens `onContextMenu` for it, and Escape goes back from a
+   * relationship to its node, then clears the cursor. A cursor node off screen or under a floating control pans into
+   * view at the same zoom.
    */
   focusTarget(): HTMLElement;
   /**
@@ -145,6 +147,8 @@ export interface GraphViewApi {
   settled(): Promise<void>;
   /** What the drawing chose for the graph's density (the look's density fields): its edge alpha, tint, node scale and more. */
   drawing(): Drawing;
+  /** Frame every node shown, as the Fit button does: eased, or at once under reduced motion. */
+  fit(): void;
 }
 
 /**
@@ -206,17 +210,19 @@ export interface GraphViewProps {
   onReady?(api: GraphViewApi | null): void;
   /**
    * A box selection: the nodes inside the rectangle dragged on the stage, `[]` for a box around none (nothing
-   * selected); and Shift+click on a node, which adds it to the selected nodes (`selectedIds` and the selected node) or
-   * takes it out. Given, the view shows the Box select toggle. A click still selects one node through `onSelect`; clear
-   * `selectedIds` there. `by` is "click" for nodes picked one by one, which draw a path, and "box" for a box
-   * selection, also after Shift+clicks added to it.
+   * selected); and Shift+click (Ctrl+click, or Cmd+click on macOS) on a node, which adds it to the selected nodes
+   * (`selectedIds` and the selected node) or takes it out. Given, the view shows the Box and Lasso select toggles. A click still
+   * selects one node through `onSelect`; clear `selectedIds` there. `by` is "click" for nodes picked one by one, which
+   * draw a path, "box" for a box selection and "lasso" for a lasso, also after Shift+clicks added to them. `edges`: the relationships drawn
+   * between the selected nodes (both ends selected, not hidden by `hiddenCategories`, `shown` or `hide`), in the order
+   * of `edges`, each as its `id`, or `[source, target]` for one given without an `id`.
    */
-  onSelectMany?(ids: string[], by: "box" | "click"): void;
+  onSelectMany?(ids: string[], by: "box" | "click" | "lasso", edges: (string | [string, string])[]): void;
   /**
-   * The path between nodes selected one by one (a click, then Shift+click or Shift+Enter): with two or more, the
+   * The path between nodes selected one by one (a click, then Shift+click, Ctrl+click or Shift+Enter): with two or more, the
    * shortest path through them in selection order is lit and the rest fades, with a badge on each selected node ("start"
-   * on the first, the hops of its leg on the others) and the hops in the note; P and Shift+P walk it. A box selection
-   * draws none, and an app's `match` is lit in its place. `directed` follows relationships from source to target only;
+   * on the first, the hops of its leg on the others) and the hops in the note; P and Shift+P walk it. A box or lasso
+   * selection draws none, and an app's `match` is lit in its place. `directed` follows relationships from source to target only;
    * default false (a hop is a hop). Picking several nodes needs `onSelectMany`.
    */
   directed?: boolean;
@@ -228,10 +234,14 @@ export interface GraphViewProps {
   onFindPath?(request: FindPathRequest): Promise<FindPathAnswer>;
   /** The box-selected nodes. Leave it undefined to let the view keep its own. */
   selectedIds?: string[];
-  /** "box": a drag on the stage draws a selection rectangle instead of panning. Shift+drag does it in "click" too. */
-  selectionMode?: "click" | "box";
-  /** The Box select toggle was pressed. Leave `selectionMode` undefined to let the view keep its own mode. */
-  onSelectionModeChange?(mode: "click" | "box"): void;
+  /**
+   * "box": a drag on the stage draws a selection rectangle instead of panning; Shift+drag does it in "click" too.
+   * "lasso": a drag draws a free path and selects the nodes inside it (even-odd rule), and Escape cancels it. In every
+   * mode a click selects one node and Shift+click adds one, the way to select without dragging.
+   */
+  selectionMode?: "click" | "box" | "lasso";
+  /** The Box or Lasso select toggle was pressed. Leave `selectionMode` undefined to let the view keep its own mode. */
+  onSelectionModeChange?(mode: "click" | "box" | "lasso"): void;
   /**
    * Pinned nodes keep their position through layouts, also those of the next results. Leave it undefined to let the
    * view keep its own: every node dropped after a drag.
@@ -249,8 +259,18 @@ export interface GraphViewProps {
   onContextMenu?(target: GraphTarget, point: { x: number; y: number }): void;
   /** A double click, with what it hit. The camera does not zoom on it then. */
   onDoubleClick?(target: GraphTarget): void;
-  /** Nodes whose display name, a label or a property value contains this text (any case) stay lit; the rest dims. */
+  /**
+   * Nodes whose display name, a label or a property value contains this text (any case) stay lit; the rest dims, and
+   * the camera frames the matches when they change (at once under reduced motion).
+   */
   highlight?: string;
+  /**
+   * With `highlight`, the match to centre, by its place among the matches in the order of `nodes`; past either end it
+   * wraps. The view pans it to the middle and says it (`notes.highlightMatch`). Leave it undefined to frame all matches.
+   */
+  highlightIndex?: number;
+  /** The nodes `highlight` matches, in the order of `nodes`, without hidden ones: called each time they change. */
+  onHighlightMatches?(ids: string[]): void;
   /** The nodes of these categories (null: the Other bucket, nodes without a label or past the colour slots) and their edges are hidden: still in the graph, with their positions. */
   hiddenCategories?: (string | null)[];
   /** Adds a hide toggle to each legend entry; called with the category (null for the Other bucket, as in `hiddenCategories`). */
@@ -263,6 +283,13 @@ export interface GraphViewProps {
    * phone, `defaultLegendFolded={usePhone()}`). Ignored with onLegendFoldChange.
    */
   defaultLegendFolded?: boolean;
+  /**
+   * Caption the nodes (default true): every node up to 1,000, sigma's label grid past that. Off, only the hovered,
+   * selected and cursor node show theirs, as in 3D.
+   */
+  showLabels?: boolean;
+  /** With it, a Labels switch in the tools turns the captions on and off (`showLabels` stays the app's). */
+  onShowLabelsChange?(on: boolean): void;
   /**
    * Controls of the app's own, such as a search field or a layout choice: a float at the top right, which moves under
    * the view switch on a stage up to 600px wide. Node captions and the keyboard cursor keep clear of it.
@@ -297,8 +324,8 @@ export interface GraphViewProps {
   /**
    * Where each node is: `locationOf` for the first point among its properties, or a function of the app's own. Nodes
    * with a location are drawn there, on a map (Equal Earth) for longitudes and latitudes, and stay there: they can't
-   * be dragged. The other nodes are laid out around them with "classic", whatever `layout` says, and `hide` and
-   * `viewBox` are not read. Points in two kinds of coordinate system: the kind most nodes have is drawn, the others
+   * be dragged. The other nodes are laid out around them with `layout` where it holds them still ("classic",
+   * "multilevel" and "stress"; `LOCATED_LAYOUTS`), else with "classic" and a note (`notes.locatedLayout`); `hide` and `viewBox` are not read. Points in two kinds of coordinate system: the kind most nodes have is drawn, the others
    * count as without a location, and a note says so. Read with a new result, and when it comes or goes.
    */
   positionOf?: PositionOf;
@@ -482,8 +509,9 @@ function repaint(
   palette: Palette,
   look: GraphLook,
   caption: CaptionOf,
+  shapes: readonly NodeShape[] | undefined,
 ): void {
-  applyStyles(graph, result, styles, caption);
+  applyStyles(graph, result, styles, caption, (category) => slotShape(shapes, registry.slot(category)));
   paintGraph(graph, registry, palette, look);
   if (!renderer) return;
   renderer.sigma.refresh();
@@ -565,6 +593,7 @@ function startHost(graph: MultiDirectedGraph, family: string, weight: string, li
 
 function GraphCanvas({
   result,
+  edges: edgesIn,
   selectedId,
   onSelect,
   layoutCapMs,
@@ -580,11 +609,15 @@ function GraphCanvas({
   onContextMenu,
   onDoubleClick,
   highlight,
+  highlightIndex,
+  onHighlightMatches,
   hiddenCategories,
   onToggleCategory,
   legendFolded,
   onLegendFoldChange,
   defaultLegendFolded,
+  showLabels = true,
+  onShowLabelsChange,
   tools,
   note,
   connectFrom = null,
@@ -623,9 +656,14 @@ function GraphCanvas({
   edgesOnMove,
   meter = false,
   texts,
+  around = null,
+  aroundNote = null,
 }: GraphViewProps & {
   result: GraphData;
   texts: ViewNotes;
+  /** With located nodes: the preset that lays the others out around them, and the note when it is not the app's layout. */
+  around?: EnginePreset | null;
+  aroundNote?: string | null;
   pins: Map<string, Point>;
   places: Places | null;
   view: RefObject<View | null>;
@@ -639,7 +677,7 @@ function GraphCanvas({
   warmEdit: boolean;
   hideMove: boolean;
 }) {
-  const { palette } = useTheme();
+  const { palette, shapes } = useTheme();
   const { registry, version, assignFrom, styles, categoryOf, caption, relationshipCaption } = useCategories();
   // The provider's categories on the graph before anything below reads them (a new categoryOf on the same graph)
   useMemo(() => categorise(graph, result, categoryOf), [graph, result, categoryOf]);
@@ -647,6 +685,8 @@ function GraphCanvas({
   const rootRef = useRef<HTMLDivElement>(null);
   // The renderer while it shows this canvas's graph
   const rendererRef = useRef<Renderer | null>(null);
+  // The Fit button's move, for the API's fit(), which is made before it
+  const fitNow = useRef(() => {});
   // Read as the renderer starts, which a change alone does not restart
   const naturalRef = useRef(fitNatural);
   useLayoutEffect(() => {
@@ -666,15 +706,19 @@ function GraphCanvas({
     state: "idle",
   });
   // The view's own selection belongs to one graph, like its layout state: a new result starts with none
-  // `boxed`: a box made the selection (also when the app keeps it), so it draws no path
-  const [own, setOwn] = useState<{ graph: MultiDirectedGraph | null; id: string | null; many: string[]; boxed: boolean }>({
+  // `boxed`: a box or a lasso made the selection (also when the app keeps it), so it draws no path
+  const [own, setOwn] = useState<{ graph: MultiDirectedGraph | null; id: string | null; many: string[]; boxed: false | "box" | "lasso" }>({
     graph: null,
     id: null,
     many: NONE,
     boxed: false,
   });
-  const [ownMode, setOwnMode] = useState<"click" | "box">("click");
+  const [ownMode, setOwnMode] = useState<"click" | "box" | "lasso">("click");
   const mode = selectionMode ?? ownMode;
+  const pickMode = (next: "click" | "box" | "lasso") => {
+    setOwnMode(next);
+    onSelectionModeChange?.(next);
+  };
   // A connect that Escape or a stage click ended stays ended until connectFrom changes
   const [ended, setEnded] = useState<string | null>(null);
   // On the page yet flat (its container gives it no height): the layout waits for a size, and a note says why
@@ -690,6 +734,7 @@ function GraphCanvas({
   const selectedRef = useRef<string | null>(selectedId ?? null);
   const emphasisRef = useRef<Emphasis>({});
   const boxRef = useRef<HTMLDivElement>(null);
+  const lassoRef = useRef<SVGPolygonElement>(null);
   const focusRef = useRef<HTMLDivElement>(null);
   const lineRef = useRef<SVGLineElement>(null);
   // The latest props the renderer and the gestures read, so a new function from the parent never rebuilds the renderer
@@ -709,7 +754,7 @@ function GraphCanvas({
     connecting,
     selected: selectedId !== undefined ? selectedId : own.graph === graph ? own.id : null,
     many: selectedIds ?? (own.graph === graph ? own.many : NONE),
-    boxed: own.graph === graph && own.boxed,
+    boxed: own.graph === graph ? own.boxed : false,
   };
   const callbacks = useRef(latest);
   // Shift+click and Shift+Enter: set by the renderer effect for its graph
@@ -724,7 +769,6 @@ function GraphCanvas({
   // The path between nodes selected one by one, in selection order (the single selected node last); none from a box
   const boxed = own.graph === graph && own.boxed;
   const picked = boxed ? NONE : [...new Set([...many, ...(selected !== null && graph.hasNode(selected) ? [selected] : [])])];
-  const pickedKey = picked.length >= 2 ? JSON.stringify([picked, directed]) : null;
   // What `shown` leaves out, kept by its content as the match is, so a new test that leaves out the same writes nothing
   const outside = useMemo(() => {
     return shownIn ? { ...leftOut(result.nodes, result.edges, shownIn), hide: shownIn.outside === "hide" } : null;
@@ -740,45 +784,14 @@ function GraphCanvas({
     () => (out === null ? result : { nodes: result.nodes.filter((n) => !out.nodes.has(n.id)), edges: result.edges.filter((e) => !out.edges.has(e.id)) }),
     [result, out],
   );
-  const loaded = useMemo(
-    () => (pickedKey === null ? null : findPath(searched, picked, { directed })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pickedKey is picked's content and directed
-    [searched, pickedKey],
-  );
-  // The database, asked through onFindPath for this selection: pending, its answer (legs not connected at all), or why not
-  type Asked = { key: string; before: (number | null)[] } & ({ state: "pending" } | { state: "done"; none: boolean[] } | { state: "failed"; message: string });
-  const [asked, setAsked] = useState<Asked | null>(null);
-  const ask = asked !== null && asked.key === pickedKey ? asked : null;
-  const asking = useRef<AbortController | null>(null);
-  const present = picked.every((id) => graph.hasNode(id));
-  // A new selection, a graph without one of its nodes, or unmount aborts the question; a late answer is dropped
-  useEffect(() => () => asking.current?.abort(), [pickedKey, present]);
-  const askDatabase = () => {
-    if (!onFindPath || loaded === null || pickedKey === null) return;
-    asking.current?.abort();
-    const controller = new AbortController();
-    asking.current = controller;
-    const [key, before] = [pickedKey, loaded.legs.map((one) => one.hops)];
-    setAsked({ key, before, state: "pending" });
-    onFindPath({ ids: picked, directed, signal: controller.signal }).then(
-      (answer) => {
-        if (!controller.signal.aborted) setAsked({ key, before, state: "done", none: before.map((_, i) => answer.legs[i] === null) });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) setAsked({ key, before, state: "failed", message: error instanceof Error ? error.message : String(error) });
-      },
-    );
+  const resultNode = useMemo(() => new Map(result.nodes.map((n) => [n.id, n])), [result]);
+  const nameOf = (id: string) => {
+    const node = resultNode.get(id);
+    return node ? caption(node) : id;
   };
-  const path = loaded !== null && ask?.state === "done" ? withAnswer(loaded, ask.none) : loaded;
-  // The legs that connect are lit, the rest fades; an app's own match is lit instead
-  const pathMatch = useMemo(() => {
-    const legs = path?.legs.filter((one) => one.status === "connected") ?? [];
-    if (legs.length === 0) return null;
-    return {
-      nodes: [...new Set(legs.flatMap((one) => one.path))],
-      edges: [...new Set(legs.flatMap((one) => pathEdges(searched.edges, one.path, directed)))],
-    };
-  }, [path, searched, directed]);
+  const present = picked.every((id) => graph.hasNode(id));
+  const { match: pathMatch, walk, badges, note: pathNote, askButton } = usePath({ searched, picked, directed, present, onFindPath, nameOf, texts });
+  // An app's own match is lit in the path's place
   const match = matchIn ?? pathMatch;
   const lit = useMemo(
     () => (highlight ? new Set(result.nodes.filter((n) => matchesHighlight(n, highlight, caption)).map((n) => n.id)) : null),
@@ -799,6 +812,25 @@ function GraphCanvas({
   }, [graph, hiddenCategories, registry, styles, version, categoryOf]);
   const hidden = useMemo(() => (out?.hide ? new Set([...hiddenByCategory, ...out.nodes]) : hiddenByCategory), [hiddenByCategory, out]);
   const hiddenEdges = useMemo(() => (out?.hide ? out.edges : new Set<string>()), [out]);
+  // The app's relationships drawn among these nodes, as the renderer hides them, for a multi-selection
+  const between = useEffectEvent((ids: readonly string[]) => {
+    // The places in `result.edges` buildGraph left out: an end that is no node, or a repeated id
+    const left = graph.getAttribute("left") as Set<number>;
+    return edgesAmong(edgesIn ?? [], ids, (i) => {
+      const edge = result.edges[i];
+      return !left.has(i) && !hidden.has(edge.source) && !hidden.has(edge.target) && !hiddenEdges.has(edge.id);
+    });
+  });
+  // A search's matches the view shows, once each in the order of `nodes`, kept by their content as the match is
+  const matches = useMemo(() => (lit ? [...lit].filter((id) => !hidden.has(id)) : NONE), [lit, hidden]);
+  const matchesKey = JSON.stringify(matches);
+  const matchAt =
+    highlightIndex !== undefined && Number.isFinite(highlightIndex) && matches.length > 0
+      ? ((Math.trunc(highlightIndex) % matches.length) + matches.length) % matches.length
+      : null;
+  const centredMatch = matchAt === null ? null : matches[matchAt];
+  const reportMatches = useEffectEvent(() => onHighlightMatches?.(matches));
+  useEffect(() => reportMatches(), [matchesKey]);
   // Kept by its content, so a new object with the same ids writes no state again; a match of nothing is no match
   const matchKey = match && (match.nodes.length > 0 || match.edges.length > 0) ? JSON.stringify([match.nodes, match.edges]) : null;
   const matched = useMemo(
@@ -820,9 +852,10 @@ function GraphCanvas({
   const boxW = viewBox?.width;
   const boxH = viewBox?.height;
   const givenBox = useMemo(() => (boxW === undefined || boxH === undefined ? null : { x: boxX, y: boxY, width: boxW, height: boxH }), [boxX, boxY, boxW, boxH]);
-  // The keyboard cursor belongs to one graph and is drawn only while the canvas has focus; hidden nodes are skipped
+  // The keyboard cursor belongs to one graph and is drawn only while the canvas has focus from the keyboard (a press
+  // that took focus out of a text field shows it from the first key the canvas takes); hidden nodes are skipped
   const [cursorOf, setCursorOf] = useState<{ graph: MultiDirectedGraph; id: string } | null>(null);
-  const [focused, setFocused] = useState(false);
+  const [focused, setFocused] = useState<false | "key" | "press">(false);
   // The 2.5D layers (`hide`), shown through the api's showLayers for this graph
   const [layersOf, setLayersOf] = useState<{ graph: MultiDirectedGraph; data: LayerData } | null>(null);
   const layers = hide !== null && layersOf?.graph === graph ? layersOf.data : null;
@@ -848,43 +881,8 @@ function GraphCanvas({
   }, [graph, layers, selected, many]);
   const reachable = useMemo(() => graph.filterNodes((id) => !hidden.has(id) && !lowered.has(id)), [graph, hidden, lowered]);
   const cursor = cursorOf?.graph === graph && reachable.includes(cursorOf.id) ? cursorOf.id : null;
-  const drawnCursor = focused ? cursor : null;
+  const drawnCursor = focused === "key" ? cursor : null;
   const cursorRef = useRef(drawnCursor);
-  const resultNode = useMemo(() => new Map(result.nodes.map((n) => [n.id, n])), [result]);
-  const nameOf = (id: string) => {
-    const node = resultNode.get(id);
-    return node ? caption(node) : id;
-  };
-  // What the note says of the path, leg by leg, and of the database's answer
-  const pathLines =
-    path === null
-      ? []
-      : [
-          path.legs
-            .map((one, i) => {
-              const [from, to] = [nameOf(one.from), nameOf(one.to)];
-              if (one.status === "not-connected") return texts.pathNotConnected(from, to);
-              if (one.status !== "connected") return texts.pathNotLoaded(from, to);
-              if (ask?.state !== "done") return texts.pathHops(one.hops!, from, to);
-              const said = texts.pathDatabase(one.hops!, ask.before[i]);
-              return path.legs.length > 1 ? `${from} to ${to}: ${said}` : said;
-            })
-            .join("; "),
-          ...(ask?.state === "pending" ? [texts.pathPending] : ask?.state === "failed" ? [texts.pathFailed(ask.message)] : []),
-        ];
-  // The path's nodes in order, for the screen reader and for P and Shift+P: the legs that connect, one after the other
-  const walk = useMemo(() => {
-    const ids: string[] = [];
-    for (const one of path?.legs ?? []) for (const id of one.status === "connected" ? one.path : []) if (ids[ids.length - 1] !== id) ids.push(id);
-    return ids;
-  }, [path]);
-  const badges =
-    path === null
-      ? []
-      : picked.map((id, i) => {
-          const one = path.legs[i - 1];
-          return { id, text: i === 0 ? texts.pathStart : one.status === "connected" ? texts.pathBadge(one.hops!) : texts.pathNone };
-        });
   const resultEdge = useMemo(() => new Map(result.edges.map((e, i) => [e.id, { edge: e, order: i }])), [result]);
   // The cursor node's relationships the cursor can step to (both ends shown), in the result order
   const relationshipsOf = useCallback(
@@ -931,8 +929,15 @@ function GraphCanvas({
   // An expansion: nodes shown before and new ones, laid out (not an edit)
   const expanding = kept !== null && !still;
   // Any other name goes to kosmeo, whose presets grow; under any layout, kosmeo's warm start places an expansion's new
-  // nodes around the shown ones, which stay where they are
-  const engine = BUILT_IN_LAYOUTS.has(layoutName) ? (expanding ? ENGINE_WARM_PRESET : null) : (layoutName as EnginePreset);
+  // nodes around the shown ones, which stay where they are. Located nodes are held by the app's layout where it can
+  // (`around`); an expansion of a located graph is placed as any other
+  const engine = BUILT_IN_LAYOUTS.has(layoutName)
+    ? expanding
+      ? around !== null && from === null
+        ? around
+        : ENGINE_WARM_PRESET
+      : null
+    : (layoutName as EnginePreset);
   const arrangement: LayoutName = layoutName;
   // Read once per graph and layout: a reduced-motion change applies from the next one. A new plan object each time, so
   // the layout state starts over and the camera fits again. The engine runs only in its worker, held under reduced motion
@@ -963,9 +968,9 @@ function GraphCanvas({
   useLayoutEffect(() => {
     if (layers) applyLayers(graph, layers);
     else clearLayers(graph);
-    repaint(graph, rendererGraph.current === graph ? rendererRef.current : null, result, styles, registry, palette, look, caption);
+    repaint(graph, rendererGraph.current === graph ? rendererRef.current : null, result, styles, registry, palette, look, caption, shapes);
     rendererRef.current?.select(selectedRef.current, emphasisRef.current);
-  }, [graph, layers, result, styles, registry, palette, look, caption]);
+  }, [graph, layers, result, styles, registry, palette, look, caption, shapes]);
 
   // Theme, category or style change: the repaint path only
   useLayoutEffect(() => {
@@ -973,9 +978,9 @@ function GraphCanvas({
     liveRef.current.density = look;
     // A new graph is painted before its renderer starts; refreshing the last graph's renderer would be wasted (a full
     // refresh of 25,000 edges is about 80 ms)
-    repaint(graph, rendererGraph.current === graph ? rendererRef.current : null, result, styles, registry, palette, look, caption);
+    repaint(graph, rendererGraph.current === graph ? rendererRef.current : null, result, styles, registry, palette, look, caption, shapes);
     if (rendererGraph.current === graph) rendererRef.current?.reink();
-  }, [graph, result, styles, registry, palette, version, liveRef, look, categoryOf, caption]);
+  }, [graph, result, styles, registry, palette, version, liveRef, look, categoryOf, caption, shapes]);
 
   // A card opened by a press on this graph's stage gives focus back to it (AnchoredCard reads the press)
   useEffect(() => watchPresses(), []);
@@ -1052,7 +1057,7 @@ function GraphCanvas({
   // What a drawer covers at the stage's bottom: read by the fit and the captions, which keep clear of it
   const shellCover = useViewCover();
   /**
-   * The floats captions and the fit keep clear of: the legend, the app's tools, the zoom buttons and Box select above
+   * The floats captions and the fit keep clear of: the legend, the app's tools, the zoom buttons, Box and Lasso select above
    * them, the note under the tools and the view switch the app lays over the stage (beside the view, as the cursor's
    * reveal finds it).
    */
@@ -1061,6 +1066,7 @@ function GraphCanvas({
     const tools = floatBox(".gu-graph-tools");
     const zoom = floatBox(".gu-zoom");
     const boxToggle = floatBox(".gu-box-toggle");
+    const lassoToggle = floatBox(".gu-lasso-toggle");
     const meter = floatBox(".gu-graph-meter");
     const note = floatBox(".gu-graph-note");
     const ask = floatBox(".gu-graph-path-ask");
@@ -1071,6 +1077,7 @@ function GraphCanvas({
       ...(tools ? [{ ...tools, edge: "top" as const, side: "right" as const }] : []),
       ...(zoom ? [{ ...zoom, edge: "bottom" as const, side: "right" as const }] : []),
       ...(boxToggle ? [{ ...boxToggle, edge: "bottom" as const, side: "right" as const }] : []),
+      ...(lassoToggle ? [{ ...lassoToggle, edge: "bottom" as const, side: "right" as const }] : []),
       ...(views ? [{ ...views, edge: "top" as const, side: "left" as const }] : []),
       // Centred: the fit's cut below it is what keeps the graph clear; the side only names the cut beside it
       ...(note ? [{ ...note, edge: "top" as const, side: "right" as const }] : []),
@@ -1172,15 +1179,18 @@ function GraphCanvas({
     const edit = engine !== null && still && warmEdit;
     const held = new Map([...(kept && !edit ? kept : []), ...pins]);
     // kosmeo starts from these positions (an expansion, an edit, pins), the new nodes around the expanded one. An
-    // expansion places only the new nodes (place "new"): the shown ones stay exactly, without a pin each
+    // expansion places only the new nodes (place "new", classic's in 2D): the shown ones stay exactly, without a pin
+    // each. Located nodes under another preset that holds them are pinned instead, and that preset runs
+    const holds = places !== null && engine !== null && engine !== ENGINE_WARM_PRESET;
     const warm: EngineWarm | null =
       engine && (kept || held.size > 0)
         ? {
             previous: new Map([...(kept ?? []), ...pins]),
-            pinned: new Set(expanding ? pins.keys() : held.keys()),
+            pinned: new Set(expanding && !holds ? pins.keys() : held.keys()),
             anchor: edit ? null : anchor,
             hideMove,
-            placeNew: expanding,
+            placeNew: expanding && !holds,
+            ...(holds && { holds }),
           }
         : null;
     graph.forEachNode((id, attrs) => void (attrs.fixed && !held.has(id) && graph.removeNodeAttribute(id, "fixed")));
@@ -1355,21 +1365,27 @@ function GraphCanvas({
         const single = one !== null && graph.hasNode(one) ? one : null;
         const ids = [...new Set([...now, ...(single === null ? [] : [single])])];
         const next = ids.includes(id) ? ids.filter((n) => n !== id) : [...ids, id];
-        // Added to a box selection, it stays one; started from nothing, it is picked one by one
-        const boxed = ids.length > 0 && callbacks.current.boxed;
+        // Added to a box or lasso selection, it stays one; started from nothing, it is picked one by one
+        const boxed = ids.length > 0 ? callbacks.current.boxed : false;
         setOwn({ graph, id: null, many: next, boxed });
-        callbacks.current.onSelectMany?.(next, boxed ? "box" : "click");
+        callbacks.current.onSelectMany?.(next, boxed || "click", between(next));
         if (single !== null) callbacks.current.onSelect?.(null);
       };
       unwire = wireGestures(sigma, graph, stage, {
-        view: (): GestureView => ({ ...callbacks.current, selectionMode: callbacks.current.mode, box: boxRef.current, line: lineRef.current }),
+        view: (): GestureView => ({
+          ...callbacks.current,
+          selectionMode: callbacks.current.mode,
+          box: boxRef.current,
+          lasso: lassoRef.current,
+          line: lineRef.current,
+        }),
         select: (id) => {
           setOwn({ graph, id, many: NONE, boxed: false });
           callbacks.current.onSelect?.(id);
         },
-        selectMany: (ids) => {
-          setOwn({ graph, id: null, many: ids, boxed: true });
-          callbacks.current.onSelectMany?.(ids, "box");
+        selectMany: (ids, by) => {
+          setOwn({ graph, id: null, many: ids, boxed: by });
+          callbacks.current.onSelectMany?.(ids, by, between(ids));
         },
         toggleMany: (id) => toggleRef.current(id),
         connect: (target) => {
@@ -1482,6 +1498,9 @@ function GraphCanvas({
         },
         layoutState: () => (layoutNow === "done" ? "done" : plan.hold ? "held" : "running"),
         drawing: () => ({ ...created.drawing(), edgeTint: tintsEdges(graph, liveRef.current.density ?? {}), stopped: run?.stopped?.() ?? null, run: ran }),
+        fit: () => {
+          if (!gone) fitNow.current();
+        },
         showLayers: (data) => {
           if (!gone) setLayersOf(data ? { graph, data } : null);
         },
@@ -1626,6 +1645,11 @@ function GraphCanvas({
     liveRef.current.radial = radial;
     rendererRef.current?.relabel();
   }, [radial, liveRef]);
+  useLayoutEffect(() => {
+    if (liveRef.current.captions === showLabels) return;
+    liveRef.current.captions = showLabels;
+    rendererRef.current?.relabel();
+  }, [showLabels, liveRef]);
   // A change after the renderer started (its start reads naturalRef)
   useEffect(() => {
     rendererRef.current?.natural(fitNatural && layoutName !== "given");
@@ -1673,7 +1697,9 @@ function GraphCanvas({
       nodes.push({
         x: data.x,
         y: data.y,
-        size: data.size,
+        // Never the density's shrunk size (inkSize): its pass runs on a timer, before or after this fit, and the fit
+        // must frame the graph the same either way
+        size: Math.max(data.size, (attrs.size as number | undefined) ?? 5),
         ...(label === null
           ? {}
           : {
@@ -1698,6 +1724,33 @@ function GraphCanvas({
       floats(),
     );
   }, [graph, floats, layoutName, givenBox, radial]);
+  /** The camera that frames these nodes (a search's matches), clear of the floats; null without a renderer or a size. */
+  const framed = useCallback(
+    (ids: readonly string[]) => {
+      const sigma = rendererRef.current?.sigma;
+      const stage = stageRef.current;
+      if (!sigma || !stage) return null;
+      rendererRef.current!.drawSwapped();
+      const rect = stage.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      const nodes = ids.flatMap((id) => {
+        const data = graph.hasNode(id) ? sigma.getNodeDisplayData(id) : undefined;
+        return data ? [{ x: data.x, y: data.y, size: data.size }] : [];
+      });
+      return frameCamera(
+        {
+          width: rect.width,
+          height: rect.height,
+          cover: coverRef.current,
+          nodes,
+          framedToViewport: (point, cameraState) => sigma.framedGraphToViewport(point, { cameraState }),
+          viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }),
+        },
+        floats(),
+      );
+    },
+    [graph, floats],
+  );
 
   // Where the last fit put the camera, for this graph: a drawer that opens, folds or resizes fits again while the
   // camera is still there (the user has not moved it), as a fit made under a drawer that then folded (a run whose
@@ -1796,7 +1849,7 @@ function GraphCanvas({
   // A legend that changes (new labels, other counts) changes its box; so does one whose font loads late or whose rows
   // restyle, and the tools as the app changes them, which the observer catches. It places labels again only when a
   // box moved
-  const hasTools = isSlotContent(tools);
+  const hasTools = isSlotContent(tools) || onShowLabelsChange !== undefined;
   const ranNow = ranOf?.plan === plan ? ranOf : null;
   const hasMeter = meter && engine !== null && plan.iterations === null && ranNow?.run !== null;
   useEffect(() => {
@@ -1816,7 +1869,7 @@ function GraphCanvas({
   // bottom of the lowest, plus a gap, goes on the view as --gu-graph-top-clear, which their heights and room read
   const fallbackNote = fellBack ? texts.layoutFallback(fellBack.preset, fellBack.error, fellBack.ran) : null;
   const elsewhereNote = places?.elsewhere ? texts.elsewhere(places.elsewhere) : null;
-  const hasNote = isSlotContent(note) || fallbackNote !== null || elsewhereNote !== null;
+  const hasNote = isSlotContent(note) || fallbackNote !== null || elsewhereNote !== null || aroundNote !== null;
   useEffect(() => {
     const root = rootRef.current;
     const top = root?.querySelector<HTMLElement>(".gu-graph-top");
@@ -1906,6 +1959,44 @@ function GraphCanvas({
     }
   }, [cover, selected, graph, layout]);
 
+  // A search moves the camera: to frame its matches once per set of them (the same matches under another text, or
+  // after the user panned, leave it), then to centre the match `highlightIndex` picks each time that changes
+  const sought = useRef<{ key: string | null; centred: string | null }>({ key: null, centred: null });
+  useEffect(() => {
+    if (layout !== "done") return;
+    const was = sought.current;
+    if (matches.length === 0) {
+      sought.current = { key: null, centred: null };
+      return;
+    }
+    const sigma = rendererRef.current?.sigma;
+    const stage = stageRef.current;
+    if (!sigma || !stage) return;
+    let state: CameraState | null = null;
+    if (was.key !== matchesKey) {
+      state = framed(matches);
+      // A stage without a size frames nothing: it frames once it has the matches again
+      if (state) sought.current = { key: matchesKey, centred: centredMatch };
+    } else if (centredMatch !== null && centredMatch !== was.centred && graph.hasNode(centredMatch)) {
+      const box = stage.getBoundingClientRect();
+      const data = sigma.getNodeDisplayData(centredMatch);
+      if (!data || box.width === 0 || box.height === 0) return;
+      state = panTo(
+        { viewportToFramed: (point, cameraState) => sigma.viewportToFramedGraph(point, { cameraState }) },
+        sigma.getCamera().getState(),
+        { x: data.x, y: data.y },
+        { x: box.width / 2, y: Math.max(0, box.height - coverRef.current) / 2 },
+      );
+      sought.current = { key: matchesKey, centred: centredMatch };
+    }
+    if (!state) return;
+    const cam = sigma.getCamera();
+    if (prefersReducedMotion()) cam.setState(state);
+    else void easeTo(easing, cam, state);
+    // matchesKey stands for the matches' content
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchesKey, centredMatch, layout, framed, graph]);
+
   const camera = useCallback(
     (move: "in" | "out" | "fit") => {
       const cam = rendererRef.current?.sigma.getCamera();
@@ -1922,6 +2013,19 @@ function GraphCanvas({
     },
     [fitted, aimFit],
   );
+  useLayoutEffect(() => {
+    fitNow.current = () => camera("fit");
+  });
+
+  // A press on the stage while a text field or editor has focus, and only then, takes focus to the canvas, so an app's
+  // keys stop typing there; held for the press's mousedown, which would otherwise move focus on to the page
+  const pressFocus = useRef(false);
+  const onStagePress = () => {
+    pressFocus.current = isEditableTarget(document.activeElement) && focusRef.current !== null;
+    if (!pressFocus.current) return;
+    focusRef.current!.focus({ preventScroll: true });
+    setFocused("press");
+  };
 
   const keysId = useId();
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -2028,7 +2132,14 @@ function GraphCanvas({
           <path ref={gridRef} />
         </svg>
       ) : null}
-      <div className="gu-graph-stage" ref={stageRef} />
+      <div
+        className="gu-graph-stage"
+        ref={stageRef}
+        onPointerDownCapture={onStagePress}
+        onMouseDownCapture={(e) => {
+          if (pressFocus.current) e.preventDefault();
+        }}
+      />
       {showFloats && badges.length > 0 ? (
         <div className="gu-graph-badges" ref={badgesRef} aria-hidden="true">
           {badges.map((badge) => (
@@ -2041,30 +2152,29 @@ function GraphCanvas({
       {/* The app's tools first in the Tab order, before the canvas, at the top as they are on screen */}
       {showFloats ? (
         <div className="gu-graph-top">
-          {hasTools ? <div className="gu-float gu-graph-tools">{tools}</div> : null}
+          {hasTools ? (
+            <div className="gu-float gu-graph-tools">
+              {onShowLabelsChange ? (
+                <Toggle className="gu-choice-item gu-graph-switch" pressed={showLabels} onPressedChange={onShowLabelsChange}>
+                  Labels
+                </Toggle>
+              ) : null}
+              {tools}
+            </div>
+          ) : null}
           {/* Mounted from the start: a live region born with its text can go unannounced */}
           <div className="gu-graph-note" role="status">
             {isSlotContent(note) ? <p className="gu-float">{note}</p> : null}
             {fallbackNote ? <p className="gu-float">{fallbackNote}</p> : null}
+            {aroundNote ? <p className="gu-float">{aroundNote}</p> : null}
             {elsewhereNote ? <p className="gu-float">{elsewhereNote}</p> : null}
-            {pathLines.map((line, i) => (
-              <p key={i} className="gu-float gu-graph-path-note">
-                {line}
-                {i === 0 && walk.length > 1 ? <span className="gu-sr-only"> {texts.pathNodes(walk.map(nameOf))}</span> : null}
-              </p>
-            ))}
+            {centredMatch !== null ? <p className="gu-sr-only">{texts.highlightMatch(nameOf(centredMatch), matchAt! + 1, matches.length)}</p> : null}
+            {pathNote}
           </div>
-          {/* Beside the note, not in it: the live region says what changed, not the button */}
-          {onFindPath && path !== null && ask?.state !== "pending" && ask?.state !== "done" ? (
-            <div className="gu-float gu-graph-path-ask">
-              <Button size="sm" variant="ghost" onClick={askDatabase}>
-                {texts.pathFind}
-              </Button>
-            </div>
-          ) : null}
+          {askButton}
         </div>
       ) : null}
-      {/* Beside the stage, not around it: a click on the graph must not move focus here */}
+      {/* Beside the stage, not around it: a click on the graph moves focus here only out of a text field (onStagePress) */}
       <div
         className="gu-graph-focus"
         ref={focusRef}
@@ -2073,8 +2183,14 @@ function GraphCanvas({
         aria-roledescription="graph"
         aria-describedby={keysId}
         tabIndex={0}
-        onKeyDown={onKeyDown}
-        onFocus={() => setFocused(true)}
+        // A pointer's focus shows no ring (graph.css) until a key the canvas takes
+        data-pointer={focused === "press" || undefined}
+        onKeyDown={(e) => {
+          const taken = e.defaultPrevented;
+          onKeyDown(e);
+          if (!taken && e.defaultPrevented) setFocused("key");
+        }}
+        onFocus={() => setFocused("key")}
         onBlur={() => setFocused(false)}
         // Pointers pass through this element, so a context menu here comes from the keyboard, which keydown handled
         onContextMenu={(e) => e.preventDefault()}
@@ -2092,6 +2208,9 @@ function GraphCanvas({
         {layers?.hidden ? <li>{loweredDescription(hiddenTypesOf(layers))}</li> : null}
       </ul>
       <div className="gu-graph-box" ref={boxRef} />
+      <svg className="gu-graph-lasso" aria-hidden="true">
+        <polygon ref={lassoRef} />
+      </svg>
       {connecting !== null ? (
         <svg className="gu-graph-connect" aria-hidden="true">
           <line ref={lineRef} />
@@ -2122,22 +2241,33 @@ function GraphCanvas({
           {hasMeter ? <Meter run={ranNow?.run ?? null} text={texts.meter} /> : null}
           <ZoomControls onZoomIn={() => camera("in")} onZoomOut={() => camera("out")} onFit={() => camera("fit")} />
           {onSelectMany ? (
-            <Tooltip content="Box select" side="left" type="label">
-              <Toggle
-                className="gu-float gu-box-toggle"
-                aria-label="Box select"
-                pressed={mode === "box"}
-                onPressedChange={(pressed) => {
-                  const next = pressed ? "box" : "click";
-                  setOwnMode(next);
-                  onSelectionModeChange?.(next);
-                }}
-              >
-                <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
-                  <rect x="3" y="3" width="10" height="10" strokeDasharray="2 2" />
-                </svg>
-              </Toggle>
-            </Tooltip>
+            <>
+              <Tooltip content="Box select" side="left" type="label">
+                <Toggle
+                  className="gu-float gu-box-toggle"
+                  aria-label="Box select"
+                  pressed={mode === "box"}
+                  onPressedChange={(pressed) => pickMode(pressed ? "box" : "click")}
+                >
+                  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+                    <rect x="3" y="3" width="10" height="10" strokeDasharray="2 2" />
+                  </svg>
+                </Toggle>
+              </Tooltip>
+              <Tooltip content="Lasso select" side="left" type="label">
+                <Toggle
+                  className="gu-float gu-lasso-toggle"
+                  aria-label="Lasso select"
+                  pressed={mode === "lasso"}
+                  onPressedChange={(pressed) => pickMode(pressed ? "lasso" : "click")}
+                >
+                  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+                    <ellipse cx="8" cy="6.5" rx="5.5" ry="4" strokeDasharray="2 2" />
+                    <path d="M8 10.5v2l-1.5 1.5" />
+                  </svg>
+                </Toggle>
+              </Tooltip>
+            </>
           ) : null}
         </>
       )}
@@ -2262,10 +2392,13 @@ function GraphViewBody(props: GraphViewProps) {
     current = kept ? { ...shown, kept, from: graph, still: true, anchor: null, warmEdit: true, hide: hideKey, hideMove: true } : { ...shown, hide: hideKey };
     setShown(current);
   }
+  // Located nodes: the others laid out around them with the app's layout where it holds them still, else classic and a note
+  const around = current.places ? (locatedLayout(layout, "2d") as EnginePreset) : null;
+  const aroundNote = around !== null && !current.still && around !== layout ? texts.locatedLayout(layout) : null;
   return (
     <GraphCanvas
       {...props}
-      {...(current.places ? { layout: "given", viewBox: undefined, hide: null } : { hide })}
+      {...(current.places ? { layout: "given", viewBox: undefined, hide: null, around, aroundNote } : { hide })}
       result={result}
       texts={texts}
       pins={current.places ? pins.map : pins.layout}

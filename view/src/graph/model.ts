@@ -7,11 +7,10 @@ import { OTHER_LABEL } from "./texts.js";
 import type { LabelStyles } from "../style/label-style.js";
 import type { Palette } from "../theme/types.js";
 import type { DensityLook } from "./density.js";
+import { nodeSize } from "./shapes.js";
 
-/** Node radius from its degree: grows with the square root, capped at 14. */
-export function nodeSize(degree: number): number {
-  return Math.min(14, 5 + 1.5 * Math.sqrt(degree));
-}
+// In shapes.ts, so label styles size nodes without loading graphology (kosmeo-view/parts)
+export { nodeSize };
 
 /** A phyllotaxis spiral, so the layout start is deterministic. */
 export function seedPosition(index: number): { x: number; y: number } {

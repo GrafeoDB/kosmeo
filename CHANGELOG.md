@@ -2,6 +2,29 @@
 
 All notable changes to kosmeo, graph layout for node-link views.
 
+## [0.4.1] - 2026-12-21
+
+Pins release: `stress` in 2D and 3D and `multilevel` in 2D hold pinned nodes where they were, as `classic` does. `kosmeo` draws new layouts above 300 nodes in 2D and 3D, dense graphs included, which no longer draw as `classic` and carry a new `drawnReason`. An unset `clearOverlaps` in JS and Python is now auto, which clears the overlaps on `kosmeo`'s coarse path and leaves them elsewhere.
+
+### Added
+
+- **Pins hold on `stress` and 2D `multilevel`**: `previous` with `pinned` keeps each pinned node at its previous position to the bit and lays out the other nodes around them, on `stress` in 2D and 3D and on `multilevel` in 2D. `previous` without `pinned` is still refused there with `Unsupported`, and `stress` takes pins only with its own term weights.
+- **Node loads every `asset` export**: `kosmeo/asset` and the `energy`, `force` and `layered` ones carry a `node` condition to their WASM entry, which has the module inlined, so tests under Node (jsdom included) lay out with the engine where the asset build fetched its `.wasm` by URL and failed.
+
+### Changed
+
+- **`kosmeo` keeps its own look on large graphs**: above 300 nodes the coarse path's refinement pulls to the centre at 0.01 in 2D and 0.04 in 3D when `gravity` is auto, a fifth of `classic`'s, so the layout keeps the energy engine's types and branches instead of `classic`'s round disc, and in 2D a node whose edges cross others then moves towards its neighbours, where they cross fewer. On a 2,890-node graph that gives 50 crossings and no overlaps (144 and none before) in 2 % more time, and each of the 13 sparse example graphs from 300 nodes crosses no more than under `classic`; `gravity: 0.05` (0.2 in 3D) with `clearOverlaps: false` draws the 0.4.0 layout.
+- **Dense graphs keep `kosmeo`'s look**: above 300 nodes a graph whose coarse graph keeps more than 3 edges per node, or that stalls above `tuning.coarseTarget` nodes, is no longer drawn as `classic`: `classic`'s forces lay out its coarse graph, the refinement keeps `kosmeo`'s pull, in 2D the layout is untangled after the room growth on 6 times `resultBudget`, and `drawnReason` says "laid out on a coarse graph by classic's forces". Each of the 9 dense example graphs crosses fewer edges than under `classic` (1 to 20 % fewer on average over seeds 1 to 12) and leaves no overlaps (up to 569 under `classic`), in 0.12 to 0.42 s natively in 2D against `classic`'s 0.03 to 0.16 s.
+- **`kosmeo`'s coarse path clears its overlaps**: above 300 nodes with `clearOverlaps` unset, `kosmeo` clears the node overlaps it leaves, as `clearOverlaps: true` does; `clearOverlaps: false` keeps them. A layout without overlaps keeps its bytes, so the 13 sparse example graphs from 300 nodes keep theirs at seeds 1 to 12, and grid2000 at seeds 1 to 3 goes from 128 to 134 overlaps to none.
+- **An unset `clearOverlaps` is auto in JS and Python**: the WASM and Python bindings pass an unset `clearOverlaps` (`clear_overlaps=None`) as `Switch::Auto`, not `Off`, so it clears overlaps on `kosmeo`'s coarse path only; `false` is still `Off`.
+
+### Fixed
+
+- **Bad node and caption sizes are refused**: a `size`, or a caption width or height, that is NaN, infinite or negative is refused with `OptionOutOfRange` (option `size` or `caption`) when the layout is created. A NaN size crashed the engine (`PanicException` in Python, `RuntimeError: unreachable` in WASM), and an infinite one gave NaN positions.
+- **Python takes 3D `previous` and `start`**: both take one point per node of `dimensions` values, as lists, tuples or numpy rows, so 3D pins on `stress` and 3D warm starts work from Python and a result's `positions` pass back as `previous` as they are. A point of the wrong width raises `ValueError` with code `InvalidOption`, and `frame` takes a list too.
+- **The crates and the npm package carry the README**: the six crates on crates.io and `kosmeo` on npm show the project README, where 0.4.0 showed none.
+- **`Layering` is exported from `kosmeo`**: `use kosmeo::Layering` compiles, as `LayoutOptions::layering` documents; it failed with E0432 before.
+
 ## [0.4.0] - 2026-12-14
 
 GPU release: where the browser has WebGPU, the large levels of `classic`, `multilevel` and `kosmeo` and the descent of `stress` run on it, with the same positions as on the CPU. Every `classic`, `multilevel` and `stress` layout with edges changes position once, in 2D and 3D, and so do `kosmeo` from 50 nodes except on forests, 2D `focus`, every `bubble` and every layout with `hide`; above 300 nodes `kosmeo` takes a coarse path, and `detail: "full"` keeps its exact engine. `hide` is refused on the presets that place by structure, and `hideRelayout` and `hideScoreBudget` are removed.

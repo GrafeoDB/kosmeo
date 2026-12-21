@@ -206,6 +206,7 @@ for (const axes of [2, 3]) {
 // Refusals at create: the KosmeoError, before any frame, no run left
 for (const [what, n, edges, preset, resumeFrom, code] of [
   ["an edge past the node count", 3, new Uint32Array([0, 5]), "classic", undefined, "EdgeOutOfRange"],
+  // previous without pins: multilevel in the plane and stress take it only with pinned
   ["resumeFrom on multilevel", 30, graph(30), "multilevel", new Float32Array(60), "Unsupported"],
   ["resumeFrom on stress", 30, graph(30), "stress", new Float32Array(60), "Unsupported"],
   ["resumeFrom on tree", 30, graph(30), "tree", new Float32Array(60), "Unsupported"],

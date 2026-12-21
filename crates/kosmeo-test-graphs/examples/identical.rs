@@ -130,6 +130,82 @@ fn captions_of(nodes: u32) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// `options` in 3D at edge length 20, as the pins cases in space run.
+/// The coarse cases' graph: a 40 by 25 grid.
+fn coarse_grid() -> Vec<[u32; 2]> {
+    let mut edges = Vec::new();
+    for v in 0..1_000 {
+        if v % 40 != 39 {
+            edges.push([v, v + 1]);
+        }
+        if v + 40 < 1_000 {
+            edges.push([v, v + 40]);
+        }
+    }
+    edges
+}
+
+/// [`coarse_grid`] with 24 long chords across it, which the refinement leaves crossing the grid: the coarse path's
+/// untangling moves their ends.
+fn coarse_chords() -> Vec<[u32; 2]> {
+    let mut edges = coarse_grid();
+    for i in 0..24 {
+        let a = i * 41 % 1_000;
+        edges.push([a, (a + 500 + i * 7) % 1_000]);
+    }
+    edges
+}
+
+fn in_space(options: LayoutOptions) -> LayoutOptions {
+    LayoutOptions {
+        dimensions: kosmeo::Dimensions::Three,
+        edge_length: 20.0,
+        ..options
+    }
+}
+
+/// A case of `preset` from `previous` with `pins`, one per node: its file, and its index line; `space` for 3D at edge
+/// length 20 ([`in_space`]).
+fn pinned_case(
+    dir: &str,
+    name: &str,
+    preset: &str,
+    edges: &[[u32; 2]],
+    previous: Vec<f32>,
+    pins: Vec<bool>,
+    space: bool,
+) -> String {
+    let count = u32::try_from(pins.len()).expect("a few hundred nodes");
+    let captions = captions_of(count);
+    write_case(
+        &format!("{dir}/{name}"),
+        edges,
+        &captions,
+        Some(&previous),
+        Some(&pins),
+    );
+    let base = LayoutOptions::named(preset).expect("a known preset");
+    let options = LayoutOptions {
+        previous: Some(previous),
+        pinned: Some(pins),
+        ..if space { in_space(base) } else { base }
+    };
+    let input = GraphInput {
+        caption: Some(captions),
+        ..GraphInput::new(count, edges.to_vec())
+    };
+    let result = kosmeo::layout(&input, &options).expect("the case lays out");
+    let extras = if space {
+        " dimensions=3 edgeLength=20"
+    } else {
+        ""
+    };
+    format!(
+        "{name} {preset} {count} {:016x}{extras}\n",
+        hash(&result.positions)
+    )
+}
+
 fn main() {
     let dir = std::env::args()
         .nth(1)
@@ -208,6 +284,10 @@ fn main() {
     let mut previous = cold.clone();
     previous.extend(std::iter::repeat_n(f32::NAN, 2 * extra as usize));
     let pinned: Vec<bool> = (0..nodes + extra).map(|v| v < nodes).collect();
+    // The pins cases' copies, as the warm cases take theirs
+    let (pins_edges, pins_grown) = (edges.clone(), grown.clone());
+    let mut pins_previous = cold.clone();
+    pins_previous.extend(std::iter::repeat_n(f32::NAN, 2 * extra as usize));
     let warm_cases = [
         (
             "classic-warm-expand-320.txt",
@@ -330,15 +410,7 @@ fn main() {
     jobs.push(Box::new(move || {
         let mut index = String::new();
         let nodes = 1_000_u32;
-        let mut edges = Vec::new();
-        for v in 0..nodes {
-            if v % 40 != 39 {
-                edges.push([v, v + 1]);
-            }
-            if v + 40 < nodes {
-                edges.push([v, v + 40]);
-            }
-        }
+        let edges = coarse_grid();
         let captions = captions_of(nodes);
         for (name, space) in [
             ("kosmeo-coarse-grid-1000.txt", false),
@@ -377,6 +449,24 @@ fn main() {
             );
         }
         index
+    }));
+    // `kosmeo`'s coarse path in 2D on a graph whose refined layout has crossings, so the untangling moves nodes
+    jobs.push(Box::new(move || {
+        let (name, nodes, edges) = ("kosmeo-coarse-chords-1000.txt", 1_000_u32, coarse_chords());
+        let captions = captions_of(nodes);
+        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(nodes, edges)
+        };
+        let options = LayoutOptions::named("kosmeo").expect("a known preset");
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        assert!(
+            result.drawn_reason.contains("on a coarse graph"),
+            "{}",
+            result.drawn_reason
+        );
+        format!("{name} kosmeo {nodes} {:016x}\n", hash(&result.positions))
     }));
     // Leaf stacking: `tree` and `radial` on a folder-like tree (a root, 6 folders of 5 to 40 files, one subfolder)
     jobs.push(Box::new(move || {
@@ -694,6 +784,24 @@ fn main() {
             index
         }));
     }
+    // `kosmeo` on a graph whose coarse graph is dense: `classic`'s forces lay that out, and the overlaps are cleared
+    jobs.push(Box::new(move || {
+        let name = "kosmeo-dense-gnm-1000.txt";
+        let (edges, captions) = (gnm(1_000, 4_000), captions_of(1_000));
+        write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+        let input = GraphInput {
+            caption: Some(captions),
+            ..GraphInput::new(1_000, edges)
+        };
+        let options = LayoutOptions::named("kosmeo").expect("a known preset");
+        let result = kosmeo::layout(&input, &options).expect("the case lays out");
+        assert!(
+            result.drawn_reason.contains("as it is dense"),
+            "{}",
+            result.drawn_reason
+        );
+        format!("{name} kosmeo 1000 {:016x}\n", hash(&result.positions))
+    }));
     // ---- End of track D ----
     // `tree` in a wide frame turned to grow right (`treeDirection: auto`): a path of 120 with a leaf on each
     jobs.push(Box::new(move || {
@@ -1061,6 +1169,100 @@ fn main() {
             )
         }));
     }
+    // Pins on 2D `multilevel` and on `stress` in 2D and 3D: the warm cases' graph from a cold layout, every fourth
+    // old node pinned and the new ones NaN; and `stress` over pivots on a clustered graph, its last 100 nodes new
+    let pins: Vec<bool> = (0..nodes + extra)
+        .map(|v| v < nodes && v % 4 == 0)
+        .collect();
+    for (name, preset) in [
+        ("multilevel-pinned-320.txt", "multilevel"),
+        ("stress-pinned-320.txt", "stress"),
+    ] {
+        let (edges, previous, pins) = (pins_grown.clone(), pins_previous.clone(), pins.clone());
+        jobs.push(Box::new(move || {
+            pinned_case(dir, name, preset, &edges, previous, pins, false)
+        }));
+    }
+    jobs.push(Box::new(move || {
+        let mut previous = kosmeo::layout(
+            &GraphInput {
+                caption: Some(captions_of(nodes)),
+                ..GraphInput::new(nodes, pins_edges)
+            },
+            &in_space(LayoutOptions::named("stress").expect("a known preset")),
+        )
+        .expect("the case lays out")
+        .positions;
+        previous.extend(std::iter::repeat_n(f32::NAN, 3 * extra as usize));
+        pinned_case(
+            dir,
+            "stress-3d-pinned-320.txt",
+            "stress",
+            &pins_grown,
+            previous,
+            pins,
+            true,
+        )
+    }));
+    jobs.push(Box::new(move || {
+        let (count, kept) = (1_200_u32, 1_100_usize);
+        let edges = clustered(count, 3_000).edges;
+        let mut previous = kosmeo::layout(
+            &GraphInput {
+                caption: Some(captions_of(count)),
+                ..GraphInput::new(count, edges.clone())
+            },
+            &LayoutOptions::named("stress").expect("a known preset"),
+        )
+        .expect("the case lays out")
+        .positions;
+        previous[2 * kept..].fill(f32::NAN);
+        let pins = (0..count as usize)
+            .map(|v| v < kept && v % 4 == 0)
+            .collect();
+        pinned_case(
+            dir,
+            "stress-pinned-1200.txt",
+            "stress",
+            &edges,
+            previous,
+            pins,
+            false,
+        )
+    }));
+    // A caller's gravity on `kosmeo`'s coarse path: at `classic`'s auto values, the coarse cases' bytes before 0.4.1
+    jobs.push(Box::new(move || {
+        let (nodes, edges) = (1_000_u32, coarse_grid());
+        let captions = captions_of(nodes);
+        let mut index = String::new();
+        for (name, space, gravity) in [
+            ("kosmeo-coarse-grid-1000-gravity.txt", false, 0.05),
+            ("kosmeo-3d-coarse-grid-1000-gravity.txt", true, 0.2),
+        ] {
+            write_case(&format!("{dir}/{name}"), &edges, &captions, None, None);
+            let base = LayoutOptions {
+                gravity: Some(gravity),
+                ..LayoutOptions::named("kosmeo").expect("a known preset")
+            };
+            let options = if space { in_space(base) } else { base };
+            let input = GraphInput {
+                caption: Some(captions.clone()),
+                ..GraphInput::new(nodes, edges.clone())
+            };
+            let result = kosmeo::layout(&input, &options).expect("the case lays out");
+            let extra = if space {
+                " dimensions=3 edgeLength=20"
+            } else {
+                ""
+            };
+            _ = writeln!(
+                index,
+                "{name} kosmeo {nodes} {:016x}{extra} gravity={gravity}",
+                hash(&result.positions)
+            );
+        }
+        index
+    }));
     let index: String = std::thread::scope(|scope| {
         let running: Vec<_> = jobs.into_iter().map(|job| scope.spawn(job)).collect();
         running

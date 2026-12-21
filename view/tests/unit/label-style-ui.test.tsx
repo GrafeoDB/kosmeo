@@ -52,11 +52,11 @@ function Probe({ onApi }: { onApi(api: Api): void }) {
   return null;
 }
 
-function show({ initialStyles, result, shapes }: { initialStyles?: LabelStyles; result?: GraphData; shapes?: boolean } = {}) {
+function show({ initialStyles, result, shapes, preset }: { initialStyles?: LabelStyles; result?: GraphData; shapes?: boolean; preset?: "print" } = {}) {
   const onStylesChange = vi.fn<(styles: LabelStyles) => void>();
   const box: { api?: Api } = {};
   const view = render(
-    <ThemeProvider>
+    <ThemeProvider preset={preset}>
       <CategoryProvider initialStyles={initialStyles} onStylesChange={onStylesChange} shapes={shapes}>
         <Probe
           onApi={(api) => {
@@ -101,18 +101,39 @@ describe("label shapes", () => {
     expect(schemaSwatch("Person").querySelector(".gu-legend-swatch")).not.toHaveAttribute("data-shape");
   });
 
+  it("under print, a swatch takes the preset's shape for its slot, below the label's own", () => {
+    show({ preset: "print" });
+    const shapeOf = (name: string) => schemaSwatch(name).querySelector(".gu-legend-swatch")!.getAttribute("data-shape");
+    // Person is in slot 0 (print's circle), Company in slot 1 (its square)
+    expect([shapeOf("Person"), shapeOf("Company")]).toEqual([null, "square"]);
+    act(() => {});
+    cleanup();
+    show({ preset: "print", initialStyles: { Company: { shape: "triangle" } } });
+    expect(shapeOf("Company")).toBe("triangle");
+  });
+
+  it("under print, the Shape group checks the preset's shape, and picking it keeps no shape of the label's own", () => {
+    const { onStylesChange } = show({ preset: "print", shapes: true });
+    const group = within(open("Company")).getByRole("radiogroup", { name: "Shape" });
+    expect(within(group).getByRole("radio", { name: "Square" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(group).getByRole("radio", { name: "Circle" }));
+    expect(lastStyles(onStylesChange)).toEqual({ Company: { shape: "circle" } });
+    fireEvent.click(within(group).getByRole("radio", { name: "Square" }));
+    expect(lastStyles(onStylesChange)).toEqual({});
+  });
+
   it("the style popover has no Shape group unless the provider asks for shapes", () => {
     show();
     expect(within(open()).queryByRole("radiogroup", { name: "Shape" })).toBeNull();
   });
 
-  it("with shapes, a Shape group of Circle, Square and Diamond applies at once, with one tab stop, and Reset brings back the circle", () => {
+  it("with shapes, a Shape group of Circle, Square, Triangle and Diamond applies at once, with one tab stop, and Reset brings back the circle", () => {
     const { onStylesChange } = show({ shapes: true });
     const dialog = open();
     const group = within(dialog).getByRole("radiogroup", { name: "Shape" });
     const radios = within(group).getAllByRole("radio");
-    expect(radios.map((r) => r.getAttribute("aria-label"))).toEqual(["Circle", "Square", "Diamond"]);
-    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+    expect(radios.map((r) => r.getAttribute("aria-label"))).toEqual(["Circle", "Square", "Triangle", "Diamond"]);
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
     expect(radios.filter((r) => r.tabIndex === 0)).toEqual([radios[0]]);
     // The arrows move focus only; Space applies
     fireEvent.keyDown(radios[0], { key: "ArrowRight" });

@@ -23,6 +23,7 @@ pub mod course;
 pub mod forces;
 pub mod run;
 pub mod space;
+mod untangle;
 
 use kosmeo_core::project::PACK_GAP;
 use kosmeo_core::warm::Warm;
@@ -96,9 +97,10 @@ pub const GIVEN_STEP: f64 = 0.02;
 /// `classic` it also honours the edge weights of the input and its force options (`hubs`, `gravity` and the rest); `multilevel` ignores those options and refuses edge weights. It ignores the input's edge lengths (`kosmeo` refuses them where it draws), `shape`,
 /// `dials`, `term_weights`, `steps_per_node` and `move_cap`.
 ///
-/// In 3D, `previous` and `pinned` are a start: nodes with a previous position start there and pinned ones stay there
-/// exactly, the others start in the ball, and the result stays in the caller's coordinates, but without the plane's
-/// move cap. A frame and an anchor are refused there.
+/// `previous` and `pinned` are a start in both dimensions, read as `classic` reads them: nodes with a previous position
+/// start there, pinned ones stay there exactly, and the result stays in the caller's coordinates. In the plane it is
+/// `classic`'s warm start, with `anchor` and the move cap, and `multilevel` takes `previous` only with `pinned`; in
+/// space the others start in the ball, without the move cap, and a frame and an anchor are refused.
 ///
 /// # Errors
 ///
@@ -148,7 +150,7 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 
 /// `classic`'s run from a given hierarchy (`levels`, finest first, as [`cluster::cluster`] builds it) and positions of
 /// its coarsest level's nodes (`p`, any unit): refined down level by level without coarsening, for multilevel
-/// `kosmeo`.
+/// `kosmeo`. `crowded`: the coarsest level is dense, so the plane's untangling runs after the room growth.
 ///
 /// # Errors
 ///
@@ -158,6 +160,7 @@ pub fn create_coarse<const D: usize>(
     options: &LayoutOptions,
     levels: Vec<coarsen::Level>,
     p: Vec<[f64; D]>,
+    crowded: bool,
 ) -> Result<Box<dyn Engine>> {
     let options = LayoutOptions {
         preset: Preset::Classic,
@@ -169,7 +172,7 @@ pub fn create_coarse<const D: usize>(
             layout: options.preset.name(),
         });
     }
-    start::<D>(input, &options, Begin::Coarse { levels, p })
+    start::<D>(input, &options, Begin::Coarse { levels, p, crowded })
 }
 
 /// The option [`create_coarse`] refuses in `options`: what `classic` refuses, and the starts it would ignore (the
@@ -236,8 +239,18 @@ fn per_node(dimensions: usize) -> &'static str {
 }
 
 /// The previous positions and pins of a layout in space, as [`Warm::from_options`] reads them in the plane: `None`
-/// without `previous`, or when no node has a previous position (a cold start).
-fn held(options: &LayoutOptions, n: usize) -> Result<Option<Held<3>>> {
+/// without `previous`, or when no node has a previous position (a cold start). Read by the energy engine's 3D `stress`
+/// too.
+///
+/// # Errors
+///
+/// As [`Warm::from_options`]: a `previous` or `pinned` of the wrong length, an infinite coordinate, and a pinned node
+/// without a previous position.
+///
+/// # Panics
+///
+/// Never: the input's node count, and so every node index, fits in a `u32`.
+pub fn held(options: &LayoutOptions, n: usize) -> Result<Option<Held<3>>> {
     let pinned = match &options.pinned {
         Some(pins) if pins.len() != n => {
             return Err(LayoutError::LengthMismatch {
@@ -411,14 +424,14 @@ fn unsupported(options: &LayoutOptions) -> Option<&'static str> {
     use kosmeo_core::Hide;
     let space = options.dimensions == Dimensions::Three;
     [
-        // The spring forces of `multilevel` have no pinned nodes in the plane yet
+        // In the plane `multilevel` takes `previous` with `pinned` only: without pins it keeps the runs it had (an
+        // open view under `hide` stays still)
         (
             "previous",
-            !space && options.previous.is_some() && options.preset == Preset::Multilevel,
-        ),
-        (
-            "pinned",
-            !space && options.pinned.is_some() && options.preset == Preset::Multilevel,
+            !space
+                && options.previous.is_some()
+                && options.pinned.is_none()
+                && options.preset == Preset::Multilevel,
         ),
         // In space: no frame to fill (the camera fits a ball), and no rings to seed around an anchor yet
         ("frame", space && options.frame.is_some()),

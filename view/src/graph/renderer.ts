@@ -3,7 +3,7 @@
 import { layerBorder } from "@sigma/node-border";
 import type { MultiDirectedGraph } from "graphology";
 import Sigma from "sigma";
-import { extremityArrow, layerPlain, pathCurved, pathLine, pathLoop, sdfCircle, sdfDiamond, sdfSquare } from "sigma/rendering";
+import { extremityArrow, layerPlain, pathCurved, pathLine, pathLoop, sdfCircle, sdfDiamond, sdfSquare, sdfTriangle } from "sigma/rendering";
 import type { Palette } from "../theme/types.js";
 import { EDGE_PICKING_PADDING } from "./gestures.js";
 import { neighbourhood } from "./interaction.js";
@@ -27,7 +27,7 @@ import {
 import { prefersReducedMotion, ZOOM_DURATION } from "./motion.js";
 import { autoAlpha, autoScale, chosen, hideOnMove, inkOf, median, RADIUS_MIN_PX, spacingOf, type DensityLook, type Drawing } from "./density.js";
 import { FADED } from "./model.js";
-import { FRAMED_GAP, FRAMED_LIT_RING, FRAMED_RING } from "./shapes.js";
+import { drawnSize, FRAMED_GAP, FRAMED_LIT_RING, FRAMED_RING, type NodeShape } from "./shapes.js";
 
 /** What GraphView hands the renderer by reference and updates, so the renderer never has to be rebuilt. */
 export interface Live {
@@ -42,6 +42,8 @@ export interface Live {
   radial?: boolean;
   /** How the drawing adapts to the graph's density; read at each measure (reink() after a change). */
   density?: DensityLook;
+  /** False takes every caption off but the hovered, selected and cursor node's (relabel() after a change). Default true. */
+  captions?: boolean;
 }
 
 /** What the view shows on top of the selected node. */
@@ -298,8 +300,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
             // are rounded a quarter of its size, 2px at 8, as the home page draws them.
             // shortcut: Sigma 4.0.6's diamond adds its corner radius to the distance, which shrinks the diamond and keeps
             // its tips sharp, so the tips stay sharp here where the home page rounds them by 2; a shape of our own that
-            // rounds them would close it
-            shapes: [sdfCircle(), sdfSquare({ cornerRadius: 0.25 }), sdfDiamond()],
+            // rounds them would close it. Its triangle does the same, so it is sharp too
+            shapes: [sdfCircle(), sdfSquare({ cornerRadius: 0.25 }), sdfTriangle(), sdfDiamond()],
             // The ring and fill colours are node variables, read from the node attributes paintGraph writes
             variables: {
               borderColor: { type: "color", default: palette0.other },
@@ -333,7 +335,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
           // The lower layer (2.5D) draws first, under every other node and relationship
           depthLayers: ["backgroundEdges", "backgroundNodes", "edges", "topEdges", "nodes", "topNodes"],
         },
-        // labelSide "auto" leaves the label to sigma's grid
+        // labelSide "auto" leaves the label to sigma's grid; "off" is a caption taken off (`captions` false)
         customNodeState: {
           isSelected: false,
           isCursor: false,
@@ -342,7 +344,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
           isFaded: false,
           isFramed: false,
           isRaised: false,
-          labelSide: "auto" as LabelSide | "auto",
+          labelSide: "auto" as LabelSide | "auto" | "off",
         },
         customEdgeState: { isRaised: false, isLit: false, isDimmed: false, isMatched: false, isFaded: false, isPointed: false },
         styles: {
@@ -424,24 +426,29 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
             labelBackgroundPadding: { whenState: "isFramed", then: LABEL_BACKING_PX },
             labelFont: family,
             visibility: { whenState: "isHidden", then: "hidden", else: "visible" },
-            // In a framed box every caption shows, on the right, as the home page draws them
+            // The hovered, selected and cursor node always show theirs; with the captions on, a framed box shows every
+            // caption, on the right, as the home page draws them
             labelVisibility: {
-              whenState: "isFramed",
+              whenState: "isHovered",
               then: "visible",
               else: {
-                whenState: "isHovered",
+                whenState: "isSelected",
                 then: "visible",
                 else: {
-                  whenState: "isSelected",
+                  whenState: "isCursor",
                   then: "visible",
                   else: {
-                    whenState: "isCursor",
-                    then: "visible",
+                    whenState: { labelSide: "off" },
+                    then: "hidden",
                     else: {
-                      whenState: { labelSide: "auto" },
-                      // Where sigma's grid picks the labels, a match's nodes keep theirs until they are placed
-                      then: { whenState: "isMatched", then: "visible", else: "auto" },
-                      else: { whenState: { labelSide: "none" }, then: "hidden", else: "visible" },
+                      whenState: "isFramed",
+                      then: "visible",
+                      else: {
+                        whenState: { labelSide: "auto" },
+                        // Where sigma's grid picks the labels, a match's nodes keep theirs until they are placed
+                        then: { whenState: "isMatched", then: "visible", else: "auto" },
+                        else: { whenState: { labelSide: "none" }, then: "hidden", else: "visible" },
+                      },
                     },
                   },
                 },
@@ -703,6 +710,8 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
   const textWidth = textMeasure(family, weight);
 
   let placing = false;
+  // What the node states show: the captions on (every node starts "auto"), or off ("off" on every node)
+  let captioned = true;
   // Above PLACED_LABELS_MAX nodes: the match's nodes, whose labels are placed there
   let sided: string[] = [];
   const all = () => graph.order <= PLACED_LABELS_MAX;
@@ -711,7 +720,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
   let frame = 0;
   const place = () => {
     frame = 0;
-    if (!placing) return;
+    if (!placing || !captioned) return;
     const { width, height } = sigma.getDimensions();
     const items: (LabelItem & { degree: number })[] = [];
     // Each node's centre on screen, read once
@@ -765,8 +774,9 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     for (const node of nodes) put(node, sides.get(node) ?? "none");
   };
   const schedule = () => {
+    recaption();
     // A large graph without a match has nothing to place, so a pan over it asks for no frame
-    if (placing && frame === 0 && (all() || shown.match || sided.length > 0)) frame = requestAnimationFrame(place);
+    if (placing && captioned && frame === 0 && (all() || shown.match || sided.length > 0)) frame = requestAnimationFrame(place);
   };
   const camera = sigma.getCamera();
   camera.on("updated", schedule);
@@ -780,9 +790,16 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
 
   const autoSides = () => {
     sided = [];
+    const side = captioned ? "auto" : "off";
     graph.forEachNode((node) => {
-      if (sigma.getNodeState(node).labelSide !== "auto") sigma.setNodeState(node, { labelSide: "auto" });
+      if (sigma.getNodeState(node).labelSide !== side) sigma.setNodeState(node, { labelSide: side });
     });
+  };
+  // Brings the node states in line with `captions`, after a change
+  const recaption = () => {
+    if (captioned === (live.current.captions !== false)) return;
+    captioned = !captioned;
+    autoSides();
   };
 
   const placeLabelsSwitch = (on: boolean) => {
@@ -829,6 +846,7 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
       clearTimeout(inkTimer);
       inkTimer = 0;
     }
+    recaption();
     camera.cancelAnimation();
     camera.setState({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
     sigma.setCustomBBox(null);
@@ -979,13 +997,15 @@ export function createRenderer(first: MultiDirectedGraph, container: HTMLElement
     const nodeScale = box !== null ? 1 : chosen(look.nodeScale, () => autoScale(spacing, radius));
     const hide = hideOnMove(look.edgesOnMove, graph.size);
     inked = { edgeAlpha, edgeTint: false, nodeScale, edgesOnMove: hide ? "hidden" : "shown", coverage, medianEdge, spacing };
-    const inkSize = (size: number | undefined) => (nodeScale === 1 ? undefined : Math.max(RADIUS_MIN_PX, (size ?? 5) * nodeScale));
-    if (graph.someNode((_id, a) => a.inkSize !== inkSize(a.size))) {
+    // The floor is a circle's radius: a triangle or diamond at it is drawn as large as that circle (drawnSize), as above it
+    const inkSize = (size: number | undefined, shape: NodeShape = "circle") =>
+      nodeScale === 1 ? undefined : Math.max(drawnSize(shape, RADIUS_MIN_PX), (size ?? 5) * nodeScale);
+    if (graph.someNode((_id, a) => a.inkSize !== inkSize(a.size, a.shape))) {
       graph.updateEachNodeAttributes(
         (_id, a) => {
           const rest = { ...a };
           delete rest.inkSize;
-          const size = inkSize(a.size);
+          const size = inkSize(a.size, a.shape);
           return size === undefined ? rest : { ...rest, inkSize: size };
         },
         { attributes: ["inkSize"] },

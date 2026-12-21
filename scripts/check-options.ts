@@ -477,6 +477,13 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   expect("mainNode past the last node is refused", kosmeoError(main, "OptionOutOfRange") && main.detail.option === "main_node");
   const weight = caught(make("focus", (o) => (o.ringWeight = -3)));
   expect("a negative ringWeight is refused", kosmeoError(weight, "OptionOutOfRange") && weight.detail.option === "ring_weight");
+  // A NaN size panicked the engine at its first step before 0.4.1: refused at create now, as is an infinite or negative one
+  for (const bad of [Number.NaN, Infinity, -1]) {
+    const sized = caught(make("kosmeo", (o) => (o.size = [bad, 1, 1, 1])));
+    expect(`a size of ${bad} is refused at create`, kosmeoError(sized, "OptionOutOfRange") && sized.detail.option === "size");
+    const captioned = caught(make("stress", (o) => (o.captions = [0, 0, 4, bad, 0, 0, 0, 0])));
+    expect(`a caption height of ${bad} is refused at create`, kosmeoError(captioned, "OptionOutOfRange") && captioned.detail.option === "caption");
+  }
   // One wrong type per field kind: the entry refuses it at the setter instead of letting the glue coerce it
   for (const [option, value, expected] of [
     ["edgeLength", "3", "number"],
@@ -666,6 +673,34 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
 }
 
 {
+  // previous and pinned on stress (2D and 3D) and 2D multilevel: pinned nodes bit for bit, the others move
+  const ring = new Uint32Array(60).map((_, i) => (i % 2 === 0 ? i / 2 : (i / 2 + 0.5) % 30));
+  for (const [preset, dimensions] of [["stress", 2], ["stress", 3], ["multilevel", 2]] as const) {
+    const cold = new Layout(30, ring, Object.assign(new Options(), { preset, dimensions }));
+    while (!cold.step(1000)) {}
+    const previous = cold.result().positions.map((x: number) => x + 100);
+    const pinned = new Uint8Array(30).map((_, v) => (v % 3 === 0 ? 1 : 0));
+    const held = new Layout(30, ring, Object.assign(new Options(), { preset, dimensions, previous, pinned }));
+    while (!held.step(1000)) {}
+    const after = held.result().positions;
+    let kept = true;
+    let moved = false;
+    for (let i = 0; i < after.length; i++) {
+      if (pinned[Math.floor(i / dimensions)]) kept &&= Object.is(after[i], previous[i]);
+      else moved ||= after[i] !== previous[i];
+    }
+    expect(`${preset} in ${dimensions}D keeps its pinned nodes bit for bit and moves the others`, kept && moved);
+  }
+  let refused: any = null;
+  try {
+    new Layout(30, ring, Object.assign(new Options(), { preset: "stress", dials: { node: 1 }, previous: new Float32Array(60), pinned: new Uint8Array(30) }));
+  } catch (error) {
+    refused = error;
+  }
+  expect("stress with another term weight refuses previous with Unsupported", refused?.code === "Unsupported" && refused.detail.option === "previous");
+}
+
+{
   // classic's force options: today's values by default, chosen.gravity reported, wrong values refused
   const caught = (build: () => unknown): any => {
     try {
@@ -848,6 +883,7 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     { mainNode: 0, focusRings: "pagerank", ringWeight: 0, groupWeight: 88 },
     { dimensions: 3 },
     { previous: "previous", pinned: "pinned", anchor: 0 },
+    { previous: "previous", pinned: "pinned" },
     { leafStacking: true, subtreeRows: true, circleLift: true, treeStyle: "tidy" },
     { layering: "breadth" },
     { maxIterations: 1, motion: "smooth" },

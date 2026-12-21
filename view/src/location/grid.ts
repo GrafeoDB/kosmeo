@@ -4,7 +4,7 @@ import { fromMap, toMap } from "./project.js";
 
 type Spot = { x: number; y: number };
 
-/** About how many grid lines cross the stage, and the widest step between them, in degrees. */
+/** About how many grid lines cross the stage's wider span, and the widest step between them, in degrees. */
 const LINES = 6;
 const WIDEST_STEP = 30;
 /** Where the stage is looked up to find which part of the Earth it shows, as shares of its width and height. */
@@ -38,7 +38,8 @@ export function gridPath(
     }
   }
   if (!(north > south && east > west)) return "";
-  const step = gridStep(north - south);
+  // The larger span: a view wide in longitude, or near a pole, would draw thousands of meridians on the latitude's step
+  const step = gridStep(Math.max(north - south, east - west));
   // A step further on every side: the meridians bend, so one may cross the stage between two looks
   [west, east] = [Math.max(west - step, -180), Math.min(east + step, 180)];
   [south, north] = [Math.max(south - step, -90), Math.min(north + step, 90)];

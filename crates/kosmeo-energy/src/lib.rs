@@ -38,6 +38,7 @@ pub mod weights;
 
 use kosmeo_core::geometry::Point;
 use kosmeo_core::math;
+use kosmeo_core::warm::Warm;
 use kosmeo_core::{
     BudgetUse, Engine, GraphInput, LayoutError, LayoutOptions, Preset, Result, Start, Term,
     WorkBudget,
@@ -72,9 +73,16 @@ pub fn create(input: &GraphInput, options: &LayoutOptions) -> Result<Box<dyn Eng
 /// would choose (`presets::settings` gives the preset's, to change). `settings.focus` and `settings.grouped` turn the
 /// `ring` and `group` terms on with their rings and groups, whatever the preset.
 ///
+/// `previous` with `pinned` is honoured where the descent alone draws the run (`stress` with its own term weights), in
+/// 2D and 3D, read as `classic` reads them: the run starts from `previous` in the caller's coordinates, new nodes
+/// placed as `classic` places them, pinned nodes keep their positions to the bit, and nothing grows, turns or centres
+/// the layout.
+///
 /// # Errors
 ///
-/// [`LayoutError::Unsupported`] for an option the 3D or built form ignores;
+/// [`LayoutError::Unsupported`] for an option the 3D or built form ignores, for `previous` and `pinned` where another
+/// term anneals after the descent, and for `previous` without `pinned`; as [`Warm::from_options`] for `previous` and `pinned`, and
+/// [`LayoutError::OptionOutOfRange`] for a `start` beside `previous`;
 /// [`LayoutError::LengthMismatch`] for given start positions of the wrong length; [`LayoutError::OptionOutOfRange`]
 /// for a `main_node` past the node count, and for a `grouped` region that isn't a finite number above 0 or a gap that
 /// isn't a finite number of 0 or more;
@@ -97,7 +105,7 @@ pub fn create_with(
     let built = matches!(options.preset, Preset::Focus | Preset::Grouped)
         && !full
         && input.node_count > PLANNED_LIMIT;
-    if let Some(option) = unsupported(options, space || built) {
+    if let Some(option) = unsupported(options, space || built, holds(&settings, options, built)) {
         return Err(LayoutError::Unsupported { option, layout });
     }
     // Their rings and regions place the nodes, whatever the edges ask for
@@ -169,6 +177,8 @@ pub fn create_with(
     let tuning = tuning(options, input.node_count, alone);
     let prepared = Prepared::exact_below(input, exact_below, &tuning);
     let n = prepared.n();
+    // `previous` and `pinned`, read as `classic` reads them; refused above where the descent doesn't draw alone
+    let warm = Warm::from_options(options, n)?;
     if let Some(main) = options.main_node
         && main as usize >= n
     {
@@ -216,7 +226,7 @@ pub fn create_with(
         (&options.start, settings.start),
         (Start::Auto, _) | (Start::Preset, PresetStart::Auto)
     );
-    let pick = (auto && n >= 2 && !edgeless).then(|| {
+    let pick = (auto && n >= 2 && !edgeless && warm.is_none()).then(|| {
         if prepared.graph.is_forest() {
             (Area::Floor, Crossings::Held, "forest")
         } else if n < options.tuning.auto_band as usize {
@@ -240,97 +250,122 @@ pub fn create_with(
     };
     // The classic start's use of a numeric budget, which the annealing then gets less of
     let mut bootstrap = None;
-    let (start, started): (Vec<Point>, &'static str) = match (
-        &options.start,
-        settings.start,
-        &rings,
-        &groups,
-    ) {
-        (Start::Given(flat), ..) => {
-            if flat.len() != 2 * n {
-                return Err(LayoutError::LengthMismatch {
-                    what: "start",
-                    per: "coordinate, two per node",
-                    expected: 2 * n,
-                    got: flat.len(),
-                });
-            }
-            let given = flat
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
-                .collect();
-            (given, "given")
+    let (start, started): (Vec<Point>, &'static str) = if let Some(warm) = &warm {
+        // The run starts from `previous` in the caller's coordinates, new nodes placed as `classic` places them, at the
+        // edge length the descent draws
+        if options.start != Start::Preset {
+            return Err(LayoutError::OptionOutOfRange {
+                option: "start",
+                value: f64::NAN,
+                range: "unset with `previous`, which is the start",
+            });
         }
-        // A single node has nowhere to go but the origin
-        _ if n < 2 => (vec![[0.0; 2]; n], "origin"),
-        // From the band's edge up, classic's result: the force engine untangles at any size in seconds, and the floor
-        // phase refines it
-        _ if pick.is_some_and(|(area, crossings, _)| {
-            area == Area::Floor && crossings == Crossings::Free
-        }) =>
-        {
-            let classic = LayoutOptions {
-                seed: options.seed,
-                ..LayoutOptions::preset(Preset::Classic)
-            };
-            let (flat, spent) = classic_start(input, options.budget, classic)?;
-            bootstrap = spent;
-            let flat = flat.as_chunks::<2>().0;
-            (flat.iter().map(|q| q.map(f64::from)).collect(), "classic")
-        }
-        _ if pick.is_some() => (planar(), "planar"),
-        // Both are O(n + m) plus the pivot start, so they stay at any size
-        (Start::Preset, PresetStart::Rings, Some((rings, chosen)), _) => (
-            scaled(focus::start(&prepared.graph, rings, chosen.on_ring)),
-            "rings",
-        ),
-        (Start::Preset, PresetStart::Groups, _, Some((groups, chosen))) => {
-            // Without edges the pivot start is one line, and no run would spread a region's part of it
-            let start = if edgeless {
-                kosmeo_core::geometry::spiral(n)
+        (
+            warm.start(&prepared.graph, &prepared.boxes.radius, edge_length),
+            "previous",
+        )
+    } else {
+        match (&options.start, settings.start, &rings, &groups) {
+            (Start::Given(flat), ..) => {
+                if flat.len() != 2 * n {
+                    return Err(LayoutError::LengthMismatch {
+                        what: "start",
+                        per: "coordinate, two per node",
+                        expected: 2 * n,
+                        got: flat.len(),
+                    });
+                }
+                let given = flat
+                    .as_chunks::<2>()
+                    .0
                     .iter()
-                    .map(|q| q.map(|x| x / 10.0))
-                    .collect()
-            } else {
-                start::pivot_mds::pivot_mds(&prepared.graph, options.seed)
-            };
-            (scaled(grouped::start(groups, start, chosen)), "groups")
-        }
-        // The seed spiral, grown to the target area by the run's last scale step
-        _ if edgeless => (scaled(kosmeo_core::geometry::spiral(n)), "spiral"),
-        // The ring and group starts need their settings; without them, the pivot start
-        (Start::Pivot, ..)
-        | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => (
-            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
-            "pivot",
-        ),
-        // From the exact limit up a preset's own start gives way to the pivot start (17.1); a chosen planar one stays
-        (Start::Preset, ..) if n >= exact_below => (
-            scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
-            "pivot",
-        ),
-        (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => (
-            scaled(start::spectral::spectral(&prepared.graph)),
-            "spectral",
-        ),
-        // In the lab's frame, not grown to the target: the scale steps take it there, as in the lab
-        (Start::Planar | Start::Auto, ..)
-        | (Start::Preset, PresetStart::Auto | PresetStart::Planar | PresetStart::PlainPlanar, ..) => {
-            (planar(), "planar")
+                    .map(|xy| [f64::from(xy[0]), f64::from(xy[1])])
+                    .collect();
+                (given, "given")
+            }
+            // A single node has nowhere to go but the origin
+            _ if n < 2 => (vec![[0.0; 2]; n], "origin"),
+            // From the band's edge up, classic's result: the force engine untangles at any size in seconds, and the floor
+            // phase refines it
+            _ if pick.is_some_and(|(area, crossings, _)| {
+                area == Area::Floor && crossings == Crossings::Free
+            }) =>
+            {
+                let classic = LayoutOptions {
+                    seed: options.seed,
+                    ..LayoutOptions::preset(Preset::Classic)
+                };
+                let (flat, spent) = classic_start(input, options.budget, classic)?;
+                bootstrap = spent;
+                let flat = flat.as_chunks::<2>().0;
+                (flat.iter().map(|q| q.map(f64::from)).collect(), "classic")
+            }
+            _ if pick.is_some() => (planar(), "planar"),
+            // Both are O(n + m) plus the pivot start, so they stay at any size
+            (Start::Preset, PresetStart::Rings, Some((rings, chosen)), _) => (
+                scaled(focus::start(&prepared.graph, rings, chosen.on_ring)),
+                "rings",
+            ),
+            (Start::Preset, PresetStart::Groups, _, Some((groups, chosen))) => {
+                // Without edges the pivot start is one line, and no run would spread a region's part of it
+                let start = if edgeless {
+                    kosmeo_core::geometry::spiral(n)
+                        .iter()
+                        .map(|q| q.map(|x| x / 10.0))
+                        .collect()
+                } else {
+                    start::pivot_mds::pivot_mds(&prepared.graph, options.seed)
+                };
+                (scaled(grouped::start(groups, start, chosen)), "groups")
+            }
+            // The seed spiral, grown to the target area by the run's last scale step
+            _ if edgeless => (scaled(kosmeo_core::geometry::spiral(n)), "spiral"),
+            // The ring and group starts need their settings; without them, the pivot start
+            (Start::Pivot, ..)
+            | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => {
+                (
+                    scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
+                    "pivot",
+                )
+            }
+            // From the exact limit up a preset's own start gives way to the pivot start (17.1); a chosen planar one stays
+            (Start::Preset, ..) if n >= exact_below => (
+                scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
+                "pivot",
+            ),
+            (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => (
+                scaled(start::spectral::spectral(&prepared.graph)),
+                "spectral",
+            ),
+            // In the lab's frame, not grown to the target: the scale steps take it there, as in the lab
+            (Start::Planar | Start::Auto, ..)
+            | (
+                Start::Preset,
+                PresetStart::Auto | PresetStart::Planar | PresetStart::PlainPlanar,
+                ..,
+            ) => (planar(), "planar"),
         }
     };
     // Nothing to descend without a pair, or with stress switched off
     let descent = (settings.descent && n >= 2 && !edgeless && weights.get(Term::Stress) > 0.0)
-        .then(|| {
-            Sgd::new(
+        .then(|| match &warm {
+            // Pinned nodes take no step, and the result stays in the caller's coordinates
+            Some(warm) => Sgd::held(
+                &prepared.graph,
+                &prepared.pairs,
+                &start,
+                warm.pinned.clone(),
+                edge_length,
+                options.seed,
+                numeric(options.budget),
+            ),
+            None => Sgd::new(
                 &prepared.graph,
                 &prepared.pairs,
                 &start,
                 options.seed,
                 numeric(options.budget),
-            )
+            ),
         });
     let moves = if edgeless || descent.is_some() && plain(&settings, &weights) {
         0
@@ -343,6 +378,7 @@ pub fn create_with(
         rings.map(|(rings, chosen)| RingTerm::new(rings, chosen.weight, &scene.p, edge_length));
     scene.groups =
         groups.map(|(groups, chosen)| GroupTerm::new(groups, &chosen, &scene.p, scene.shape));
+    scene.pinned = warm.map(|warm| warm.pinned);
     // From the exact limit up, the pivot start's runs (stress) take kosmeo's area plan there: the floor phase alone
     let large = settings.start == PresetStart::Pivot && n >= exact_below;
     let (area, crossings, reason) = pick.map_or(
@@ -480,6 +516,20 @@ fn weights(settings: &presets::Settings, options: &LayoutOptions) -> Weights {
         .raw(&options.term_weights)
 }
 
+/// Whether `previous` and `pinned` are honoured: where the descent alone draws the run (another term's weight anneals
+/// after it, which keeps no caller's frame), in the plane and in space, never on the built forms or with rings or
+/// groups.
+fn holds(settings: &presets::Settings, options: &LayoutOptions, built: bool) -> bool {
+    let weights = weights(settings, options);
+    let own = !built && settings.focus.is_none() && settings.grouped.is_none();
+    own && match options.dimensions {
+        kosmeo_core::Dimensions::Two => descends(settings, &weights),
+        kosmeo_core::Dimensions::Three => {
+            settings.descent && weights.get(Term::Stress) > 0.0 && space::plain(settings, options)
+        }
+    }
+}
+
 /// Whether every term but `stress` has the preset's own weight: the descent then leaves the annealing nothing to do.
 fn plain(settings: &presets::Settings, weights: &Weights) -> bool {
     let own = crate::weights(settings, &LayoutOptions::default());
@@ -488,15 +538,19 @@ fn plain(settings: &presets::Settings, weights: &Weights) -> bool {
         .all(|&term| term == Term::Stress || weights.get(term) == own.get(term))
 }
 
-/// The first option set that this engine doesn't honour yet. The 3D forms and the built 2D `focus` and `grouped`
-/// (`formed`) also refuse what has no meaning there (spec 3b, 2.1): a frame, a given start, the term weights and the
-/// plane's packing options.
-fn unsupported(options: &LayoutOptions, formed: bool) -> Option<&'static str> {
+/// The first option set that this engine doesn't honour yet: `previous` and `pinned` where the run doesn't hold them
+/// (`holds`), and `previous` without `pinned`. The 3D forms and the built 2D `focus` and `grouped` (`formed`) also refuse what has no meaning there
+/// (spec 3b, 2.1): a frame, a given start, the term weights and the plane's packing options.
+fn unsupported(options: &LayoutOptions, formed: bool, holds: bool) -> Option<&'static str> {
     use kosmeo_core::{Hide, Place, Switch};
     let space = formed;
     [
-        ("previous", options.previous.is_some()),
-        ("pinned", options.pinned.is_some()),
+        // `previous` with `pinned` only: without pins the runs stay as they were (an open view under `hide` stays still)
+        (
+            "previous",
+            options.previous.is_some() && !(holds && options.pinned.is_some()),
+        ),
+        ("pinned", options.pinned.is_some() && !holds),
         ("anchor", options.anchor.is_some()),
         // Only focus has a main node of its own; the others take the top node by PageRank
         (
@@ -506,7 +560,8 @@ fn unsupported(options: &LayoutOptions, formed: bool) -> Option<&'static str> {
         ("hide", options.hide != Hide::None),
         ("max_iterations", options.max_iterations.is_some()),
         ("frame", space && options.frame.is_some()),
-        ("place", space && options.place == Place::New),
+        // Placing only the new nodes is `classic`'s
+        ("place", options.place == Place::New),
         ("start", space && options.start != Start::Preset),
         ("ring_weight", space && options.ring_weight.is_some()),
         ("group_weight", space && options.group_weight.is_some()),
@@ -631,6 +686,122 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn pins_are_honoured_where_the_descent_alone_draws() {
+        use kosmeo_core::{Dimensions, Place};
+        let input = GraphInput::new(3, vec![[0, 1], [1, 2]]);
+        let stress = || LayoutOptions {
+            previous: Some(vec![0.0, 0.0, 1.0, 0.0, 2.0, 0.0]),
+            pinned: Some(vec![true, false, false]),
+            ..LayoutOptions::preset(Preset::Stress)
+        };
+        assert!(create(&input, &stress()).is_ok());
+        // A stress weight of its own still leaves the descent alone
+        assert!(
+            create(
+                &input,
+                &LayoutOptions {
+                    term_weights: vec![(Term::Stress, 2.0)],
+                    ..stress()
+                }
+            )
+            .is_ok()
+        );
+        for (options, option, layout) in [
+            (
+                LayoutOptions {
+                    term_weights: vec![(Term::Node, 50.0)],
+                    ..stress()
+                },
+                "previous",
+                "stress",
+            ),
+            (
+                LayoutOptions {
+                    previous: None,
+                    pinned: Some(vec![false; 3]),
+                    term_weights: vec![(Term::Node, 50.0)],
+                    ..stress()
+                },
+                "pinned",
+                "stress",
+            ),
+            (
+                LayoutOptions {
+                    pinned: None,
+                    ..stress()
+                },
+                "previous",
+                "stress",
+            ),
+            (
+                LayoutOptions {
+                    place: Place::New,
+                    ..stress()
+                },
+                "place",
+                "stress",
+            ),
+            (
+                LayoutOptions {
+                    anchor: Some(0),
+                    ..stress()
+                },
+                "anchor",
+                "stress",
+            ),
+            (
+                LayoutOptions {
+                    preset: Preset::Springs,
+                    ..stress()
+                },
+                "previous",
+                "springs",
+            ),
+            (
+                LayoutOptions {
+                    dimensions: Dimensions::Three,
+                    previous: Some(vec![0.0; 9]),
+                    term_weights: vec![(Term::Node, 50.0)],
+                    ..stress()
+                },
+                "previous",
+                "stress",
+            ),
+        ] {
+            assert_eq!(
+                create(&input, &options).err(),
+                Some(LayoutError::Unsupported { option, layout })
+            );
+        }
+        assert!(matches!(
+            create(
+                &input,
+                &LayoutOptions {
+                    start: Start::Given(vec![0.0; 6]),
+                    ..stress()
+                }
+            )
+            .err(),
+            Some(LayoutError::OptionOutOfRange {
+                option: "start",
+                ..
+            })
+        ));
+        let pinned_new = LayoutOptions {
+            previous: Some(vec![0.0, 0.0, f32::NAN, f32::NAN, 2.0, 0.0]),
+            pinned: Some(vec![false, true, false]),
+            ..stress()
+        };
+        assert_eq!(
+            create(&input, &pinned_new).err(),
+            Some(LayoutError::NoPrevious {
+                option: "pinned",
+                node: 1
+            })
+        );
     }
 
     #[test]

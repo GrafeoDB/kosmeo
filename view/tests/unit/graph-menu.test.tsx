@@ -11,6 +11,7 @@ import {
   MenuItem,
   MenuPopup,
   MenuSeparator,
+  ThemeProvider,
   type GraphTarget,
   type MenuPopupProps,
 } from "../../src/index.js";
@@ -189,6 +190,26 @@ describe("the menu part", () => {
     expect(graphMenu).toHaveClass("gu-root", "gu-menu", "gu-graph-menu");
     for (const item of screen.getAllByRole("menuitem")) expect(item).toHaveClass("gu-menu-item");
     expect(screen.getByRole("separator")).toHaveClass("gu-menu-separator");
+  });
+
+  it("MenuPopup carries the preset's tokens into the body, and the app's own style still wins", async () => {
+    const { container } = render(
+      <ThemeProvider preset="high-contrast">
+        <Menu>
+          <MenuTrigger>Compare</MenuTrigger>
+          <MenuPopup aria-label="Compare" style={{ maxHeight: "200px" }}>
+            <MenuItem value="this">Compare this query</MenuItem>
+          </MenuPopup>
+        </Menu>
+      </ThemeProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Compare" }));
+    const menu = await screen.findByRole("menu", { name: "Compare" });
+    const root = container.querySelector<HTMLElement>(".gu-theme");
+    const names = [...(root?.style ?? [])].filter((name) => name.startsWith("--gu-"));
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(menu.style.getPropertyValue(name)).toBe(root?.style.getPropertyValue(name));
+    expect(menu.style.maxHeight).toBe("200px");
   });
 
   it("MenuButton is a menu trigger in the button look: named, opens its menu, takes variant and size", async () => {

@@ -209,7 +209,7 @@ jobs:
       - run: python3 scripts/check_jsr.py crates/bindings/wasm/pkg
       - working-directory: crates/bindings/wasm/pkg
         run: npx -y jsr@0.14.3 publish --dry-run
-      # The option surface and runLayout, on each of the four entries
+      # The option surface and runLayout, on each of the four entries, and each asset export loaded by name under Node
       - run: |
           node scripts/check-options.ts crates/bindings/wasm/pkg/wasm.js
           node scripts/check-options.ts crates/bindings/wasm/pkg/index.js
@@ -219,6 +219,7 @@ jobs:
           node scripts/check-runner.ts crates/bindings/wasm/pkg/index.js
           node scripts/check-runner.ts crates/bindings/wasm/pkg/js/index.js
           node scripts/check-runner.ts crates/bindings/wasm/pkg/asset/index.js
+          node scripts/check-node-exports.ts crates/bindings/wasm/pkg
       # The native side of the same-bytes check: its cases and hashes, which the identical job compares per entry. The
       # cases are written fresh, never taken from the cargo cache
       - run: |
@@ -256,7 +257,7 @@ jobs:
       - run: node scripts/check-identical.ts target/identical crates/bindings/wasm/pkg/${{ matrix.entry }}
 
   python:
-    name: Python package (${{ matrix.python }})
+    name: Python package (${{ matrix.python }}, ${{ matrix.adapters }} adapters)
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
@@ -264,6 +265,11 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.13", "3.14", "3.15"]
+        adapters: [newest]
+        # The adapters' oldest supported versions (pyproject's minimums), on the oldest Python
+        include:
+          - python: "3.13"
+            adapters: oldest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -275,8 +281,10 @@ jobs:
           args: --release --out dist
       - uses: astral-sh/setup-uv@v7
       # The networkx and igraph adapters against the built wheel
-      - run: |
-          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)"             --with networkx --with igraph --with numpy --with pytest pytest crates/bindings/python/tests
+      - env:
+          ADAPTERS: ${{ matrix.adapters == 'oldest' && '--with networkx~=3.4.0 --with igraph~=0.11.0' || '--with networkx --with igraph' }}
+        run: |
+          uv run --no-project --python ${{ matrix.python }} --with "$(ls crates/bindings/python/dist/*.whl)" $ADAPTERS --with numpy --with pytest pytest crates/bindings/python/tests
 
   python-lint:
     name: Python lint and types
@@ -498,6 +506,11 @@ jobs:
         run: |
           mkdir -p docs/assets/kosmeo
           cp -r crates/bindings/wasm/pkg/asset crates/bindings/wasm/pkg/gpu crates/bindings/wasm/pkg/js crates/bindings/wasm/pkg/runner.js docs/assets/kosmeo/
+      # Every tile the gallery lists has its recipe and images in examples/, drawn as the list says
+      - run: node --test scripts/examples.test.ts
+      # The gallery's tiles live in examples/ (zensical serves only docs/): each image the pages name, at the same path
+      - name: Copy the gallery's tiles into the site
+        run: grep -oh 'examples/[^"]*\.svg' docs/*.md | sort -u | xargs cp --parents -t docs
       - run: uvx zensical build
 
   # Known problems in dependencies. Apart and not in ci-ok, because a new advisory can turn it red without any change here

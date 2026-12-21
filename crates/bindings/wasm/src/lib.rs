@@ -216,7 +216,8 @@ pub struct Options {
     #[wasm_bindgen(js_name = pushCap)]
     pub push_cap: Option<f32>,
     /// Clear the node overlaps the finish leaves, on every preset: the layout grows and boxes are pushed apart; `false`
-    /// (the default) reports them in `missed`. With a frame it is an uncapped push, unless `pushCap` is set.
+    /// reports them in `missed`. Unset, as `false`, except on `kosmeo`'s coarse path, which clears them. With a frame it
+    /// is an uncapped push, unless `pushCap` is set.
     #[wasm_bindgen(js_name = clearOverlaps)]
     pub clear_overlaps: Option<bool>,
     /// Whether `result()` takes the full measures (`crossings`, `clash`, `angularResolution`, `spread`, `missed`): unset,
@@ -225,8 +226,10 @@ pub struct Options {
     /// The candidate checks `result()` may spend; 4,000,000 when unset.
     #[wasm_bindgen(js_name = resultBudget)]
     pub result_budget: Option<f64>,
-    /// A warm start (`classic`): each node's current `[x, y]`, flat, NaN for a new node. The result stays in these
-    /// coordinates; the nodes that had a position move at most `moveKind`'s cap on average.
+    /// A warm start (`classic` and 2D `multilevel`): each node's current `[x, y]`, flat, NaN for a new node. The result
+    /// stays in these coordinates; the nodes that had a position move at most `moveKind`'s cap on average. 2D
+    /// `multilevel` takes it only with `pinned`, and so does `stress` (2D and 3D, with its own term weights), with no
+    /// anchor and no move cap; 3D `multilevel` with or without `pinned`, with no move cap.
     pub previous: Option<Vec<f32>>,
     /// With `previous`: per node, 1 keeps its position exactly.
     pub pinned: Option<Vec<u8>>,
@@ -333,8 +336,8 @@ pub struct Options {
     /// `classic`: 0 to 1, a blend from linear attraction (0, the default) towards logarithmic attraction (1).
     #[wasm_bindgen(js_name = clusterSeparation)]
     pub cluster_separation: Option<f64>,
-    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05) or a
-    /// number at least 0; `result().chosen.gravity` reports it.
+    /// `classic`: the pull towards the centre: `"auto"` (the default, 0.05, and 0.01 on `kosmeo`'s coarse path, 0.04
+    /// in 3D) or a number at least 0; `result().chosen.gravity` reports it.
     pub gravity: JsValue,
     /// `classic`: gravity growing with distance; `true` when unset.
     #[wasm_bindgen(js_name = gravityGrows)]
@@ -960,7 +963,8 @@ impl Layout {
             push_cap: given.push_cap,
             clear_overlaps: match given.clear_overlaps {
                 Some(true) => Switch::On,
-                _ => Switch::Off,
+                Some(false) => Switch::Off,
+                None => Switch::Auto,
             },
             measures: given.measures,
             hubs: given

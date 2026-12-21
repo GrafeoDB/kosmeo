@@ -19,38 +19,48 @@ const scene = vi.hoisted(() => ({
   current: null as null | Record<string, ReturnType<typeof vi.fn>>,
   nodes: [] as { id: string; label: string; size: number }[],
   edges: [] as [string, string][],
+  // The options of each layout the view started, newest last
+  layouts: [] as { preset?: string }[],
 }));
-vi.mock("../../src/graph3d/scene3d.js", async (original) => ({
-  ...(await original<typeof import("../../src/graph3d/scene3d.js")>()),
-  createScene3D: (...args: unknown[]): Scene3D => {
-    scene.nodes = args[2] as { id: string; label: string; size: number }[];
-    scene.edges = args[3] as [string, string][];
-    const placed = new Map();
-    const fake = {
-      setPositions: vi.fn((p: Map<string, unknown>) => p.forEach((v, k) => placed.set(k, v))),
-      positions: vi.fn(() => new Map(placed)),
-      paint: vi.fn(),
-      select: vi.fn(),
-      show: vi.fn(),
-      fit: vi.fn(),
-      orbit: vi.fn(),
-      zoom: vi.fn(),
-      camera: vi.fn(() => ({ position: [0, 0, 1], target: [0, 0, 0] })),
-      moved: vi.fn(() => false),
-      fly: vi.fn(),
-      flyKey: vi.fn(),
-      density: vi.fn(),
-      cursor: vi.fn(),
-      reveal: vi.fn(),
-      // a in the middle, b right of it and c below
-      screen: vi.fn(() => new Map(Object.entries({ a: { x: 100, y: 100 }, b: { x: 180, y: 100 }, c: { x: 100, y: 170 } }))),
-      drawing: vi.fn(),
-      dispose: vi.fn(),
-    };
-    scene.current = fake;
-    return fake as unknown as Scene3D;
-  },
-}));
+vi.mock("../../src/graph3d/scene3d.js", async (original) => {
+  const real = await original<typeof import("../../src/graph3d/scene3d.js")>();
+  return {
+    ...real,
+    startLayout3d: (...args: Parameters<typeof real.startLayout3d>) => {
+      scene.layouts.push(args[2]);
+      return real.startLayout3d(...args);
+    },
+    createScene3D: (...args: unknown[]): Scene3D => {
+      scene.nodes = args[2] as { id: string; label: string; size: number }[];
+      scene.edges = args[3] as [string, string][];
+      const placed = new Map();
+      const fake = {
+        setPositions: vi.fn((p: Map<string, unknown>) => p.forEach((v, k) => placed.set(k, v))),
+        positions: vi.fn(() => new Map(placed)),
+        paint: vi.fn(),
+        select: vi.fn(),
+        light: vi.fn(),
+        show: vi.fn(),
+        fit: vi.fn(),
+        orbit: vi.fn(),
+        zoom: vi.fn(),
+        camera: vi.fn(() => ({ position: [0, 0, 1], target: [0, 0, 0] })),
+        moved: vi.fn(() => false),
+        fly: vi.fn(),
+        flyKey: vi.fn(),
+        density: vi.fn(),
+        cursor: vi.fn(),
+        reveal: vi.fn(),
+        // a in the middle, b right of it and c below
+        screen: vi.fn(() => new Map(Object.entries({ a: { x: 100, y: 100 }, b: { x: 180, y: 100 }, c: { x: 100, y: 170 } }))),
+        drawing: vi.fn(),
+        dispose: vi.fn(),
+      };
+      scene.current = fake;
+      return fake as unknown as Scene3D;
+    },
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -301,6 +311,36 @@ describe("GraphView3D's keyboard cursor", () => {
     expect(region).toHaveAccessibleDescription(/Arrow keys move between nodes.*Shift with an arrow key turns the view/);
   });
 
+  it("a press on the stage takes focus out of a text field, with no ring or cursor until a key the stage takes; out of a button it leaves focus", async () => {
+    const { press, says, region } = await focused();
+    press("Home");
+    expect(says()).toBe("Richard, Person, 1 of 3");
+    const field = document.body.appendChild(document.createElement("textarea"));
+    const button = document.body.appendChild(document.createElement("button"));
+    try {
+      act(() => field.focus());
+      expect(says()).toBe("");
+      fireEvent.pointerDown(region);
+      expect(region).toHaveFocus();
+      expect(region).toHaveAttribute("data-pointer");
+      expect(says()).toBe("");
+      expect(scene.current!.cursor).toHaveBeenLastCalledWith(null);
+      // A key the stage leaves (an app's own) shows nothing; one it takes brings the ring and the cursor back
+      press("s");
+      expect(region).toHaveAttribute("data-pointer");
+      press("ArrowRight");
+      expect(region).not.toHaveAttribute("data-pointer");
+      expect(says()).toBe("Pied Piper, Company, 2 of 3");
+      // Out of a button the press leaves focus alone
+      act(() => button.focus());
+      fireEvent.pointerDown(region);
+      expect(button).toHaveFocus();
+    } finally {
+      field.remove();
+      button.remove();
+    }
+  });
+
   it("is drawn and said only while the stage has focus, and an arrow brings back one turned out of view", async () => {
     const { press, says, region } = await focused();
     press("Home");
@@ -499,5 +539,22 @@ describe("GraphView3D with positionOf", () => {
     const placed = (ready.mock.calls[0][0] as GraphView3DApi).positions();
     expect([placed.has("Alix"), placed.has("desk")]).toEqual([true, true]);
     expect(screen.getByText(VIEW_NOTES.elsewhere(1))).toBeInTheDocument();
+  });
+
+  it("lays the others out with multilevel and stress, which hold located nodes in 3D, and with classic and a note under tree", async () => {
+    const people = peopleInCities();
+    scene.layouts.length = 0;
+    for (const [at, layout] of (["multilevel", "stress"] as const).entries()) {
+      const one = view(undefined, { ...people, positionOf: locationOf, layout });
+      await vi.waitFor(() => expect(scene.layouts).toHaveLength(at + 1));
+      expect(scene.layouts[at].preset).toBe(layout);
+      expect(screen.queryByText(/can't hold located nodes/)).toBeNull();
+      one.unmount();
+    }
+
+    view(undefined, { ...people, positionOf: locationOf, layout: "tree" });
+    await vi.waitFor(() => expect(scene.layouts).toHaveLength(3));
+    expect(scene.layouts[2].preset).toBe("classic");
+    expect(screen.getByText(VIEW_NOTES.locatedLayout("cone"))).toBeInTheDocument();
   });
 });

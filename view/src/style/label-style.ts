@@ -3,8 +3,7 @@ import { toJson } from "../graph/json.js";
 import type { SlotChoice } from "../colour/slots.js";
 import { categoryOf, displayName, type CaptionOf, type CategoryOf } from "../graph/display.js";
 import type { GraphData, GraphNode } from "../graph/data.js";
-import { nodeSize } from "../graph/model.js";
-import { drawnSize, FRAMED_LIT_RING, FRAMED_RING, framedSize, type NodeShape } from "../graph/shapes.js";
+import { drawnSize, FRAMED_LIT_RING, FRAMED_RING, framedSize, nodeSize, type NodeShape } from "../graph/shapes.js";
 
 export type NodeSize = "auto" | "small" | "medium" | "large";
 
@@ -19,7 +18,7 @@ export interface LabelStyle {
   caption?: string;
   /** One of the fixed sizes, or a radius in screen pixels from 3 to 24. */
   size?: NodeSize | number;
-  /** The node's outline in the 2D view (the 3D view draws spheres); missing is "circle". */
+  /** The node's outline in the 2D view (the 3D view draws spheres); missing is the preset's for the label's slot, else "circle". */
   shape?: NodeShape;
 }
 
@@ -63,10 +62,16 @@ function captionText(value: unknown): string | null {
 
 /**
  * Write each node's `label` (the chosen caption property, else `nameOf(node)`, default `displayName`), `size` (a fixed size or a radius in
- * pixels, else by degree; as drawn for its shape) and `shape`. Safe to call again on every style change; it never
- * writes `x` or `y`, so nothing moves.
+ * pixels, else by degree; as drawn for its shape) and `shape` (the style's, else `presetShape` of its category, else a
+ * circle). Safe to call again on every style change; it never writes `x` or `y`, so nothing moves.
  */
-export function applyStyles<T extends GraphData>(graph: MultiDirectedGraph, result: T, styles: LabelStyles, nameOf: CaptionOf = displayName): void {
+export function applyStyles<T extends GraphData>(
+  graph: MultiDirectedGraph,
+  result: T,
+  styles: LabelStyles,
+  nameOf: CaptionOf = displayName,
+  presetShape: (category: string) => NodeShape | undefined = () => undefined,
+): void {
   const byId = new Map<string, GraphNode>();
   for (const n of result.nodes) if (!byId.has(n.id)) byId.set(n.id, n);
   graph.forEachNode((id, attrs) => {
@@ -75,7 +80,7 @@ export function applyStyles<T extends GraphData>(graph: MultiDirectedGraph, resu
     const style = category === null ? undefined : styles[category];
     const caption = style?.caption && node ? captionText(node.properties[style.caption]) : null;
     const label = caption ?? (node ? nameOf(node) : id);
-    const shape = style?.shape ?? "circle";
+    const shape = style?.shape ?? (category === null ? undefined : presetShape(category)) ?? "circle";
     const given = typeof style?.size === "number" ? style.size : style?.size && style.size !== "auto" ? SIZE_PX[style.size] : nodeSize(graph.degree(id));
     const size = drawnSize(shape, given);
     // The size the 2D view draws the keyboard cursor's node at: a cue that is not colour

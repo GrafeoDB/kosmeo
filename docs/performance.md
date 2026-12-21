@@ -13,6 +13,8 @@ The test graphs have about 4 edges per node (`clustered` has communities, `gnm` 
 
 ## classic
 
+Measured before 0.4.0's speed work: a baseline, to be measured again.
+
 | Graph | Setup | Stepping | `result()` | Longest step call |
 | --- | ---: | ---: | ---: | ---: |
 | clustered, 1,000 / 4,000 | 1.4 ms | 96 ms | 91 ms | 0.8 ms |
@@ -44,6 +46,8 @@ Call to drawn in kosmeo-view, warm:
 At 9,001 nodes each progress frame the view draws holds the main thread for about 40 ms.
 
 ## kosmeo
+
+Measured before 0.4.0's speed work: a baseline, to be measured again.
 
 The tables in this section measure the exact energy engine, which `detail: "full"` keeps at every size. Under the default `detail: "auto"`, `kosmeo` takes the coarse path above 300 nodes (see below), and these test graphs, at 4 edges per node, draw as `classic` there.
 
@@ -98,7 +102,7 @@ Natively, on two more real graphs:
 | US counties, 3,109 / 9,231 | 1.5 s | 208 | 55 | 222 | 58 |
 | commanche, 7,920 / 11,880 | 2.1 s | 3,801 | 395 | 4,076 | 391 |
 
-A graph whose coarse graph keeps more than 3 edges per node is drawn as `classic`: random and dense graphs coarsen into near-complete graphs, where the energy engine has no structure to work with and ends with more crossings than `classic`.
+A graph whose coarse graph keeps more than 3 edges per node (0.4.0 drew it as `classic`) has the coarse graph laid out by `classic`'s forces from 0.4.1: random and dense graphs coarsen into near-complete graphs, where the energy engine has no structure to work with and takes seconds.
 
 ## On the GPU
 

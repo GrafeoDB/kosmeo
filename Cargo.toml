@@ -20,6 +20,7 @@ license = "Apache-2.0"
 repository = "https://github.com/GrafeoDB/kosmeo"
 homepage = "https://kosmeo.dev"
 authors = ["S.T. Grond"]
+readme = "README.md"
 
 [workspace.dependencies]
 # Internal crates

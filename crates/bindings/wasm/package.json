@@ -136,7 +136,8 @@
     "reactflow.d.ts",
     "boxes.js",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "README.md"
   ],
   "sideEffects": [
     "./js/kosmeo.js",

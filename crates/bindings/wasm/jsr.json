@@ -64,7 +64,8 @@
       "reactflow.d.ts",
       "boxes.js",
       "LICENSE",
-      "NOTICE"
+      "NOTICE",
+      "README.md"
     ],
     "exclude": [
       "!kosmeo.js",

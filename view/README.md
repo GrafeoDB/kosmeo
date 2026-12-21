@@ -80,7 +80,7 @@ const [selected, setSelected] = useState<string[]>([]);
 async function onFindPath({ ids, directed, signal }: FindPathRequest) {
   // The app's own query: one leg per consecutive pair of ids, its nodes and edges, or null where the two are not connected
   const legs = await shortestPaths(ids, { directed, signal });
-  setGraph((now) => legs.reduce((merged, leg) => (leg ? mergeGraph(merged, leg) : merged), now));
+  setGraph((now) => legs.reduce<typeof now>((merged, leg) => (leg ? mergeGraph(merged, leg) : merged), now));
   return { legs };
 }
 

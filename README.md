@@ -152,14 +152,14 @@ result.free();
 <details>
 <summary>Sizes</summary>
 
-Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`: the energy engine lays out a coarse graph of about 300 nodes and `classic`'s forces refine it to every node (on a dense graph `classic`'s forces lay out the coarse graph too); `detail: "full"` keeps the exact energy engine, which from 50 nodes starts from `classic`'s result and removes crossings from it. `stress` stays on the energy engine at every size, up to 1,000,000 nodes (exact mode below 1,000, edge and pivot pairs from there). `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `stress` there too; it draws `kosmeo` as `classic` above 300 nodes. From about a thousand nodes an annealed run takes a minute or more, up to a cap on its work (`stress` doesn't anneal and stays quick): set a numeric `budget`, pass `stop` to `runLayout`, or use `detail: "fast"`.
+Above 300 nodes `kosmeo` takes a coarse path under the default `detail: "auto"`: the energy engine lays out a coarse graph of about 300 nodes and `classic`'s forces refine it to every node (on a dense graph `classic`'s forces lay out the coarse graph too); `detail: "full"` keeps the exact energy engine, which from 50 nodes starts from `classic`'s result and removes crossings from it. `stress` stays on the energy engine at every size, up to 1,000,000 nodes (exact mode below 1,000, edge and pivot pairs from there). `springs` goes to the force engine with `classic`'s forces from 1,000 nodes, and `detail: "fast"` sends `stress` there too; it draws `kosmeo` as `classic` above 300 nodes. From about a thousand nodes an annealed run takes a minute or more, and on a dense graph from a few hundred (316 nodes and 6,382 edges: 68 s on `springs`, 98 s on `focus`, 57 s on `kosmeo` with `detail: "full"`, 0.4 s on default `kosmeo`), up to a cap on its work (`stress` doesn't anneal and stays quick): set a numeric `budget`, pass `stop` to `runLayout`, or use `detail: "fast"`.
 
 </details>
 
 <details>
 <summary>Loading</summary>
 
-`kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 401, 237 and 226 KB gzipped, against 483 KB for every engine.
+`kosmeo` and `kosmeo/wasm` inline the module, so a bundler has nothing to resolve; `kosmeo/asset` ships it as a file, compiled while it downloads; `kosmeo/js` is the plain-JavaScript build for pages that refuse WebAssembly. `kosmeo/energy`, `kosmeo/force` and `kosmeo/layered` are entries per engine (`kosmeo/energy` also holds the force engine, for `classic` and `multilevel`), in the same forms: 409, 241 and 226 KB gzipped, against 491 KB for every engine.
 
 </details>
 

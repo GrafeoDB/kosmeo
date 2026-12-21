@@ -51,7 +51,8 @@ impl GraphInput {
     /// [`LayoutError::EdgeOutOfRange`] for the first edge that names a missing node, and
     /// [`LayoutError::LengthMismatch`] for the first array of the wrong length, and [`LayoutError::OptionOutOfRange`]
     /// (option `edge_weights` or `edge_lengths`) for a weight that is negative or not finite, and for a length that
-    /// isn't above 0, isn't finite, or is more than [`LENGTH_SPREAD`] times the shortest.
+    /// isn't above 0, isn't finite, or is more than [`LENGTH_SPREAD`] times the shortest; also (option `size` or
+    /// `caption`) for a size or caption width or height that is negative or not finite.
     pub fn check(&self) -> Result<()> {
         for (edge, pair) in self.edges.iter().enumerate() {
             if let Some(&node) = pair.iter().find(|&&node| node >= self.node_count) {
@@ -77,6 +78,8 @@ impl GraphInput {
             self.edge_type.as_ref().map(Vec::len),
         )?;
         check_len("size", "node", nodes, self.size.as_ref().map(Vec::len))?;
+        // A NaN size would panic the engines' grids, and an infinite one gives NaN positions
+        check_finite("size", self.size.as_deref().unwrap_or_default())?;
         check_len("group", "node", nodes, self.group.as_ref().map(Vec::len))?;
         check_len(
             "edge_weights",
@@ -84,18 +87,10 @@ impl GraphInput {
             edges,
             self.edge_weights.as_ref().map(Vec::len),
         )?;
-        if let Some(&w) = self
-            .edge_weights
-            .iter()
-            .flatten()
-            .find(|w| !(**w >= 0.0 && w.is_finite()))
-        {
-            return Err(LayoutError::OptionOutOfRange {
-                option: "edge_weights",
-                value: f64::from(w),
-                range: "finite, at least 0",
-            });
-        }
+        check_finite(
+            "edge_weights",
+            self.edge_weights.as_deref().unwrap_or_default(),
+        )?;
         if let Some(lengths) = &self.edge_lengths {
             check_len("edge_lengths", "edge", edges, Some(lengths.len()))?;
             // A loop has no length to draw
@@ -118,8 +113,26 @@ impl GraphInput {
             "node",
             nodes,
             self.caption.as_ref().map(Vec::len),
+        )?;
+        check_finite(
+            "caption",
+            self.caption.as_deref().unwrap_or_default().as_flattened(),
         )
     }
+}
+
+/// Refuses the first of `values` that is negative or not finite, as `option`'s.
+fn check_finite(option: &'static str, values: &[f32]) -> Result<()> {
+    for &x in values {
+        if !x.is_finite() || x < 0.0 {
+            return Err(LayoutError::OptionOutOfRange {
+                option,
+                value: f64::from(x),
+                range: "finite, at least 0",
+            });
+        }
+    }
+    Ok(())
 }
 
 fn check_len(
@@ -244,6 +257,36 @@ mod tests {
                 got: 2
             })
         );
+    }
+
+    #[test]
+    fn sizes_and_captions_that_are_negative_or_not_finite_are_refused() {
+        for bad in [f32::NAN, f32::INFINITY, -1.0] {
+            let sized = GraphInput {
+                size: Some(vec![bad, 1.0, 1.0]),
+                ..GraphInput::new(3, vec![[0, 1]])
+            };
+            let captioned = GraphInput {
+                caption: Some(vec![[0.0, 0.0], [4.0, bad], [0.0, 0.0]]),
+                ..GraphInput::new(3, vec![[0, 1]])
+            };
+            for (graph, refused) in [(sized, "size"), (captioned, "caption")] {
+                assert!(
+                    matches!(
+                        graph.check(),
+                        Err(LayoutError::OptionOutOfRange { option, value, .. })
+                            if option == refused && (value == f64::from(bad) || value.is_nan() && bad.is_nan())
+                    ),
+                    "{refused} {bad}"
+                );
+            }
+        }
+        let fine = GraphInput {
+            size: Some(vec![0.0, 7.0, 30.0]),
+            caption: Some(vec![[0.0, 0.0]; 3]),
+            ..GraphInput::new(3, vec![[0, 1]])
+        };
+        assert_eq!(fine.check(), Ok(()));
     }
 
     #[test]

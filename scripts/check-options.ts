@@ -477,6 +477,13 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
   expect("mainNode past the last node is refused", kosmeoError(main, "OptionOutOfRange") && main.detail.option === "main_node");
   const weight = caught(make("focus", (o) => (o.ringWeight = -3)));
   expect("a negative ringWeight is refused", kosmeoError(weight, "OptionOutOfRange") && weight.detail.option === "ring_weight");
+  // A NaN size panicked the engine at its first step before 0.4.1: refused at create now, as is an infinite or negative one
+  for (const bad of [Number.NaN, Infinity, -1]) {
+    const sized = caught(make("kosmeo", (o) => (o.size = [bad, 1, 1, 1])));
+    expect(`a size of ${bad} is refused at create`, kosmeoError(sized, "OptionOutOfRange") && sized.detail.option === "size");
+    const captioned = caught(make("stress", (o) => (o.captions = [0, 0, 4, bad, 0, 0, 0, 0])));
+    expect(`a caption height of ${bad} is refused at create`, kosmeoError(captioned, "OptionOutOfRange") && captioned.detail.option === "caption");
+  }
   // One wrong type per field kind: the entry refuses it at the setter instead of letting the glue coerce it
   for (const [option, value, expected] of [
     ["edgeLength", "3", "number"],

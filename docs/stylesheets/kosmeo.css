@@ -9,8 +9,12 @@
 [data-md-color-scheme="slate"] .md-nav__title[for="__drawer"] .md-logo img.kosmeo-only-light,
 [data-md-color-scheme="default"] .md-nav__title[for="__drawer"] .md-logo img.kosmeo-only-dark { display: none; }
 
-/* The wordmark: the site name in the header, set like the mark's word. */
-.md-header__topic:first-child .md-ellipsis { font-weight: 700; }
+/* The wordmark: the site name stays text, and its box shows assets/wordmark.svg in the header's colour. The size is
+   the file's viewBox (371 by 76) at 100 units to the em. */
+.md-header__topic:first-child .md-ellipsis {
+  display: block; width: 3.71em; height: 2.4rem; overflow: hidden; text-indent: 100%; white-space: nowrap;
+  background: currentColor; mask: url("../assets/wordmark.svg") left center / 3.71em 0.76em no-repeat; forced-color-adjust: none;
+}
 /* It stays on scroll (the theme swaps it for the page title) and links home (main.html wraps it). */
 .md-header__title--active .md-header__topic:first-child { opacity: 1; pointer-events: auto; transform: none; z-index: 0; }
 .md-header__topic + .md-header__topic { display: none; }

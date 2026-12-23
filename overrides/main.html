@@ -2,6 +2,9 @@
 {#- The link preview: one image for every page (docs/assets/og/kosmeo.png, drawn by scripts/og.ts). -#}
 {% block extrahead %}
   {{ super() }}
+  {#- For browsers that do not draw the SVG tab icon, such as Safari on older iPhones. -#}
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ 'assets/favicon.png' | url }}">
+  <link rel="apple-touch-icon" href="{{ 'apple-touch-icon.png' | url }}">
   {%- set title = config.site_name ~ ": fast, fully customisable graph layout" if not page.url else page.title ~ " - " ~ config.site_name %}
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="{{ config.site_name }}">

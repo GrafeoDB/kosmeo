@@ -1,9 +1,14 @@
-<picture>
-  <source media="(max-width: 556px) and (prefers-color-scheme: dark), (min-width: 768px) and (max-width: 844px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-narrow-dark.svg">
-  <source media="(max-width: 556px), (min-width: 768px) and (max-width: 844px)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-narrow-light.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-dark.svg">
-  <img alt="kosmeo: Graph layout and views, in Rust, WebAssembly, Python and React." src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-light.svg" width="100%">
-</picture>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/mark-dark.svg">
+    <img alt="" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/mark-light.svg" width="280">
+  </picture>
+  <br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/wordmark-dark.svg">
+    <img alt="kosmeo" src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/wordmark-light.svg" width="250">
+  </picture>
+</h1>
 
 [![CI](https://github.com/GrafeoDB/kosmeo/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/GrafeoDB/kosmeo/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 [![docs](https://github.com/GrafeoDB/kosmeo/actions/workflows/pages.yml/badge.svg?branch=main)](https://kosmeo.dev/)

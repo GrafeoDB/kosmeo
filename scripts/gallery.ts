@@ -171,10 +171,10 @@ function fit(pos: ArrayLike<number>, dims: number, n: number) {
 }
 
 function draw(tile: Tile, g: Graph, res: Drawn, t: Tokens): string {
-// The ramp: kosmeo's green, teal, cyan and blue tokens, in order.
-const RAMP = ["data-2", "primary", "data-4", "data-1"];
+// The ramp: kosmeo's gold-olive, green, cyan and blue tokens, in order.
+const RAMP = ["data-2", "link", "data-7", "data-4", "data-1"];
 // A sweep runs from green on the right to turquoise blue on the left (Steven), so it stops at data-4.
-const SWEEP = ["data-2", "primary", "data-4"];
+const SWEEP = ["link", "data-7", "data-4"];
 function ramp(t: Tokens, v: number, stops = RAMP): string {
   const x = Math.min(0.9999, Math.max(0, v)) * (stops.length - 1), k = Math.floor(x);
   return mix(t[stops[k]], t[stops[k + 1]], x - k);

@@ -15,6 +15,12 @@
   display: block; width: 3.71em; height: 2.4rem; overflow: hidden; text-indent: 100%; white-space: nowrap;
   background: currentColor; mask: url("../assets/wordmark.svg") left center / 3.71em 0.76em no-repeat; forced-color-adjust: none;
 }
+/* And in the menu on narrow screens: the name stays text for screen readers, at no size. */
+.md-nav--primary .md-nav__title[for="__drawer"] { font-size: 0; }
+.md-nav--primary .md-nav__title[for="__drawer"]::after {
+  content: ""; width: 3.71em; height: 0.76em; font-size: 0.9rem;
+  background: currentColor; mask: url("../assets/wordmark.svg") left center / contain no-repeat; forced-color-adjust: none;
+}
 /* It stays on scroll (the theme swaps it for the page title) and links home (main.html wraps it). */
 .md-header__title--active .md-header__topic:first-child { opacity: 1; pointer-events: auto; transform: none; z-index: 0; }
 .md-header__topic + .md-header__topic { display: none; }
@@ -26,7 +32,7 @@
 .md-typeset .kosmeo-hero__title { margin: 0 0 0.4rem; font-size: 2.1rem; font-weight: 700; line-height: 1.15; color: var(--md-default-fg-color); text-wrap: balance; }
 .kosmeo-hero__line { margin: 0; max-width: 52ch; color: var(--md-default-fg-color--light); }
 .kosmeo-hero__actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-/* the template's primary is the header's colour, the page background; the call to action takes the link teal */
+/* the template's primary is the header's colour, the page background; the call to action takes the link green */
 .md-typeset .kosmeo-hero__actions .md-button { margin: 0; border-radius: 7px; }
 .md-typeset .kosmeo-hero__actions .md-button--primary { border-color: var(--md-typeset-a-color); color: var(--md-default-bg-color); background: var(--md-typeset-a-color); }
 .md-typeset .kosmeo-hero__actions .md-button--primary:is(:hover, :focus-visible) { color: var(--md-default-bg-color); }
@@ -35,7 +41,7 @@
 
 .kosmeo-stage { position: relative; margin-top: 1.4rem; border: 1px solid var(--md-default-bg-color--lightest); border-radius: 3px; background: var(--md-default-bg-color--light); }
 .kosmeo-stage__canvas { display: block; width: 100%; height: 26rem; }
-.md-typeset .kosmeo-stage__stat { margin: 0; padding: 0.5rem 0.8rem 0; border-top: 1px solid var(--md-default-bg-color--lightest); font: 0.65rem/1.5 var(--md-code-font-family); color: var(--md-default-fg-color--light); }
+.md-typeset .kosmeo-stage__stat { margin: 0; padding: 0.5rem 0.8rem; border-top: 1px solid var(--md-default-bg-color--lightest); font: 0.65rem/1.5 var(--md-code-font-family); color: var(--md-default-fg-color--light); }
 .kosmeo-stage__live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .kosmeo-stage__canvas { touch-action: pan-y; }
 .kosmeo-stage[data-dim="3D"] .kosmeo-stage__canvas { touch-action: none; cursor: grab; }
@@ -127,3 +133,5 @@
   .kosmeo-stage__again { margin-left: 0; }
 }
 .kosmeo-nowrap { white-space: nowrap; }
+/* names in tables stay whole: the table scrolls when it must */
+.md-typeset table:not([class]) td:first-child code, .md-typeset table:not([class]) td code:only-child { white-space: nowrap; }

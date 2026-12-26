@@ -2,7 +2,7 @@
   <source media="(max-width: 556px) and (prefers-color-scheme: dark), (min-width: 768px) and (max-width: 844px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-narrow-dark.svg">
   <source media="(max-width: 556px), (min-width: 768px) and (max-width: 844px)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-dark.svg">
-  <img alt="Kosmeo: Graph layout and views, in Rust, WebAssembly, Python and React." src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-light.svg" width="100%">
+  <img alt="kosmeo: Graph layout and views, in Rust, WebAssembly, Python and React." src="https://raw.githubusercontent.com/GrafeoDB/kosmeo/main/.github/readme/header-light.svg" width="100%">
 </picture>
 
 [![CI](https://github.com/GrafeoDB/kosmeo/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/GrafeoDB/kosmeo/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)

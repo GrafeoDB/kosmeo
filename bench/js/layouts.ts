@@ -98,7 +98,7 @@ function d3(load: () => Promise<any>, dims: number): Promise<Maker> {
 }
 
 /** Graphviz compiled to WebAssembly. It only speaks text: its reading and writing of it is timed. */
-const graphviz = (engine: "circo" | "dot" | "neato" | "sfdp", given = ""): Library => ({
+const graphviz = (engine: "circo" | "dot" | "neato" | "sfdp" | "twopi", given = ""): Library => ({
   settings: `${engine}, ${given ? `${given}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
   async load(dims) {
     const { Graphviz } = await import("@hpcc-js/wasm-graphviz");
@@ -132,6 +132,25 @@ export function dotPositions(g: Graph, dims: number, text: string): Float32Array
   const at: number[][] = [];
   for (const [, node, pos] of text.matchAll(/^\s*(\d+)\s*\[[^\]]*?\bpos="([^"]+)"/gm)) at[+node] = pos.split(",").map(Number);
   return flat(g, dims, (v) => at[v]);
+}
+
+/** d3-hierarchy's own tree object, as every layout of it takes it. */
+async function hierarchy(): Promise<{ tree: any; rooted(g: Graph): any }> {
+  const { stratify, tree } = await import("d3-hierarchy");
+  return {
+    tree,
+    rooted(g) {
+      const parent = new Map(links(g).map((e) => [e.target, e.source]));
+      return stratify<number>().id((v) => `${v}`).parentId((v) => parent.get(v)?.toString())(ids(g));
+    },
+  };
+}
+
+/** The positions of d3-hierarchy's nodes, each put in the plane by `at`. */
+function hierarchyPositions(g: Graph, root: any, at: (x: number, y: number) => number[]): Float32Array {
+  const placed: number[][] = [];
+  root.each((v: any) => (placed[v.data] = at(v.x, v.y)));
+  return flat(g, 2, (v) => placed[v]);
 }
 
 const elk = (algorithm: string, given: Record<string, string> = {}): Library => ({
@@ -189,6 +208,7 @@ export const LIBRARIES: Record<string, Library> = {
   "kosmeo stress": kosmeo("stress"),
   "kosmeo layered": kosmeo("layered"),
   "kosmeo tree": kosmeo("tree"),
+  "kosmeo radial": kosmeo("radial"),
   "kosmeo circle": kosmeo("circle"),
   "d3-force": {
     settings: "link, many-body and centre forces, defaults, 300 ticks",
@@ -269,6 +289,7 @@ export const LIBRARIES: Record<string, Library> = {
   "Graphviz neato SGD (WASM)": graphviz("neato", "mode=sgd"),
   "Graphviz sfdp (WASM)": graphviz("sfdp"),
   "Graphviz dot (WASM)": graphviz("dot"),
+  "Graphviz twopi (WASM)": graphviz("twopi"),
   "Graphviz circo (WASM)": graphviz("circo"),
   dagre: {
     settings: "defaults, edge routing included; nodes 14 wide",
@@ -293,17 +314,29 @@ export const LIBRARIES: Record<string, Library> = {
   "d3-hierarchy tree": {
     settings: `tree (Buchheim), nodeSize [28, ${EDGE}], defaults`,
     async load() {
-      const { stratify, tree } = await import("d3-hierarchy");
+      const { tree, rooted } = await hierarchy();
       return (g) => {
-        const parent = new Map(links(g).map((e) => [e.target, e.source]));
-        const root: any = stratify<number>().id((v) => `${v}`).parentId((v) => parent.get(v)?.toString())(ids(g));
+        const root = rooted(g);
         return {
           run: () => tree().nodeSize([2 * SIZE, EDGE])(root),
-          positions() {
-            const at: number[][] = [];
-            root.each((v: any) => (at[v.data] = [v.x, v.y]));
-            return flat(g, 2, (v) => at[v]);
-          },
+          positions: () => hierarchyPositions(g, root, (x, y) => [x, y]),
+        };
+      };
+    },
+  },
+  "d3-hierarchy radial tree": {
+    settings: `tree (Buchheim) with the size and separation its documentation gives for a radial tree, rings ${EDGE} apart`,
+    async load() {
+      const { tree, rooted } = await hierarchy();
+      return (g) => {
+        const root = rooted(g);
+        return {
+          run: () =>
+            tree()
+              .size([2 * Math.PI, EDGE * root.height])
+              .separation((a: any, b: any) => (a.parent === b.parent ? 1 : 2) / a.depth)(root),
+          // It returns an angle and a radius
+          positions: () => hierarchyPositions(g, root, (angle, radius) => [radius * Math.sin(angle), -radius * Math.cos(angle)]),
         };
       };
     },

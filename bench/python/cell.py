@@ -14,6 +14,8 @@ from peak import peak_mb
 
 # The calibration stops once a run is this close to the budget, or after this many tries
 CLOSE, TRIES = 0.05, 6
+# igraph's layouts that read an edge as parent to child
+DIRECTED = ("sugiyama", "reingold_tilford", "reingold_tilford_circular")
 # Between siblings and between layers where the caller sets it, as js/layouts.ts gives d3-hierarchy
 GRID = (28, 55)
 
@@ -66,7 +68,7 @@ def igraph(layout):
         import igraph as ig
 
         def make(n, edges, dims, seed, iterations):
-            graph = ig.Graph(n, edges, directed=layout in ("sugiyama", "reingold_tilford"))
+            graph = ig.Graph(n, edges, directed=layout in DIRECTED)
             ig.set_random_number_generator(random.Random(seed))
             given = (
                 {"dim": dims} if layout in ("drl", "fruchterman_reingold", "kamada_kawai") else {}
@@ -79,12 +81,12 @@ def igraph(layout):
             def run():
                 # Sugiyama adds the long edges' bends after the nodes
                 at = graph.layout(layout, **given).coords[:n]
-                # The tree comes on a grid of 1 by 1, the circle with radius 1: the caller scales
+                # The caller scales a tree on a grid of 1 by 1, one with rings 1 apart and a circle of radius 1
                 if layout == "reingold_tilford":
                     return [(x * GRID[0], y * GRID[1]) for x, y in at]
-                if layout == "circle":
-                    radius = rim(n)
-                    return [(x * radius, y * radius) for x, y in at]
+                if layout in ("circle", "reingold_tilford_circular"):
+                    scale = rim(n) if layout == "circle" else GRID[1]
+                    return [(x * scale, y * scale) for x, y in at]
                 return at
 
             return run
@@ -188,6 +190,7 @@ LIBRARIES = {
     "kosmeo stress": kosmeo("stress"),
     "kosmeo layered": kosmeo("layered"),
     "kosmeo tree": kosmeo("tree"),
+    "kosmeo radial": kosmeo("radial"),
     "kosmeo circle": kosmeo("circle"),
     "NetworkX spring": networkx("spring"),
     "NetworkX ForceAtlas2": networkx("forceatlas2"),
@@ -198,6 +201,7 @@ LIBRARIES = {
     "igraph Kamada-Kawai": igraph("kamada_kawai"),
     "igraph Sugiyama": igraph("sugiyama"),
     "igraph Reingold-Tilford": igraph("reingold_tilford"),
+    "igraph Reingold-Tilford circular": igraph("reingold_tilford_circular"),
     "igraph circle": igraph("circle"),
     "s_gd2": s_gd2(False),
     "s_gd2 sparse": s_gd2(True),

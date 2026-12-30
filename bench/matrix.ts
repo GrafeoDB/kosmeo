@@ -75,6 +75,20 @@ export const FAMILIES: Family[] = [
     },
   },
   {
+    name: "radial",
+    dims: 2,
+    presets: ["radial"],
+    generated: ["tree"],
+    real: ["flare", "uralic", "cpython-lib"],
+    // Fitted: the caller sets how far apart the rings of d3-hierarchy and igraph are
+    overlaps: "overlaps",
+    rivals: {
+      javascript: ["d3-hierarchy radial tree", "Graphviz twopi (WASM)"],
+      native: ["Graphviz twopi"],
+      python: ["igraph Reingold-Tilford circular"],
+    },
+  },
+  {
     name: "circle",
     dims: 2,
     presets: ["circle"],

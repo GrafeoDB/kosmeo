@@ -46,7 +46,7 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 **Edges are scored as straight lines**, for kosmeo and everyone else. `dot`, ELK and dagre also return bent routes around the nodes, which this doesn't credit: their `layered` drawings with routes can have fewer crossings than the table says.
 
-`stress` and edge spread say little about a tree, a layered drawing or a circle, where rows, columns and the rim decide the lengths. They are judged there all the same, so that no measure is dropped where kosmeo is behind.
+`stress` and edge spread say little about a tree, a layered drawing or a circle, where rows, columns, rings and the rim decide the lengths. They are judged there all the same, so that no measure is dropped where kosmeo is behind.
 
 `results.json` also holds each run's angles below 25 degrees, width, height and all three overlap counts.
 
@@ -54,11 +54,13 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 ## What is covered
 
-`matrix.ts` lists the families, graphs and rivals. Covered: 2D `classic`, `multilevel`, `stress`, `layered`, `tree` and `circle`, and 3D `classic`, `multilevel` and `stress`.
+`matrix.ts` lists the families, graphs and rivals. Covered: 2D `classic`, `multilevel`, `stress`, `layered`, `tree`, `radial` and `circle`, and 3D `classic`, `multilevel` and `stress`.
+
+**`radial` counts overlaps in the fitted drawing**, unlike `tree`. d3-hierarchy and igraph take no node size, so the harness sets their rings 55 apart, and a count of the drawings as returned would judge that number. It is not in kosmeo's favour: kosmeo widens its rings until no nodes overlap, and fitting takes that room away again. The count as returned is in `results.json` (`overlaps_native`). Graphviz `twopi` picks a central node as the root, so its drawing can have fewer rings; the others start at the tree's own root.
 
 **The circles aren't all the same drawing.** kosmeo puts every node on one circle, ordered for few crossings. Graphviz `circo` orders for few crossings too, but draws a circle for each biconnected part. It runs out of time on most of the denser graphs, so the trees are there to compare the drawings. On the deep generated tree its drawing grows to billions of points across, and its text output keeps too few digits to tell close nodes apart: most of its overlaps there come from that. `flare`, a shallow tree, has none. NetworkX and igraph put every node on one circle in the order of the input, which takes next to no time; both return a radius of 1, which the harness scales so that neighbours are 28 apart. cytoscape.js's circle, in input order as well, and OGDF's aren't measured yet.
 
-Not yet: `radial`, `balloon`, `focus`, `grouped`, `springs` and `kosmeo`, the GPU, dense, bipartite and disconnected graphs, and graphs above 20,000 nodes.
+Not yet: `balloon`, `focus`, `grouped`, `springs` and `kosmeo`, the GPU, dense, bipartite and disconnected graphs, and graphs above 20,000 nodes.
 
 **The views** (first frame, pan, zoom, pick, memory) are a second harness to come. They go in `views/` with their own matrix and page; the server, the graphs and the tables here can serve both.
 

@@ -245,7 +245,20 @@ def test_errors_carry_a_code_and_their_values():
 @pytest.mark.parametrize("dimensions", [2, 3])
 @pytest.mark.parametrize(
     "preset",
-    "classic kosmeo stress multilevel springs focus layered tree radial balloon grouped circle".split(),
+    [
+        "classic",
+        "kosmeo",
+        "stress",
+        "multilevel",
+        "springs",
+        "focus",
+        "layered",
+        "tree",
+        "radial",
+        "balloon",
+        "grouped",
+        "circle",
+    ],
 )
 def test_a_node_count_no_memory_holds_is_refused(preset, dimensions):
     with pytest.raises(ValueError) as too_large:

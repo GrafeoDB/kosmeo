@@ -75,6 +75,20 @@ export const FAMILIES: Family[] = [
     },
   },
   {
+    name: "circle",
+    dims: 2,
+    presets: ["circle"],
+    // The tree first, so a trial has it: circo finishes there at every size, and on few of the denser graphs
+    generated: ["tree", ...SPARSE],
+    real: ["flare", ...REAL],
+    overlaps: "overlaps_native",
+    rivals: {
+      javascript: ["Graphviz circo (WASM)"],
+      native: ["Graphviz circo"],
+      python: ["NetworkX circular", "igraph circle"],
+    },
+  },
+  {
     name: "force-3d",
     dims: 3,
     presets: ["classic", "multilevel"],

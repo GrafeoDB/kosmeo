@@ -122,7 +122,7 @@ const graphviz = (engine: string, more = ""): Native => ({
 });
 const NATIVE: Record<string, Native> = {
   ...Object.fromEntries(
-    ["classic", "multilevel", "stress", "layered", "tree"].map((p) => [
+    ["classic", "multilevel", "stress", "layered", "tree", "circle"].map((p) => [
       `kosmeo ${p}`,
       program("layout", p, `preset ${p}, defaults; measures off, as no other library takes them; one thread`),
     ]),
@@ -131,6 +131,7 @@ const NATIVE: Record<string, Native> = {
   "Graphviz neato": graphviz("neato"),
   "Graphviz neato SGD": graphviz("neato", "mode=sgd"),
   "Graphviz dot": graphviz("dot"),
+  "Graphviz circo": graphviz("circo"),
   "egraph ForceAtlas2": program("egraph", "forceatlas2", "ForceAtlas2Solver from PivotMDS, defaults"),
   "egraph full SGD": program("egraph", "full-sgd", "SgdSolver::full from PivotMDS, defaults"),
   "egraph sparse SGD": program("egraph", "sparse-sgd", "SgdSolver::ortmann_sparse_stress from PivotMDS, defaults"),

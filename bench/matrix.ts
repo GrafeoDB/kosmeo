@@ -102,6 +102,19 @@ export const FAMILIES: Family[] = [
     },
   },
   {
+    name: "focus",
+    dims: 2,
+    presets: ["focus"],
+    generated: SPARSE,
+    real: REAL,
+    overlaps: "overlaps_native",
+    rivals: {
+      javascript: ["cytoscape.js concentric", "Graphviz twopi (WASM)"],
+      native: ["Graphviz twopi"],
+      python: [],
+    },
+  },
+  {
     name: "circle",
     dims: 2,
     presets: ["circle"],

@@ -193,6 +193,7 @@ LIBRARIES = {
     "kosmeo tree": kosmeo("tree"),
     "kosmeo radial": kosmeo("radial"),
     "kosmeo circle": kosmeo("circle"),
+    "kosmeo focus": kosmeo("focus"),
     "NetworkX spring": networkx("spring"),
     "NetworkX ForceAtlas2": networkx("forceatlas2"),
     "NetworkX Kamada-Kawai": networkx("kamada-kawai"),

@@ -246,6 +246,7 @@ export const LIBRARIES: Record<string, Library> = {
   "kosmeo tree": kosmeo("tree"),
   "kosmeo radial": kosmeo("radial"),
   "kosmeo circle": kosmeo("circle"),
+  "kosmeo focus": kosmeo("focus"),
   "d3-force": {
     settings: "link, many-body and centre forces, defaults, 300 ticks",
     load: () => d3(() => import("d3-force"), 2),
@@ -329,6 +330,7 @@ export const LIBRARIES: Record<string, Library> = {
   "Graphviz twopi (WASM)": graphviz("twopi"),
   "Graphviz circo (WASM)": graphviz("circo"),
   "cytoscape.js circle": cytoscape("circle", "defaults"),
+  "cytoscape.js concentric": cytoscape("concentric", "defaults: rings by degree"),
   "cytoscape.js cose": cytoscape("cose", "defaults, to its own stop, random start in the stage", (iterations) =>
     // Its cooling ends a run after 688 iterations whatever numIter says: with a budget it reaches minTemp at the last
     iterations ? { numIter: iterations, coolingFactor: COSE_COOLED ** (1 / iterations) } : {}),

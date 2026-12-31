@@ -18,7 +18,7 @@
 [![npm kosmeo-view](https://img.shields.io/npm/v/kosmeo-view.svg?label=kosmeo-view)](https://www.npmjs.com/package/kosmeo-view)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Kosmeo is a fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D, and React views that draw it. Documentation: [kosmeo.dev](https://kosmeo.dev).
+kosmeo is a fast, fully customisable, force-directed graph layout for the web, in 2D, 2.5D and 3D, and React views that draw it. Documentation: [kosmeo.dev](https://kosmeo.dev).
 
 <table>
 <tr>

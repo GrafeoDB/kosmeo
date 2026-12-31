@@ -98,7 +98,7 @@ function d3(load: () => Promise<any>, dims: number): Promise<Maker> {
 }
 
 /** Graphviz compiled to WebAssembly. It only speaks text: its reading and writing of it is timed. */
-const graphviz = (engine: "circo" | "dot" | "neato" | "sfdp" | "twopi", given = ""): Library => ({
+const graphviz = (engine: "circo" | "dot" | "fdp" | "neato" | "sfdp" | "twopi", given = ""): Library => ({
   settings: `${engine}, ${given ? `${given}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
   async load(dims) {
     const { Graphviz } = await import("@hpcc-js/wasm-graphviz");
@@ -232,6 +232,8 @@ const egraph = (name: string, solver: (e: any, graph: any, options: any) => any)
 
 /** The iterations FA2's documentation runs: the library has no default and no stop of its own. */
 const FA2_ITERATIONS = 50;
+/** cose's minTemp over its initialTemp, both at their defaults. */
+const COSE_COOLED = 1 / 1000;
 /** ngraph's own cap in its documentation, for a layout that never settles. */
 const NGRAPH_STEPS = 10_000;
 
@@ -239,6 +241,7 @@ export const LIBRARIES: Record<string, Library> = {
   "kosmeo classic": kosmeo("classic"),
   "kosmeo multilevel": kosmeo("multilevel"),
   "kosmeo stress": kosmeo("stress"),
+  "kosmeo springs": kosmeo("springs"),
   "kosmeo layered": kosmeo("layered"),
   "kosmeo tree": kosmeo("tree"),
   "kosmeo radial": kosmeo("radial"),
@@ -321,10 +324,14 @@ export const LIBRARIES: Record<string, Library> = {
   "Graphviz neato (WASM)": graphviz("neato"),
   "Graphviz neato SGD (WASM)": graphviz("neato", "mode=sgd"),
   "Graphviz sfdp (WASM)": graphviz("sfdp"),
+  "Graphviz fdp (WASM)": graphviz("fdp"),
   "Graphviz dot (WASM)": graphviz("dot"),
   "Graphviz twopi (WASM)": graphviz("twopi"),
   "Graphviz circo (WASM)": graphviz("circo"),
   "cytoscape.js circle": cytoscape("circle", "defaults"),
+  "cytoscape.js cose": cytoscape("cose", "defaults, to its own stop, random start in the stage", (iterations) =>
+    // Its cooling ends a run after 688 iterations whatever numIter says: with a budget it reaches minTemp at the last
+    iterations ? { numIter: iterations, coolingFactor: COSE_COOLED ** (1 / iterations) } : {}),
   dagre: {
     settings: "defaults, edge routing included; nodes 14 wide",
     async load() {

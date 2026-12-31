@@ -188,6 +188,7 @@ LIBRARIES = {
     "kosmeo classic": kosmeo("classic"),
     "kosmeo multilevel": kosmeo("multilevel"),
     "kosmeo stress": kosmeo("stress"),
+    "kosmeo springs": kosmeo("springs"),
     "kosmeo layered": kosmeo("layered"),
     "kosmeo tree": kosmeo("tree"),
     "kosmeo radial": kosmeo("radial"),

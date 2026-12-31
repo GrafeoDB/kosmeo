@@ -122,12 +122,13 @@ const graphviz = (engine: string, more = ""): Native => ({
 });
 const NATIVE: Record<string, Native> = {
   ...Object.fromEntries(
-    ["classic", "multilevel", "stress", "layered", "tree", "radial", "circle"].map((p) => [
+    ["classic", "multilevel", "stress", "springs", "layered", "tree", "radial", "circle"].map((p) => [
       `kosmeo ${p}`,
       program("layout", p, `preset ${p}, defaults; measures off, as no other library takes them; one thread`),
     ]),
   ),
   "Graphviz sfdp": graphviz("sfdp"),
+  "Graphviz fdp": graphviz("fdp"),
   "Graphviz neato": graphviz("neato"),
   "Graphviz neato SGD": graphviz("neato", "mode=sgd"),
   "Graphviz dot": graphviz("dot"),

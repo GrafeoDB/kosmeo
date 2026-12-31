@@ -49,6 +49,19 @@ export const FAMILIES: Family[] = [
     },
   },
   {
+    name: "springs",
+    dims: 2,
+    presets: ["springs"],
+    generated: SPARSE,
+    real: REAL,
+    overlaps: "overlaps",
+    rivals: {
+      javascript: ["d3-force*", "cytoscape.js cose*", "Graphviz fdp (WASM)"],
+      native: ["Graphviz fdp"],
+      python: ["NetworkX spring*", "igraph Fruchterman-Reingold*"],
+    },
+  },
+  {
     name: "layered",
     dims: 2,
     presets: ["layered"],

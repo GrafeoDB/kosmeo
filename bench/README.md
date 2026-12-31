@@ -40,7 +40,7 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 | --- | --- |
 | Crossings | Edge pairs that cross without sharing an end; in 3D as seen from the default camera |
 | Stress | The mean of `((s d - h) / h)^2` over pairs of nodes `h` hops apart and drawn `d` apart, with the scale `s` that suits the drawing best; every pair up to 5,000 nodes, above that the pairs of 500 random nodes |
-| Overlaps | Pairs of nodes of radius 7 that overlap once the drawing is fitted to a square (3D: a cube) with a cell of 60 per node. `layered`, `tree`, `circle` and `focus`: in the drawing as returned, since every library was given the node size or, where it takes none, drawn with room for it |
+| Overlaps | Pairs of nodes of radius 7 that overlap once the drawing is fitted to a square (3D: a cube) with a cell of 60 per node. `layered`, `tree`, `circle`, `focus` and `kosmeo`: in the drawing as returned, since every library was given the node size or, where it takes none, drawn with room for it |
 | Edge spread | The standard deviation of the edge lengths over their mean |
 | Overlaps, edges alike | The same count with every drawing's mean edge at 55, kosmeo's default; shown, not judged |
 
@@ -54,7 +54,7 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 ## What is covered
 
-`matrix.ts` lists the families, graphs and rivals. Covered: 2D `classic`, `multilevel`, `stress`, `springs`, `layered`, `tree`, `radial`, `circle` and `focus`, and 3D `classic`, `multilevel` and `stress`.
+`matrix.ts` lists the families, graphs and rivals. Covered: 2D `kosmeo`, `classic`, `multilevel`, `stress`, `springs`, `layered`, `tree`, `radial`, `circle` and `focus`, and 3D `classic`, `multilevel` and `stress`.
 
 **`springs` is itself only below 1,000 nodes.** From there kosmeo draws it as `classic`, as it does for every user, so the larger graphs measure `classic` under its name. Below it, a run anneals node by node and is far slower than the force layouts beside it.
 
@@ -64,7 +64,7 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 **The circles aren't all the same drawing.** kosmeo puts every node on one circle, ordered for few crossings. Graphviz `circo` orders for few crossings too, but draws a circle for each biconnected part. It runs out of time on most of the denser graphs, so the trees are there to compare the drawings. On the deep generated tree its drawing grows to billions of points across, and its text output keeps too few digits to tell close nodes apart: most of its overlaps there come from that. `flare`, a shallow tree, has none. cytoscape.js, NetworkX and igraph put every node on one circle in the order of the input, which takes next to no time. The last two return a radius of 1, which the harness scales so that neighbours are 28 apart. OGDF's isn't measured yet.
 
-Not yet: `balloon`, `grouped` and `kosmeo`, the GPU, dense, bipartite and disconnected graphs, and graphs above 20,000 nodes.
+Not yet: `balloon` and `grouped`, the GPU, dense, bipartite and disconnected graphs, and graphs above 20,000 nodes.
 
 **The views** (first frame, pan, zoom, pick, memory) are a second harness to come. They go in `views/` with their own matrix and page; the server, the graphs and the tables here can serve both.
 
@@ -87,7 +87,7 @@ Read from each package at the pinned version. A library under the GPL runs in a 
 | egraph (npm, crates.io, PyPI) | 6.0.0-rc.4 | MIT |
 | WebCola | 3.4.0 | MIT |
 | dagre | 3.1.4 | MIT |
-| cytoscape.js | 3.35.1 | MIT |
+| cytoscape.js, cytoscape-fcose | 3.35.1, 2.2.0 | MIT |
 | elkjs | 0.12.2 | EPL-2.0 or GPL-3.0-or-later |
 | Graphviz, as `@hpcc-js/wasm-graphviz` and as installed | 1.32.1, see the table | Apache-2.0 around EPL; EPL |
 | NetworkX | 3.7 | BSD-3-Clause |

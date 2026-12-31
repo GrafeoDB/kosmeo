@@ -185,6 +185,7 @@ def grandalf():
 
 # Each library's layout, and what it needs the caller to know
 LIBRARIES = {
+    "kosmeo kosmeo": kosmeo("kosmeo"),
     "kosmeo classic": kosmeo("classic"),
     "kosmeo multilevel": kosmeo("multilevel"),
     "kosmeo stress": kosmeo("stress"),

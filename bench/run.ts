@@ -122,7 +122,7 @@ const graphviz = (engine: string, more = ""): Native => ({
 });
 const NATIVE: Record<string, Native> = {
   ...Object.fromEntries(
-    ["classic", "multilevel", "stress", "springs", "layered", "tree", "radial", "circle", "focus"].map((p) => [
+    ["kosmeo", "classic", "multilevel", "stress", "springs", "layered", "tree", "radial", "circle", "focus"].map((p) => [
       `kosmeo ${p}`,
       program("layout", p, `preset ${p}, defaults; measures off, as no other library takes them; one thread`),
     ]),
@@ -130,6 +130,7 @@ const NATIVE: Record<string, Native> = {
   "Graphviz sfdp": graphviz("sfdp"),
   "Graphviz fdp": graphviz("fdp"),
   "Graphviz neato": graphviz("neato"),
+  "Graphviz neato without overlaps": graphviz("neato", "overlap=false"),
   "Graphviz neato SGD": graphviz("neato", "mode=sgd"),
   "Graphviz dot": graphviz("dot"),
   "Graphviz twopi": graphviz("twopi"),

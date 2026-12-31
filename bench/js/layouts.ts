@@ -156,11 +156,19 @@ function hierarchyPositions(g: Graph, root: any, at: (x: number, y: number) => n
 /** The square stage cytoscape.js lays out in: without a page it has none of its own. */
 const STAGE = 1000;
 
-/** cytoscape.js without a page. `given` makes a layout's options from the iterations of a run with a budget. */
-const cytoscape = (name: string, settings: string, given: (iterations?: number) => object = () => ({})): Library => ({
+interface CytoscapeMore {
+  /** Makes the layout's options for a run with a budget. */
+  options?: (iterations: number) => object;
+  /** Loads a layout that comes in a package of its own. */
+  extension?: () => Promise<any>;
+}
+
+/** cytoscape.js without a page. */
+const cytoscape = (name: string, settings: string, more: CytoscapeMore = {}): Library => ({
   settings: `${name}, ${settings}; without a page, stage ${STAGE} by ${STAGE}, nodes ${SIZE} wide`,
   async load() {
     const { default: create } = await import("cytoscape");
+    if (more.extension) create.use((await more.extension()).default);
     return (g, seed, iterations) => {
       const rng = random(seed);
       const graph = create({
@@ -175,7 +183,7 @@ const cytoscape = (name: string, settings: string, given: (iterations?: number) 
       });
       const boundingBox = { x1: 0, y1: 0, w: STAGE, h: STAGE };
       return {
-        run: () => graph.layout({ name, animate: false, boundingBox, ...given(iterations) }).run(),
+        run: () => graph.layout({ name, animate: false, boundingBox, ...(iterations && more.options?.(iterations)) }).run(),
         positions: () =>
           flat(g, 2, (v) => {
             const { x, y } = graph.$id(`${v}`).position();
@@ -237,7 +245,10 @@ const COSE_COOLED = 1 / 1000;
 /** ngraph's own cap in its documentation, for a layout that never settles. */
 const NGRAPH_STEPS = 10_000;
 
+const FCOSE: CytoscapeMore = { extension: () => import("cytoscape-fcose") };
+
 export const LIBRARIES: Record<string, Library> = {
+  "kosmeo kosmeo": kosmeo("kosmeo"),
   "kosmeo classic": kosmeo("classic"),
   "kosmeo multilevel": kosmeo("multilevel"),
   "kosmeo stress": kosmeo("stress"),
@@ -323,6 +334,7 @@ export const LIBRARIES: Record<string, Library> = {
   "ELK layered": elk("layered"),
   "ELK mrtree": elk("mrtree"),
   "Graphviz neato (WASM)": graphviz("neato"),
+  "Graphviz neato without overlaps (WASM)": graphviz("neato", "overlap=false"),
   "Graphviz neato SGD (WASM)": graphviz("neato", "mode=sgd"),
   "Graphviz sfdp (WASM)": graphviz("sfdp"),
   "Graphviz fdp (WASM)": graphviz("fdp"),
@@ -330,10 +342,12 @@ export const LIBRARIES: Record<string, Library> = {
   "Graphviz twopi (WASM)": graphviz("twopi"),
   "Graphviz circo (WASM)": graphviz("circo"),
   "cytoscape.js circle": cytoscape("circle", "defaults"),
+  "cytoscape.js fcose": cytoscape("fcose", "defaults; it takes no seed", FCOSE),
   "cytoscape.js concentric": cytoscape("concentric", "defaults: rings by degree"),
-  "cytoscape.js cose": cytoscape("cose", "defaults, to its own stop, random start in the stage", (iterations) =>
+  "cytoscape.js cose": cytoscape("cose", "defaults, to its own stop, random start in the stage", {
     // Its cooling ends a run after 688 iterations whatever numIter says: with a budget it reaches minTemp at the last
-    iterations ? { numIter: iterations, coolingFactor: COSE_COOLED ** (1 / iterations) } : {}),
+    options: (iterations) => ({ numIter: iterations, coolingFactor: COSE_COOLED ** (1 / iterations) }),
+  }),
   dagre: {
     settings: "defaults, edge routing included; nodes 14 wide",
     async load() {

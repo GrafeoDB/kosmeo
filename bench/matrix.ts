@@ -49,6 +49,19 @@ export const FAMILIES: Family[] = [
     },
   },
   {
+    name: "kosmeo",
+    dims: 2,
+    presets: ["kosmeo"],
+    generated: SPARSE,
+    real: REAL,
+    overlaps: "overlaps_native",
+    rivals: {
+      javascript: ["cytoscape.js fcose", "ELK stress", "Graphviz neato without overlaps (WASM)"],
+      native: ["Graphviz neato without overlaps"],
+      python: [],
+    },
+  },
+  {
     name: "springs",
     dims: 2,
     presets: ["springs"],

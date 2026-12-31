@@ -20,6 +20,7 @@
     "@dagrejs/dagre": "3.1.4",
     "@hpcc-js/wasm-graphviz": "1.32.1",
     "cytoscape": "3.35.1",
+    "cytoscape-fcose": "2.2.0",
     "d3-force": "3.0.1",
     "d3-force-3d": "3.0.8",
     "d3-hierarchy": "3.1.3",

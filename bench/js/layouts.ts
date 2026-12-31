@@ -98,7 +98,7 @@ function d3(load: () => Promise<any>, dims: number): Promise<Maker> {
 }
 
 /** Graphviz compiled to WebAssembly. It only speaks text: its reading and writing of it is timed. */
-const graphviz = (engine: "dot" | "neato" | "sfdp", given = ""): Library => ({
+const graphviz = (engine: "circo" | "dot" | "neato" | "sfdp", given = ""): Library => ({
   settings: `${engine}, ${given ? `${given}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
   async load(dims) {
     const { Graphviz } = await import("@hpcc-js/wasm-graphviz");
@@ -189,6 +189,7 @@ export const LIBRARIES: Record<string, Library> = {
   "kosmeo stress": kosmeo("stress"),
   "kosmeo layered": kosmeo("layered"),
   "kosmeo tree": kosmeo("tree"),
+  "kosmeo circle": kosmeo("circle"),
   "d3-force": {
     settings: "link, many-body and centre forces, defaults, 300 ticks",
     load: () => d3(() => import("d3-force"), 2),
@@ -268,6 +269,7 @@ export const LIBRARIES: Record<string, Library> = {
   "Graphviz neato SGD (WASM)": graphviz("neato", "mode=sgd"),
   "Graphviz sfdp (WASM)": graphviz("sfdp"),
   "Graphviz dot (WASM)": graphviz("dot"),
+  "Graphviz circo (WASM)": graphviz("circo"),
   dagre: {
     settings: "defaults, edge routing included; nodes 14 wide",
     async load() {

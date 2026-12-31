@@ -5,6 +5,7 @@ the first run is the cold one, then one warm run a seed, or with a budget the it
 import array
 import importlib.metadata
 import json
+import math
 import random
 import sys
 import time
@@ -15,6 +16,11 @@ from peak import peak_mb
 CLOSE, TRIES = 0.05, 6
 # Between siblings and between layers where the caller sets it, as js/layouts.ts gives d3-hierarchy
 GRID = (28, 55)
+
+
+def rim(n):
+    """The radius that puts `n` nodes on a circle with neighbours as far apart as siblings."""
+    return GRID[0] / (2 * math.sin(math.pi / max(n, 2)))
 
 
 def kosmeo(preset):
@@ -46,6 +52,7 @@ def networkx(layout):
                     graph, dim=dims, seed=seed, max_iter=iterations or 100
                 ),
                 "kamada-kawai": lambda: nx.kamada_kawai_layout(graph, dim=dims),
+                "circular": lambda: nx.circular_layout(graph, scale=rim(n)),
             }[layout]
             return lambda: [p for _, p in sorted(run().items())]
 
@@ -72,12 +79,13 @@ def igraph(layout):
             def run():
                 # Sugiyama adds the long edges' bends after the nodes
                 at = graph.layout(layout, **given).coords[:n]
-                # The tree comes on a grid of 1 by 1 for the caller to scale
-                return (
-                    [(x * GRID[0], y * GRID[1]) for x, y in at]
-                    if layout == "reingold_tilford"
-                    else at
-                )
+                # The tree comes on a grid of 1 by 1, the circle with radius 1: the caller scales
+                if layout == "reingold_tilford":
+                    return [(x * GRID[0], y * GRID[1]) for x, y in at]
+                if layout == "circle":
+                    radius = rim(n)
+                    return [(x * radius, y * radius) for x, y in at]
+                return at
 
             return run
 
@@ -180,14 +188,17 @@ LIBRARIES = {
     "kosmeo stress": kosmeo("stress"),
     "kosmeo layered": kosmeo("layered"),
     "kosmeo tree": kosmeo("tree"),
+    "kosmeo circle": kosmeo("circle"),
     "NetworkX spring": networkx("spring"),
     "NetworkX ForceAtlas2": networkx("forceatlas2"),
     "NetworkX Kamada-Kawai": networkx("kamada-kawai"),
+    "NetworkX circular": networkx("circular"),
     "igraph DrL": igraph("drl"),
     "igraph Fruchterman-Reingold": igraph("fruchterman_reingold"),
     "igraph Kamada-Kawai": igraph("kamada_kawai"),
     "igraph Sugiyama": igraph("sugiyama"),
     "igraph Reingold-Tilford": igraph("reingold_tilford"),
+    "igraph circle": igraph("circle"),
     "s_gd2": s_gd2(False),
     "s_gd2 sparse": s_gd2(True),
     "egraph ForceAtlas2": egraph("ForceAtlas2"),

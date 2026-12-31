@@ -50,7 +50,7 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 `results.json` also holds each run's angles below 25 degrees, width, height and all three overlap counts.
 
-**A win takes both**: faster, and no measure worse. Behind on everything that differs is a loss, and anything between is mixed. Values within 1 % count as equal.
+**A win takes both**: faster, and no measure worse. Where no other library has the layout, the table says "No competitor", which is not a win. Behind on everything that differs is a loss, and anything between is mixed. Values within 1 % count as equal.
 
 ## What is covered
 

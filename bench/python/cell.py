@@ -10,6 +10,7 @@ import random
 import sys
 import time
 
+from core import one_core
 from peak import peak_mb
 
 # The calibration stops once a run is this close to the budget, or after this many tries
@@ -216,6 +217,8 @@ LIBRARIES = {
 
 
 def main():
+    # Before the library is loaded: some count the cores then
+    one_core()
     path, spec, out = sys.argv[1:]
     spec = json.loads(spec)
     with open(path, encoding="utf-8") as file:

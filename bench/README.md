@@ -20,7 +20,7 @@ It needs what building kosmeo needs (see [CONTRIBUTING.md](../CONTRIBUTING.md)),
 
 ## Equal terms
 
-- **Like against like**: WebAssembly against JavaScript and WebAssembly in the same page (`browser`) and in Node (`node`), native Rust against native C and Rust as whole processes (`native`), Python packages from a Python call (`python`). One thread each, kosmeo on the CPU.
+- **Like against like**: WebAssembly against JavaScript and WebAssembly in the same page (`browser`) and in Node (`node`), native Rust against native C and Rust as whole processes (`native`), Python packages from a Python call (`python`). One thread each, kosmeo on the CPU: native and Python runs are held to one processor core (not on macOS, which has no way to do so), since kosmeo and others share work out over threads where they can.
 - **The same graph**: no loops, no edge twice. The generated force and stress graphs are cut to their largest component, so a library without a rule for loose parts isn't judged on how far they drift.
 - **The library's own defaults**, with what its documentation tells a user to set. Every setting is listed under its table.
 - **Seeds**: each warm run has its own seed, where the library takes one; tables show the median.

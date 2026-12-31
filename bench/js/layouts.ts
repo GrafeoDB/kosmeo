@@ -153,6 +153,39 @@ function hierarchyPositions(g: Graph, root: any, at: (x: number, y: number) => n
   return flat(g, 2, (v) => placed[v]);
 }
 
+/** The square stage cytoscape.js lays out in: without a page it has none of its own. */
+const STAGE = 1000;
+
+/** cytoscape.js without a page. `given` makes a layout's options from the iterations of a run with a budget. */
+const cytoscape = (name: string, settings: string, given: (iterations?: number) => object = () => ({})): Library => ({
+  settings: `${name}, ${settings}; without a page, stage ${STAGE} by ${STAGE}, nodes ${SIZE} wide`,
+  async load() {
+    const { default: create } = await import("cytoscape");
+    return (g, seed, iterations) => {
+      const rng = random(seed);
+      const graph = create({
+        headless: true,
+        styleEnabled: true,
+        style: [{ selector: "node", style: { width: SIZE, height: SIZE } }],
+        elements: [
+          ...ids(g).map((v) => ({ data: { id: `${v}` }, position: { x: rng() * STAGE, y: rng() * STAGE } })),
+          ...links(g).map((e, i) => ({ data: { id: `e${i}`, source: `${e.source}`, target: `${e.target}` } })),
+        ],
+        layout: { name: "preset" },
+      });
+      const boundingBox = { x1: 0, y1: 0, w: STAGE, h: STAGE };
+      return {
+        run: () => graph.layout({ name, animate: false, boundingBox, ...given(iterations) }).run(),
+        positions: () =>
+          flat(g, 2, (v) => {
+            const { x, y } = graph.$id(`${v}`).position();
+            return [x, y];
+          }),
+      };
+    };
+  },
+});
+
 const elk = (algorithm: string, given: Record<string, string> = {}): Library => ({
   settings: `${algorithm}, ${Object.entries(given).map(([k, v]) => `${k} ${v}, `).join("")}defaults, edge routing included; nodes 14 wide`,
   async load() {
@@ -291,6 +324,7 @@ export const LIBRARIES: Record<string, Library> = {
   "Graphviz dot (WASM)": graphviz("dot"),
   "Graphviz twopi (WASM)": graphviz("twopi"),
   "Graphviz circo (WASM)": graphviz("circo"),
+  "cytoscape.js circle": cytoscape("circle", "defaults"),
   dagre: {
     settings: "defaults, edge routing included; nodes 14 wide",
     async load() {

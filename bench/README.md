@@ -58,7 +58,7 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 **`radial` counts overlaps in the fitted drawing**, unlike `tree`. d3-hierarchy and igraph take no node size, so the harness sets their rings 55 apart, and a count of the drawings as returned would judge that number. It is not in kosmeo's favour: kosmeo widens its rings until no nodes overlap, and fitting takes that room away again. The count as returned is in `results.json` (`overlaps_native`). Graphviz `twopi` picks a central node as the root, so its drawing can have fewer rings; the others start at the tree's own root.
 
-**The circles aren't all the same drawing.** kosmeo puts every node on one circle, ordered for few crossings. Graphviz `circo` orders for few crossings too, but draws a circle for each biconnected part. It runs out of time on most of the denser graphs, so the trees are there to compare the drawings. On the deep generated tree its drawing grows to billions of points across, and its text output keeps too few digits to tell close nodes apart: most of its overlaps there come from that. `flare`, a shallow tree, has none. NetworkX and igraph put every node on one circle in the order of the input, which takes next to no time; both return a radius of 1, which the harness scales so that neighbours are 28 apart. cytoscape.js's circle, in input order as well, and OGDF's aren't measured yet.
+**The circles aren't all the same drawing.** kosmeo puts every node on one circle, ordered for few crossings. Graphviz `circo` orders for few crossings too, but draws a circle for each biconnected part. It runs out of time on most of the denser graphs, so the trees are there to compare the drawings. On the deep generated tree its drawing grows to billions of points across, and its text output keeps too few digits to tell close nodes apart: most of its overlaps there come from that. `flare`, a shallow tree, has none. cytoscape.js, NetworkX and igraph put every node on one circle in the order of the input, which takes next to no time. The last two return a radius of 1, which the harness scales so that neighbours are 28 apart. OGDF's isn't measured yet.
 
 Not yet: `balloon`, `focus`, `grouped`, `springs` and `kosmeo`, the GPU, dense, bipartite and disconnected graphs, and graphs above 20,000 nodes.
 
@@ -83,6 +83,7 @@ Read from each package at the pinned version. A library under the GPL runs in a 
 | egraph (npm, crates.io, PyPI) | 6.0.0-rc.4 | MIT |
 | WebCola | 3.4.0 | MIT |
 | dagre | 3.1.4 | MIT |
+| cytoscape.js | 3.35.1 | MIT |
 | elkjs | 0.12.2 | EPL-2.0 or GPL-3.0-or-later |
 | Graphviz, as `@hpcc-js/wasm-graphviz` and as installed | 1.32.1, see the table | Apache-2.0 around EPL; EPL |
 | NetworkX | 3.7 | BSD-3-Clause |

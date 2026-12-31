@@ -97,7 +97,7 @@ export const FAMILIES: Family[] = [
     real: ["flare", ...REAL],
     overlaps: "overlaps_native",
     rivals: {
-      javascript: ["Graphviz circo (WASM)"],
+      javascript: ["cytoscape.js circle", "Graphviz circo (WASM)"],
       native: ["Graphviz circo"],
       python: ["NetworkX circular", "igraph circle"],
     },

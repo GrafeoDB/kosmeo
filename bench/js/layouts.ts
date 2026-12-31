@@ -6,6 +6,8 @@
 export interface Graph {
   nodes: number;
   edges: Uint32Array;
+  /** The group of each node, for the layouts that keep groups together. */
+  groups?: number[];
 }
 export interface Run {
   run(): unknown;
@@ -57,6 +59,8 @@ const kosmeo = (preset: string): Library => ({
       options.dimensions = dims;
       options.seed = seed;
       options.measures = false;
+      // The other presets take no groups
+      if (preset === "grouped" && g.groups) options.group = Uint32Array.from(g.groups);
       let positions: Float32Array;
       return {
         run() {
@@ -98,13 +102,13 @@ function d3(load: () => Promise<any>, dims: number): Promise<Maker> {
 }
 
 /** Graphviz compiled to WebAssembly. It only speaks text: its reading and writing of it is timed. */
-const graphviz = (engine: "circo" | "dot" | "fdp" | "neato" | "sfdp" | "twopi", given = ""): Library => ({
-  settings: `${engine}, ${given ? `${given}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
+const graphviz = (engine: "circo" | "dot" | "fdp" | "neato" | "sfdp" | "twopi", given = "", clusters = false): Library => ({
+  settings: `${engine}, ${clusters ? "a cluster per group, " : ""}${given ? `${given}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
   async load(dims) {
     const { Graphviz } = await import("@hpcc-js/wasm-graphviz");
     const gv = await Graphviz.load();
     return (g, seed) => {
-      const text = dot(g, dims, seed, given);
+      const text = dot(g, dims, seed, given, clusters);
       let out = "";
       return {
         run() {
@@ -116,13 +120,23 @@ const graphviz = (engine: "circo" | "dot" | "fdp" | "neato" | "sfdp" | "twopi", 
   },
 });
 
+/** The nodes of each group. */
+function membersOf(g: Graph): number[][] {
+  const members = new Map<number, number[]>();
+  for (const v of ids(g)) {
+    const group = g.groups?.[v] ?? 0;
+    members.set(group, [...(members.get(group) ?? []), v]);
+  }
+  return [...members.values()];
+}
+
 /** The graph in Graphviz's language, for its WebAssembly build and its own programs. */
-export function dot(g: Graph, dims: number, seed: number, given = ""): string {
+export function dot(g: Graph, dims: number, seed: number, given = "", clusters = false): string {
   const size = SIZE / 72;
   const lines = links(g).map((e) => `${e.source}->${e.target}`);
   return `digraph { graph [splines="", start=${seed}, dim=${dims}, dimen=${dims}${given ? `, ${given}` : ""}]
 node [shape=circle, fixedsize=true, width=${size}, height=${size}, label=""]
-${ids(g).join(";")}
+${clusters ? membersOf(g).map((members, i) => `subgraph cluster_${i} { ${members.join(";")} }`).join("\n") : ids(g).join(";")}
 ${lines.join("\n")}
 }`;
 }
@@ -159,6 +173,8 @@ const STAGE = 1000;
 interface CytoscapeMore {
   /** Makes the layout's options for a run with a budget. */
   options?: (iterations: number) => object;
+  /** Puts the nodes of each group in a parent node. */
+  groups?: boolean;
   /** Loads a layout that comes in a package of its own. */
   extension?: () => Promise<any>;
 }
@@ -176,7 +192,8 @@ const cytoscape = (name: string, settings: string, more: CytoscapeMore = {}): Li
         styleEnabled: true,
         style: [{ selector: "node", style: { width: SIZE, height: SIZE } }],
         elements: [
-          ...ids(g).map((v) => ({ data: { id: `${v}` }, position: { x: rng() * STAGE, y: rng() * STAGE } })),
+          ...(more.groups ? [...new Set(g.groups)].map((group) => ({ data: { id: `group ${group}` } })) : []),
+          ...ids(g).map((v) => ({ data: { id: `${v}`, ...(more.groups && { parent: `group ${g.groups?.[v]}` }) }, position: { x: rng() * STAGE, y: rng() * STAGE } })),
           ...links(g).map((e, i) => ({ data: { id: `e${i}`, source: `${e.source}`, target: `${e.target}` } })),
         ],
         layout: { name: "preset" },
@@ -258,6 +275,7 @@ export const LIBRARIES: Record<string, Library> = {
   "kosmeo radial": kosmeo("radial"),
   "kosmeo circle": kosmeo("circle"),
   "kosmeo focus": kosmeo("focus"),
+  "kosmeo grouped": kosmeo("grouped"),
   "d3-force": {
     settings: "link, many-body and centre forces, defaults, 300 ticks",
     load: () => d3(() => import("d3-force"), 2),
@@ -338,11 +356,16 @@ export const LIBRARIES: Record<string, Library> = {
   "Graphviz neato SGD (WASM)": graphviz("neato", "mode=sgd"),
   "Graphviz sfdp (WASM)": graphviz("sfdp"),
   "Graphviz fdp (WASM)": graphviz("fdp"),
+  "Graphviz fdp with clusters (WASM)": graphviz("fdp", "", true),
   "Graphviz dot (WASM)": graphviz("dot"),
   "Graphviz twopi (WASM)": graphviz("twopi"),
   "Graphviz circo (WASM)": graphviz("circo"),
   "cytoscape.js circle": cytoscape("circle", "defaults"),
   "cytoscape.js fcose": cytoscape("fcose", "defaults; it takes no seed", FCOSE),
+  "cytoscape.js fcose with groups": cytoscape("fcose", "a parent node per group, defaults; it takes no seed", {
+    ...FCOSE,
+    groups: true,
+  }),
   "cytoscape.js concentric": cytoscape("concentric", "defaults: rings by degree"),
   "cytoscape.js cose": cytoscape("cose", "defaults, to its own stop, random start in the stage", {
     // Its cooling ends a run after 688 iterations whatever numIter says: with a budget it reaches minTemp at the last

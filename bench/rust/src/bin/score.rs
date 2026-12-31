@@ -210,7 +210,7 @@ mod tests {
         let dir = std::env::temp_dir().join("kosmeo-bench-score");
         std::fs::create_dir_all(&dir).expect("a temp folder");
         let path = |name: &str| dir.join(name).to_str().expect("utf-8").to_owned();
-        kosmeo_bench::write_graph(&path("g.json"), 4, &[[0, 2], [1, 3]]);
+        kosmeo_bench::write_graph(&path("g.json"), 4, &[[0, 2], [1, 3]], None);
         for scale in [1.0_f32, 1000.0] {
             let square = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0_f32];
             let bytes: Vec<u8> = square

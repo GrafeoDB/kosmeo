@@ -30,10 +30,10 @@ def kosmeo(preset):
     def load():
         import kosmeo as k
 
-        def make(n, edges, dims, seed, _iterations):
-            return lambda: k.layout(n, edges, preset, seed, dimensions=dims, measures=False)[
-                "positions"
-            ]
+        def make(n, edges, dims, seed, _iterations, **given):
+            return lambda: k.layout(
+                n, edges, preset, seed, dimensions=dims, measures=False, **given
+            )["positions"]
 
         return make
 
@@ -196,6 +196,7 @@ LIBRARIES = {
     "kosmeo radial": kosmeo("radial"),
     "kosmeo circle": kosmeo("circle"),
     "kosmeo focus": kosmeo("focus"),
+    "kosmeo grouped": kosmeo("grouped"),
     "NetworkX spring": networkx("spring"),
     "NetworkX ForceAtlas2": networkx("forceatlas2"),
     "NetworkX Kamada-Kawai": networkx("kamada-kawai"),
@@ -225,13 +226,15 @@ def main():
         graph = json.load(file)
     n, ends = graph["nodes"], graph["edges"]
     edges = list(zip(ends[::2], ends[1::2], strict=True))
+    # The one layout here that takes groups
+    given = {"group": graph.get("groups")} if spec["library"] == "kosmeo grouped" else {}
 
     opened = time.perf_counter()
     make = LIBRARIES[spec["library"]]()
     load_ms = (time.perf_counter() - opened) * 1000
 
     def once(seed, iterations=None):
-        run = make(n, edges, spec["dims"], seed, iterations)
+        run = make(n, edges, spec["dims"], seed, iterations, **given)
         clock = time.perf_counter()
         positions = run()
         return (time.perf_counter() - clock) * 1000, positions

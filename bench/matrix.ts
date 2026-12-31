@@ -128,6 +128,19 @@ export const FAMILIES: Family[] = [
     },
   },
   {
+    name: "grouped",
+    dims: 2,
+    presets: ["grouped"],
+    generated: ["communities"],
+    real: REAL,
+    overlaps: "overlaps_native",
+    rivals: {
+      javascript: ["cytoscape.js fcose with groups", "Graphviz fdp with clusters (WASM)"],
+      native: ["Graphviz fdp with clusters"],
+      python: [],
+    },
+  },
+  {
     name: "circle",
     dims: 2,
     presets: ["circle"],

@@ -1,6 +1,6 @@
 //! Writes the benchmark's graphs: `graphs EXAMPLES OUT NAME...`. A name is `{family}-{nodes}` for a generated graph
 //! (`gnm`, `clustered`, `communities`, `mesh`, `tree`, `dag`) or an example's folder name. Every library gets the same
-//! simple graph: no loops, no edge twice. The families of force and stress are cut to their largest component, so a
+//! simple graph: no loops, no edge twice. A graph with groups (`communities`, and an example's node types) keeps them. The families of force and stress are cut to their largest component, so a
 //! library without a rule for loose components isn't judged on how far they drift.
 
 use kosmeo_bench::write_graph;
@@ -33,7 +33,8 @@ fn simple(edges: Vec<[u32; 2]>) -> Vec<[u32; 2]> {
         .collect()
 }
 
-fn largest_component(nodes: u32, edges: &[[u32; 2]]) -> (u32, Vec<[u32; 2]>) {
+/// Cuts a graph to its largest component: how many nodes it keeps, its edges, and which nodes those are.
+fn largest_component(nodes: u32, edges: &[[u32; 2]]) -> (u32, Vec<[u32; 2]>, Vec<usize>) {
     let graph = Graph::new(&GraphInput::new(nodes, edges.to_vec()));
     // The largest comes first
     let kept = graph.components().swap_remove(0);
@@ -45,7 +46,8 @@ fn largest_component(nodes: u32, edges: &[[u32; 2]]) -> (u32, Vec<[u32; 2]>) {
         .iter()
         .filter_map(|&[a, b]| Some([index[a as usize]?, index[b as usize]?]))
         .collect();
-    (u32::try_from(kept.len()).expect("fits in u32"), edges)
+    let count = u32::try_from(kept.len()).expect("fits in u32");
+    (count, edges, kept)
 }
 
 fn main() {
@@ -57,29 +59,44 @@ fn main() {
         let generated = name
             .rsplit_once('-')
             .and_then(|(family, n)| Some((family, n.parse::<u32>().ok()?)));
-        let whole = |(nodes, edges): (u32, Vec<[u32; 2]>)| (nodes, simple(edges));
-        let connected = |nodes, edges| largest_component(nodes, &simple(edges));
-        let (nodes, edges) = match generated {
+        let whole = |(nodes, edges): (u32, Vec<[u32; 2]>)| (nodes, simple(edges), None);
+        let connected = |nodes, edges| {
+            let (nodes, edges, _) = largest_component(nodes, &simple(edges));
+            (nodes, edges, None)
+        };
+        let (nodes, edges, groups) = match generated {
             Some(("gnm", n)) => connected(n, gnm(n, n * DEGREE)),
             Some(("clustered", n)) => connected(n, clustered(n, n * DEGREE).edges),
-            Some(("communities", n)) => connected(n, communities(n, n * DEGREE).0),
-            Some(("mesh", n)) => mesh(n),
-            Some(("tree", n)) => (n, deep_tree(n)),
+            Some(("communities", n)) => {
+                let (edges, groups) = communities(n, n * DEGREE);
+                let (nodes, edges, kept) = largest_component(n, &simple(edges));
+                (
+                    nodes,
+                    edges,
+                    Some(kept.iter().map(|&v| groups[v]).collect()),
+                )
+            }
+            Some(("mesh", n)) => whole(mesh(n)),
+            Some(("tree", n)) => whole((n, deep_tree(n))),
             Some(("dag", n)) => whole((n, dag(n))),
             _ => {
                 let path = format!("{examples}/{name}/graph.json");
                 let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
                 let graph: serde_json::Value =
                     serde_json::from_str(&text).expect("an example is JSON");
-                let count = graph["nodeType"].as_array().expect("nodeType").len();
+                let types: Vec<u32> =
+                    serde_json::from_value(graph["nodeType"].clone()).expect("nodeType");
                 let ends: Vec<u32> = serde_json::from_value(graph["edges"].clone()).expect("edges");
-                whole((
-                    u32::try_from(count).expect("fits in u32"),
-                    ends.as_chunks().0.to_vec(),
-                ))
+                let nodes = u32::try_from(types.len()).expect("fits in u32");
+                (nodes, simple(ends.as_chunks().0.to_vec()), Some(types))
             }
         };
-        write_graph(&format!("{out}/{name}.json"), nodes, &edges);
+        write_graph(
+            &format!("{out}/{name}.json"),
+            nodes,
+            &edges,
+            groups.as_deref(),
+        );
         println!("{name} {nodes} {}", edges.len());
     }
 }

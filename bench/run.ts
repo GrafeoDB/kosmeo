@@ -60,8 +60,8 @@ const wanted = [...new Set(families.flatMap(named))];
 execFileSync(rust("graphs"), [join(ROOT, "examples"), GRAPHS, ...wanted]);
 const graphs = new Map(
   wanted.map((name) => {
-    const { nodes, edges } = JSON.parse(readFileSync(join(GRAPHS, `${name}.json`), "utf8"));
-    return [name, { nodes: nodes as number, edges: Uint32Array.from(edges) }];
+    const { nodes, edges, groups } = JSON.parse(readFileSync(join(GRAPHS, `${name}.json`), "utf8"));
+    return [name, { nodes: nodes as number, edges: Uint32Array.from(edges), groups: groups as number[] | undefined }];
   }),
 );
 // Two nodes: a native program's start-up, reading and writing included
@@ -112,23 +112,24 @@ const program = (bin: string, layout: string, settings: string): Native => ({
   settings,
   command: (graph, out, dims, seed) => [rust(bin), join(GRAPHS, `${graph}.json`), `${out}.bin`, layout, `${dims}`, `${seed}`],
 });
-const graphviz = (engine: string, more = ""): Native => ({
-  settings: `${engine}, ${more ? `${more}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
+const graphviz = (engine: string, more = "", clusters = false): Native => ({
+  settings: `${engine}, ${clusters ? "a cluster per group, " : ""}${more ? `${more}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
   command(graph, out, dims, seed) {
-    writeFileSync(`${out}.gv`, dot(graphs.get(graph) ?? empty, dims, seed, more));
+    writeFileSync(`${out}.gv`, dot(graphs.get(graph) ?? empty, dims, seed, more, clusters));
     return [engine, "-Tdot", `-o${out}.dot`, `${out}.gv`];
   },
   read: (graph, out, dims) => writeFileSync(`${out}.bin`, dotPositions(graphs.get(graph)!, dims, readFileSync(`${out}.dot`, "utf8"))),
 });
 const NATIVE: Record<string, Native> = {
   ...Object.fromEntries(
-    ["kosmeo", "classic", "multilevel", "stress", "springs", "layered", "tree", "radial", "circle", "focus"].map((p) => [
+    ["kosmeo", "classic", "multilevel", "stress", "springs", "layered", "tree", "radial", "circle", "focus", "grouped"].map((p) => [
       `kosmeo ${p}`,
       program("layout", p, `preset ${p}, defaults; measures off, as no other library takes them; one thread`),
     ]),
   ),
   "Graphviz sfdp": graphviz("sfdp"),
   "Graphviz fdp": graphviz("fdp"),
+  "Graphviz fdp with clusters": graphviz("fdp", "", true),
   "Graphviz neato": graphviz("neato"),
   "Graphviz neato without overlaps": graphviz("neato", "overlap=false"),
   "Graphviz neato SGD": graphviz("neato", "mode=sgd"),

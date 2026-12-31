@@ -2,7 +2,7 @@
 //! (no other library takes them). The harness times the whole process, as it does Graphviz's.
 
 use kosmeo::{GraphInput, LayoutOptions, Preset};
-use kosmeo_bench::{read_graph, write_positions};
+use kosmeo_bench::{read_graph, read_groups, write_positions};
 use kosmeo_core::options::Dimensions;
 
 fn main() {
@@ -21,6 +21,11 @@ fn main() {
         measures: Some(false),
         ..LayoutOptions::preset(preset.parse::<Preset>().expect("a preset"))
     };
-    let result = kosmeo::layout(&GraphInput::new(nodes, edges), &options).expect("it lays out");
+    let mut input = GraphInput::new(nodes, edges);
+    // The other presets take no groups
+    if preset == "grouped" {
+        input.group = read_groups(graph);
+    }
+    let result = kosmeo::layout(&input, &options).expect("it lays out");
     write_positions(out, result.positions);
 }

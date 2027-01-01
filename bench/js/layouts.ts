@@ -122,12 +122,7 @@ const graphviz = (engine: "circo" | "dot" | "fdp" | "neato" | "sfdp" | "twopi", 
 
 /** The nodes of each group. */
 function membersOf(g: Graph): number[][] {
-  const members = new Map<number, number[]>();
-  for (const v of ids(g)) {
-    const group = g.groups?.[v] ?? 0;
-    members.set(group, [...(members.get(group) ?? []), v]);
-  }
-  return [...members.values()];
+  return [...Map.groupBy(ids(g), (v) => g.groups?.[v] ?? 0).values()];
 }
 
 /** The graph in Graphviz's language, for its WebAssembly build and its own programs. */

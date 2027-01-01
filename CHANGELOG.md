@@ -7,10 +7,11 @@ All notable changes to kosmeo, graph layout for node-link views.
 ### Changed
 
 - **`tree` lays out large graphs in a fraction of the time**: a tree of 50,000 nodes takes 3.0 s in WebAssembly instead of 21.1 s, one of 20,000 takes 1.0 s instead of 4.2 s, and one of 1,000 takes 69 ms instead of 207 ms. The exact placement starts from the tidy one, and fewer widths are tried for the rows of subtrees, so some drawings change position once: of the 33 example graphs above 100 nodes 19 do, without any overlap, and with at most 0.3 % more crossings.
-- **The package may take 488 KiB compressed**: the all-engines module is 480.2 KiB, where its limit was 480 KiB. The limits of the `energy`, `force` and `layered` entries stay.
+- **The package may take 488 KiB compressed, its `energy` entry 408 KiB**: the all-engines module is 481.3 KiB and `energy` 401 KiB, where their limits were 480 and 400 KiB. The limits of the `force` and `layered` entries stay.
 
 ### Fixed
 
+- **`stress` keeps small parts near the largest one**: in 2D the other components of a graph go around the largest in rings, where they made one long row. On a graph of 1,000 nodes in 174 parts the drawing goes from 8,679 by 2,504 to 7,160 by 7,156 (medians of 8 seeds). Graphs in one piece, pinned nodes and a `start` of your own keep their positions.
 - **A node count past what memory holds is refused**: every layout past 3,000,000 nodes in WebAssembly, and past 100,000,000 in Rust and Python, throws `TooLarge` before it reserves memory, where the lower limits of the energy presets don't apply. `new Layout(100_000_000, edges, options)` with `classic` or `tree` ended in `RuntimeError: unreachable`, and in Python 4,294,967,295 nodes ended the whole process. Rust has the limit as `NODE_LIMIT`.
 
 ## [0.4.1] - 2026-12-21

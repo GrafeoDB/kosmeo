@@ -517,7 +517,7 @@ impl Annealing {
     /// The descent's positions as the scene's.
     fn place(&mut self) {
         if let Some(sgd) = &self.descent {
-            self.scene.p = sgd.positions();
+            self.scene.p = sgd.drawn();
         }
     }
 
@@ -823,7 +823,7 @@ impl Annealing {
     /// The positions under way, whatever their size.
     fn shown(&self) -> Vec<Point> {
         match &self.descent {
-            Some(sgd) => sgd.positions(),
+            Some(sgd) => sgd.drawn(),
             None => self.scene.p.clone(),
         }
     }

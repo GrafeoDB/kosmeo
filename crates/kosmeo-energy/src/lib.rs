@@ -248,6 +248,17 @@ pub fn create_with(
             edge_length,
         )
     };
+    // The components a descent keeps together. A start of the caller's keeps its own arrangement
+    let parts = if settings.descent && warm.is_none() && !matches!(options.start, Start::Given(_)) {
+        prepared.graph.components()
+    } else {
+        Vec::new()
+    };
+    let pivot = || {
+        let mut p = start::pivot_mds::pivot_mds(&prepared.graph, options.seed);
+        start::parts::around(&mut p, &parts, 1.0);
+        scaled(p)
+    };
     // The classic start's use of a numeric budget, which the annealing then gets less of
     let mut bootstrap = None;
     let (start, started): (Vec<Point>, &'static str) = if let Some(warm) = &warm {
@@ -323,16 +334,10 @@ pub fn create_with(
             // The ring and group starts need their settings; without them, the pivot start
             (Start::Pivot, ..)
             | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => {
-                (
-                    scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
-                    "pivot",
-                )
+                (pivot(), "pivot")
             }
             // From the exact limit up a preset's own start gives way to the pivot start (17.1); a chosen planar one stays
-            (Start::Preset, ..) if n >= exact_below => (
-                scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
-                "pivot",
-            ),
+            (Start::Preset, ..) if n >= exact_below => (pivot(), "pivot"),
             (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => (
                 scaled(start::spectral::spectral(&prepared.graph)),
                 "spectral",
@@ -365,7 +370,8 @@ pub fn create_with(
                 &start,
                 options.seed,
                 numeric(options.budget),
-            ),
+            )
+            .with_parts(parts),
         });
     let moves = if edgeless || descent.is_some() && plain(&settings, &weights) {
         0

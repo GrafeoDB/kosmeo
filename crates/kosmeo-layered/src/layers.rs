@@ -3,6 +3,9 @@
 //! span; longest path, its start, is linear and serves above [`SIMPLEX_UP_TO`] nodes. Edges are those of an acyclic
 //! graph (see [`crate::cycles`]); repeated edges weigh more, self-loops are ignored.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 /// The most nodes network simplex runs on; above, longest path. Set from measurement (experiments 29 and 32): the
 /// largest size where it stays a small share of an interactive layout, 15 ms natively at 1,000 nodes (two edges per
 /// node), against 163 ms at 2,000 and 3 s at 3,000, where degenerate exchanges (the entering edge already tight)
@@ -292,47 +295,124 @@ impl Dag {
 
     /// A spanning tree of `start`'s component made of tight edges (slack 0), shifting the tree's ranks towards the
     /// nearest non-tree node when none is tight. Returns the component's nodes.
+    ///
+    /// The shift is kept apart and added at the end, so a step costs the edges it brings in, not the whole tree.
     fn feasible_tree(&self, start: usize, rank: &mut [i64], tree: &mut Tree) -> Vec<usize> {
         let mut members = vec![start];
         tree.inside[start] = true;
+        // How far the tree has moved, and had moved when each member joined
+        let mut moved = 0;
+        let mut joined = vec![0];
+        // The edges that left the tree when their inner end joined, as `(slack at no move, edge)`, by direction: a move
+        // brings heads outside nearer and tails outside farther
+        let mut heads = BinaryHeap::new();
+        let mut tails = BinaryHeap::new();
+        // Where each member's edges are looked at from, and the tight edges a move made, by the member they leave
+        let mut next = 0;
+        let mut tight: Vec<(usize, usize)> = Vec::new();
+        let mut place = vec![0; self.n];
         loop {
+            for (_, edge) in tight.drain(..) {
+                self.join(edge, moved, tree, &mut members, &mut joined, &mut place);
+            }
             // Grow along tight edges
-            let mut next = 0;
             while next < members.len() {
                 let node = members[next];
+                let own = rank[node] + moved - joined[next];
                 for &edge in &self.incident[node] {
                     let (tail, head, _) = self.edges[edge];
                     let other = if tail == node { head } else { tail };
-                    if !tree.inside[other] && self.slack(rank, edge) == 0 {
-                        tree.inside[other] = true;
-                        tree.add(edge, self);
-                        members.push(other);
+                    if tree.inside[other] {
+                        continue;
+                    }
+                    let gap = if tail == node {
+                        rank[head] - own
+                    } else {
+                        own - rank[tail]
+                    };
+                    let slack = gap - self.minlen[edge];
+                    if slack == 0 {
+                        self.join(edge, moved, tree, &mut members, &mut joined, &mut place);
+                    } else if tail == node {
+                        heads.push(Reverse((slack + moved, edge)));
+                    } else {
+                        tails.push(Reverse((slack - moved, edge)));
                     }
                 }
                 next += 1;
             }
-            // The edge leaving the tree with the least slack, the lowest index on a tie
-            let mut best: Option<(i64, usize)> = None;
-            for &v in &members {
-                for &e in &self.incident[v] {
-                    let (a, b, _) = self.edges[e];
-                    if tree.inside[a] != tree.inside[b] {
-                        let s = self.slack(rank, e);
-                        if best.is_none_or(|(least, at)| (s, e) < (least, at)) {
-                            best = Some((s, e));
-                        }
-                    }
+            // The edge leaving the tree with the least slack
+            let leaves = |edge: usize, tree: &Tree| {
+                let (tail, head, _) = self.edges[edge];
+                tree.inside[tail] != tree.inside[head]
+            };
+            while heads
+                .peek()
+                .is_some_and(|&Reverse((_, e))| !leaves(e, tree))
+            {
+                heads.pop();
+            }
+            while tails
+                .peek()
+                .is_some_and(|&Reverse((_, e))| !leaves(e, tree))
+            {
+                tails.pop();
+            }
+            let head = heads.peek().map(|&Reverse((s, e))| (s - moved, e));
+            let tail = tails.peek().map(|&Reverse((s, e))| (s + moved, e));
+            moved += match (head, tail) {
+                (None, None) => break,
+                (Some((s, _)), None) => s,
+                (None, Some((s, _))) => -s,
+                (Some(head), Some(tail)) if head < tail => head.0,
+                (Some(_), Some((s, _))) => -s,
+            };
+            // Every edge now tight, in the order of the members they leave
+            while let Some(&Reverse((s, e))) = heads.peek()
+                && s == moved
+            {
+                heads.pop();
+                if leaves(e, tree) {
+                    tight.push((place[self.edges[e].0], e));
                 }
             }
-            let Some((s, e)) = best else {
-                return members;
-            };
-            let (a, _, _) = self.edges[e];
-            let delta = if tree.inside[a] { s } else { -s };
-            for &v in &members {
-                rank[v] += delta;
+            while let Some(&Reverse((s, e))) = tails.peek()
+                && s == -moved
+            {
+                tails.pop();
+                if leaves(e, tree) {
+                    tight.push((place[self.edges[e].1], e));
+                }
             }
+            tight.sort_unstable();
         }
+        for (&v, &at) in members.iter().zip(&joined) {
+            rank[v] += moved - at;
+        }
+        members
+    }
+
+    /// Brings the outer end of the tight edge `edge` into the tree, unless another edge already did.
+    fn join(
+        &self,
+        edge: usize,
+        moved: i64,
+        tree: &mut Tree,
+        members: &mut Vec<usize>,
+        joined: &mut Vec<i64>,
+        place: &mut [usize],
+    ) {
+        let (tail, head, _) = self.edges[edge];
+        let other = match (tree.inside[tail], tree.inside[head]) {
+            (true, false) => head,
+            (false, true) => tail,
+            _ => return,
+        };
+        tree.inside[other] = true;
+        tree.add(edge, self);
+        place[other] = members.len();
+        members.push(other);
+        joined.push(moved);
     }
 
     /// The non-tree edge to bring in for `leave`: of the edges crossing the two parts `leave` splits the tree into,

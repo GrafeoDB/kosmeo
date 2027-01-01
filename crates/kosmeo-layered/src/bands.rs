@@ -158,19 +158,19 @@ pub fn widths(children: &[Vec<u32>], wide: &[f64], root: usize, x: &[f64]) -> Ve
 impl Banding<'_> {
     /// The subtree under `top`: as its walk places it, or banded when that is wider than the band.
     fn shape(&self, top: usize, p: &mut [Point]) -> Shape {
-        let too_wide = self.width[top] > self.band;
-        if too_wide && self.place(top, p) {
+        let walked = || {
+            let mut shape = None;
+            (self.walk)(top, &mut |x| {
+                shape = Some(Shape::new(self.children, self.wide, top, x));
+            });
+            shape.expect("a walk is always read")
+        };
+        let shape = (self.width[top] <= self.band).then(walked);
+        let fits = shape.as_ref().is_some_and(|s| s.width() <= self.band);
+        if !fits && self.place(top, p) {
             return Shape::placed(self.children, self.wide, top, p, self.length);
         }
-        let mut walked = None;
-        (self.walk)(top, &mut |x| {
-            walked = Some(Shape::new(self.children, self.wide, top, x));
-        });
-        let shape = walked.expect("a walk is always read");
-        if !too_wide && shape.width() > self.band && self.place(top, p) {
-            return Shape::placed(self.children, self.wide, top, p, self.length);
-        }
-        shape
+        shape.unwrap_or_else(walked)
     }
 
     /// Places the tree under `root` with its children's subtrees in bands under it, the children in order: writes the

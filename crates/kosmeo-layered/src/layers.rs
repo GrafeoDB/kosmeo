@@ -307,16 +307,16 @@ impl Dag {
         // How far the tree has moved, and had moved when each member joined
         let mut moved = 0;
         let mut joined = vec![0];
-        // The edges that left the tree when their inner end joined, as `(slack at no move, edge)`, by direction: a move
-        // brings heads outside nearer and tails outside farther
-        let mut heads = BinaryHeap::new();
-        let mut tails = BinaryHeap::new();
-        // Where each member's edges are looked at from, and the tight edges a move made, by the member they leave
+        // The edges that left the tree when their inner end joined, as `(slack at no move, edge)`: those out of it,
+        // whose heads a move brings nearer, and those into it, whose tails a move leaves farther
+        let mut waiting = [BinaryHeap::new(), BinaryHeap::new()];
+        let signs = [1, -1];
         let mut next = 0;
-        let mut tight: Vec<(usize, usize)> = Vec::new();
+        // Each member's index in `members`, and the edges a move made tight
         let mut place = vec![0; self.n];
+        let mut tight: Vec<usize> = Vec::new();
         loop {
-            for (_, edge) in tight.drain(..) {
+            for edge in tight.drain(..) {
                 self.join(edge, moved, tree, &mut members, &mut joined, &mut place);
             }
             // Grow along tight edges
@@ -325,70 +325,52 @@ impl Dag {
                 let own = rank[node] + moved - joined[next];
                 for &edge in &self.incident[node] {
                     let (tail, head, _) = self.edges[edge];
-                    let other = if tail == node { head } else { tail };
+                    let (side, other) = if tail == node { (0, head) } else { (1, tail) };
                     if tree.inside[other] {
                         continue;
                     }
-                    let gap = if tail == node {
-                        rank[head] - own
-                    } else {
-                        own - rank[tail]
-                    };
-                    let slack = gap - self.minlen[edge];
+                    let slack = signs[side] * (rank[other] - own) - self.minlen[edge];
                     if slack == 0 {
                         self.join(edge, moved, tree, &mut members, &mut joined, &mut place);
-                    } else if tail == node {
-                        heads.push(Reverse((slack + moved, edge)));
                     } else {
-                        tails.push(Reverse((slack - moved, edge)));
+                        waiting[side].push(Reverse((slack + signs[side] * moved, edge)));
                     }
                 }
                 next += 1;
             }
-            // The edge leaving the tree with the least slack
-            let leaves = |edge: usize, tree: &Tree| {
-                let (tail, head, _) = self.edges[edge];
-                tree.inside[tail] != tree.inside[head]
-            };
-            while heads
-                .peek()
-                .is_some_and(|&Reverse((_, e))| !leaves(e, tree))
-            {
-                heads.pop();
+            // Move by the least slack of an edge leaving the tree, until no edge does
+            let mut least: Option<(i64, usize, i64)> = None;
+            for (heap, sign) in waiting.iter_mut().zip(signs) {
+                while let Some(&Reverse((slack, edge))) = heap.peek() {
+                    let (tail, head, _) = self.edges[edge];
+                    if tree.inside[tail] != tree.inside[head] {
+                        let now = slack - sign * moved;
+                        if least.is_none_or(|(s, e, _)| (now, edge) < (s, e)) {
+                            least = Some((now, edge, sign));
+                        }
+                        break;
+                    }
+                    heap.pop();
+                }
             }
-            while tails
-                .peek()
-                .is_some_and(|&Reverse((_, e))| !leaves(e, tree))
-            {
-                tails.pop();
-            }
-            let head = heads.peek().map(|&Reverse((s, e))| (s - moved, e));
-            let tail = tails.peek().map(|&Reverse((s, e))| (s + moved, e));
-            moved += match (head, tail) {
-                (None, None) => break,
-                (Some((s, _)), None) => s,
-                (None, Some((s, _))) => -s,
-                (Some(head), Some(tail)) if head < tail => head.0,
-                (Some(_), Some((s, _))) => -s,
+            let Some((slack, _, sign)) = least else {
+                break;
             };
+            moved += sign * slack;
             // Every edge now tight, in the order of the members they leave
-            while let Some(&Reverse((s, e))) = heads.peek()
-                && s == moved
-            {
-                heads.pop();
-                if leaves(e, tree) {
-                    tight.push((place[self.edges[e].0], e));
+            for (heap, sign) in waiting.iter_mut().zip(signs) {
+                while let Some(&Reverse((slack, edge))) = heap.peek()
+                    && slack == sign * moved
+                {
+                    heap.pop();
+                    tight.push(edge);
                 }
             }
-            while let Some(&Reverse((s, e))) = tails.peek()
-                && s == -moved
-            {
-                tails.pop();
-                if leaves(e, tree) {
-                    tight.push((place[self.edges[e].1], e));
-                }
-            }
-            tight.sort_unstable();
+            let member = |edge: usize| {
+                let (tail, head, _) = self.edges[edge];
+                place[if tree.inside[tail] { tail } else { head }]
+            };
+            kosmeo_core::sort::nodes(&mut tight, &mut |a, b| (member(a), a).cmp(&(member(b), b)));
         }
         for (&v, &at) in members.iter().zip(&joined) {
             rank[v] += moved - at;

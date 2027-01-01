@@ -831,48 +831,45 @@ fn rows_once(
         } else {
             Vec::new()
         };
-        let sub = |top: usize| {
+        // One buffer serves every subtree, as only the subtree's own nodes are read from it
+        let shared = std::cell::RefCell::new(Vec::new());
+        let sub = |top: usize, read: &mut dyn FnMut(&[f64])| {
             if separable {
-                return std::borrow::Cow::Borrowed(x.as_slice());
+                return read(&x);
             }
             let mut walks = walks.borrow_mut();
             let kept = walks.entry(top).or_insert_with(|| {
-                let full = walk(top);
-                let mut own = Vec::new();
-                let mut stack = vec![top];
-                while let Some(v) = stack.pop() {
-                    own.push((u32::try_from(v).expect("nodes fit in u32"), full[v]));
-                    stack.extend(laid.children[v].iter().map(|&c| c as usize));
-                }
-                own
+                compact_own(&laid, top, &wide, gap, options.x_simplex_up_to as usize)
             });
-            let mut full = vec![0.0; n];
+            let mut full = shared.borrow_mut();
+            full.resize(n, 0.0);
             for &(v, at) in kept.iter() {
                 full[v as usize] = at;
             }
-            std::borrow::Cow::Owned(full)
+            read(&full);
         };
-        let bands = band.and_then(|band| {
-            bands::banded(
-                &laid.children,
-                &wide,
-                *root,
-                &x,
-                &sub,
-                &block_of,
+        // Leaf blocks are nodes of their own, past the graph's
+        let mut local = vec![[0.0; 2]; laid.children.len()];
+        let in_bands = band.is_some_and(|band| {
+            let banding = bands::Banding {
+                children: &laid.children,
+                wide: &wide,
+                width: &bands::widths(&laid.children, &wide, *root, &x),
+                walk: &sub,
+                block_of: &block_of,
                 length,
                 gap,
                 band,
-            )
+            };
+            banding.place(*root, &mut local)
         });
-        let mut local: Vec<Point> = if let Some(local) = bands {
-            local
-        } else {
-            let x = sub(*root);
-            (0..laid.children.len())
-                .map(|v| [x[v], -f64::from(laid.depth[v]) * length])
-                .collect()
-        };
+        if !in_bands {
+            sub(*root, &mut |x| {
+                for (v, q) in local.iter_mut().enumerate() {
+                    *q = [x[v], -f64::from(laid.depth[v]) * length];
+                }
+            });
+        }
         if let Some((plan, style)) = &plan {
             let mut mine = vec![false; n];
             for &v in part {
@@ -910,6 +907,21 @@ fn compact(
     gap: f64,
     x_up_to: usize,
 ) -> Vec<f64> {
+    let mut out = vec![0.0; half.len()];
+    for (v, x) in compact_own(forest, root, half, gap, x_up_to) {
+        out[v as usize] = x;
+    }
+    out
+}
+
+/// [`compact`], for the nodes of the tree under `root` alone, as `(node, x)`.
+fn compact_own(
+    forest: &trees::Forest,
+    root: usize,
+    half: &[f64],
+    gap: f64,
+    x_up_to: usize,
+) -> Vec<(u32, f64)> {
     // The tree's own nodes numbered 0.. in depth-first order, so its coordinates cost only its own size
     let mut local = Vec::new();
     let mut layers: Vec<Vec<u32>> = Vec::new();
@@ -933,11 +945,11 @@ fn compact(
     let widths: Vec<f64> = local.iter().map(|&v| half[v]).collect();
     let mut x = coordinates(&layers, &edges, local.len(), &widths, gap, gap, x_up_to);
     centre_parents(&layers, &edges, &widths, gap, &mut x);
-    let mut out = vec![0.0; half.len()];
-    for (i, &v) in local.iter().enumerate() {
-        out[v] = x[i];
-    }
-    out
+    local
+        .iter()
+        .zip(x)
+        .map(|(&v, x)| (u32::try_from(v).expect("nodes fit in u32"), x))
+        .collect()
 }
 
 /// Each parent moved to the median of its children where its row leaves room, from the bottom row up: dot's placement

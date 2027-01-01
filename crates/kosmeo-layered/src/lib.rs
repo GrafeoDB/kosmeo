@@ -337,16 +337,12 @@ fn tree_choose(
             .filter(|&b| f64::from(b) < widest)
             .collect(),
     };
-    let miss = |p: &[Point]| -> f64 {
+    let past = |p: &[Point]| -> f64 {
         let [w, h] = extent(p);
-        math::ln(w / h / target).abs()
+        math::ln(w / h / target)
     };
-    // Narrow bands make a tall drawing, wide ones a wide drawing: the miss falls then rises with the width, so stop
-    // after two widths that don't improve
-    let mut best: Option<(f64, u32, Vec<Point>)> = None;
-    let mut worse = 0;
     let walks = Walks::default();
-    for band in candidates {
+    let best = nearest(&candidates, |band| {
         let banded = rows(
             &forest,
             half,
@@ -356,19 +352,10 @@ fn tree_choose(
             Some(f64::from(band) * length),
             &walks,
         );
-        let score = miss(&banded);
-        if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
-            best = Some((score, band, banded));
-            worse = 0;
-        } else {
-            worse += 1;
-            if worse == 2 {
-                break;
-            }
-        }
-    }
+        (past(&banded), banded)
+    });
     match best {
-        Some((_, band, banded))
+        Some((band, banded))
             if reason != "auto"
                 || quality(&banded, half, &input.edges, options.frame, false)
                     < quality(&p, half, &input.edges, options.frame, false) =>
@@ -377,6 +364,30 @@ fn tree_choose(
         }
         _ => (p, width, 0, Some(reason)),
     }
+}
+
+/// The band width whose drawing is nearest the aspect aimed for, with that drawing. `draw` gives how far a drawing is
+/// past the aspect, below 0 when it is too tall, and the drawing. A wider band makes a wider drawing, so halving the
+/// widths finds the two on either side of the aspect without drawing them all.
+fn nearest<T>(widths: &[u32], draw: impl Fn(u32) -> (f64, T)) -> Option<(u32, T)> {
+    let mut best: Option<(f64, u32, T)> = None;
+    let (mut from, mut to) = (0, widths.len());
+    while from < to {
+        let middle = usize::midpoint(from, to);
+        let (past, drawing) = draw(widths[middle]);
+        if past < 0.0 {
+            from = middle + 1;
+        } else {
+            to = middle;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(least, _, _)| past.abs() < *least)
+        {
+            best = Some((past.abs(), widths[middle], drawing));
+        }
+    }
+    best.map(|(_, width, drawing)| (width, drawing))
 }
 
 /// The block widths to try: the one given, or the search's.

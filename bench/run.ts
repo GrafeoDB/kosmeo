@@ -25,7 +25,10 @@ const { values: given } = parseArgs({
   },
 });
 const mode = { ...(given.trial ? TRIAL : REAL_RUN) };
-if (given.sizes) mode.sizes = mode.shapeSizes = given.sizes.split(",").map(Number);
+if (given.sizes) {
+  mode.sizes = mode.shapeSizes = given.sizes.split(",").map(Number);
+  mode.largeSizes = [];
+}
 const families = FAMILIES.filter((f) => !given.only || given.only.split(",").includes(f.name));
 const environments = ENVIRONMENTS.filter((e) => !given.env || given.env.split(",").includes(e));
 if (!families.length || !environments.length) throw new Error("--only or --env names nothing in matrix.ts");

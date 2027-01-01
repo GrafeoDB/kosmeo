@@ -66,6 +66,8 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 Stress is taken within the parts, since nodes in different parts have no distance in hops. Parts that drift far apart show as overlaps instead: the fitted drawing leaves them little room. `s_gd2` refuses a graph in parts, so its run there has failed and isn't judged.
 
+**Above 20,000 nodes only `mesh` and `tree` run**, at 50,000, for `classic`, `multilevel`, `tree` and `radial`. The random graphs cross so many edges there that counting them takes minutes for each drawing. A library that ran out of time or memory on a smaller graph isn't tried on these.
+
 **`springs` is itself only below 1,000 nodes.** From there kosmeo draws it as `classic`, as it does for every user, so the larger graphs measure `classic` under its name. Below it, a run anneals node by node and is far slower than the force layouts beside it.
 
 **`radial` counts overlaps in the fitted drawing**, unlike `tree`. d3-hierarchy and igraph take no node size, so the harness sets their rings 55 apart, and a count of the drawings as returned would judge that number. It is not in kosmeo's favour: kosmeo widens its rings until no nodes overlap, and fitting takes that room away again. The count as returned is in `results.json` (`overlaps_native`). Graphviz `twopi` picks a central node as the root, so its drawing can have fewer rings; the others start at the tree's own root.
@@ -76,7 +78,7 @@ Stress is taken within the parts, since nodes in different parts have no distanc
 
 **The circles aren't all the same drawing.** kosmeo puts every node on one circle, ordered for few crossings. Graphviz `circo` orders for few crossings too, but draws a circle for each biconnected part. It runs out of time on most of the denser graphs, so the trees are there to compare the drawings. On the deep generated tree its drawing grows to billions of points across, and its text output keeps too few digits to tell close nodes apart: most of its overlaps there come from that. `flare`, a shallow tree, has none. cytoscape.js, NetworkX and igraph put every node on one circle in the order of the input, which takes next to no time. The last two return a radius of 1, which the harness scales so that neighbours are 28 apart. OGDF's isn't measured yet.
 
-Not yet: `balloon`, the GPU, and graphs above 20,000 nodes.
+Not yet: `balloon` and the GPU.
 
 **The views** (first frame, pan, zoom, pick, memory) are a second harness to come. They go in `views/` with their own matrix and page; the server, the graphs and the tables here can serve both.
 

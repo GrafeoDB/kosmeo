@@ -24,3 +24,10 @@ test("a family without other shapes runs on its kinds alone", () => {
 
   assert.deepEqual(graphsOf({ ...family, shapes: undefined }, mode), ["gnm-100", "mesh-100"]);
 });
+
+test("a large kind runs even past the first kinds, its large size last", () => {
+  const mode = { ...TRIAL, sizes: [100], largeSizes: [50_000], kinds: 1, real: false };
+  const large = { ...family, shapes: undefined, large: ["mesh"] };
+
+  assert.deepEqual(graphsOf(large, mode), ["gnm-100", "mesh-100", "mesh-50000"]);
+});

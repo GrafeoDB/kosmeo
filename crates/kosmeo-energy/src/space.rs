@@ -33,6 +33,7 @@ use crate::optimise::anneal::{FLOOR_CHECKS, OUTSIDE, Pace, ROOM_SHARE, TAIL_SHAR
 use crate::optimise::sgd::Sgd;
 use crate::prepared::Prepared;
 use crate::presets::{PresetStart, Settings};
+use crate::start::parts::around_in_space;
 use crate::start::pivot_mds::pivot_mds3;
 use crate::terms::stress::pull;
 use crate::weights::Weights;
@@ -539,6 +540,12 @@ pub(crate) fn create(
     let compactness = f64::from(options.compactness.unwrap_or(settings.compactness));
     let length = f64::from(options.edge_length);
     let edgeless = input.edges.is_empty();
+    // As the plane's: the components a descent keeps together
+    let parts = if settings.descent && held.is_none() {
+        prepared.graph.components()
+    } else {
+        Vec::new()
+    };
     let auto = matches!(
         (&options.start, settings.start),
         (Start::Auto, _) | (Start::Preset, PresetStart::Auto)
@@ -613,9 +620,11 @@ pub(crate) fn create(
             .collect();
         (scaled(p), "spiral")
     } else {
-        // The plane's planar, pivot and spectral starts in one: 3D Pivot MDS, components where it puts them (side by
-        // side they made a slab)
-        (scaled(pivot_mds3(&prepared.graph)), "pivot")
+        // The plane's planar, pivot and spectral starts in one: 3D Pivot MDS, with every component on one spot unless a
+        // descent draws them (side by side they made a slab)
+        let mut p = pivot_mds3(&prepared.graph);
+        around_in_space(&mut p, &parts, 1.0);
+        (scaled(p), "pivot")
     };
     let descent = (settings.descent && n >= 2 && !edgeless && weights.get(Term::Stress) > 0.0)
         .then(|| match &held {
@@ -635,7 +644,8 @@ pub(crate) fn create(
                 &start,
                 options.seed,
                 crate::numeric(options.budget),
-            ),
+            )
+            .with_parts(parts),
         });
     let moves = if edgeless || descent.is_some() && plain {
         0
@@ -910,7 +920,7 @@ impl Annealing3 {
 
     fn place(&mut self) {
         if let Some(sgd) = &self.descent {
-            self.scene.p = sgd.positions();
+            self.scene.p = sgd.drawn();
             self.scene.renewed = false;
         }
     }
@@ -1093,7 +1103,7 @@ impl Annealing3 {
             return;
         }
         let mut p = match &self.descent {
-            Some(sgd) => sgd.positions(),
+            Some(sgd) => sgd.drawn(),
             None => self.scene.p.clone(),
         };
         if self.sized {

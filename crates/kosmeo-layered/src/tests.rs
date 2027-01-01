@@ -767,3 +767,23 @@ fn a_tree_wider_than_four_to_one_is_banded_and_says_why() {
         (None, None)
     );
 }
+
+#[test]
+fn the_nearest_band_is_found_without_drawing_every_width() {
+    let drawn = std::cell::RefCell::new(Vec::new());
+    let draw = |width: u32| {
+        drawn.borrow_mut().push(width);
+        (f64::from(width) - 50.0, width * 2)
+    };
+
+    let best = crate::nearest(&crate::BANDS, draw);
+
+    // 48 and 64 lie on either side
+    assert_eq!(best, Some((48, 96)));
+    assert!(drawn.borrow().len() <= 4, "{drawn:?}");
+}
+
+#[test]
+fn no_band_widths_give_no_band() {
+    assert_eq!(crate::nearest(&[], |width| (0.0, width)), None);
+}

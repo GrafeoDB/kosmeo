@@ -49,6 +49,32 @@ export const FAMILIES: Family[] = [
     },
   },
   {
+    name: "kosmeo",
+    dims: 2,
+    presets: ["kosmeo"],
+    generated: SPARSE,
+    real: REAL,
+    overlaps: "overlaps_native",
+    rivals: {
+      javascript: ["cytoscape.js fcose", "ELK stress", "Graphviz neato without overlaps (WASM)"],
+      native: ["Graphviz neato without overlaps"],
+      python: [],
+    },
+  },
+  {
+    name: "springs",
+    dims: 2,
+    presets: ["springs"],
+    generated: SPARSE,
+    real: REAL,
+    overlaps: "overlaps",
+    rivals: {
+      javascript: ["d3-force*", "cytoscape.js cose*", "Graphviz fdp (WASM)"],
+      native: ["Graphviz fdp"],
+      python: ["NetworkX spring*", "igraph Fruchterman-Reingold*"],
+    },
+  },
+  {
     name: "layered",
     dims: 2,
     presets: ["layered"],
@@ -75,6 +101,46 @@ export const FAMILIES: Family[] = [
     },
   },
   {
+    name: "radial",
+    dims: 2,
+    presets: ["radial"],
+    generated: ["tree"],
+    real: ["flare", "uralic", "cpython-lib"],
+    // Fitted: the caller sets how far apart the rings of d3-hierarchy and igraph are
+    overlaps: "overlaps",
+    rivals: {
+      javascript: ["d3-hierarchy radial tree", "Graphviz twopi (WASM)"],
+      native: ["Graphviz twopi"],
+      python: ["igraph Reingold-Tilford circular"],
+    },
+  },
+  {
+    name: "focus",
+    dims: 2,
+    presets: ["focus"],
+    generated: SPARSE,
+    real: REAL,
+    overlaps: "overlaps_native",
+    rivals: {
+      javascript: ["cytoscape.js concentric", "Graphviz twopi (WASM)"],
+      native: ["Graphviz twopi"],
+      python: [],
+    },
+  },
+  {
+    name: "grouped",
+    dims: 2,
+    presets: ["grouped"],
+    generated: ["communities"],
+    real: REAL,
+    overlaps: "overlaps_native",
+    rivals: {
+      javascript: ["cytoscape.js fcose with groups", "Graphviz fdp with clusters (WASM)"],
+      native: ["Graphviz fdp with clusters"],
+      python: [],
+    },
+  },
+  {
     name: "circle",
     dims: 2,
     presets: ["circle"],
@@ -83,7 +149,7 @@ export const FAMILIES: Family[] = [
     real: ["flare", ...REAL],
     overlaps: "overlaps_native",
     rivals: {
-      javascript: ["Graphviz circo (WASM)"],
+      javascript: ["cytoscape.js circle", "Graphviz circo (WASM)"],
       native: ["Graphviz circo"],
       python: ["NetworkX circular", "igraph circle"],
     },

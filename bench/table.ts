@@ -94,11 +94,19 @@ export function verdicts(cells: Cell[]): { kosmeo: Cell; rival: Cell; verdict: V
   );
 }
 
+/** The environments where kosmeo ran and the matrix has no library to compare it with. */
+function withoutRival(cells: Cell[]): string[] {
+  const all = new Set(cells.map((c) => c.environment));
+  const compared = new Set(cells.filter((c) => !c.layout.startsWith("kosmeo ")).map((c) => c.environment));
+  return [...all].filter((environment) => !compared.has(environment));
+}
+
 export function table(family: string, cells: Cell[], meta: { trial: boolean; lines: string[] }): string {
   const judged = verdicts(cells);
   const late = judged.filter((j) => j.rival.status === "timeout").length;
   const count = (outcome: string) => judged.filter((j) => j.verdict.outcome === outcome).length;
   const unjudged = cells.filter((c) => c.status !== "skipped" && !judgeable(c, cells)).length;
+  const alone = withoutRival(cells);
   const out = [`# ${family}${meta.trial ? " (trial)" : ""}`, ""];
   if (meta.trial) out.push("**Trial numbers**: few runs, on a machine with other work on it. Only the real run counts.", "");
   out.push(...meta.lines.map((line) => `- ${line}`), "");
@@ -107,6 +115,7 @@ export function table(family: string, cells: Cell[], meta: { trial: boolean; lin
       `(faster and no measure worse; ${late} of them over a rival that ran out of time), ${count("mixed")} mixed and ${count("loss")} losses (no better on anything).` +
       (unjudged ? ` ${unjudged} runs aren't judged: they failed, or weren't given equal time.` : ""),
     "",
+    ...(alone.length > 0 ? [`No competitor in: ${alone.join(", ")}. That isn't a win.`, ""] : []),
     "## Not won",
     "",
   );

@@ -6,6 +6,8 @@
 export interface Graph {
   nodes: number;
   edges: Uint32Array;
+  /** The group of each node, for the layouts that keep groups together. */
+  groups?: number[];
 }
 export interface Run {
   run(): unknown;
@@ -57,6 +59,8 @@ const kosmeo = (preset: string): Library => ({
       options.dimensions = dims;
       options.seed = seed;
       options.measures = false;
+      // The other presets take no groups
+      if (preset === "grouped" && g.groups) options.group = Uint32Array.from(g.groups);
       let positions: Float32Array;
       return {
         run() {
@@ -98,13 +102,13 @@ function d3(load: () => Promise<any>, dims: number): Promise<Maker> {
 }
 
 /** Graphviz compiled to WebAssembly. It only speaks text: its reading and writing of it is timed. */
-const graphviz = (engine: "circo" | "dot" | "neato" | "sfdp", given = ""): Library => ({
-  settings: `${engine}, ${given ? `${given}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
+const graphviz = (engine: "circo" | "dot" | "fdp" | "neato" | "sfdp" | "twopi", given = "", clusters = false): Library => ({
+  settings: `${engine}, ${clusters ? "a cluster per group, " : ""}${given ? `${given}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
   async load(dims) {
     const { Graphviz } = await import("@hpcc-js/wasm-graphviz");
     const gv = await Graphviz.load();
     return (g, seed) => {
-      const text = dot(g, dims, seed, given);
+      const text = dot(g, dims, seed, given, clusters);
       let out = "";
       return {
         run() {
@@ -116,13 +120,18 @@ const graphviz = (engine: "circo" | "dot" | "neato" | "sfdp", given = ""): Libra
   },
 });
 
+/** The nodes of each group. */
+function membersOf(g: Graph): number[][] {
+  return [...Map.groupBy(ids(g), (v) => g.groups?.[v] ?? 0).values()];
+}
+
 /** The graph in Graphviz's language, for its WebAssembly build and its own programs. */
-export function dot(g: Graph, dims: number, seed: number, given = ""): string {
+export function dot(g: Graph, dims: number, seed: number, given = "", clusters = false): string {
   const size = SIZE / 72;
   const lines = links(g).map((e) => `${e.source}->${e.target}`);
   return `digraph { graph [splines="", start=${seed}, dim=${dims}, dimen=${dims}${given ? `, ${given}` : ""}]
 node [shape=circle, fixedsize=true, width=${size}, height=${size}, label=""]
-${ids(g).join(";")}
+${clusters ? membersOf(g).map((members, i) => `subgraph cluster_${i} { ${members.join(";")} }`).join("\n") : ids(g).join(";")}
 ${lines.join("\n")}
 }`;
 }
@@ -133,6 +142,69 @@ export function dotPositions(g: Graph, dims: number, text: string): Float32Array
   for (const [, node, pos] of text.matchAll(/^\s*(\d+)\s*\[[^\]]*?\bpos="([^"]+)"/gm)) at[+node] = pos.split(",").map(Number);
   return flat(g, dims, (v) => at[v]);
 }
+
+/** d3-hierarchy's own tree object, as every layout of it takes it. */
+async function hierarchy(): Promise<{ tree: any; rooted(g: Graph): any }> {
+  const { stratify, tree } = await import("d3-hierarchy");
+  return {
+    tree,
+    rooted(g) {
+      const parent = new Map(links(g).map((e) => [e.target, e.source]));
+      return stratify<number>().id((v) => `${v}`).parentId((v) => parent.get(v)?.toString())(ids(g));
+    },
+  };
+}
+
+/** The positions of d3-hierarchy's nodes, each put in the plane by `at`. */
+function hierarchyPositions(g: Graph, root: any, at: (x: number, y: number) => number[]): Float32Array {
+  const placed: number[][] = [];
+  root.each((v: any) => (placed[v.data] = at(v.x, v.y)));
+  return flat(g, 2, (v) => placed[v]);
+}
+
+/** The square stage cytoscape.js lays out in: without a page it has none of its own. */
+const STAGE = 1000;
+
+interface CytoscapeMore {
+  /** Makes the layout's options for a run with a budget. */
+  options?: (iterations: number) => object;
+  /** Puts the nodes of each group in a parent node. */
+  groups?: boolean;
+  /** Loads a layout that comes in a package of its own. */
+  extension?: () => Promise<any>;
+}
+
+/** cytoscape.js without a page. */
+const cytoscape = (name: string, settings: string, more: CytoscapeMore = {}): Library => ({
+  settings: `${name}, ${settings}; without a page, stage ${STAGE} by ${STAGE}, nodes ${SIZE} wide`,
+  async load() {
+    const { default: create } = await import("cytoscape");
+    if (more.extension) create.use((await more.extension()).default);
+    return (g, seed, iterations) => {
+      const rng = random(seed);
+      const graph = create({
+        headless: true,
+        styleEnabled: true,
+        style: [{ selector: "node", style: { width: SIZE, height: SIZE } }],
+        elements: [
+          ...(more.groups ? [...new Set(g.groups)].map((group) => ({ data: { id: `group ${group}` } })) : []),
+          ...ids(g).map((v) => ({ data: { id: `${v}`, ...(more.groups && { parent: `group ${g.groups?.[v]}` }) }, position: { x: rng() * STAGE, y: rng() * STAGE } })),
+          ...links(g).map((e, i) => ({ data: { id: `e${i}`, source: `${e.source}`, target: `${e.target}` } })),
+        ],
+        layout: { name: "preset" },
+      });
+      const boundingBox = { x1: 0, y1: 0, w: STAGE, h: STAGE };
+      return {
+        run: () => graph.layout({ name, animate: false, boundingBox, ...(iterations && more.options?.(iterations)) }).run(),
+        positions: () =>
+          flat(g, 2, (v) => {
+            const { x, y } = graph.$id(`${v}`).position();
+            return [x, y];
+          }),
+      };
+    };
+  },
+});
 
 const elk = (algorithm: string, given: Record<string, string> = {}): Library => ({
   settings: `${algorithm}, ${Object.entries(given).map(([k, v]) => `${k} ${v}, `).join("")}defaults, edge routing included; nodes 14 wide`,
@@ -180,16 +252,25 @@ const egraph = (name: string, solver: (e: any, graph: any, options: any) => any)
 
 /** The iterations FA2's documentation runs: the library has no default and no stop of its own. */
 const FA2_ITERATIONS = 50;
+/** cose's minTemp over its initialTemp, both at their defaults. */
+const COSE_COOLED = 1 / 1000;
 /** ngraph's own cap in its documentation, for a layout that never settles. */
 const NGRAPH_STEPS = 10_000;
 
+const FCOSE: CytoscapeMore = { extension: () => import("cytoscape-fcose") };
+
 export const LIBRARIES: Record<string, Library> = {
+  "kosmeo kosmeo": kosmeo("kosmeo"),
   "kosmeo classic": kosmeo("classic"),
   "kosmeo multilevel": kosmeo("multilevel"),
   "kosmeo stress": kosmeo("stress"),
+  "kosmeo springs": kosmeo("springs"),
   "kosmeo layered": kosmeo("layered"),
   "kosmeo tree": kosmeo("tree"),
+  "kosmeo radial": kosmeo("radial"),
   "kosmeo circle": kosmeo("circle"),
+  "kosmeo focus": kosmeo("focus"),
+  "kosmeo grouped": kosmeo("grouped"),
   "d3-force": {
     settings: "link, many-body and centre forces, defaults, 300 ticks",
     load: () => d3(() => import("d3-force"), 2),
@@ -266,10 +347,25 @@ export const LIBRARIES: Record<string, Library> = {
   "ELK layered": elk("layered"),
   "ELK mrtree": elk("mrtree"),
   "Graphviz neato (WASM)": graphviz("neato"),
+  "Graphviz neato without overlaps (WASM)": graphviz("neato", "overlap=false"),
   "Graphviz neato SGD (WASM)": graphviz("neato", "mode=sgd"),
   "Graphviz sfdp (WASM)": graphviz("sfdp"),
+  "Graphviz fdp (WASM)": graphviz("fdp"),
+  "Graphviz fdp with clusters (WASM)": graphviz("fdp", "", true),
   "Graphviz dot (WASM)": graphviz("dot"),
+  "Graphviz twopi (WASM)": graphviz("twopi"),
   "Graphviz circo (WASM)": graphviz("circo"),
+  "cytoscape.js circle": cytoscape("circle", "defaults"),
+  "cytoscape.js fcose": cytoscape("fcose", "defaults; it takes no seed", FCOSE),
+  "cytoscape.js fcose with groups": cytoscape("fcose", "a parent node per group, defaults; it takes no seed", {
+    ...FCOSE,
+    groups: true,
+  }),
+  "cytoscape.js concentric": cytoscape("concentric", "defaults: rings by degree"),
+  "cytoscape.js cose": cytoscape("cose", "defaults, to its own stop, random start in the stage", {
+    // Its cooling ends a run after 688 iterations whatever numIter says: with a budget it reaches minTemp at the last
+    options: (iterations) => ({ numIter: iterations, coolingFactor: COSE_COOLED ** (1 / iterations) }),
+  }),
   dagre: {
     settings: "defaults, edge routing included; nodes 14 wide",
     async load() {
@@ -293,17 +389,29 @@ export const LIBRARIES: Record<string, Library> = {
   "d3-hierarchy tree": {
     settings: `tree (Buchheim), nodeSize [28, ${EDGE}], defaults`,
     async load() {
-      const { stratify, tree } = await import("d3-hierarchy");
+      const { tree, rooted } = await hierarchy();
       return (g) => {
-        const parent = new Map(links(g).map((e) => [e.target, e.source]));
-        const root: any = stratify<number>().id((v) => `${v}`).parentId((v) => parent.get(v)?.toString())(ids(g));
+        const root = rooted(g);
         return {
           run: () => tree().nodeSize([2 * SIZE, EDGE])(root),
-          positions() {
-            const at: number[][] = [];
-            root.each((v: any) => (at[v.data] = [v.x, v.y]));
-            return flat(g, 2, (v) => at[v]);
-          },
+          positions: () => hierarchyPositions(g, root, (x, y) => [x, y]),
+        };
+      };
+    },
+  },
+  "d3-hierarchy radial tree": {
+    settings: `tree (Buchheim) with the size and separation its documentation gives for a radial tree, rings ${EDGE} apart`,
+    async load() {
+      const { tree, rooted } = await hierarchy();
+      return (g) => {
+        const root = rooted(g);
+        return {
+          run: () =>
+            tree()
+              .size([2 * Math.PI, EDGE * root.height])
+              .separation((a: any, b: any) => (a.parent === b.parent ? 1 : 2) / a.depth)(root),
+          // It returns an angle and a radius
+          positions: () => hierarchyPositions(g, root, (angle, radius) => [radius * Math.sin(angle), -radius * Math.cos(angle)]),
         };
       };
     },

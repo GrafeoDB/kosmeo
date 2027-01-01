@@ -44,3 +44,13 @@ test("losses come first, and a trial says so", () => {
   assert.match(text, /\(trial\)/);
   assert.match(table("force", [ours, cell("a", { status: "timeout" })], { trial: false, lines: [] }), /1 wins \(.*1 of them/);
 });
+
+test("an environment without a rival is named, and is no win", () => {
+  const python = cell("kosmeo classic", { environment: "python" });
+
+  const text = table("force", [ours, cell("a", { ms: 200 }), python], { trial: false, lines: [] });
+
+  assert.match(text, /1 wins/);
+  assert.match(text, /No competitor in: python\./);
+  assert.doesNotMatch(table("force", [ours, cell("a", { status: "skipped" })], { trial: false, lines: [] }), /No competitor/);
+});

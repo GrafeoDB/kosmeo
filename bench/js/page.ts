@@ -16,8 +16,8 @@ for (const name of ["instantiate", "instantiateStreaming"] as const) {
 }
 
 (globalThis as any).bench = async (file: string, spec: Spec) => {
-  const { nodes, edges } = await (await fetch(file)).json();
-  const { positions, ...timed } = await cell({ nodes, edges: Uint32Array.from(edges) }, spec);
+  const { nodes, edges, groups } = await (await fetch(file)).json();
+  const { positions, ...timed } = await cell({ nodes, edges: Uint32Array.from(edges), groups }, spec);
   const megabytes = (bytes: number) => bytes / 2 ** 20;
   return {
     ...timed,

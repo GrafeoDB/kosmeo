@@ -3,7 +3,7 @@
 
 use egraph::layout::OrtmannSparseStressConfig;
 use egraph::prelude::*;
-use kosmeo_bench::{read_graph, write_positions};
+use kosmeo_bench::{GraphFile, read_graph, write_positions};
 
 /// The run in one kind of layout, 2D or 3D: the solvers are generic over it, but its traits are egraph's own.
 macro_rules! draw {
@@ -38,7 +38,7 @@ fn main() -> Result<(), CoreError> {
         panic!("egraph GRAPH OUT SOLVER DIMENSIONS SEED");
     };
     let seed: u64 = seed.parse().expect("a seed");
-    let (nodes, edges) = read_graph(graph);
+    let GraphFile { nodes, edges, .. } = read_graph(graph);
     let edges: Vec<(u32, u32)> = edges.iter().map(|&[a, b]| (a, b)).collect();
     let graph = &Graph::<f64>::from_unweighted_edges(nodes as usize, &edges, false, false)?;
     let positions = if dimensions == "3" {

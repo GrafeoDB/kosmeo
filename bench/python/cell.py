@@ -26,13 +26,13 @@ def rim(n):
     return GRID[0] / (2 * math.sin(math.pi / max(n, 2)))
 
 
-def kosmeo(preset):
+def kosmeo(preset, **options):
     def load():
         import kosmeo as k
 
         def make(n, edges, dims, seed, _iterations, **given):
             return lambda: k.layout(
-                n, edges, preset, seed, dimensions=dims, measures=False, **given
+                n, edges, preset, seed, dimensions=dims, measures=False, **options, **given
             )["positions"]
 
         return make
@@ -193,6 +193,7 @@ LIBRARIES = {
     "kosmeo springs": kosmeo("springs"),
     "kosmeo layered": kosmeo("layered"),
     "kosmeo tree": kosmeo("tree"),
+    "kosmeo plain tree": kosmeo("tree", tree_style="tidy", subtree_rows=False, leaf_stacking=False),
     "kosmeo radial": kosmeo("radial"),
     "kosmeo circle": kosmeo("circle"),
     "kosmeo focus": kosmeo("focus"),

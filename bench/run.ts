@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 import { build } from "esbuild";
 import { chromium, type Browser } from "playwright";
 import { dot, dotPositions, LIBRARIES } from "./js/layouts.ts";
-import { ENVIRONMENTS, FAMILIES, REAL_RUN, TRIAL, type Environment } from "./matrix.ts";
+import { ENVIRONMENTS, FAMILIES, graphsOf, REAL_RUN, TRIAL, type Environment } from "./matrix.ts";
 import { table, type Cell } from "./table.ts";
 
 const { values: given } = parseArgs({
@@ -25,7 +25,10 @@ const { values: given } = parseArgs({
   },
 });
 const mode = { ...(given.trial ? TRIAL : REAL_RUN) };
-if (given.sizes) mode.sizes = given.sizes.split(",").map(Number);
+if (given.sizes) {
+  mode.sizes = mode.shapeSizes = given.sizes.split(",").map(Number);
+  mode.largeSizes = [];
+}
 const families = FAMILIES.filter((f) => !given.only || given.only.split(",").includes(f.name));
 const environments = ENVIRONMENTS.filter((e) => !given.env || given.env.split(",").includes(e));
 if (!families.length || !environments.length) throw new Error("--only or --env names nothing in matrix.ts");
@@ -52,11 +55,7 @@ if (!given["no-build"]) {
 
 // ---- The graphs
 
-const named = (family: (typeof families)[number]) => [
-  ...family.generated.slice(0, mode.kinds).flatMap((kind) => mode.sizes.map((n) => `${kind}-${n}`)),
-  ...(mode.real ? family.real : []),
-];
-const wanted = [...new Set(families.flatMap(named))];
+const wanted = [...new Set(families.flatMap((family) => graphsOf(family, mode)))];
 execFileSync(rust("graphs"), [join(ROOT, "examples"), GRAPHS, ...wanted]);
 const graphs = new Map(
   wanted.map((name) => {
@@ -127,6 +126,7 @@ const NATIVE: Record<string, Native> = {
       program("layout", p, `preset ${p}, defaults; measures off, as no other library takes them; one thread`),
     ]),
   ),
+  "kosmeo plain tree": program("layout", "plain tree", "preset tree, tidy, without rows of subtrees or stacked leaves; measures off; one thread"),
   "Graphviz sfdp": graphviz("sfdp"),
   "Graphviz fdp": graphviz("fdp"),
   "Graphviz fdp with clusters": graphviz("fdp", "", true),
@@ -239,7 +239,7 @@ for (const family of families) {
     const layouts = [...family.presets.map((p) => `kosmeo ${p}`), ...rivals];
     // A layout that ran out of time or memory on a graph isn't tried on a larger one of its kind
     const gaveUp = new Map<string, string>();
-    for (const graph of named(family)) {
+    for (const graph of graphsOf(family, mode)) {
       const { nodes, edges } = graphs.get(graph)!;
       const kind = graph.replace(/-\d+$/, "");
       const times = new Map<string, number>();

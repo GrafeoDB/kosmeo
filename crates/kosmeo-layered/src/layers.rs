@@ -181,7 +181,7 @@ impl Dag {
             tree.cut_values(self, &members);
             // Bounded: each exchange lowers the total span, which is at most edges x nodes
             while let Some(leave) = tree.negative(&members) {
-                let enter = self.enter(&tree, leave, &rank);
+                let enter = self.enter(&tree, leave, &members, &rank);
                 tree.exchange(leave, enter);
                 tree.number(self, start);
                 tree.cut_values(self, &members);
@@ -400,8 +400,9 @@ impl Dag {
     }
 
     /// The non-tree edge to bring in for `leave`: of the edges crossing the two parts `leave` splits the tree into,
-    /// in the direction that keeps the layering feasible, the one with the least slack.
-    fn enter(&self, tree: &Tree, leave: usize, rank: &[i64]) -> usize {
+    /// in the direction that keeps the layering feasible, the one with the least slack. Only edges of `members` count:
+    /// each component is numbered from 1, so another one's nodes would seem to be below `leave` too.
+    fn enter(&self, tree: &Tree, leave: usize, members: &[usize], rank: &[i64]) -> usize {
         let (a, b, _) = self.edges[leave];
         // The part below `leave` in the tree's numbering is the tail side when `a` is the deeper end
         let (tail, flip) = if tree.lim[a] > tree.lim[b] {
@@ -411,11 +412,12 @@ impl Dag {
         };
         let below = |v: usize| tree.low[tail] <= tree.lim[v] && tree.lim[v] <= tree.lim[tail];
         let mut best: Option<(i64, usize)> = None;
-        for (e, &(x, y, _)) in self.edges.iter().enumerate() {
-            if e != leave && flip == below(x) && flip != below(y) {
-                let s = self.slack(rank, e);
-                if best.is_none_or(|(least, at)| (s, e) < (least, at)) {
-                    best = Some((s, e));
+        for &edge in members.iter().flat_map(|&v| &self.incident[v]) {
+            let (from, to, _) = self.edges[edge];
+            if edge != leave && flip == below(from) && flip != below(to) {
+                let s = self.slack(rank, edge);
+                if best.is_none_or(|(least, at)| (s, edge) < (least, at)) {
+                    best = Some((s, edge));
                 }
             }
         }
@@ -794,6 +796,27 @@ mod tests {
                 "round {round}: both optimal"
             );
         }
+    }
+
+    #[test]
+    fn the_reference_ends_on_a_graph_in_parts() {
+        let edges = [
+            [0, 7],
+            [0, 8],
+            [1, 3],
+            [1, 4],
+            [1, 6],
+            [2, 4],
+            [2, 5],
+            [2, 6],
+            [3, 6],
+            [4, 6],
+        ];
+
+        let (fast, full) = (simplex(9, &edges), simplex_full(9, &edges));
+
+        assert!(feasible(&full, &edges));
+        assert_eq!(span(&fast, &edges), span(&full, &edges));
     }
 
     #[test]

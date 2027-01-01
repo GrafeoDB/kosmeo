@@ -178,13 +178,13 @@ impl Dag {
                 done[v] = true;
             }
             tree.number(self, start);
-            tree.cut_values(self, start);
+            tree.cut_values(self, &members);
             // Bounded: each exchange lowers the total span, which is at most edges x nodes
             while let Some(leave) = tree.negative(&members) {
                 let enter = self.enter(&tree, leave, &rank);
                 tree.exchange(leave, enter);
                 tree.number(self, start);
-                tree.cut_values(self, start);
+                tree.cut_values(self, &members);
                 tree.update_ranks(self, start, &mut rank);
             }
         }
@@ -221,7 +221,7 @@ impl Dag {
                 done[v] = true;
             }
             tree.number(self, start);
-            tree.cut_values(self, start);
+            tree.cut_values(self, &members);
             let mut from = first;
             while exchanges > 0
                 && let Some(leave) = tree.leave(first, &mut from)
@@ -312,12 +312,11 @@ impl Dag {
         let mut waiting = [BinaryHeap::new(), BinaryHeap::new()];
         let signs = [1, -1];
         let mut next = 0;
-        // Each member's index in `members`, and the edges a move made tight
-        let mut place = vec![0; self.n];
+        // The edges a move made tight
         let mut tight: Vec<usize> = Vec::new();
         loop {
             for edge in tight.drain(..) {
-                self.join(edge, moved, tree, &mut members, &mut joined, &mut place);
+                self.join(edge, moved, tree, &mut members, &mut joined);
             }
             // Grow along tight edges
             while next < members.len() {
@@ -331,7 +330,7 @@ impl Dag {
                     }
                     let slack = signs[side] * (rank[other] - own) - self.minlen[edge];
                     if slack == 0 {
-                        self.join(edge, moved, tree, &mut members, &mut joined, &mut place);
+                        self.join(edge, moved, tree, &mut members, &mut joined);
                     } else {
                         waiting[side].push(Reverse((slack + signs[side] * moved, edge)));
                     }
@@ -368,7 +367,7 @@ impl Dag {
             }
             let member = |edge: usize| {
                 let (tail, head, _) = self.edges[edge];
-                place[if tree.inside[tail] { tail } else { head }]
+                tree.place[if tree.inside[tail] { tail } else { head }]
             };
             kosmeo_core::sort::nodes(&mut tight, &mut |a, b| (member(a), a).cmp(&(member(b), b)));
         }
@@ -386,7 +385,6 @@ impl Dag {
         tree: &mut Tree,
         members: &mut Vec<usize>,
         joined: &mut Vec<i64>,
-        place: &mut [usize],
     ) {
         let (tail, head, _) = self.edges[edge];
         let other = match (tree.inside[tail], tree.inside[head]) {
@@ -396,7 +394,7 @@ impl Dag {
         };
         tree.inside[other] = true;
         tree.add(edge, self);
-        place[other] = members.len();
+        tree.place[other] = members.len();
         members.push(other);
         joined.push(moved);
     }
@@ -429,6 +427,8 @@ impl Dag {
 /// The spanning tree of network simplex: its edges, a numbering for "is below", and each tree edge's cut value.
 struct Tree {
     inside: Vec<bool>,
+    /// Per node inside, its index among its component's members.
+    place: Vec<usize>,
     in_tree: Vec<bool>,
     /// Per node, its tree edges.
     adjacent: Vec<Vec<usize>>,
@@ -449,6 +449,7 @@ impl Tree {
     fn new(n: usize, m: usize) -> Self {
         Self {
             inside: vec![false; n],
+            place: vec![0; n],
             in_tree: vec![false; m],
             adjacent: vec![Vec::new(); n],
             parent_edge: vec![NONE; n],
@@ -510,13 +511,14 @@ impl Tree {
         }
     }
 
-    /// Each tree edge's cut value, children before parents (dagre's `calcCutValue`).
-    fn cut_values(&mut self, dag: &Dag, root: usize) {
+    /// Each tree edge's cut value in the component of `members`, children before parents (dagre's `calcCutValue`).
+    fn cut_values(&mut self, dag: &Dag, members: &[usize]) {
         // Nodes by `lim`: post-order, so a child's edge is valued before its parent's
-        let mut order: Vec<usize> = (0..dag.n)
-            .filter(|&v| self.inside[v] && v != root)
+        let mut order: Vec<usize> = members
+            .iter()
+            .copied()
+            .filter(|&v| self.parent_edge[v] != NONE)
             .collect();
-        order.retain(|&v| self.parent_edge[v] != NONE);
         kosmeo_core::sort::nodes(&mut order, &mut |a, b| self.lim[a].cmp(&self.lim[b]));
         for child in order {
             let up = self.parent_edge[child];

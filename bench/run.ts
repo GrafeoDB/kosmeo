@@ -126,6 +126,7 @@ const NATIVE: Record<string, Native> = {
       program("layout", p, `preset ${p}, defaults; measures off, as no other library takes them; one thread`),
     ]),
   ),
+  "kosmeo plain tree": program("layout", "plain tree", "preset tree, tidy, without rows of subtrees or stacked leaves; measures off; one thread"),
   "Graphviz sfdp": graphviz("sfdp"),
   "Graphviz fdp": graphviz("fdp"),
   "Graphviz fdp with clusters": graphviz("fdp", "", true),

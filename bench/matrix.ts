@@ -8,7 +8,7 @@ export type Environment = (typeof ENVIRONMENTS)[number];
 export interface Family {
   name: string;
   dims: 2 | 3;
-  /** kosmeo's presets, without the word kosmeo. */
+  /** kosmeo's presets, without the word kosmeo; `plain tree` is `tree` without what wraps and stacks it. */
   presets: string[];
   /** The generated graphs, run at every size, and the real ones (examples/), run as they are. */
   generated: string[];
@@ -101,7 +101,7 @@ export const FAMILIES: Family[] = [
   {
     name: "tree",
     dims: 2,
-    presets: ["tree"],
+    presets: ["tree", "plain tree"],
     generated: ["tree"],
     real: ["flare", "uralic", "cpython-lib"],
     large: ["tree"],

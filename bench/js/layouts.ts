@@ -47,8 +47,11 @@ function random(seed: number): () => number {
   };
 }
 
-const kosmeo = (preset: string): Library => ({
-  settings: `preset ${preset}, defaults; measures off, as no other library takes them; CPU`,
+/** What makes kosmeo draw a tree as the other tidy trees do: one row per level, without rows of subtrees or stacked leaves. */
+const PLAIN_TREE = { treeStyle: "tidy", subtreeRows: false, leafStacking: false };
+
+const kosmeo = (preset: string, set: Record<string, unknown> = {}): Library => ({
+  settings: `preset ${preset}, ${Object.keys(set).length ? JSON.stringify(set) : "defaults"}; measures off, as no other library takes them; CPU`,
   async load(dims) {
     const engine: any = await import("../../crates/bindings/wasm/pkg/index.js");
     await engine.default();
@@ -59,6 +62,7 @@ const kosmeo = (preset: string): Library => ({
       options.dimensions = dims;
       options.seed = seed;
       options.measures = false;
+      Object.assign(options, set);
       // The other presets take no groups
       if (preset === "grouped" && g.groups) options.group = Uint32Array.from(g.groups);
       let positions: Float32Array;
@@ -267,6 +271,7 @@ export const LIBRARIES: Record<string, Library> = {
   "kosmeo springs": kosmeo("springs"),
   "kosmeo layered": kosmeo("layered"),
   "kosmeo tree": kosmeo("tree"),
+  "kosmeo plain tree": kosmeo("tree", PLAIN_TREE),
   "kosmeo radial": kosmeo("radial"),
   "kosmeo circle": kosmeo("circle"),
   "kosmeo focus": kosmeo("focus"),

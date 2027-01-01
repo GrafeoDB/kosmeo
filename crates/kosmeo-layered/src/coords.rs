@@ -57,7 +57,7 @@ pub fn place(
 /// et al. 1993, section 4). Neighbours in a row are kept their separation apart; each edge gets a node of its own,
 /// joined to both ends, whose weight pulls them into line: 1 between real nodes, 2 with one virtual end, 8 between
 /// two virtual nodes, so long edges run straightest. Arguments as [`place`]; separations are rounded up to whole
-/// units.
+/// units. `start` is a placement in the same order to begin from, if there is one: a good one saves most of the work.
 ///
 /// # Panics
 ///
@@ -69,6 +69,7 @@ pub fn simplex(
     half: &[f64],
     gap: f64,
     edge_gap: f64,
+    start: Option<&[f64]>,
 ) -> Vec<f64> {
     let n = half.len();
     let id = |v: usize| u32::try_from(v).expect("nodes fit in u32");
@@ -85,6 +86,23 @@ pub fn simplex(
             aux.push((pair[0], pair[1], 0, length));
         }
     }
+    let start = start.map(|x| {
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "coordinates in layout units, far inside i64"
+        )]
+        let mut from: Vec<i64> = x.iter().map(|x| x.round() as i64).collect();
+        // Rounded, two neighbours may have come too close; so far `aux` holds the rows, each from its left end
+        for &(a, b, _, length) in &aux {
+            from[b as usize] = from[b as usize].max(from[a as usize] + length);
+        }
+        // An edge's own node at its left end
+        from.resize(n + edges.len(), 0);
+        for (e, &[a, b]) in edges.iter().enumerate() {
+            from[n + e] = from[a as usize].min(from[b as usize]);
+        }
+        from
+    });
     for (e, &[a, b]) in edges.iter().enumerate() {
         let k = id(n + e);
         let weight = match (a as usize >= real, b as usize >= real) {
@@ -95,7 +113,7 @@ pub fn simplex(
         aux.push((k, a, weight, 0));
         aux.push((k, b, weight, 0));
     }
-    let rank = crate::layers::ranks(n + edges.len(), &aux);
+    let rank = crate::layers::ranks(n + edges.len(), &aux, start);
     #[allow(clippy::cast_precision_loss, reason = "coordinates in layout units")]
     let x = rank[..n].iter().map(|&r| r as f64).collect();
     x

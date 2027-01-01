@@ -43,7 +43,8 @@ pub fn simplex(n: usize, edges: &[[u32; 2]]) -> Vec<u32> {
 /// Each node's layer by network simplex stopped after `exchanges` exchanges (the measurement of `SIMPLEX_UP_TO`):
 /// every exchange keeps the layering feasible and never lengthens it, so stopping early is still a layering.
 pub fn simplex_capped(n: usize, edges: &[[u32; 2]], exchanges: usize) -> Vec<u32> {
-    normalise(&Dag::new(n, edges).network_simplex_capped(false, exchanges))
+    let dag = Dag::new(n, edges);
+    normalise(&dag.network_simplex_from(dag.longest_path(), false, exchanges))
 }
 
 /// Each node's layer by the reference network simplex, which recomputes every cut value at each exchange (the
@@ -54,9 +55,12 @@ pub fn simplex_full(n: usize, edges: &[[u32; 2]]) -> Vec<u32> {
 
 /// The ranks network simplex gives `n` nodes joined by `(tail, head, weight, minlen)` edges (acyclic): every head
 /// at least `minlen` past its tail, the weighted sum of `rank(head) - rank(tail)` least, the lowest rank 0. Used for
-/// coordinates too (`crate::coords::simplex`).
-pub fn ranks(n: usize, edges: &[(u32, u32, i64, i64)]) -> Vec<i64> {
-    let rank = Dag::with_lengths(n, edges).network_simplex_balanced(true);
+/// coordinates too (`crate::coords::simplex`). It starts from the ranks `start`, which must keep every edge its
+/// length, or from longest path: the nearer the start is to the least sum, the sooner it is done.
+pub fn ranks(n: usize, edges: &[(u32, u32, i64, i64)], start: Option<Vec<i64>>) -> Vec<i64> {
+    let dag = Dag::with_lengths(n, edges);
+    let start = start.unwrap_or_else(|| dag.longest_path());
+    let rank = dag.network_simplex_from(start, true, usize::MAX);
     let low = rank.iter().copied().min().unwrap_or(0);
     rank.iter().map(|&r| r - low).collect()
 }
@@ -192,19 +196,19 @@ impl Dag {
     /// cut values on the tree path between the entering edge's ends updated, and only the subtree under their lowest
     /// common ancestor renumbered.
     fn network_simplex(&self) -> Vec<i64> {
-        self.network_simplex_balanced(false)
+        self.network_simplex_from(self.longest_path(), false, usize::MAX)
     }
 
-    /// [`Dag::network_simplex`], with dot's left-right balance after each component when `balance` is set: a tree
-    /// edge whose cut value is 0 can move its subtree without changing the cost, and the subtree moves to the middle
-    /// of the room it has, so a parent sits over the middle of its children, not at one end.
-    fn network_simplex_balanced(&self, balance: bool) -> Vec<i64> {
-        self.network_simplex_capped(balance, usize::MAX)
-    }
-
-    /// [`Dag::network_simplex_balanced`], stopped after `exchanges` exchanges over all components.
-    fn network_simplex_capped(&self, balance: bool, mut exchanges: usize) -> Vec<i64> {
-        let mut rank = self.longest_path();
+    /// [`Dag::network_simplex`] from the ranks given, stopped after `exchanges` exchanges over all components, with
+    /// dot's left-right balance after each component when `balance` is set: a tree edge whose cut value is 0 can move
+    /// its subtree without changing the cost, and the subtree moves to the middle of the room it has, so a parent sits
+    /// over the middle of its children, not at one end.
+    fn network_simplex_from(
+        &self,
+        mut rank: Vec<i64>,
+        balance: bool,
+        mut exchanges: usize,
+    ) -> Vec<i64> {
         let mut tree = Tree::new(self.n, self.edges.len());
         let mut done = vec![false; self.n];
         for start in 0..self.n {
@@ -805,6 +809,41 @@ mod tests {
                 span(&full, &edges),
                 "round {round}: both optimal"
             );
+        }
+    }
+
+    #[test]
+    fn a_given_start_reaches_the_same_least_sum_as_longest_path() {
+        // Three rows of a tree: a root, its three children and their six, each pair of neighbours 10 apart
+        let (rows, parents) = ([0..1, 1..4, 4..10], [0, 0, 0, 1, 1, 1, 1, 3, 3]);
+        let mut edges: Vec<(u32, u32, i64, i64)> = rows
+            .iter()
+            .flat_map(|row| row.clone().skip(1).map(|v| (v - 1, v, 0, 10)))
+            .collect();
+        for (child, parent) in (1..).zip(parents) {
+            edges.push((9 + child, parent, 1, 0));
+            edges.push((9 + child, child, 1, 0));
+        }
+        // Each row from the left, 15 apart
+        let mut start: Vec<i64> = rows
+            .iter()
+            .flat_map(|row| (0..).take(row.len()).map(|i| i * 15))
+            .collect();
+        for (child, parent) in (1..).zip(parents) {
+            start.push(start[child].min(start[parent as usize]));
+        }
+        let sum = |rank: &[i64]| -> i64 {
+            edges
+                .iter()
+                .map(|&(a, b, weight, _)| weight * (rank[b as usize] - rank[a as usize]))
+                .sum()
+        };
+
+        let (given, cold) = (ranks(19, &edges, Some(start)), ranks(19, &edges, None));
+
+        assert_eq!(sum(&given), sum(&cold));
+        for &(a, b, _, length) in &edges {
+            assert!(given[b as usize] - given[a as usize] >= length);
         }
     }
 

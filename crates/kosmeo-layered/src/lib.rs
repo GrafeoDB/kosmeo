@@ -943,7 +943,16 @@ fn compact_own(
         }
     }
     let widths: Vec<f64> = local.iter().map(|&v| half[v]).collect();
-    let mut x = coordinates(&layers, &edges, local.len(), &widths, gap, gap, x_up_to);
+    let mut x = if exact(&widths, &edges, x_up_to) {
+        let mut children = vec![Vec::new(); local.len()];
+        for &[parent, child] in &edges {
+            children[parent as usize].push(child);
+        }
+        let tidy = trees::tidy::place(&children, 0, &widths, gap);
+        coords::simplex(&layers, &edges, local.len(), &widths, gap, gap, Some(&tidy))
+    } else {
+        coords::place(&layers, &edges, local.len(), &widths, gap, gap)
+    };
     centre_parents(&layers, &edges, &widths, gap, &mut x);
     local
         .iter()
@@ -998,6 +1007,11 @@ fn centre_parents(layers: &[Vec<u32>], edges: &[[u32; 2]], half: &[f64], gap: f6
 /// 119 ms, 10,000 1.8 s.
 pub const X_SIMPLEX_UP_TO: usize = 4_000;
 
+/// Whether the auxiliary graph is small enough for network-simplex coordinates.
+fn exact(half: &[f64], edges: &[[u32; 2]], x_up_to: usize) -> bool {
+    half.len() + edges.len() <= x_up_to
+}
+
 /// Coordinates as dot sets them ([`coords::simplex`]) up to [`X_SIMPLEX_UP_TO`], Brandes and Köpf above.
 fn coordinates(
     layers: &[Vec<u32>],
@@ -1008,8 +1022,8 @@ fn coordinates(
     edge_gap: f64,
     x_up_to: usize,
 ) -> Vec<f64> {
-    if half.len() + edges.len() <= x_up_to {
-        coords::simplex(layers, edges, real, half, gap, edge_gap)
+    if exact(half, edges, x_up_to) {
+        coords::simplex(layers, edges, real, half, gap, edge_gap, None)
     } else {
         coords::place(layers, edges, real, half, gap, edge_gap)
     }

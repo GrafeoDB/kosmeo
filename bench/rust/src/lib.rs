@@ -3,15 +3,23 @@
 use serde_json::{Value, json};
 use std::fs;
 
-/// The nodes and edges of a graph file: `{"nodes": n, "edges": [a, b, a, b, ...]}`.
+/// A graph file: `{"nodes": n, "edges": [a, b, a, b, ...]}`, and `"groups"` where the graph has them.
+pub struct GraphFile {
+    pub nodes: u32,
+    pub edges: Vec<[u32; 2]>,
+    /// The group of each node.
+    pub groups: Option<Vec<u32>>,
+}
+
+/// Reads a graph file once, as the harness times a native layout with its reading.
 ///
 /// # Panics
 ///
 /// If the file isn't one `graphs` wrote.
 #[must_use]
-pub fn read_graph(path: &str) -> (u32, Vec<[u32; 2]>) {
+pub fn read_graph(path: &str) -> GraphFile {
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let graph: Value = serde_json::from_str(&text).expect("a graph file is JSON");
+    let mut graph: Value = serde_json::from_str(&text).expect("a graph file is JSON");
     let number = |v: &Value| u32::try_from(v.as_u64().expect("an index")).expect("fits in u32");
     let ends: Vec<u32> = graph["edges"]
         .as_array()
@@ -19,19 +27,11 @@ pub fn read_graph(path: &str) -> (u32, Vec<[u32; 2]>) {
         .iter()
         .map(number)
         .collect();
-    (number(&graph["nodes"]), ends.as_chunks().0.to_vec())
-}
-
-/// Reads the group of each node from a graph file: its `groups`, `None` where the graph has none.
-///
-/// # Panics
-///
-/// If the file isn't one `graphs` wrote.
-#[must_use]
-pub fn read_groups(path: &str) -> Option<Vec<u32>> {
-    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut graph: Value = serde_json::from_str(&text).expect("a graph file is JSON");
-    serde_json::from_value(graph["groups"].take()).expect("a group per node, or none")
+    GraphFile {
+        nodes: number(&graph["nodes"]),
+        edges: ends.as_chunks().0.to_vec(),
+        groups: serde_json::from_value(graph["groups"].take()).expect("a group per node, or none"),
+    }
 }
 
 /// Writes a graph file, with the group of each node where the graph has groups.

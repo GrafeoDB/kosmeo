@@ -21,7 +21,7 @@ It needs what building kosmeo needs (see [CONTRIBUTING.md](../CONTRIBUTING.md)),
 ## Equal terms
 
 - **Like against like**: WebAssembly against JavaScript and WebAssembly in the same page (`browser`) and in Node (`node`), native Rust against native C and Rust as whole processes (`native`), Python packages from a Python call (`python`). One thread each, kosmeo on the CPU: native and Python runs are held to one processor core (not on macOS, which has no way to do so), since kosmeo and others share work out over threads where they can.
-- **The same graph**: no loops, no edge twice. The generated force and stress graphs are cut to their largest component, so a library without a rule for loose parts isn't judged on how far they drift.
+- **The same graph**: no loops, no edge twice. The generated random graphs are cut to their largest component, so a library without a rule for loose parts isn't judged on how far they drift. Only `disconnected` keeps its parts, to judge exactly that.
 - **The library's own defaults**, with what its documentation tells a user to set. Every setting is listed under its table.
 - **Seeds**: each warm run has its own seed, where the library takes one; tables show the median.
 - **Only the layout is timed**: a library's graph object is built before the clock starts and its positions are read after it stops. kosmeo's copy of the flat arrays is timed, and Graphviz's reading and writing of text, since neither can be taken apart. kosmeo's own quality measures are off, as no other library takes them.
@@ -56,6 +56,16 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 `matrix.ts` lists the families, graphs and rivals. Covered: 2D `kosmeo`, `classic`, `multilevel`, `stress`, `springs`, `layered`, `tree`, `radial`, `circle`, `focus` and `grouped`, and 3D `classic`, `multilevel` and `stress`.
 
+**Three other shapes of graph** run for `classic`, `multilevel`, `stress` and `kosmeo`, at fewer sizes so that a run stays affordable:
+
+| Generated | What it is | Real |
+| --- | --- | --- |
+| `dense` | A random graph with 25 edges per node | `ams` |
+| `bipartite` | A random graph between a quarter of the nodes and the rest, 4 edges per node | `flavor-bi`, which is dense too |
+| `disconnected` | A random graph with 1 edge per node: one large part, many small ones and single nodes | `flavor`, in 6 parts |
+
+Stress is taken within the parts, since nodes in different parts have no distance in hops. Parts that drift far apart show as overlaps instead: the fitted drawing leaves them little room. `s_gd2` refuses a graph in parts, so its run there has failed and isn't judged.
+
 **`springs` is itself only below 1,000 nodes.** From there kosmeo draws it as `classic`, as it does for every user, so the larger graphs measure `classic` under its name. Below it, a run anneals node by node and is far slower than the force layouts beside it.
 
 **`radial` counts overlaps in the fitted drawing**, unlike `tree`. d3-hierarchy and igraph take no node size, so the harness sets their rings 55 apart, and a count of the drawings as returned would judge that number. It is not in kosmeo's favour: kosmeo widens its rings until no nodes overlap, and fitting takes that room away again. The count as returned is in `results.json` (`overlaps_native`). Graphviz `twopi` picks a central node as the root, so its drawing can have fewer rings; the others start at the tree's own root.
@@ -66,7 +76,7 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 **The circles aren't all the same drawing.** kosmeo puts every node on one circle, ordered for few crossings. Graphviz `circo` orders for few crossings too, but draws a circle for each biconnected part. It runs out of time on most of the denser graphs, so the trees are there to compare the drawings. On the deep generated tree its drawing grows to billions of points across, and its text output keeps too few digits to tell close nodes apart: most of its overlaps there come from that. `flare`, a shallow tree, has none. cytoscape.js, NetworkX and igraph put every node on one circle in the order of the input, which takes next to no time. The last two return a radius of 1, which the harness scales so that neighbours are 28 apart. OGDF's isn't measured yet.
 
-Not yet: `balloon`, the GPU, dense, bipartite and disconnected graphs, and graphs above 20,000 nodes.
+Not yet: `balloon`, the GPU, and graphs above 20,000 nodes.
 
 **The views** (first frame, pan, zoom, pick, memory) are a second harness to come. They go in `views/` with their own matrix and page; the server, the graphs and the tables here can serve both.
 

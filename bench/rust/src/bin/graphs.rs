@@ -1,15 +1,21 @@
 //! Writes the benchmark's graphs: `graphs EXAMPLES OUT NAME...`. A name is `{family}-{nodes}` for a generated graph
-//! (`gnm`, `clustered`, `communities`, `mesh`, `tree`, `dag`) or an example's folder name. Every library gets the same
-//! simple graph: no loops, no edge twice. A graph with groups (`communities`, and an example's node types) keeps them. The families of force and stress are cut to their largest component, so a
-//! library without a rule for loose components isn't judged on how far they drift.
+//! (`gnm`, `clustered`, `communities`, `mesh`, `dense`, `bipartite`, `disconnected`, `tree`, `dag`) or an example's
+//! folder name. Every library gets the same simple graph: no loops, no edge twice. A graph with groups (`communities`,
+//! and an example's node types) keeps them. The random families are cut to their largest component, so a library
+//! without a rule for loose components isn't judged on how far they drift; `disconnected` is there to judge that.
 
 use kosmeo_bench::write_graph;
+use kosmeo_core::rng::Rng;
 use kosmeo_core::{Graph, GraphInput};
-use kosmeo_test_graphs::{clustered, communities, dag, deep_tree, gnm};
+use kosmeo_test_graphs::{clustered, communities, dag, deep_tree, gnm, seed};
 use std::collections::HashSet;
 
 /// Edges per node of the random families, as in docs/test-graphs.md.
 const DEGREE: u32 = 4;
+/// Edges per node of `dense`, as in the dense case of docs/test-graphs.md.
+const DENSE_DEGREE: u32 = 25;
+/// Edges per node of `disconnected`: one large part, and many small ones and single nodes beside it.
+const LOOSE_DEGREE: u32 = 1;
 
 fn mesh(nodes: u32) -> (u32, Vec<[u32; 2]>) {
     let side = nodes.isqrt();
@@ -23,6 +29,27 @@ fn mesh(nodes: u32) -> (u32, Vec<[u32; 2]>) {
         }
     }
     (side * side, edges)
+}
+
+/// Draws a bipartite graph of distinct edges: a quarter of the nodes on one side, the rest on the other.
+fn bipartite(nodes: u32, edges: u32) -> Vec<[u32; 2]> {
+    let side = nodes / 4;
+    let pairs = u64::from(side) * u64::from(nodes - side);
+    assert!(
+        u64::from(edges) <= pairs,
+        "{nodes} nodes hold at most {pairs} edges between the sides"
+    );
+    let mut rng = Rng::new(u64::from(seed(nodes, edges)));
+    let mut below = |n: u32| u32::try_from(rng.below(n as usize)).expect("below a u32 node count");
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    while out.len() < edges as usize {
+        let edge = [below(side), side + below(nodes - side)];
+        if seen.insert(edge) {
+            out.push(edge);
+        }
+    }
+    out
 }
 
 fn simple(edges: Vec<[u32; 2]>) -> Vec<[u32; 2]> {
@@ -67,6 +94,9 @@ fn main() {
         let (nodes, edges, groups) = match generated {
             Some(("gnm", n)) => connected(n, gnm(n, n * DEGREE)),
             Some(("clustered", n)) => connected(n, clustered(n, n * DEGREE).edges),
+            Some(("dense", n)) => connected(n, gnm(n, n * DENSE_DEGREE)),
+            Some(("bipartite", n)) => connected(n, bipartite(n, n * DEGREE)),
+            Some(("disconnected", n)) => whole((n, gnm(n, n * LOOSE_DEGREE))),
             Some(("communities", n)) => {
                 let (edges, groups) = communities(n, n * DEGREE);
                 let (nodes, edges, kept) = largest_component(n, &simple(edges));
@@ -98,5 +128,18 @@ fn main() {
             groups.as_deref(),
         );
         println!("{name} {nodes} {}", edges.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bipartite_graph_has_no_edge_within_a_side() {
+        let edges = bipartite(100, 400);
+
+        assert_eq!(edges.len(), 400);
+        assert!(edges.iter().all(|&[a, b]| a < 25 && (25..100).contains(&b)));
     }
 }

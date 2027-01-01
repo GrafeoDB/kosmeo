@@ -13,6 +13,8 @@ export interface Family {
   /** The generated graphs, run at every size, and the real ones (examples/), run as they are. */
   generated: string[];
   real: string[];
+  /** Generated graphs of another shape, run at fewer sizes so a run stays affordable. */
+  shapes?: string[];
   /** Where overlaps are counted: in the drawing fitted to one square, or as returned by libraries that took the size. */
   overlaps: "overlaps" | "overlaps_native";
   rivals: Record<"javascript" | "native" | "python", string[]>;
@@ -20,6 +22,9 @@ export interface Family {
 
 const SPARSE = ["gnm", "clustered", "mesh"];
 const REAL = ["netscience", "polblogs", "counties"];
+const SHAPES = ["dense", "bipartite", "disconnected"];
+/** An example of each shape, in the same order. */
+const REAL_SHAPES = ["ams", "flavor-bi", "flavor"];
 
 export const FAMILIES: Family[] = [
   {
@@ -27,7 +32,8 @@ export const FAMILIES: Family[] = [
     dims: 2,
     presets: ["classic", "multilevel"],
     generated: SPARSE,
-    real: REAL,
+    real: [...REAL, ...REAL_SHAPES],
+    shapes: SHAPES,
     overlaps: "overlaps",
     rivals: {
       javascript: ["d3-force*", "graphology ForceAtlas2*", "ngraph*", "egraph ForceAtlas2*", "Graphviz sfdp (WASM)"],
@@ -40,7 +46,8 @@ export const FAMILIES: Family[] = [
     dims: 2,
     presets: ["stress"],
     generated: SPARSE,
-    real: REAL,
+    real: [...REAL, ...REAL_SHAPES],
+    shapes: SHAPES,
     overlaps: "overlaps",
     rivals: {
       javascript: ["egraph full SGD*", "egraph sparse SGD*", "Graphviz neato (WASM)", "Graphviz neato SGD (WASM)", "WebCola", "ELK stress"],
@@ -53,7 +60,8 @@ export const FAMILIES: Family[] = [
     dims: 2,
     presets: ["kosmeo"],
     generated: SPARSE,
-    real: REAL,
+    real: [...REAL, ...REAL_SHAPES],
+    shapes: SHAPES,
     overlaps: "overlaps_native",
     rivals: {
       javascript: ["cytoscape.js fcose", "ELK stress", "Graphviz neato without overlaps (WASM)"],
@@ -184,6 +192,8 @@ export const FAMILIES: Family[] = [
 
 export interface Mode {
   sizes: number[];
+  /** The sizes of a family's `shapes`. */
+  shapeSizes: number[];
   real: boolean;
   /** The generated graphs of a family that run, from the first. */
   kinds: number;
@@ -196,6 +206,7 @@ export interface Mode {
 }
 export const REAL_RUN: Mode = {
   sizes: [100, 1_000, 5_000, 20_000],
+  shapeSizes: [1_000, 5_000],
   real: true,
   kinds: Infinity,
   repeats: 7,
@@ -204,9 +215,20 @@ export const REAL_RUN: Mode = {
 };
 export const TRIAL: Mode = {
   sizes: [100, 1_000, 5_000],
+  shapeSizes: [1_000],
   real: false,
   kinds: 2,
   repeats: 2,
   enoughMs: 5_000,
   timeoutMs: 30_000,
 };
+
+/** The names of the graphs a family runs on: each kind from small to large, then the other shapes, then the real ones. */
+export function graphsOf(family: Family, mode: Mode): string[] {
+  const at = (kinds: string[], sizes: number[]) => kinds.flatMap((kind) => sizes.map((n) => `${kind}-${n}`));
+  return [
+    ...at(family.generated.slice(0, mode.kinds), mode.sizes),
+    ...at(family.shapes ?? [], mode.shapeSizes),
+    ...(mode.real ? family.real : []),
+  ];
+}

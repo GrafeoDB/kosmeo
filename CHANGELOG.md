@@ -11,7 +11,7 @@ All notable changes to kosmeo, graph layout for node-link views.
 
 ### Fixed
 
-- **`stress` keeps small parts near the largest one**: in 2D the other components of a graph go around the largest in rings, where they made one long row. On a graph of 1,000 nodes in 174 parts the drawing goes from 8,679 by 2,504 to 7,160 by 7,156 (medians of 8 seeds). In 3D they go around it in shells, where they lay inside it or in a lump beside it. Graphs in one piece, pinned nodes and a `start` of your own keep their positions.
+- **`stress` keeps small parts near the largest one**: in 2D the other components of a graph now go around the largest in rings, instead of in one long row. On a graph of 1,000 nodes in 174 parts the drawing goes from 8,679 by 2,504 to 7,160 by 7,156 (medians of 8 seeds). In 3D they now go around it in shells, instead of inside it or in a lump beside it. Graphs in one piece, pinned nodes and a `start` of your own keep their positions.
 - **A node count past what memory holds is refused**: every layout past 3,000,000 nodes in WebAssembly, and past 100,000,000 in Rust and Python, throws `TooLarge` before it reserves memory, where the lower limits of the energy presets don't apply. `new Layout(100_000_000, edges, options)` with `classic` or `tree` ended in `RuntimeError: unreachable`, and in Python 4,294,967,295 nodes ended the whole process. Rust has the limit as `NODE_LIMIT`.
 
 ## [0.4.1] - 2026-12-21

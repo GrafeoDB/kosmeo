@@ -1,6 +1,7 @@
 //! Whole runs of `focus`, `grouped` and `springs`: what each promises, and that it is the same every run.
 
 use kosmeo_core::geometry::Point;
+use kosmeo_core::options::Detail;
 use kosmeo_core::{
     FocusRings, Graph, GraphInput, LayoutError, LayoutOptions, LayoutResult, Preset, math,
 };
@@ -18,6 +19,8 @@ fn run(input: &GraphInput, options: &LayoutOptions) -> LayoutResult {
 fn options(preset: Preset) -> LayoutOptions {
     LayoutOptions {
         steps_per_node: 150,
+        // Every one of them: under `auto` `focus` and `springs` make fewer from 50 nodes
+        detail: Detail::Full,
         ..LayoutOptions::preset(preset)
     }
 }

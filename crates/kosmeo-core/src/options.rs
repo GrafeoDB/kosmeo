@@ -831,8 +831,8 @@ pub struct LayoutOptions {
     pub budget: WorkBudget,
     /// Where the layout starts.
     pub start: Start,
-    /// Annealing moves per node. In 2D from 50 nodes `focus` makes a quarter of them and `springs` half, unless `budget` is a
-    /// number or `detail` is `Full`.
+    /// Annealing moves per node. Where they anneal in 2D, `focus` makes a quarter of them and `springs` half from 50 to
+    /// 999 nodes, unless `budget` is a number or `detail` is `Full`.
     pub steps_per_node: u32,
     /// How far the size floor may grow, in multiples of the node boxes' area (design section 4.4).
     pub floor_cap: f32,

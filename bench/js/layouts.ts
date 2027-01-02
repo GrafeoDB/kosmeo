@@ -273,6 +273,7 @@ export const LIBRARIES: Record<string, Library> = {
   "kosmeo tree": kosmeo("tree"),
   "kosmeo plain tree": kosmeo("tree", PLAIN_TREE),
   "kosmeo radial": kosmeo("radial"),
+  "kosmeo balloon": kosmeo("balloon"),
   "kosmeo circle": kosmeo("circle"),
   "kosmeo focus": kosmeo("focus"),
   "kosmeo grouped": kosmeo("grouped"),

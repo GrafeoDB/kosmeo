@@ -1,5 +1,5 @@
 spectral-gnm-60.txt f4fa04a8c2eadc22
-springs-gnm-200.txt c0c7ed907380ee1e
+springs-gnm-200.txt 676e3e53e0243ebf
 classic-gnm-1000.txt 34ccbdde2c2949da
 classic-clustered-1000.txt fd673a0b170c3f64
 multilevel-gnm-1000.txt 9a5f80f7e7ea2c8d
@@ -44,7 +44,7 @@ stress-3d-gnm-100.txt b068519a6976b174
 springs-3d-gnm-100.txt f415b2736c7c6bce
 kosmeo-dense-gnm-1000.txt 8b6bb76e72b2bfa7
 tree-right-240.txt 49dcb23c4e881502
-focus-200.txt c5d1debf5b3288ec
+focus-200.txt 147efddbcc234db3
 grouped-200.txt 5e05da0f5fb8f487
 islands-200.txt fe116f05698360ab
 orbit-200.txt e9d75d1637b6a3b7

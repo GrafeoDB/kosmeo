@@ -44,6 +44,9 @@ pub struct Settings {
     /// The most work a run does under `budget: "auto"`, in the units of [`WORK_CAP`]: a run that would pass it skips
     /// moves, cooling by its work. `None` never cuts.
     pub work_cap: Option<u64>,
+    /// The share of `steps_per_node` a run in 2D makes under `budget: "auto"` from [`FEWER_MOVES_FROM`] nodes, above 0
+    /// and at most 1. A number budget and `detail: "full"` make them all.
+    pub moves_share: f64,
     /// Whether stochastic gradient descent on stress draws the layout, and annealing only follows it when another
     /// term than `stress` has another weight than the preset's.
     pub descent: bool,
@@ -57,6 +60,18 @@ pub const WORK_CAP: u64 = 4_000_000_000;
 
 /// `focus`' cap: its rings leave it the most crossings, and the second 4,000,000,000 units still clear 11 to 19%.
 pub const FOCUS_WORK_CAP: u64 = 8_000_000_000;
+
+/// The node count from which [`Settings::moves_share`] applies: below it every move takes about a second at most in
+/// WASM, and fewer cost the most crossings there (a tenth on karate, 34 nodes, under `focus`).
+pub const FEWER_MOVES_FROM: usize = 50;
+
+/// `springs`' share of the moves ([`Settings::moves_share`]): half the time, for up to 15% more crossings on
+/// six example graphs of 62 to 379 nodes. A quarter costs up to 20%.
+pub const SPRINGS_MOVES_SHARE: f64 = 0.5;
+
+/// `focus`' share: its rings fix most of the drawing, so a quarter of the moves keeps its crossings within 5% there,
+/// and its nodes as near their rings.
+pub const FOCUS_MOVES_SHARE: f64 = 0.25;
 
 /// The settings of an energy preset.
 ///
@@ -72,6 +87,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
         focus: None,
         grouped: None,
         work_cap: Some(WORK_CAP),
+        moves_share: 1.0,
         descent: false,
     };
     Ok(match preset {
@@ -86,6 +102,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             focus: None,
             grouped: None,
             work_cap: Some(WORK_CAP),
+            moves_share: SPRINGS_MOVES_SHARE,
             descent: false,
         },
         // Stress with light node clearance, from Pivot MDS (after neato)
@@ -104,6 +121,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             focus: None,
             grouped: None,
             work_cap: Some(WORK_CAP),
+            moves_share: 1.0,
             descent: true,
         },
         // The rings, the clearances, crossings and angles; no centre or shape pull, which the rings replace
@@ -115,6 +133,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             focus: Some(FocusSettings::default()),
             grouped: None,
             work_cap: Some(FOCUS_WORK_CAP),
+            moves_share: FOCUS_MOVES_SHARE,
             descent: false,
         },
         // The two-phase energy with the group term, from the grouped start
@@ -126,6 +145,7 @@ pub fn settings(preset: Preset) -> Result<Settings> {
             focus: None,
             grouped: Some(GroupSettings::default()),
             work_cap: Some(WORK_CAP),
+            moves_share: 1.0,
             descent: false,
         },
         other => {

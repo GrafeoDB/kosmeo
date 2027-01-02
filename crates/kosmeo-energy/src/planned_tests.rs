@@ -17,7 +17,12 @@ fn run(input: &GraphInput, options: &LayoutOptions) -> LayoutResult {
 
 fn options(preset: Preset) -> LayoutOptions {
     LayoutOptions {
-        steps_per_node: 150,
+        // `focus` and `springs` run on their default schedule, `grouped` on a shorter one
+        steps_per_node: if preset == Preset::Grouped {
+            150
+        } else {
+            1_000
+        },
         ..LayoutOptions::preset(preset)
     }
 }

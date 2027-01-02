@@ -14,7 +14,7 @@ npm test                  # the rules that decide a win
 
 `npm run bench` builds the WebAssembly package, the native programs and the Python wheel from this checkout, writes the graphs, times every cell one at a time, scores the drawings and writes `results/results.json` and one table per family. Parts of a run: `-- --only force,stress`, `-- --env browser,native`, `-- --sizes 1000,5000`, `-- --no-build`. A run replaces the tables of the families it covers, and `results.json` whole.
 
-It needs what building kosmeo needs (see [CONTRIBUTING.md](../CONTRIBUTING.md)), `uv`, Graphviz on `PATH`, and Playwright's Chromium (`npx playwright install chromium`). `s-gd2` has no wheel for every platform and may need a C++ compiler.
+It needs what building kosmeo needs (see [CONTRIBUTING.md](../CONTRIBUTING.md)), `uv`, Graphviz on `PATH`, and Playwright's Chromium (`npx playwright install chromium`). The native runs of `radial`, `balloon` and `circle` also need CMake and a C++20 compiler: they download OGDF and compile it, which takes long the first time. `s-gd2` has no wheel for every platform and may need a C++ compiler.
 
 **For numbers that count, nothing else may run**: no builds, tests or browsers, no other benchmark, no indexing or virus scan, on mains power. The run reports how busy the processor was before and after, and warns above 10 %.
 
@@ -40,7 +40,7 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 | --- | --- |
 | Crossings | Edge pairs that cross without sharing an end; in 3D as seen from the default camera |
 | Stress | The mean of `((s d - h) / h)^2` over pairs of nodes `h` hops apart and drawn `d` apart, with the scale `s` that suits the drawing best; every pair up to 5,000 nodes, above that the pairs of 500 random nodes |
-| Overlaps | Pairs of nodes of radius 7 that overlap once the drawing is fitted to a square (3D: a cube) with a cell of 60 per node. `layered`, `tree`, `circle`, `focus`, `grouped` and `kosmeo`: in the drawing as returned, since every library was given the node size or, where it takes none, drawn with room for it |
+| Overlaps | Pairs of nodes of radius 7 that overlap once the drawing is fitted to a square (3D: a cube) with a cell of 60 per node. `layered`, `tree`, `balloon`, `circle`, `focus`, `grouped` and `kosmeo`: in the drawing as returned, since every library was given the node size or, where it takes none, drawn with room for it |
 | Edge spread | The standard deviation of the edge lengths over their mean |
 | Overlaps, edges alike | The same count with every drawing's mean edge at 55, kosmeo's default; shown, not judged |
 
@@ -48,13 +48,15 @@ One program, `rust/src/bin/score.rs`, scores every drawing with kosmeo's own mea
 
 `stress` and edge spread say little about a tree, a layered drawing or a circle, where rows, columns, rings and the rim decide the lengths. They are judged there all the same, so that no measure is dropped where kosmeo is behind.
 
+**Memory is shown, not judged.** `native` and `python` give the peak of the whole process, the interpreter and its packages included, and `node` that of Node. `browser` gives the WebAssembly memory and the JavaScript heap after the run. On Linux a native program never shows less than the Python process that starts it, about 11 MB, so that number means "at most".
+
 `results.json` also holds each run's angles below 25 degrees, width, height and all three overlap counts.
 
 **A win takes both**: faster, and no measure worse. Where no other library has the layout, the table says "No competitor", which is not a win. Behind on everything that differs is a loss, and anything between is mixed. Values within 1 % count as equal.
 
 ## What is covered
 
-`matrix.ts` lists the families, graphs and rivals. Covered: 2D `kosmeo`, `classic`, `multilevel`, `stress`, `springs`, `layered`, `tree`, `radial`, `circle`, `focus` and `grouped`, and 3D `classic`, `multilevel` and `stress`.
+`matrix.ts` lists the families, graphs and rivals. Covered: 2D `kosmeo`, `classic`, `multilevel`, `stress`, `springs`, `layered`, `tree`, `radial`, `balloon`, `circle`, `focus` and `grouped`, and 3D `classic`, `multilevel` and `stress`.
 
 **Three other shapes of graph** run for `classic`, `multilevel`, `stress` and `kosmeo`, at fewer sizes so that a run stays affordable:
 
@@ -72,21 +74,23 @@ Stress is taken within the parts, since nodes in different parts have no distanc
 
 **`tree` runs twice.** `tree` is the preset as it is: it wraps wide trees into rows of subtrees, so that the drawing fits a screen, which no other library here does. `plain tree` turns that off and gives one row per level, as d3-hierarchy, igraph and Graphviz `dot` draw it, so the same work is compared too. d3-hierarchy's own tree object is made before the clock starts, as every library gets its input prepared, while kosmeo finds the tree in the edges within its time.
 
-**`radial` counts overlaps in the fitted drawing**, unlike `tree`. d3-hierarchy and igraph take no node size, so the harness sets their rings 55 apart, and a count of the drawings as returned would judge that number. It is not in kosmeo's favour: kosmeo widens its rings until no nodes overlap, and fitting takes that room away again. The count as returned is in `results.json` (`overlaps_native`). Graphviz `twopi` picks a central node as the root, so its drawing can have fewer rings; the others start at the tree's own root.
+**`radial` counts overlaps in the fitted drawing**, unlike `tree`. d3-hierarchy and igraph take no node size, so the harness sets their rings 55 apart, and a count of the drawings as returned would judge that number. It is not in kosmeo's favour: kosmeo widens its rings until no nodes overlap, and fitting takes that room away again. The count as returned is in `results.json` (`overlaps_native`). Graphviz `twopi` and OGDF pick a central node as the root, so their drawings can have fewer rings; the others start at the tree's own root.
+
+**`balloon` has one rival.** OGDF's `BalloonLayout` starts from the centre of the tree and shrinks each circle of children quickly, so its drawings of deep trees grow very wide. No JavaScript or Python library is known to draw balloon trees.
 
 **`focus` is compared with other drawings in rings, not with the same drawing.** kosmeo puts the top node by PageRank in the middle and the others on rings by their hops from it. Graphviz `twopi` uses hops too, from a central node of its own choice. cytoscape.js `concentric` makes its rings by degree. No Python library is known to do either. As with `springs`, kosmeo anneals below 1,000 nodes and is slow there; from 1,000 nodes it builds the rings at once.
 
 **`grouped` gives every library the same groups**: those of the generated `communities` graph, and the node types of the real ones. Graphviz `fdp` gets a cluster per group and cytoscape.js `fcose` a parent node. ForceAtlas2 (LinLog) pulls groups together without keeping them apart, so it isn't compared. The measures don't say whether the groups stay apart, which is what this layout is for: kosmeo and `fdp` keep them so, `fcose` lets them overlap on the larger graphs. As with `focus`, kosmeo anneals below 1,000 nodes and is slow there.
 
-**The circles aren't all the same drawing.** kosmeo puts every node on one circle, ordered for few crossings. Graphviz `circo` orders for few crossings too, but draws a circle for each biconnected part. It runs out of time on most of the denser graphs, so the trees are there to compare the drawings. On the deep generated tree its drawing grows to billions of points across, and its text output keeps too few digits to tell close nodes apart: most of its overlaps there come from that. `flare`, a shallow tree, has none. cytoscape.js, NetworkX and igraph put every node on one circle in the order of the input, which takes next to no time. The last two return a radius of 1, which the harness scales so that neighbours are 28 apart. OGDF's isn't measured yet.
+**The circles aren't all the same drawing.** kosmeo puts every node on one circle, ordered for few crossings. Graphviz `circo` orders for few crossings too, but draws a circle for each biconnected part. It runs out of time on most of the denser graphs, so the trees are there to compare the drawings. On the deep generated tree its drawing grows to billions of points across, and its text output keeps too few digits to tell close nodes apart: most of its overlaps there come from that. `flare`, a shallow tree, has none. cytoscape.js, NetworkX and igraph put every node on one circle in the order of the input, which takes next to no time. The last two return a radius of 1, which the harness scales so that neighbours are 28 apart. OGDF's `CircularLayout` also draws a circle for each biconnected part, with the smaller ones around the largest.
 
-Not yet: `balloon` and the GPU.
+Not yet: the GPU.
 
 **The views** (first frame, pan, zoom, pick, memory) are a second harness to come. They go in `views/` with their own matrix and page; the server, the graphs and the tables here can serve both.
 
 ## Add a library
 
-1. Pin its exact version in `package.json`, `python/pyproject.toml` or `rust/Cargo.toml`, and add its licence below.
+1. Pin its exact version in `package.json`, `python/pyproject.toml`, `rust/Cargo.toml` or `ogdf/CMakeLists.txt`, and add its licence below.
 2. Add its layout to `js/layouts.ts`, `python/cell.py` or `NATIVE` in `run.ts`.
 3. Name it in `matrix.ts`, with a `*` when it takes a number of iterations.
 
@@ -106,6 +110,7 @@ Read from each package at the pinned version. A library under the GPL runs in a 
 | cytoscape.js, cytoscape-fcose | 3.35.1, 2.2.0 | MIT |
 | elkjs | 0.12.2 | EPL-2.0 or GPL-3.0-or-later |
 | Graphviz, as `@hpcc-js/wasm-graphviz` and as installed | 1.32.1, see the table | Apache-2.0 around EPL; EPL |
+| OGDF | foxglove-202510 | GPL-2.0 or GPL-3.0 |
 | NetworkX | 3.7 | BSD-3-Clause |
 | python-igraph | 1.0.0 | GPL-2.0-or-later |
 | s_gd2 | 1.8.1 | MIT |

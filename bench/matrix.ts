@@ -123,9 +123,19 @@ export const FAMILIES: Family[] = [
     overlaps: "overlaps",
     rivals: {
       javascript: ["d3-hierarchy radial tree", "Graphviz twopi (WASM)"],
-      native: ["Graphviz twopi"],
+      native: ["Graphviz twopi", "OGDF radial tree"],
       python: ["igraph Reingold-Tilford circular"],
     },
+  },
+  {
+    name: "balloon",
+    dims: 2,
+    presets: ["balloon"],
+    generated: ["tree"],
+    real: ["flare", "uralic", "cpython-lib"],
+    large: ["tree"],
+    overlaps: "overlaps_native",
+    rivals: { javascript: [], native: ["OGDF balloon"], python: [] },
   },
   {
     name: "focus",
@@ -163,7 +173,7 @@ export const FAMILIES: Family[] = [
     overlaps: "overlaps_native",
     rivals: {
       javascript: ["cytoscape.js circle", "Graphviz circo (WASM)"],
-      native: ["Graphviz circo"],
+      native: ["Graphviz circo", "OGDF circular"],
       python: ["NetworkX circular", "igraph circle"],
     },
   },

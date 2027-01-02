@@ -195,6 +195,7 @@ LIBRARIES = {
     "kosmeo tree": kosmeo("tree"),
     "kosmeo plain tree": kosmeo("tree", tree_style="tidy", subtree_rows=False, leaf_stacking=False),
     "kosmeo radial": kosmeo("radial"),
+    "kosmeo balloon": kosmeo("balloon"),
     "kosmeo circle": kosmeo("circle"),
     "kosmeo focus": kosmeo("focus"),
     "kosmeo grouped": kosmeo("grouped"),

@@ -40,6 +40,9 @@ const OUT = given.trial ? WORK : join(HERE, "results");
 const GRAPHS = join(WORK, "graphs");
 const exe = platform() === "win32" ? ".exe" : "";
 const rust = (name: string) => join(HERE, "rust/target/release", name + exe);
+/** The OGDF program, built only for a run that needs it: compiling OGDF is long work the first time. */
+const OGDF = join(HERE, "ogdf/build/bin", `ogdf_layout${exe}`);
+const needsOgdf = environments.includes("native") && families.some((f) => f.rivals.native.some((r) => r.startsWith("OGDF ")));
 const PYTHON = join(HERE, platform() === "win32" ? "python/.venv/Scripts/python.exe" : "python/.venv/bin/python");
 rmSync(WORK, { recursive: true, force: true });
 for (const dir of [GRAPHS, join(WORK, "positions"), join(WORK, "page"), OUT]) mkdirSync(dir, { recursive: true });
@@ -49,6 +52,10 @@ const bash = platform() === "win32" ? join(process.env.ProgramFiles ?? "C:/Progr
 if (!given["no-build"]) {
   sh(bash, ["scripts/engine-fresh.sh"], ROOT);
   sh("cargo", ["build", "--release", "--locked", "--manifest-path", "rust/Cargo.toml"]);
+  if (needsOgdf) {
+    sh("cmake", ["-S", "ogdf", "-B", "ogdf/build"]);
+    sh("cmake", ["--build", "ogdf/build", "--config", "Release", "--target", "ogdf_layout", "--parallel", `${cpus().length}`]);
+  }
   // --reinstall-package: uv would keep a wheel built from an older engine of the same version
   sh("uv", ["sync", "--locked", "--project", "python", "--reinstall-package", "kosmeo"]);
 }
@@ -111,6 +118,10 @@ const program = (bin: string, layout: string, settings: string): Native => ({
   settings,
   command: (graph, out, dims, seed) => [rust(bin), join(GRAPHS, `${graph}.json`), `${out}.bin`, layout, `${dims}`, `${seed}`],
 });
+const ogdf = (layout: string, settings: string): Native => ({
+  settings: `${settings}, defaults; nodes 14 wide; one thread`,
+  command: (graph, out, dims, seed) => [OGDF, join(GRAPHS, `${graph}.json`), `${out}.bin`, layout, `${dims}`, `${seed}`],
+});
 const graphviz = (engine: string, more = "", clusters = false): Native => ({
   settings: `${engine}, ${clusters ? "a cluster per group, " : ""}${more ? `${more}, ` : ""}defaults; edges not routed; nodes 14 pt wide`,
   command(graph, out, dims, seed) {
@@ -121,7 +132,7 @@ const graphviz = (engine: string, more = "", clusters = false): Native => ({
 });
 const NATIVE: Record<string, Native> = {
   ...Object.fromEntries(
-    ["kosmeo", "classic", "multilevel", "stress", "springs", "layered", "tree", "radial", "circle", "focus", "grouped"].map((p) => [
+    ["kosmeo", "classic", "multilevel", "stress", "springs", "layered", "tree", "radial", "balloon", "circle", "focus", "grouped"].map((p) => [
       `kosmeo ${p}`,
       program("layout", p, `preset ${p}, defaults; measures off, as no other library takes them; one thread`),
     ]),
@@ -136,6 +147,9 @@ const NATIVE: Record<string, Native> = {
   "Graphviz dot": graphviz("dot"),
   "Graphviz twopi": graphviz("twopi"),
   "Graphviz circo": graphviz("circo"),
+  "OGDF balloon": ogdf("balloon", "BalloonLayout"),
+  "OGDF circular": ogdf("circular", "CircularLayout"),
+  "OGDF radial tree": ogdf("radial tree", "RadialTreeLayout"),
   "egraph ForceAtlas2": program("egraph", "forceatlas2", "ForceAtlas2Solver from PivotMDS, defaults"),
   "egraph full SGD": program("egraph", "full-sgd", "SgdSolver::full from PivotMDS, defaults"),
   "egraph sparse SGD": program("egraph", "sparse-sgd", "SgdSolver::ortmann_sparse_stress from PivotMDS, defaults"),
@@ -315,6 +329,7 @@ const meta = {
     chromium: chromiumVersion,
     rust: said("rustc", ["--version"]),
     graphviz: environments.includes("native") ? said("dot", ["-V"]) : undefined,
+    ogdf: needsOgdf ? /^# (\S+), by its commit/m.exec(readFileSync(join(HERE, "ogdf/CMakeLists.txt"), "utf8"))?.[1] : undefined,
     npm: JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).dependencies,
     python: environments.includes("python") ? JSON.parse(said(PYTHON, ["python/cell.py", "--versions"])) : undefined,
     crates: { "egraph-rs": /name = "egraph-rs"\nversion = "([^"]+)"/.exec(readFileSync(join(HERE, "rust/Cargo.lock"), "utf8").replaceAll("\r", ""))?.[1] },
@@ -330,6 +345,7 @@ const lines = [
     versions.chromium && `Chromium ${versions.chromium}`,
     versions.rust,
     versions.graphviz,
+    versions.ogdf && `OGDF ${versions.ogdf}`,
     `npm ${Object.entries(versions.npm).map(([k, v]) => `${k} ${v}`).join(", ")}`,
     versions.python && `Python ${Object.entries(versions.python).map(([k, v]) => `${k} ${v}`).join(", ")}`,
   ].filter(Boolean).join("; ")}.`,

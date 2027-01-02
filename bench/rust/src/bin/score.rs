@@ -11,7 +11,7 @@
 //! - `spread`: the standard deviation of the edge lengths over their mean.
 //! - `angle`: edges at a node less than 25 degrees apart, in 2D. `width`, `height`: the drawing as returned.
 
-use kosmeo_bench::{read_graph, read_positions};
+use kosmeo_bench::{GraphFile, read_graph, read_positions};
 use kosmeo_core::boxes::{Boxes, DEFAULT_RADIUS as RADIUS};
 use kosmeo_core::budget::Budget;
 use kosmeo_core::options::Tuning;
@@ -87,7 +87,7 @@ fn stress(graph: &Graph, p: &[Point]) -> f64 {
 
 fn score(job: &Value) -> Value {
     let text = |key: &str| job[key].as_str().expect("a path");
-    let (nodes, edges) = read_graph(text("graph"));
+    let GraphFile { nodes, edges, .. } = read_graph(text("graph"));
     let dims = if job["dims"] == 3 { 3 } else { 2 };
     let flat = read_positions(text("positions"));
     let n = nodes as usize;
@@ -210,7 +210,7 @@ mod tests {
         let dir = std::env::temp_dir().join("kosmeo-bench-score");
         std::fs::create_dir_all(&dir).expect("a temp folder");
         let path = |name: &str| dir.join(name).to_str().expect("utf-8").to_owned();
-        kosmeo_bench::write_graph(&path("g.json"), 4, &[[0, 2], [1, 3]]);
+        kosmeo_bench::write_graph(&path("g.json"), 4, &[[0, 2], [1, 3]], None);
         for scale in [1.0_f32, 1000.0] {
             let square = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0_f32];
             let bytes: Vec<u8> = square

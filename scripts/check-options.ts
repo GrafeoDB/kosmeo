@@ -454,6 +454,15 @@ expect("a dial just past 1 is refused, not rounded into range", throws(bad({ cro
     "TooLarge carries { layout, limit, nodeCount }",
     kosmeoError(large, "TooLarge") && JSON.stringify(large.detail) === '{"layout":"springs","limit":999,"nodeCount":1000}',
   );
+  const crowds = [2, 3].flatMap((dimensions) =>
+    ["classic", "kosmeo", "stress", "multilevel", "springs", "focus", "layered", "tree", "radial", "balloon", "grouped", "circle"].map(
+      (preset) => [`${preset} in ${dimensions}D`, caught(make(preset, (o) => (o.dimensions = dimensions), 2 ** 32 - 1))] as const,
+    ),
+  );
+  const crashed = crowds.filter(([, e]) => !kosmeoError(e, "TooLarge")).map(([what, e]) => `${what}: ${e}`);
+  expect(`4,294,967,295 nodes are TooLarge on every preset ${crashed.join("; ")}`, crashed.length === 0);
+  const crowd = caught(make("tree", () => {}, 3_000_001));
+  expect("a tree takes 3,000,000 nodes", kosmeoError(crowd, "TooLarge") && crowd.detail.limit === 3_000_000);
   const wrong = caught(make("tree", (o) => (o.leafStacking = 3)));
   expect('a value of the wrong type is "InvalidOption" with its option', kosmeoError(wrong, "InvalidOption") && wrong.detail.option === "leafStacking");
   const bloom = caught(make("bloom"));

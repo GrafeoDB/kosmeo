@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 
+from core import one_core
 from peak import peak_mb
 
 
@@ -27,6 +28,7 @@ def run(command: list[str]) -> tuple[float, float]:
 
 with open(sys.argv[1], encoding="utf-8") as file:
     spec = json.load(file)
+one_core()
 run(spec["empty"])  # from a cold disk
 start = min(run(spec["empty"])[0] for _ in range(5))
 warm, peak, spent = [], 0.0, 0.0

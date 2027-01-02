@@ -5,26 +5,35 @@ the first run is the cold one, then one warm run a seed, or with a budget the it
 import array
 import importlib.metadata
 import json
+import math
 import random
 import sys
 import time
 
+from core import one_core
 from peak import peak_mb
 
 # The calibration stops once a run is this close to the budget, or after this many tries
 CLOSE, TRIES = 0.05, 6
+# igraph's layouts that read an edge as parent to child
+DIRECTED = ("sugiyama", "reingold_tilford", "reingold_tilford_circular")
 # Between siblings and between layers where the caller sets it, as js/layouts.ts gives d3-hierarchy
 GRID = (28, 55)
 
 
-def kosmeo(preset):
+def rim(n):
+    """The radius that puts `n` nodes on a circle with neighbours as far apart as siblings."""
+    return GRID[0] / (2 * math.sin(math.pi / max(n, 2)))
+
+
+def kosmeo(preset, **options):
     def load():
         import kosmeo as k
 
-        def make(n, edges, dims, seed, _iterations):
-            return lambda: k.layout(n, edges, preset, seed, dimensions=dims, measures=False)[
-                "positions"
-            ]
+        def make(n, edges, dims, seed, _iterations, **given):
+            return lambda: k.layout(
+                n, edges, preset, seed, dimensions=dims, measures=False, **options, **given
+            )["positions"]
 
         return make
 
@@ -46,6 +55,7 @@ def networkx(layout):
                     graph, dim=dims, seed=seed, max_iter=iterations or 100
                 ),
                 "kamada-kawai": lambda: nx.kamada_kawai_layout(graph, dim=dims),
+                "circular": lambda: nx.circular_layout(graph, scale=rim(n)),
             }[layout]
             return lambda: [p for _, p in sorted(run().items())]
 
@@ -59,7 +69,7 @@ def igraph(layout):
         import igraph as ig
 
         def make(n, edges, dims, seed, iterations):
-            graph = ig.Graph(n, edges, directed=layout in ("sugiyama", "reingold_tilford"))
+            graph = ig.Graph(n, edges, directed=layout in DIRECTED)
             ig.set_random_number_generator(random.Random(seed))
             given = (
                 {"dim": dims} if layout in ("drl", "fruchterman_reingold", "kamada_kawai") else {}
@@ -72,12 +82,13 @@ def igraph(layout):
             def run():
                 # Sugiyama adds the long edges' bends after the nodes
                 at = graph.layout(layout, **given).coords[:n]
-                # The tree comes on a grid of 1 by 1 for the caller to scale
-                return (
-                    [(x * GRID[0], y * GRID[1]) for x, y in at]
-                    if layout == "reingold_tilford"
-                    else at
-                )
+                # The caller scales a tree on a grid of 1 by 1, one with rings 1 apart and a circle of radius 1
+                if layout == "reingold_tilford":
+                    return [(x * GRID[0], y * GRID[1]) for x, y in at]
+                if layout in ("circle", "reingold_tilford_circular"):
+                    scale = rim(n) if layout == "circle" else GRID[1]
+                    return [(x * scale, y * scale) for x, y in at]
+                return at
 
             return run
 
@@ -175,19 +186,29 @@ def grandalf():
 
 # Each library's layout, and what it needs the caller to know
 LIBRARIES = {
+    "kosmeo kosmeo": kosmeo("kosmeo"),
     "kosmeo classic": kosmeo("classic"),
     "kosmeo multilevel": kosmeo("multilevel"),
     "kosmeo stress": kosmeo("stress"),
+    "kosmeo springs": kosmeo("springs"),
     "kosmeo layered": kosmeo("layered"),
     "kosmeo tree": kosmeo("tree"),
+    "kosmeo plain tree": kosmeo("tree", tree_style="tidy", subtree_rows=False, leaf_stacking=False),
+    "kosmeo radial": kosmeo("radial"),
+    "kosmeo circle": kosmeo("circle"),
+    "kosmeo focus": kosmeo("focus"),
+    "kosmeo grouped": kosmeo("grouped"),
     "NetworkX spring": networkx("spring"),
     "NetworkX ForceAtlas2": networkx("forceatlas2"),
     "NetworkX Kamada-Kawai": networkx("kamada-kawai"),
+    "NetworkX circular": networkx("circular"),
     "igraph DrL": igraph("drl"),
     "igraph Fruchterman-Reingold": igraph("fruchterman_reingold"),
     "igraph Kamada-Kawai": igraph("kamada_kawai"),
     "igraph Sugiyama": igraph("sugiyama"),
     "igraph Reingold-Tilford": igraph("reingold_tilford"),
+    "igraph Reingold-Tilford circular": igraph("reingold_tilford_circular"),
+    "igraph circle": igraph("circle"),
     "s_gd2": s_gd2(False),
     "s_gd2 sparse": s_gd2(True),
     "egraph ForceAtlas2": egraph("ForceAtlas2"),
@@ -198,19 +219,23 @@ LIBRARIES = {
 
 
 def main():
+    # Before the library is loaded: some count the cores then
+    one_core()
     path, spec, out = sys.argv[1:]
     spec = json.loads(spec)
     with open(path, encoding="utf-8") as file:
         graph = json.load(file)
     n, ends = graph["nodes"], graph["edges"]
     edges = list(zip(ends[::2], ends[1::2], strict=True))
+    # The one layout here that takes groups
+    given = {"group": graph.get("groups")} if spec["library"] == "kosmeo grouped" else {}
 
     opened = time.perf_counter()
     make = LIBRARIES[spec["library"]]()
     load_ms = (time.perf_counter() - opened) * 1000
 
     def once(seed, iterations=None):
-        run = make(n, edges, spec["dims"], seed, iterations)
+        run = make(n, edges, spec["dims"], seed, iterations, **given)
         clock = time.perf_counter()
         positions = run()
         return (time.perf_counter() - clock) * 1000, positions

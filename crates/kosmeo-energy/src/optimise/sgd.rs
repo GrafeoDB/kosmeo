@@ -4,8 +4,12 @@
 //! are those.
 
 use kosmeo_core::engine::DescentJob;
+use kosmeo_core::geometry::Point;
+use kosmeo_core::measure3::Point3;
 use kosmeo_core::{Graph, math, pairs::Pairs, rng::Rng};
 use kosmeo_fixed::{POS_MAX, part, quantise};
+
+use crate::start::parts::{around, around_in_space};
 
 /// The rounds over every pair (Zheng et al. use 15 to 30; stress barely falls further with 60).
 pub const ROUNDS: u32 = 30;
@@ -78,6 +82,8 @@ pub struct Sgd<const D: usize> {
     landed: Option<[usize; 2]>,
     /// A held run's map back to the caller's coordinates, and its fixed nodes; `None` for [`Sgd::new`].
     frame: Option<Frame<D>>,
+    /// The components [`Sgd::drawn`] brings together, the largest first.
+    parts: Vec<Vec<usize>>,
 }
 
 /// A held run's map back to the caller's coordinates (caller = centre + position * length), and its fixed nodes.
@@ -509,6 +515,11 @@ impl<const D: usize> Sgd<D> {
         Self::from_hops(graph, pairs, &start, None, seed, budget)
     }
 
+    /// The run with its components, for [`Sgd::drawn`].
+    pub fn with_parts(self, parts: Vec<Vec<usize>>) -> Self {
+        Self { parts, ..self }
+    }
+
     /// A run from `start` in the caller's coordinates, which it keeps: `length` (the caller's edge length) is one mean
     /// edge, and the result is centred where the start is. Nodes marked in `fixed` (one per node) take no step and come
     /// back as they went in; the free end of a pair whose other end is fixed takes the whole step. Stays on the CPU.
@@ -588,6 +599,7 @@ impl<const D: usize> Sgd<D> {
             drawn: None,
             landed: None,
             frame,
+            parts: Vec::new(),
         };
         run.begin();
         run
@@ -867,6 +879,25 @@ impl<const D: usize> Sgd<D> {
                 })
                 .collect(),
         }
+    }
+}
+
+impl Sgd<2> {
+    /// The positions with the components beside each other: no pair holds two of them together, and with pivots, which
+    /// take no step for the nodes they pull, a component drifts.
+    pub fn drawn(&self) -> Vec<Point> {
+        let mut p = self.positions();
+        around(&mut p, &self.parts, 1.0);
+        p
+    }
+}
+
+impl Sgd<3> {
+    /// As the plane's, in space.
+    pub fn drawn(&self) -> Vec<Point3> {
+        let mut p = self.positions();
+        around_in_space(&mut p, &self.parts, 1.0);
+        p
     }
 }
 

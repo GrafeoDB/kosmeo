@@ -248,6 +248,17 @@ pub fn create_with(
             edge_length,
         )
     };
+    // The components a descent keeps together. A start of the caller's keeps its own arrangement
+    let parts = if settings.descent && warm.is_none() && !matches!(options.start, Start::Given(_)) {
+        prepared.graph.components()
+    } else {
+        Vec::new()
+    };
+    let pivot = || {
+        let mut p = start::pivot_mds::pivot_mds(&prepared.graph, options.seed);
+        start::parts::around(&mut p, &parts, 1.0);
+        scaled(p)
+    };
     // The classic start's use of a numeric budget, which the annealing then gets less of
     let mut bootstrap = None;
     let (start, started): (Vec<Point>, &'static str) = if let Some(warm) = &warm {
@@ -323,16 +334,10 @@ pub fn create_with(
             // The ring and group starts need their settings; without them, the pivot start
             (Start::Pivot, ..)
             | (Start::Preset, PresetStart::Pivot | PresetStart::Rings | PresetStart::Groups, ..) => {
-                (
-                    scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
-                    "pivot",
-                )
+                (pivot(), "pivot")
             }
             // From the exact limit up a preset's own start gives way to the pivot start (17.1); a chosen planar one stays
-            (Start::Preset, ..) if n >= exact_below => (
-                scaled(start::pivot_mds::pivot_mds(&prepared.graph, options.seed)),
-                "pivot",
-            ),
+            (Start::Preset, ..) if n >= exact_below => (pivot(), "pivot"),
             (Start::Spectral, ..) | (Start::Preset, PresetStart::Spectral, ..) => (
                 scaled(start::spectral::spectral(&prepared.graph)),
                 "spectral",
@@ -365,10 +370,13 @@ pub fn create_with(
                 &start,
                 options.seed,
                 numeric(options.budget),
-            ),
+            )
+            .with_parts(parts),
         });
     let moves = if edgeless || descent.is_some() && plain(&settings, &weights) {
         0
+    } else if options.budget == WorkBudget::Auto && !full && n >= presets::FEWER_MOVES_FROM {
+        share_of(options.steps_per_node, settings.moves_share)
     } else {
         options.steps_per_node
     };
@@ -420,6 +428,17 @@ pub fn create_with(
         .started(started, reason)
         .after(bootstrap),
     ))
+}
+
+/// This share of `moves`, rounded, at least one unless there are none.
+fn share_of(moves: u32, share: f64) -> u32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a share of at most 1 of a u32"
+    )]
+    let shared = (f64::from(moves) * share).round() as u32;
+    shared.max(1).min(moves)
 }
 
 /// The units of a numeric budget.
@@ -1183,6 +1202,84 @@ mod tests {
         let bound = capped(Some(1), numeric());
         assert_eq!(bound.positions, capped(None, numeric()).positions);
         assert_eq!(bound.chosen.crossing_work, None);
+    }
+
+    /// What `preset` plans and draws on gnm(60, 120) with these options.
+    fn drawn(preset: Preset, options: LayoutOptions) -> kosmeo_core::LayoutResult {
+        let input = GraphInput::new(60, kosmeo_test_graphs::gnm(60, 120));
+        let options = LayoutOptions { preset, ..options };
+        let mut run = create(&input, &options).unwrap();
+        while !run.step(10_000).done {}
+        run.result()
+    }
+
+    #[test]
+    fn focus_makes_a_quarter_and_springs_half_of_the_moves_under_auto() {
+        for (preset, share) in [
+            (Preset::Kosmeo, 1),
+            (Preset::Grouped, 1),
+            (Preset::Springs, 2),
+            (Preset::Focus, 4),
+        ] {
+            let full = LayoutOptions {
+                detail: kosmeo_core::options::Detail::Full,
+                ..LayoutOptions::default()
+            };
+
+            let all = drawn(preset, full).chosen.budget.unwrap();
+            let auto = drawn(preset, LayoutOptions::default())
+                .chosen
+                .budget
+                .unwrap();
+
+            assert_eq!(auto.planned * share, all.planned, "{preset:?}");
+            assert!(auto.auto && !auto.cut, "{preset:?}: {auto:?}");
+        }
+    }
+
+    #[test]
+    fn focus_and_springs_make_every_move_below_50_nodes() {
+        for preset in [Preset::Springs, Preset::Focus] {
+            for (nodes, share) in [
+                (49, 1.0),
+                (50, presets::settings(preset).unwrap().moves_share),
+            ] {
+                let input = GraphInput::new(nodes, kosmeo_test_graphs::gnm(nodes, 60));
+
+                let run = create(&input, &LayoutOptions::preset(preset)).unwrap();
+
+                let planned = run.budget().unwrap().planned as f64;
+                assert_eq!(
+                    planned,
+                    1_300.0 * f64::from(nodes) * share,
+                    "{preset:?} on {nodes}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_number_budget_for_every_move_draws_as_full_detail_does() {
+        for preset in [Preset::Springs, Preset::Focus] {
+            let full = drawn(
+                preset,
+                LayoutOptions {
+                    detail: kosmeo_core::options::Detail::Full,
+                    ..LayoutOptions::default()
+                },
+            );
+
+            let units = full.chosen.budget.unwrap().planned;
+            let number = drawn(
+                preset,
+                LayoutOptions {
+                    budget: WorkBudget::Units(units),
+                    ..LayoutOptions::default()
+                },
+            );
+
+            assert_eq!(number.positions, full.positions, "{preset:?}");
+        }
     }
 
     #[test]

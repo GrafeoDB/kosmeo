@@ -313,17 +313,7 @@ fn tree_choose(
     let target = options
         .frame
         .map_or(ASPECT, |[w, h]| f64::from(w) / f64::from(h).max(1.0));
-    let extent = |p: &[Point]| -> [f64; 2] {
-        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for (q, &h) in p.iter().zip(half) {
-            for k in 0..2 {
-                low[k] = low[k].min(q[k] - h);
-                high[k] = high[k].max(q[k] + h);
-            }
-        }
-        [high[0] - low[0], (high[1] - low[1]).max(1e-9)]
-    };
-    let [w, h] = extent(&p);
+    let [w, h] = extent(&p, half);
     let widest = w / length;
     let reason = match options.subtree_rows {
         Switch::On => "on",
@@ -337,16 +327,8 @@ fn tree_choose(
             .filter(|&b| f64::from(b) < widest)
             .collect(),
     };
-    let miss = |p: &[Point]| -> f64 {
-        let [w, h] = extent(p);
-        math::ln(w / h / target).abs()
-    };
-    // Narrow bands make a tall drawing, wide ones a wide drawing: the miss falls then rises with the width, so stop
-    // after two widths that don't improve
-    let mut best: Option<(f64, u32, Vec<Point>)> = None;
-    let mut worse = 0;
     let walks = Walks::default();
-    for band in candidates {
+    let best = nearest(&candidates, |band| {
         let banded = rows(
             &forest,
             half,
@@ -356,19 +338,10 @@ fn tree_choose(
             Some(f64::from(band) * length),
             &walks,
         );
-        let score = miss(&banded);
-        if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
-            best = Some((score, band, banded));
-            worse = 0;
-        } else {
-            worse += 1;
-            if worse == 2 {
-                break;
-            }
-        }
-    }
+        (past(&banded, half, target), banded)
+    });
     match best {
-        Some((_, band, banded))
+        Some((band, banded))
             if reason != "auto"
                 || quality(&banded, half, &input.edges, options.frame, false)
                     < quality(&p, half, &input.edges, options.frame, false) =>
@@ -377,6 +350,48 @@ fn tree_choose(
         }
         _ => (p, width, 0, Some(reason)),
     }
+}
+
+/// The width and height of a drawing, its nodes' boxes included; a height of at least a trace, to divide by.
+fn extent(p: &[Point], half: &[f64]) -> [f64; 2] {
+    let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for (q, &h) in p.iter().zip(half) {
+        for k in 0..2 {
+            low[k] = low[k].min(q[k] - h);
+            high[k] = high[k].max(q[k] + h);
+        }
+    }
+    [high[0] - low[0], (high[1] - low[1]).max(1e-9)]
+}
+
+/// How far a drawing is past the aspect `target`: 0 on it, below when too tall, above when too wide.
+fn past(p: &[Point], half: &[f64], target: f64) -> f64 {
+    let [width, height] = extent(p, half);
+    math::ln(width / height / target)
+}
+
+/// The band width whose drawing is nearest the aspect aimed for, with that drawing. `draw` gives how far a drawing is
+/// past the aspect, below 0 when it is too tall, and the drawing. A wider band makes a wider drawing, so halving the
+/// widths finds the two on either side of the aspect without drawing them all.
+fn nearest<T>(widths: &[u32], draw: impl Fn(u32) -> (f64, T)) -> Option<(u32, T)> {
+    let mut best: Option<(f64, u32, T)> = None;
+    let (mut from, mut to) = (0, widths.len());
+    while from < to {
+        let middle = usize::midpoint(from, to);
+        let (past, drawing) = draw(widths[middle]);
+        if past < 0.0 {
+            from = middle + 1;
+        } else {
+            to = middle;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(least, _, _)| past.abs() < *least)
+        {
+            best = Some((past.abs(), widths[middle], drawing));
+        }
+    }
+    best.map(|(_, width, drawing)| (width, drawing))
 }
 
 /// The block widths to try: the one given, or the search's.
@@ -415,17 +430,6 @@ fn tree_blocks(
     let target = options
         .frame
         .map_or(ASPECT, |[w, h]| f64::from(w) / f64::from(h).max(1.0));
-    let miss = |p: &[Point]| -> f64 {
-        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for (q, &h) in p.iter().zip(half) {
-            for k in 0..2 {
-                low[k] = low[k].min(q[k] - h);
-                high[k] = high[k].max(q[k] + h);
-            }
-        }
-        let aspect = (high[0] - low[0]) / (high[1] - low[1]).max(1e-9);
-        math::ln(aspect / target).abs()
-    };
     // The block widths, nearest the aspect first; with blocks the rows are always the tidy walk (see `rows_once`),
     // so the search's placements are the final ones. The miss falls then rises with the width: stop after two
     // widths that don't improve
@@ -441,7 +445,7 @@ fn tree_blocks(
             None,
             &Walks::default(),
         );
-        let score = miss(&p);
+        let score = past(&p, half, target).abs();
         if best.as_ref().is_none_or(|(b, _, _)| score < *b) {
             best = Some((score, across, p));
             worse = 0;
@@ -513,14 +517,7 @@ fn quality(
     frame: Option<[f32; 2]>,
     round: bool,
 ) -> (u64, u64, u64) {
-    let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for (q, &h) in p.iter().zip(half) {
-        for k in 0..2 {
-            low[k] = low[k].min(q[k] - h);
-            high[k] = high[k].max(q[k] + h);
-        }
-    }
-    let (width, height) = (high[0] - low[0], high[1] - low[1]);
+    let [width, height] = extent(p, half);
     let count = match frame {
         Some([w, h]) => {
             let scale = (f64::from(w) / width.max(1e-9)).min(f64::from(h) / height.max(1e-9));
@@ -727,7 +724,7 @@ const RESTACK: usize = 4;
 /// the row, and the tree is laid out again, up to [`RESTACK`] times.
 /// The compact walks of subtrees by their root, kept across the band widths [`tree_choose`] tries (a subtree's walk
 /// doesn't depend on the band): each as `(node, x)` for the subtree's own nodes.
-type Walks = std::cell::RefCell<std::collections::HashMap<usize, Vec<(u32, f64)>>>;
+type Walks = std::cell::RefCell<Vec<Option<Vec<(u32, f64)>>>>;
 
 #[allow(
     clippy::too_many_arguments,
@@ -811,68 +808,57 @@ fn rows_once(
     let mut overflow = Vec::new();
     let mut right_edge = f64::NEG_INFINITY;
     for (part, root) in &forest.parts {
-        // With blocks, the tidy walk with each stacking parent over its block (dot-style coordinates can't promise
-        // that, and a parent off its block sends its edges across its neighbours'); without, the tree's own style
-        let walk = |root: usize| match (options.tree_style, &plan) {
-            (_, Some(_)) => trees::tidy::place_over(&laid.children, root, &wide, gap, &over),
-            (TreeStyle::Tidy, None) => trees::tidy::place(&laid.children, root, &wide, gap),
-            (TreeStyle::Compact, None) => {
-                compact(&laid, root, &wide, gap, options.x_simplex_up_to as usize)
-            }
-        };
         let block_of = |v: usize| plan.as_ref().and_then(|(plan, _)| plan.block_of(v));
+        // With blocks, the tidy walk with each stacking parent over its block (dot-style coordinates can't promise
+        // that, and a parent off its block sends its edges across its neighbours'); without, the tree's own style.
         // The tidy walk places a subtree the same alone or in the whole tree, so its walk of the part serves every
         // subtree; dot-style coordinates don't, so compact without blocks walks each subtree on its own
         let separable = plan.is_some() || options.tree_style == TreeStyle::Tidy;
-        let x = if separable {
-            walk(*root)
-        } else if band.is_some() {
-            trees::tidy::place(&laid.children, *root, &wide, gap)
+        let x = if separable || band.is_some() {
+            trees::tidy::place_over(&laid.children, *root, &wide, gap, &over)
         } else {
             Vec::new()
         };
-        let sub = |top: usize| {
+        // One buffer serves every subtree, as only the subtree's own nodes are read from it
+        let shared = std::cell::RefCell::new(Vec::new());
+        let sub = |top: usize, read: &mut dyn FnMut(&[f64])| {
             if separable {
-                return std::borrow::Cow::Borrowed(x.as_slice());
+                return read(&x);
             }
             let mut walks = walks.borrow_mut();
-            let kept = walks.entry(top).or_insert_with(|| {
-                let full = walk(top);
-                let mut own = Vec::new();
-                let mut stack = vec![top];
-                while let Some(v) = stack.pop() {
-                    own.push((u32::try_from(v).expect("nodes fit in u32"), full[v]));
-                    stack.extend(laid.children[v].iter().map(|&c| c as usize));
-                }
-                own
+            walks.resize(n, None);
+            let kept = walks[top].get_or_insert_with(|| {
+                compact_own(&laid, top, &wide, gap, options.x_simplex_up_to as usize)
             });
-            let mut full = vec![0.0; n];
+            let mut full = shared.borrow_mut();
+            full.resize(n, 0.0);
             for &(v, at) in kept.iter() {
                 full[v as usize] = at;
             }
-            std::borrow::Cow::Owned(full)
+            read(&full);
         };
-        let bands = band.and_then(|band| {
-            bands::banded(
-                &laid.children,
-                &wide,
-                *root,
-                &x,
-                &sub,
-                &block_of,
+        // Leaf blocks are nodes of their own, past the graph's
+        let mut local = vec![[0.0; 2]; laid.children.len()];
+        let in_bands = band.is_some_and(|band| {
+            let banding = bands::Banding {
+                children: &laid.children,
+                wide: &wide,
+                width: &bands::widths(&laid.children, &wide, *root, &x),
+                walk: &sub,
+                block_of: &block_of,
                 length,
                 gap,
                 band,
-            )
+            };
+            banding.place(*root, &mut local)
         });
-        let mut local: Vec<Point> = if let Some(local) = bands {
-            local
-        } else {
-            let x = sub(*root);
-            (0..laid.children.len())
-                .map(|v| [x[v], -f64::from(laid.depth[v]) * length])
-                .collect()
-        };
+        if !in_bands {
+            sub(*root, &mut |x| {
+                for (v, q) in local.iter_mut().enumerate() {
+                    *q = [x[v], -f64::from(laid.depth[v]) * length];
+                }
+            });
+        }
         if let Some((plan, style)) = &plan {
             let mut mine = vec![false; n];
             for &v in part {
@@ -910,6 +896,21 @@ fn compact(
     gap: f64,
     x_up_to: usize,
 ) -> Vec<f64> {
+    let mut out = vec![0.0; half.len()];
+    for (v, x) in compact_own(forest, root, half, gap, x_up_to) {
+        out[v as usize] = x;
+    }
+    out
+}
+
+/// [`compact`], for the nodes of the tree under `root` alone, as `(node, x)`.
+fn compact_own(
+    forest: &trees::Forest,
+    root: usize,
+    half: &[f64],
+    gap: f64,
+    x_up_to: usize,
+) -> Vec<(u32, f64)> {
     // The tree's own nodes numbered 0.. in depth-first order, so its coordinates cost only its own size
     let mut local = Vec::new();
     let mut layers: Vec<Vec<u32>> = Vec::new();
@@ -931,25 +932,42 @@ fn compact(
         }
     }
     let widths: Vec<f64> = local.iter().map(|&v| half[v]).collect();
-    let mut x = coordinates(&layers, &edges, local.len(), &widths, gap, gap, x_up_to);
-    centre_parents(&layers, &edges, &widths, gap, &mut x);
-    let mut out = vec![0.0; half.len()];
-    for (i, &v) in local.iter().enumerate() {
-        out[v] = x[i];
+    let mut children = vec![Vec::new(); local.len()];
+    for &[parent, child] in &edges {
+        children[parent as usize].push(child);
     }
-    out
+    let tidy = trees::tidy::place(&children, 0, &widths, gap);
+    let real = local.len();
+    let mut x = coordinates(
+        &layers,
+        &edges,
+        real,
+        &widths,
+        gap,
+        gap,
+        x_up_to,
+        Some(&tidy),
+    );
+    centre_parents(&layers, &children, &widths, gap, &mut x);
+    local
+        .iter()
+        .zip(x)
+        .map(|(&v, x)| (u32::try_from(v).expect("nodes fit in u32"), x))
+        .collect()
 }
 
 /// Each parent moved to the median of its children where its row leaves room, from the bottom row up: dot's placement
 /// leaves many anywhere in a range of equal cost, often at one end. The median keeps the edges to the children
 /// shortest and, for two children, is their midpoint. A parent never comes closer to its neighbours in the row than
 /// their separation, and never past the drawing's extent, so the width stays.
-fn centre_parents(layers: &[Vec<u32>], edges: &[[u32; 2]], half: &[f64], gap: f64, x: &mut [f64]) {
+fn centre_parents(
+    layers: &[Vec<u32>],
+    children: &[Vec<u32>],
+    half: &[f64],
+    gap: f64,
+    x: &mut [f64],
+) {
     let n = x.len();
-    let mut children = vec![Vec::new(); n];
-    for &[parent, child] in edges {
-        children[parent as usize].push(child as usize);
-    }
     let low = (0..n).map(|v| x[v] - half[v]).fold(f64::INFINITY, f64::min);
     let high = (0..n)
         .map(|v| x[v] + half[v])
@@ -960,7 +978,7 @@ fn centre_parents(layers: &[Vec<u32>], edges: &[[u32; 2]], half: &[f64], gap: f6
             if children[v].is_empty() {
                 continue;
             }
-            let mut below: Vec<f64> = children[v].iter().map(|&c| x[c]).collect();
+            let mut below: Vec<f64> = children[v].iter().map(|&c| x[c as usize]).collect();
             below.sort_by(f64::total_cmp);
             let m = below.len();
             let median = if m % 2 == 1 {
@@ -986,7 +1004,12 @@ fn centre_parents(layers: &[Vec<u32>], edges: &[[u32; 2]], half: &[f64], gap: f6
 /// 119 ms, 10,000 1.8 s.
 pub const X_SIMPLEX_UP_TO: usize = 4_000;
 
-/// Coordinates as dot sets them ([`coords::simplex`]) up to [`X_SIMPLEX_UP_TO`], Brandes and Köpf above.
+/// Coordinates as dot sets them ([`coords::simplex`], from `start` if given) up to [`X_SIMPLEX_UP_TO`], Brandes and
+/// Köpf above.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the layers, their spacing and how they are solved"
+)]
 fn coordinates(
     layers: &[Vec<u32>],
     edges: &[[u32; 2]],
@@ -995,9 +1018,10 @@ fn coordinates(
     gap: f64,
     edge_gap: f64,
     x_up_to: usize,
+    start: Option<&[f64]>,
 ) -> Vec<f64> {
     if half.len() + edges.len() <= x_up_to {
-        coords::simplex(layers, edges, real, half, gap, edge_gap)
+        coords::simplex(layers, edges, real, half, gap, edge_gap, start)
     } else {
         coords::place(layers, edges, real, half, gap, edge_gap)
     }
@@ -1235,6 +1259,7 @@ fn layered(
         NODE_GAP * length,
         EDGE_GAP * length,
         options.x_simplex_up_to as usize,
+        None,
     );
     let (low, high) = x[..n]
         .iter()

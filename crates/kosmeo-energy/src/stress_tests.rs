@@ -591,3 +591,76 @@ fn pins_hold_and_free_nodes_move_in_space() {
         })
     ));
 }
+
+/// A grid of 10 by 10, then 100 nodes on their own.
+fn grid_and_lone_nodes() -> GraphInput {
+    let edges = (0..100_u32)
+        .flat_map(|v| {
+            [
+                (v % 10 < 9).then_some([v, v + 1]),
+                (v < 90).then_some([v, v + 10]),
+            ]
+        })
+        .flatten()
+        .collect();
+    GraphInput::new(200, edges)
+}
+
+#[test]
+fn many_small_parts_stay_near_the_main_one() {
+    let input = grid_and_lone_nodes();
+
+    let result = run(&input, &options(Dimensions::Two));
+
+    // The longer side of the box around the first `count` nodes
+    let side = |count: usize| {
+        let p = result.positions[..2 * count].as_chunks::<2>().0;
+        [0, 1]
+            .map(|axis| {
+                let (low, high) = p
+                    .iter()
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), q| {
+                        (l.min(q[axis]), h.max(q[axis]))
+                    });
+                high - low
+            })
+            .into_iter()
+            .fold(0.0, f32::max)
+    };
+    assert_eq!(result.measures.node_overlaps, 0);
+    let (main, all) = (side(100), side(200));
+    assert!(
+        all < 2.0 * main,
+        "the whole is {all} long, its main part {main}"
+    );
+}
+
+#[test]
+fn small_parts_stay_around_the_main_one_in_space() {
+    let input = grid_and_lone_nodes();
+
+    let result = run(&input, &options(Dimensions::Three));
+
+    let p = result.positions.as_chunks::<3>().0;
+    let (grid, lone) = p.split_at(100);
+    let middle: [f32; 3] =
+        std::array::from_fn(|axis| grid.iter().map(|q| q[axis]).sum::<f32>() / 100.0);
+    let out = |q: &[f32; 3]| {
+        (0..3)
+            .map(|axis| (q[axis] - middle[axis]).powi(2))
+            .sum::<f32>()
+            .sqrt()
+    };
+    let main = grid.iter().map(out).fold(0.0, f32::max);
+    let nearest = lone.iter().map(out).fold(f32::INFINITY, f32::min);
+    let farthest = lone.iter().map(out).fold(0.0, f32::max);
+    assert_eq!(result.measures.node_overlaps, 0);
+    assert!(
+        nearest > main,
+        "a lone node is {nearest} out, the grid reaches {main}"
+    );
+    assert!(
+        farthest < 2.0 * main,
+        "a lone node is {farthest} out, the grid reaches {main}"
+    );
+}

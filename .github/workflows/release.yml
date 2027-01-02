@@ -421,10 +421,11 @@ jobs:
 
       - uses: denoland/setup-deno@v2
 
-      # The CDNs fetch from npm on first request, which can lag the publish: a few tries before it fails
+      # The CDNs fetch from npm on first request, and npm can list a version minutes after its publish (9 for 0.4.1):
+      # a try a minute for half an hour before it fails
       - name: Loads from jsDelivr and esm.sh
         run: |
-          for try in 1 2 3 4 5; do
+          for try in {1..30}; do
             deno run --allow-net scripts/check-cdn.ts "${TAG#v}" && exit 0
             sleep 60
           done

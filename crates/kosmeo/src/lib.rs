@@ -58,6 +58,14 @@ pub use kosmeo_core::{
     TreeStyle, WorkBudget,
 };
 
+/// The most nodes a layout takes on a 32-bit target, which is what WebAssembly is: with 4 edges per node, `classic` on
+/// this many nodes grows to nearly all of the 4 GiB it can address.
+#[cfg(target_pointer_width = "32")]
+pub const NODE_LIMIT: u32 = 3_000_000;
+/// The most nodes a layout takes on a 64-bit target: at the same rate, over 140 GB of memory for `classic`.
+#[cfg(not(target_pointer_width = "32"))]
+pub const NODE_LIMIT: u32 = 100_000_000;
+
 /// Starts a layout: checks the input and options, then hands the graph to the preset's engine.
 ///
 /// # Errors
@@ -65,7 +73,8 @@ pub use kosmeo_core::{
 /// The input's and options' check errors ([`LayoutError::EdgeOutOfRange`], [`LayoutError::LengthMismatch`],
 /// [`LayoutError::DialOutOfRange`], [`LayoutError::OptionOutOfRange`], including a `main_node` past the last node),
 /// [`LayoutError::EngineNotEnabled`] when the preset's engine is compiled out, and [`LayoutError::NotImplemented`]
-/// for layouts not built yet. `place: "new"` is refused with [`LayoutError::Unsupported`] on a preset not drawn by
+/// for layouts not built yet. [`LayoutError::TooLarge`] past [`NODE_LIMIT`] nodes, or past the energy engine's own
+/// lower limits. `place: "new"` is refused with [`LayoutError::Unsupported`] on a preset not drawn by
 /// `classic` in 2D, and with [`LayoutError::OptionOutOfRange`] without `previous`. Edge weights
 /// (`GraphInput::edge_weights`) are refused with [`LayoutError::Unsupported`] on a preset not drawn by `classic`, and edge
 /// lengths (`GraphInput::edge_lengths`) on one not drawn by `stress`, `kosmeo` or `springs`; the other
@@ -83,6 +92,7 @@ pub fn create_layout(input: &GraphInput, options: &LayoutOptions) -> Result<Box<
 fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     input.check()?;
     options.check()?;
+    let layout = options.preset.name_in(options.dimensions);
     if let Some(node) = options.main_node.filter(|&v| v >= input.node_count) {
         return Err(LayoutError::OptionOutOfRange {
             option: "main_node",
@@ -94,7 +104,7 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     if options.device == Device::Gpu {
         return Err(LayoutError::Unsupported {
             option: "device",
-            layout: options.preset.name_in(options.dimensions),
+            layout,
         });
     }
     // 2.5D lays its hidden layer with forces under the visible part: the presets that place by structure refuse it
@@ -113,7 +123,7 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     {
         return Err(LayoutError::Unsupported {
             option: "hide",
-            layout: options.preset.name_in(options.dimensions),
+            layout,
         });
     }
     // Without edges the push as drawn can tangle nothing, so it runs unasked: the captions stay apart as they do without
@@ -131,11 +141,20 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     };
     let n = input.node_count as usize;
     let (drawn, kind) = routed(input, options);
+    // Before anything is reserved per node. The energy engine refuses on its own, lower limits, but `hide` reads the
+    // whole graph first
+    if input.node_count > NODE_LIMIT && (kind != EngineKind::Energy || options.hide != Hide::None) {
+        return Err(LayoutError::TooLarge {
+            layout,
+            node_count: input.node_count,
+            limit: NODE_LIMIT,
+        });
+    }
     // Only `classic`'s warm start keeps nodes still and places the rest (with `hide`, on the visible part)
     if options.place == Place::New && drawn != Preset::Classic {
         return Err(LayoutError::Unsupported {
             option: "place",
-            layout: options.preset.name_in(options.dimensions),
+            layout,
         });
     }
     // restarts compares the energy engine's own energy: annealing only (2D or 3D), without hide
@@ -152,7 +171,7 @@ fn create_drawn(input: &GraphInput, options: &LayoutOptions) -> Result<Drawn> {
     if input.edge_weights.is_some() && drawn != Preset::Classic {
         return Err(LayoutError::Unsupported {
             option: "edge_weights",
-            layout: options.preset.name_in(options.dimensions),
+            layout,
         });
     }
     if input.edge_lengths.is_some()
@@ -1288,6 +1307,40 @@ mod tests {
                 route(&LayoutOptions::preset(preset), 9_001),
                 (preset, EngineKind::Energy)
             );
+        }
+    }
+
+    #[test]
+    #[cfg(all(feature = "energy", feature = "multilevel", feature = "layered"))]
+    fn a_node_count_no_memory_holds_is_refused_on_every_preset() {
+        let graph = GraphInput::new(u32::MAX, vec![[0, 1], [1, 2]]);
+        for &preset in Preset::ALL {
+            for dimensions in [Dimensions::Two, Dimensions::Three] {
+                for hide in [Hide::None, Hide::Auto] {
+                    let options = LayoutOptions {
+                        dimensions,
+                        hide,
+                        ..LayoutOptions::preset(preset)
+                    };
+                    let refused = create_layout(&graph, &options).err();
+                    // The presets that place by structure refuse `hide` before they look at the graph
+                    let hidden = matches!(
+                        refused,
+                        Some(LayoutError::Unsupported { option: "hide", .. })
+                    );
+                    assert!(
+                        matches!(
+                            refused,
+                            Some(LayoutError::TooLarge {
+                                node_count: u32::MAX,
+                                ..
+                            })
+                        ) || hidden && options.hide != Hide::None,
+                        "{preset:?} {dimensions:?} {:?}: {refused:?}",
+                        options.hide
+                    );
+                }
+            }
         }
     }
 

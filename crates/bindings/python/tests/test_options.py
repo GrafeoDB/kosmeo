@@ -242,6 +242,31 @@ def test_errors_carry_a_code_and_their_values():
     assert (code, detail["option"]) == ("OptionOutOfRange", "main_node")
 
 
+@pytest.mark.parametrize("dimensions", [2, 3])
+@pytest.mark.parametrize(
+    "preset",
+    [
+        "classic",
+        "kosmeo",
+        "stress",
+        "multilevel",
+        "springs",
+        "focus",
+        "layered",
+        "tree",
+        "radial",
+        "balloon",
+        "grouped",
+        "circle",
+    ],
+)
+def test_a_node_count_no_memory_holds_is_refused(preset, dimensions):
+    with pytest.raises(ValueError) as too_large:
+        kosmeo.layout(2**32 - 1, EDGES, preset, dimensions=dimensions)
+    code, detail = coded(too_large)
+    assert (code, detail["node_count"]) == ("TooLarge", 2**32 - 1)
+
+
 def test_crossing_work_is_reported_by_the_counting_runs_only():
     # The work per move of an "auto" energy run that counts crossings in 2D
     counted = kosmeo.layout(4, EDGES, "kosmeo")["chosen"]
